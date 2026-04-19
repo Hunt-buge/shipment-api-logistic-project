@@ -1,0 +1,14 @@
+const AUTH_CONSTANTS = {
+
+    OTP_LENGTH: 4,
+    OTP_EXPIRY_MINUTES: 5,
+    OTP_MAX_ATTEMPTS: 3,
+    ACCESS_TOKEN_EXPIRY: process.env.JWT_ACCESS_EXPIRY || '15m',
+    REFRESH_TOKEN_EXPIRY_DAYS: 30,
+    SESSION_EXPIRY_DAYS: 30,
+
+};
+
+module.exports = {
+    AUTH_CONSTANTS,
+};

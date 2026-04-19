@@ -1,0 +1,71 @@
+function mapReadableMessage(key) {
+    const messages = {
+        'validation.name_required': 'Name is required',
+        'validation.account_type_invalid': 'Invalid account type',
+        'validation.account_profile_invalid': 'Invalid account profile',
+        'validation.account_profile_not_allowed_for_account_type':
+            'This account profile is not allowed for the selected account type',
+        'validation.account_id_invalid': 'Invalid account ID',
+        'validation.phone_number_required': 'Phone number is required',
+        'validation.role_invalid': 'Invalid role',
+
+        'success.account_created': 'Account created successfully',
+        'success.user_added_to_account': 'User added to account successfully',
+        'success.otp_request_created': 'OTP request created successfully',
+        'success.otp_verified': 'OTP verified successfully',
+        'success.me': 'Profile loaded successfully',
+        'account.user_already_has_role':
+            'User already has this role in this account',
+        'validation.phone_number_invalid': 'Invalid phone number format',
+        'success.account_context_loaded': 'Account context loaded successfully',
+        'account_context.missing_account_id': 'Missing account context',
+        'account_context.account_not_found': 'Account not found',
+        'account_context.forbidden_account': 'You do not have access to this account',
+        'auth.forbidden': 'You do not have permission to perform this action',
+        'validation.destination_type_invalid': 'Invalid destination type',
+        'validation.parent_id_invalid': 'Invalid parent destination ID',
+        'validation.destination_id_invalid': 'Invalid destination ID',
+        'success.destination_created': 'Destination created successfully',
+        'success.destinations_fetched': 'Destinations fetched successfully',
+        'success.destination_fetched': 'Destination fetched successfully',
+        'success.destination_updated': 'Destination updated successfully',
+        'success.destination_deactivated': 'Destination deactivated successfully',
+        'validation.package_type_id_invalid': 'Invalid package type ID',
+        'success.package_type_created': 'Package type created successfully',
+        'success.package_types_fetched': 'Package types fetched successfully',
+        'success.package_type_fetched': 'Package type fetched successfully',
+        'success.package_type_updated': 'Package type updated successfully',
+        'success.package_type_deactivated': 'Package type deactivated successfully',
+        'validation.same_destination_not_allowed': 'Cannot create a route with the same destination',
+        'validation.destination_not_found': 'One or both destinations not found',
+        'validation.route_already_exists': 'Route already exists',
+        'success.route_created': 'Route created successfully',
+        'success.routes_fetched': 'Routes fetched successfully',
+        'success.route_fetched': 'Route fetched successfully',
+        'success.route_updated': 'Route updated successfully',
+        'success.route_deactivated': 'Route deactivated successfully',
+        'validation.account_id_invalid': 'Invalid account ID',
+        'validation.account_route_id_invalid': 'Invalid account route ID',
+        'validation.account_not_found': 'Account not found',
+        'validation.account_not_logistics': 'Account must be a logistics account',
+        'validation.account_route_already_exists': 'This route is already assigned to the account',
+        'success.account_route_created': 'Route assigned to account successfully',
+        'success.account_routes_fetched': 'Account routes fetched successfully',
+        'success.account_route_deactivated': 'Account route deactivated successfully',
+        'validation.route_id_invalid': 'Invalid route ID',
+        'validation.pickup_location_id_invalid': 'Invalid pickup location ID',
+        'validation.pickup_location_already_exists': 'Pickup location already exists for this account',
+        'success.pickup_location_created': 'Pickup location created successfully',
+        'success.pickup_locations_fetched': 'Pickup locations fetched successfully',
+        'success.pickup_location_fetched': 'Pickup location fetched successfully',
+        'success.pickup_location_updated': 'Pickup location updated successfully',
+        'success.pickup_location_deactivated': 'Pickup location deactivated successfully',
+        
+    };
+
+    return messages[key] || key;
+}
+
+module.exports = {
+    mapReadableMessage,
+};

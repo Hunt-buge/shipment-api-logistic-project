@@ -1,0 +1,48 @@
+const accountsService = require('../modules/accounts/accounts.service');
+const userRolesService = require('../modules/user_roles/user_roles.service');
+
+async function requireAccountContext(req, res, next) {
+    try {
+        const accountId = req.headers['x-account-id'];
+        const { user_id } = req.user;
+
+        if (!accountId) {
+            return res.status(400).json({
+                message_key: 'account_context.missing_account_id',
+                message: 'Missing account context',
+            });
+        }
+
+        const account = await accountsService.getAccountById(accountId);
+
+        if (!account || !account.is_active) {
+            return res.status(404).json({
+                message_key: 'account_context.account_not_found',
+                message: 'Account not found',
+            });
+        }
+
+        const userRoles = await userRolesService.getUserRolesByUserId(user_id);
+
+        const hasAccess = userRoles.some(
+            (ur) => String(ur.account_id._id) === String(accountId)
+        );
+
+        if (!hasAccess) {
+            return res.status(403).json({
+                message_key: 'account_context.forbidden_account',
+                message: 'You do not have access to this account',
+            });
+        }
+
+        req.account = account;
+
+        next();
+    } catch (error) {
+        return res.status(500).json({
+            message: 'account_context_failed',
+        });
+    }
+}
+
+module.exports = requireAccountContext;

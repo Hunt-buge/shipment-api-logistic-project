@@ -1,0 +1,215 @@
+# Shanoo Shipping Platform — Phase 1 (Master Data Foundation) v1.1
+
+## Goal
+Define and build all required master data so a logistics company can create its first valid shipment label in later phases.
+
+---
+
+## Scope
+This phase includes ONLY:
+- Destinations
+- Package Types
+- Routes (undirected)
+- Account Routes (assignment layer)
+- Pickup Locations
+
+This phase EXCLUDES:
+- Pricing
+- Shipments
+- Label generation
+- Currency logic
+
+---
+
+## Core Principles
+
+1. Operator-Controlled System  
+   All master data is managed by operator admins only.
+
+2. Operational First (Not Pricing)  
+   Routes exist to constrain and validate operations, not pricing.
+
+3. Undirected Routes  
+   Route A ↔ B is identical to B ↔ A.
+
+4. Soft Deletion Only  
+   No hard deletes. Use `is_active = false`.
+
+5. Clean Separation  
+   - Global data (routes)
+   - Account-specific data (route assignments, pickup locations)
+
+---
+
+## Data Models
+
+### 1. Destinations
+Fields:
+- id
+- name
+- name_ar
+- parent_id
+- type
+- is_active
+- created_at
+- updated_at
+
+---
+
+### 2. Package Types
+Fields:
+- id
+- name
+- name_ar
+- is_active
+- created_at
+- updated_at
+
+---
+
+### 3. Routes (Global)
+Fields:
+- id
+- destination_a_id
+- destination_b_id
+- is_active
+- created_at
+- updated_at
+
+Rules:
+- Must normalize pair before saving
+- destination_a_id < destination_b_id
+- Represents a global valid route
+
+---
+
+### 4. Account Routes (Assignment Layer)
+
+Fields:
+- id
+- account_id
+- route_id
+- is_active
+- created_at
+- updated_at
+
+Purpose:
+Defines which routes a specific account can operate.
+
+Business Rule:
+- `account_id` must belong to an account with `account_type = logistics`
+
+Lifecycle:
+- Created once
+- Activated / Deactivated (no hard delete)
+- New routes start with no assignments
+
+Route Usability:
+A route is usable only if:
+- route.is_active = true
+- account_route.is_active = true
+
+---
+
+### 5. Pickup Locations
+
+Fields:
+- id
+- account_id
+- name
+- destination_id
+- address_line
+- contact_name
+- phone_number
+- is_active
+- created_at
+- updated_at
+
+Notes:
+- Belongs to logistics account
+- Multiple per destination allowed
+
+---
+
+## Permissions
+
+Operator Admin:
+- Full CRUD on all modules
+
+Logistics Admin:
+- No control in Phase 1 (read-only later)
+
+Driver:
+- No access
+
+---
+
+## Required Endpoints
+
+### Destinations
+- GET /destinations
+- POST /destinations
+- PATCH /destinations/:id
+- PATCH /destinations/:id/deactivate
+
+### Package Types
+- GET /package-types
+- POST /package-types
+- PATCH /package-types/:id
+- PATCH /package-types/:id/deactivate
+
+### Routes
+- GET /routes
+- POST /routes
+- PATCH /routes/:id
+- PATCH /routes/:id/deactivate
+
+### Account Routes
+- GET /account-routes
+- POST /account-routes
+- PATCH /account-routes/:id/deactivate
+
+### Pickup Locations
+- GET /pickup-locations
+- POST /pickup-locations
+- PATCH /pickup-locations/:id
+- PATCH /pickup-locations/:id/deactivate
+
+---
+
+## Build Order
+
+1. Destinations  
+2. Package Types  
+3. Routes  
+4. Account Routes  
+5. Pickup Locations  
+
+---
+
+## Completion Criteria
+
+Phase 1 is complete when:
+
+- Operator can configure all master data
+- All endpoints are secured and validated
+- All data uses consistent response format
+- System is ready for CMS (Phase 2)
+- System is ready for shipment creation (Phase 3)
+
+---
+
+## Summary
+
+Phase 1 builds the operational backbone of the platform.
+
+It ensures:
+- Valid geography
+- Valid package types
+- Valid operational routes
+- Account-level route constraints
+- Pickup origin setup
+
+No pricing. No shipments.
+
+Just a clean, controlled system ready for real usage.

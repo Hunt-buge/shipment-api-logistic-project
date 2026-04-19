@@ -27,15 +27,6 @@ const usersSchema = new mongoose.Schema(
     password_hash: {
       type: String,
     },
-    entity_type: {
-      type: String,
-      required: true,
-      enum: ['internal', 'partner', 'shipper'],
-    },
-    shipper_type: {
-      type: String,
-      enum: ['business', 'individual'],
-    },
     first_name: {
       type: String,
       trim: true,
