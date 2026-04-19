@@ -5,8 +5,11 @@ async function createOtpRequest(data) {
 }
 
 async function findValidOtp({ phone_number, purpose }) {
+    const { normalizePhoneNumber } = require('../../utils/phone');
+    const normalised = normalizePhoneNumber(phone_number) || phone_number;
+
     return OtpRequestsModel.findOne({
-        phone_number,
+        phone_number: normalised,
         purpose,
         used_at: null,
         expires_at: { $gt: new Date() },
