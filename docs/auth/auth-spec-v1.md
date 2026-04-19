@@ -89,7 +89,7 @@ Used for:
 
 ## otp_requests
 - user_id (optional)
-- phone_number
+- phone_number (normalized)
 - channel
 - purpose
 - code_hash
@@ -102,10 +102,19 @@ Used for:
 # 4. Authentication Flows
 
 ## WhatsApp OTP Login
-1. request code
-2. verify code
-3. create session
-4. return tokens
+1. Request OTP code for phone number
+2. Verify user exists for phone number
+3. Verify OTP code
+4. Check user has active account access
+5. Mark phone as verified if not already
+6. Create session and tokens
+7. Return tokens
+
+### Error Cases
+- `user_not_found`: Phone number not associated with any user
+- `invalid_otp_code`: OTP code is incorrect
+- `otp_max_attempts_reached`: Too many incorrect attempts
+- `no_account_access`: User exists but has no active account roles
 
 ## Email + Password Login
 1. verify credentials
@@ -123,7 +132,16 @@ Used for:
 # 5. Endpoints
 
 POST /auth/request-code  
+- Request OTP code for phone number
+
 POST /auth/verify-code  
+- Verify OTP code and authenticate user
+- Body: { phone_number, purpose, code }
+- Success: 200 with user, session, tokens
+- Errors:
+  - 400: invalid_otp_code, otp_max_attempts_reached
+  - 403: user_not_found, no_account_access
+
 POST /auth/login  
 POST /auth/refresh  
 POST /auth/logout  
