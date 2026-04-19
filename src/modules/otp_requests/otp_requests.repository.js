@@ -13,18 +13,18 @@ async function findValidOtp({ phone_number, purpose }) {
     }).sort({ created_at: -1 });
 }
 
-module.exports = {
-    createOtpRequest,
-    findValidOtp,
-    markOtpAsUsed,
-};
+async function incrementAttemptCount(id) {
+    return OtpRequestsModel.findByIdAndUpdate(
+        id,
+        { $inc: { attempt_count: 1 } },
+        { returnDocument: 'after' }
+    );
+}
 
 async function markOtpAsUsed(id) {
     return OtpRequestsModel.findByIdAndUpdate(
         id,
-        {
-            used_at: new Date(),
-        },
+        { used_at: new Date() },
         { returnDocument: 'after' }
     );
 }
@@ -32,5 +32,6 @@ async function markOtpAsUsed(id) {
 module.exports = {
     createOtpRequest,
     findValidOtp,
+    incrementAttemptCount,
     markOtpAsUsed,
 };

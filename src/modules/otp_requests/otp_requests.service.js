@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const otpRequestsRepository = require('./otp_requests.repository');
 const { AUTH_CONSTANTS } = require('../../config/constants');
 
+
 function generateOtpCode() {
   const min = 10 ** (AUTH_CONSTANTS.OTP_LENGTH - 1);
   const max = 10 ** AUTH_CONSTANTS.OTP_LENGTH - 1;
@@ -47,6 +48,15 @@ async function verifyOtp({ phone_number, purpose, code }) {
 
   if (!otpRequest) {
     throw new Error('invalid_or_expired_otp');
+  }
+
+  // increment attempt count before checking
+  await otpRequestsRepository.incrementAttemptCount(otpRequest._id);
+
+  // block if max attempts reached
+  if (otpRequest.attempt_count + 1 >= AUTH_CONSTANTS.OTP_MAX_ATTEMPTS) {
+    await otpRequestsRepository.markOtpAsUsed(otpRequest._id);
+    throw new Error('otp_max_attempts_reached');
   }
 
   const inputHash = hashOtpCode(code);
