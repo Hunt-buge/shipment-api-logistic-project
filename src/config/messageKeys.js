@@ -70,6 +70,7 @@ const messageKeys = {
     auth: {
         invalidOrExpiredToken: 'auth.invalid_or_expired_token',
         forbidden: 'auth.forbidden',
+        otpMaxAttemptsReached: 'auth.otp_max_attempts_reached',
     },
 };
 

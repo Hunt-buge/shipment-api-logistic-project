@@ -1,4 +1,6 @@
 const authService = require('./auth.service');
+const { messageKeys } = require('../../config/messageKeys');
+const { mapReadableMessage } = require('../../utils/responseMessages');
 
 async function requestCode(req, res) {
     try {
@@ -60,6 +62,13 @@ async function verifyCode(req, res) {
             },
         });
     } catch (error) {
+        if (error.message === 'otp_max_attempts_reached') {
+            return res.status(400).json({
+                message_key: messageKeys.auth.otpMaxAttemptsReached,
+                message: mapReadableMessage(messageKeys.auth.otpMaxAttemptsReached),
+            });
+        }
+
         return res.status(400).json({
             message: error.message,
         });
