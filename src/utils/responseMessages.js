@@ -60,7 +60,8 @@ function mapReadableMessage(key) {
         'success.pickup_location_updated': 'Pickup location updated successfully',
         'success.pickup_location_deactivated': 'Pickup location deactivated successfully',
         'auth.otp_max_attempts_reached': 'Too many incorrect attempts. Please request a new code.',
-        
+        'auth.invalid_otp_code': 'Incorrect code. Please try again.',
+
     };
 
     return messages[key] || key;

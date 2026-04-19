@@ -21,13 +21,16 @@ function getOtpExpiryDate() {
 }
 
 async function createOtpRequest({ user_id, phone_number, channel, purpose }) {
+  const { normalizePhoneNumber } = require('../../utils/phone');
+  const normalisedPhone = normalizePhoneNumber(phone_number) || phone_number;
+
   const code = generateOtpCode();
   const code_hash = hashOtpCode(code);
   const expires_at = getOtpExpiryDate();
 
   const otpRequest = await otpRequestsRepository.createOtpRequest({
     user_id,
-    phone_number,
+    phone_number: normalisedPhone,
     channel,
     purpose,
     code_hash,
@@ -39,7 +42,6 @@ async function createOtpRequest({ user_id, phone_number, channel, purpose }) {
     code,
   };
 }
-
 async function verifyOtp({ phone_number, purpose, code }) {
   const otpRequest = await otpRequestsRepository.findValidOtp({
     phone_number,
@@ -50,11 +52,8 @@ async function verifyOtp({ phone_number, purpose, code }) {
     throw new Error('invalid_or_expired_otp');
   }
 
-  // increment attempt count before checking
-  await otpRequestsRepository.incrementAttemptCount(otpRequest._id);
-
-  // block if max attempts reached
-  if (otpRequest.attempt_count + 1 >= AUTH_CONSTANTS.OTP_MAX_ATTEMPTS) {
+  // block immediately if already at max attempts
+  if (otpRequest.attempt_count >= AUTH_CONSTANTS.OTP_MAX_ATTEMPTS) {
     await otpRequestsRepository.markOtpAsUsed(otpRequest._id);
     throw new Error('otp_max_attempts_reached');
   }
@@ -62,6 +61,15 @@ async function verifyOtp({ phone_number, purpose, code }) {
   const inputHash = hashOtpCode(code);
 
   if (inputHash !== otpRequest.code_hash) {
+    const updatedOtpRequest = await otpRequestsRepository.incrementAttemptCount(
+      otpRequest._id
+    );
+
+    if (updatedOtpRequest.attempt_count >= AUTH_CONSTANTS.OTP_MAX_ATTEMPTS) {
+      await otpRequestsRepository.markOtpAsUsed(otpRequest._id);
+      throw new Error('otp_max_attempts_reached');
+    }
+
     throw new Error('invalid_otp_code');
   }
 

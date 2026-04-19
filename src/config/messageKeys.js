@@ -73,6 +73,7 @@ const messageKeys = {
         invalidOrExpiredToken: 'auth.invalid_or_expired_token',
         forbidden: 'auth.forbidden',
         otpMaxAttemptsReached: 'auth.otp_max_attempts_reached',
+        invalidOtpCode: 'auth.invalid_otp_code',
         userNotFound: 'auth.user_not_found',
         noAccountAccess: 'auth.no_account_access',
     },

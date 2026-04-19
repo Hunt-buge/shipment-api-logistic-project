@@ -69,6 +69,13 @@ async function verifyCode(req, res) {
             });
         }
 
+        if (error.message === 'invalid_otp_code') {
+            return res.status(400).json({
+                message_key: messageKeys.auth.invalidOtpCode,
+                message: mapReadableMessage(messageKeys.auth.invalidOtpCode),
+            });
+        }
+
         if (error.message === 'user_not_found') {
             return res.status(403).json({
                 message_key: messageKeys.auth.userNotFound,

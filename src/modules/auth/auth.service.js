@@ -15,19 +15,19 @@ async function requestCode({ phone_number, channel, purpose }) {
 }
 
 async function verifyCode({ phone_number, purpose, code }) {
-    // 1. verify OTP
-    await otpRequestsService.verifyOtp({
-        phone_number,
-        purpose,
-        code,
-    });
-
-    // 2. find user — do NOT create if not found
+    // 1. find user — do NOT create if not found
     const user = await usersService.getUserByPhoneNumber(phone_number);
 
     if (!user) {
         throw new Error('user_not_found');
     }
+
+    // 2. verify OTP
+    await otpRequestsService.verifyOtp({
+        phone_number,
+        purpose,
+        code,
+    });
 
     // 3. check user has at least one active account
     const accountRolePairs = await userRolesService.getUserAccountsWithRoles(user._id);
