@@ -44,7 +44,6 @@ function mapReadableMessage(key) {
         'success.route_fetched': 'Route fetched successfully',
         'success.route_updated': 'Route updated successfully',
         'success.route_deactivated': 'Route deactivated successfully',
-        'validation.account_id_invalid': 'Invalid account ID',
         'validation.account_route_id_invalid': 'Invalid account route ID',
         'validation.account_not_found': 'Account not found',
         'validation.account_not_logistics': 'Account must be a logistics account',
