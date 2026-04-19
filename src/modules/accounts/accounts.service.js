@@ -1,4 +1,6 @@
 const accountsRepository = require('./accounts.repository');
+const usersService = require('../users/users.service');
+const userRolesService = require('../user_roles/user_roles.service');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
 
 async function createAccount({ name, account_type, account_profile }) {
@@ -12,9 +14,6 @@ async function createAccount({ name, account_type, account_profile }) {
 async function getAccountById(id) {
   return accountsRepository.findById(id);
 }
-
-const usersService = require('../users/users.service');
-const userRolesService = require('../user_roles/user_roles.service');
 
 async function addUserToAccount({ account_id, phone_number, role }) {
   const normalizedPhoneNumber = normalizePhoneNumber(phone_number);
@@ -50,8 +49,6 @@ async function addUserToAccount({ account_id, phone_number, role }) {
     user_role: userRole,
   };
 }
-
-
 
 module.exports = {
   createAccount,
