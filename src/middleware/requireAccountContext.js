@@ -13,7 +13,11 @@ async function requireAccountContext(req, res, next) {
             });
         }
 
-        const account = await accountsService.getAccountById(accountId);
+        // fire both DB calls at the same time instead of one after the other
+        const [account, userRoles] = await Promise.all([
+            accountsService.getAccountById(accountId),
+            userRolesService.getUserRolesByUserId(user_id),
+        ]);
 
         if (!account || !account.is_active) {
             return res.status(404).json({
@@ -21,8 +25,6 @@ async function requireAccountContext(req, res, next) {
                 message: 'Account not found',
             });
         }
-
-        const userRoles = await userRolesService.getUserRolesByUserId(user_id);
 
         const hasAccess = userRoles.some(
             (ur) => String(ur.account_id._id) === String(accountId)
@@ -36,6 +38,7 @@ async function requireAccountContext(req, res, next) {
         }
 
         req.account = account;
+        req.userRoles = userRoles; // attach roles so other middleware can reuse them
 
         next();
     } catch (error) {

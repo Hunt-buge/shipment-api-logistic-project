@@ -22,20 +22,30 @@ async function verifyCode({ phone_number, purpose, code }) {
         code,
     });
 
-    // 2. resolve user (THIS IS NEW + IMPORTANT)
-    const user = await usersService.findOrCreateUserByPhoneNumber({
-        phone_number,
-    });
-    // mark phone as verified if not already
+    // 2. find user — do NOT create if not found
+    const user = await usersService.getUserByPhoneNumber(phone_number);
+
+    if (!user) {
+        throw new Error('user_not_found');
+    }
+
+    // 3. check user has at least one active account
+    const accountRolePairs = await userRolesService.getUserAccountsWithRoles(user._id);
+
+    if (!accountRolePairs.length) {
+        throw new Error('no_account_access');
+    }
+
+    // 4. mark phone as verified if not already
     await usersService.markPhoneAsVerified(user._id);
 
-    // 3. create session
+    // 5. create session
     const { session, refreshToken } = await sessionsService.createSession({
         user_id: user._id,
         login_method: 'whatsapp_otp',
     });
 
-    // 4. create access token
+    // 6. create access token
     const accessToken = generateAccessToken({
         user_id: user._id,
     });
@@ -47,6 +57,7 @@ async function verifyCode({ phone_number, purpose, code }) {
         accessToken,
     };
 }
+
 async function getMe({ user_id }) {
     const user = await usersService.getUserById(user_id);
 

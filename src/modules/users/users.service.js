@@ -22,8 +22,16 @@ async function markPhoneAsVerified(userId) {
   return usersRepository.markPhoneAsVerified(userId);
 }
 
+async function getUserByPhoneNumber(phone_number) {
+  const { normalizePhoneNumber } = require('../../utils/phone');
+  const normalised = normalizePhoneNumber(phone_number) || phone_number;
+  return usersRepository.findByPhoneNumber(normalised);
+}
+
+
 module.exports = {
   findOrCreateUserByPhoneNumber,
   getUserById,
   markPhoneAsVerified,
+  getUserByPhoneNumber,
 };

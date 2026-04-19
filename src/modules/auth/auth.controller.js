@@ -69,11 +69,27 @@ async function verifyCode(req, res) {
             });
         }
 
+        if (error.message === 'user_not_found') {
+            return res.status(403).json({
+                message_key: messageKeys.auth.userNotFound,
+                message: mapReadableMessage(messageKeys.auth.userNotFound),
+            });
+        }
+
+        if (error.message === 'no_account_access') {
+            return res.status(403).json({
+                message_key: messageKeys.auth.noAccountAccess,
+                message: mapReadableMessage(messageKeys.auth.noAccountAccess),
+            });
+        }
+
         return res.status(400).json({
             message: error.message,
         });
     }
 }
+
+
 
 async function getMe(req, res) {
     try {
