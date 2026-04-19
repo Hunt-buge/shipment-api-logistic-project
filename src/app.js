@@ -8,12 +8,11 @@ const packageTypesRoutes = require('./modules/package_types/package_types.routes
 const pickupLocationsRoutes = require('./modules/pickup_locations/pickup_locations.routes');
 const accountRoutesRoutes = require('./modules/account_routes/account_routes.routes');
 
-
 const app = express();
 
+// middleware first
 app.use(cors());
 app.use(express.json());
-
 
 // health check
 app.get('/health', (req, res) => {
@@ -23,11 +22,21 @@ app.get('/health', (req, res) => {
   });
 });
 
+// routes
 app.use('/auth', authRoutes);
 app.use('/accounts', accountsRoutes);
 app.use('/package-types', packageTypesRoutes);
 app.use('/routes', routesRoutes);
 app.use('/destinations', destinationsRoutes);
 app.use('/pickup-locations', pickupLocationsRoutes);
+app.use('/account-routes', accountRoutesRoutes);
+
+// global error handler — must be last
+app.use((err, req, res, next) => {
+  console.error(err.stack);
+  return res.status(500).json({
+    message: 'internal_server_error',
+  });
+});
 
 module.exports = app;
