@@ -81,7 +81,7 @@ async function getDestinationById(req, res) {
                 parent_id: destination.parent_id,
                 type: destination.type,
                 is_active: destination.is_active,
-            },    update
+            },
         });
     } catch (error) {
         return res.status(400).json({
