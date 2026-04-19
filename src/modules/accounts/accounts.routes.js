@@ -16,6 +16,44 @@ const validateRequest = require('../../middleware/validateRequest');
 
 const router = express.Router();
 
+/**
+ * @swagger
+ * /accounts:
+ *   post:
+ *     summary: Create a new account
+ *     tags: [Accounts]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - name
+ *               - account_type
+ *               - account_profile
+ *             properties:
+ *               name:
+ *                 type: string
+ *                 example: "Test Logistics"
+ *               account_type:
+ *                 type: string
+ *                 enum: [operator, logistics, customer]
+ *                 example: "logistics"
+ *               account_profile:
+ *                 type: string
+ *                 enum: [business, individual]
+ *                 example: "business"
+ *     responses:
+ *       201:
+ *         description: Account created
+ *       400:
+ *         description: Validation error
+ *       403:
+ *         description: Forbidden
+ */
 router.post(
     '/',
     authMiddleware,
@@ -25,7 +63,46 @@ router.post(
     accountsController.createAccount
 );
 
-
+/**
+ * @swagger
+ * /accounts/users:
+ *   post:
+ *     summary: Add user to current account
+ *     tags: [Accounts]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: header
+ *         name: x-account-id
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: Account ID
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - phone_number
+ *               - role
+ *             properties:
+ *               phone_number:
+ *                 type: string
+ *                 example: "+963900005603"
+ *               role:
+ *                 type: string
+ *                 enum: [admin, driver]
+ *                 example: "driver"
+ *     responses:
+ *       201:
+ *         description: User added to account
+ *       400:
+ *         description: Validation error
+ *       403:
+ *         description: Forbidden
+ */
 router.post(
     '/users',
     authMiddleware,
@@ -35,6 +112,28 @@ router.post(
     validateRequest,
     accountsController.addUserToCurrentAccount
 );
+
+/**
+ * @swagger
+ * /accounts/context/current:
+ *   get:
+ *     summary: Get current account context
+ *     tags: [Accounts]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: header
+ *         name: x-account-id
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: Account ID
+ *     responses:
+ *       200:
+ *         description: Account context
+ *       403:
+ *         description: Forbidden
+ */
 router.get(
     '/context/current',
     authMiddleware,
