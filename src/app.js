@@ -9,6 +9,10 @@ const pickupLocationsRoutes = require('./modules/pickup_locations/pickup_locatio
 
 const app = express();
 
+app.use(cors());
+app.use(express.json());
+
+
 // health check
 app.get('/health', (req, res) => {
   res.status(200).json({
@@ -18,8 +22,6 @@ app.get('/health', (req, res) => {
 });
 
 app.use('/auth', authRoutes);
-app.use(cors());
-app.use(express.json());
 app.use('/accounts', accountsRoutes);
 app.use('/package-types', packageTypesRoutes);
 app.use('/routes', routesRoutes);
