@@ -6,6 +6,9 @@ const destinationsRoutes = require('./modules/destinations/destinations.routes')
 const routesRoutes = require('./modules/routes/routes.routes');
 const packageTypesRoutes = require('./modules/package_types/package_types.routes');
 const pickupLocationsRoutes = require('./modules/pickup_locations/pickup_locations.routes');
+const accountRoutesRoutes = require('./modules/account_routes/account_routes.routes');
+const onboardingRoutes = require('./modules/onboarding/onboarding.routes');
+
 
 const app = express();
 
