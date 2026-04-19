@@ -1,10 +1,16 @@
 const userRolesService = require('../modules/user_roles/user_roles.service');
+const { messageKeys } = require('../config/messageKeys');
+const { mapReadableMessage } = require('../utils/responseMessages');
 
 async function requireOperatorAdmin(req, res, next) {
     try {
         const { user_id } = req.user;
 
-        const userRoles = await userRolesService.getUserRolesByUserId(user_id);
+        // reuse roles from req if requireAccountContext already ran,
+        // otherwise fetch from DB
+        const userRoles = req.userRoles
+            ? req.userRoles
+            : await userRolesService.getUserRolesByUserId(user_id);
 
         const isOperatorAdmin = userRoles.some(
             (ur) =>
@@ -14,7 +20,8 @@ async function requireOperatorAdmin(req, res, next) {
 
         if (!isOperatorAdmin) {
             return res.status(403).json({
-                message: 'forbidden',
+                message_key: messageKeys.auth.forbidden,
+                message: mapReadableMessage(messageKeys.auth.forbidden),
             });
         }
 
