@@ -46,11 +46,11 @@ This phase EXCLUDES:
 ### 1. Destinations
 Fields:
 - id
-- name
+- name (required, unique with parent_id and type)
 - name_ar
-- parent_id
-- type
-- is_active
+- parent_id (ref to destinations)
+- type (required, enum: country, governorate, city, district, neighborhood)
+- is_active (default: true)
 - created_at
 - updated_at
 
@@ -59,9 +59,9 @@ Fields:
 ### 2. Package Types
 Fields:
 - id
-- name
+- name (required, unique)
 - name_ar
-- is_active
+- is_active (default: true)
 - created_at
 - updated_at
 
@@ -70,15 +70,15 @@ Fields:
 ### 3. Routes (Global)
 Fields:
 - id
-- destination_a_id
-- destination_b_id
-- is_active
+- destination_a_id (required, ref to destinations, normalized A < B)
+- destination_b_id (required, ref to destinations, normalized A < B)
+- is_active (default: true)
 - created_at
 - updated_at
 
 Rules:
-- Must normalize pair before saving
-- destination_a_id < destination_b_id
+- Must normalize pair before saving (destination_a_id < destination_b_id)
+- Unique on (destination_a_id, destination_b_id)
 - Represents a global valid route
 
 ---
@@ -87,17 +87,18 @@ Rules:
 
 Fields:
 - id
-- account_id
-- route_id
-- is_active
+- account_id (required, ref to accounts)
+- route_id (required, ref to routes)
+- is_active (default: true)
 - created_at
 - updated_at
 
 Purpose:
 Defines which routes a specific account can operate.
 
-Business Rule:
+Business Rules:
 - `account_id` must belong to an account with `account_type = logistics`
+- Unique on (account_id, route_id)
 
 Lifecycle:
 - Created once
@@ -112,6 +113,24 @@ A route is usable only if:
 ---
 
 ### 5. Pickup Locations
+
+Fields:
+- id
+- account_id (required, ref to accounts)
+- name (required, unique with account_id)
+- name_ar
+- destination_id (required, ref to destinations)
+- latitude
+- longitude
+- address_line
+- contact_name
+- phone_number
+- is_active (default: true)
+- created_at
+- updated_at
+
+Purpose:
+Defines pickup locations for logistics accounts.
 
 Fields:
 - id
