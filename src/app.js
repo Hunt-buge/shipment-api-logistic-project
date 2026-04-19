@@ -1,5 +1,7 @@
 const express = require('express');
 const cors = require('cors');
+const swaggerUi = require('swagger-ui-express');
+const swaggerSpec = require('./config/swagger');
 const accountsRoutes = require('./modules/accounts/accounts.routes');
 const authRoutes = require('./modules/auth/auth.routes');
 const destinationsRoutes = require('./modules/destinations/destinations.routes');
@@ -13,6 +15,9 @@ const app = express();
 // middleware first
 app.use(cors());
 app.use(express.json());
+
+// swagger docs
+app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 
 // health check
 app.get('/health', (req, res) => {

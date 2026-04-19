@@ -13,6 +13,45 @@ const {
 
 const router = express.Router();
 
+/**
+ * @swagger
+ * /destinations:
+ *   post:
+ *     summary: Create a new destination
+ *     tags: [Destinations]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - name
+ *               - type
+ *             properties:
+ *               name:
+ *                 type: string
+ *                 example: "Damascus"
+ *               name_ar:
+ *                 type: string
+ *                 example: "دمشق"
+ *               parent_id:
+ *                 type: string
+ *                 example: "60d5ecb74b24c72b8c8b4567"
+ *               type:
+ *                 type: string
+ *                 enum: [country, governorate, city, district, neighborhood]
+ *                 example: "city"
+ *     responses:
+ *       201:
+ *         description: Destination created
+ *       400:
+ *         description: Validation error
+ *       403:
+ *         description: Forbidden
+ */
 router.post(
     '/',
     authMiddleware,
@@ -22,6 +61,35 @@ router.post(
     destinationsController.createDestination
 );
 
+/**
+ * @swagger
+ * /destinations:
+ *   get:
+ *     summary: List destinations
+ *     tags: [Destinations]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: type
+ *         schema:
+ *           type: string
+ *         description: Filter by type
+ *       - in: query
+ *         name: parent_id
+ *         schema:
+ *           type: string
+ *         description: Filter by parent
+ *       - in: query
+ *         name: is_active
+ *         schema:
+ *           type: boolean
+ *           default: true
+ *         description: Filter by active status
+ *     responses:
+ *       200:
+ *         description: List of destinations
+ */
 router.get(
     '/',
     authMiddleware,
