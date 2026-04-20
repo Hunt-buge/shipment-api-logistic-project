@@ -76,6 +76,13 @@ async function verifyCode(req, res) {
             });
         }
 
+        if (error.message === 'validation.channel_invalid') {
+            return res.status(400).json({
+                message_key: 'validation.channel_invalid',
+                message: mapReadableMessage('validation.channel_invalid'),
+            });
+        }
+
         if (error.message === 'user_not_found') {
             return res.status(403).json({
                 message_key: messageKeys.auth.userNotFound,

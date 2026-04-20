@@ -5,6 +5,8 @@ const { generateAccessToken } = require('../../utils/jwt');
 
 const userRolesService = require('../user_roles/user_roles.service');
 
+const { SUPPORTED_OTP_CHANNELS } = otpRequestsService;
+
 
 async function requestCode({ phone_number, channel, purpose }) {
     return otpRequestsService.createOtpRequest({
@@ -23,7 +25,7 @@ async function verifyCode({ phone_number, purpose, code }) {
     }
 
     // 2. verify OTP
-    await otpRequestsService.verifyOtp({
+    const verifiedOtpRequest = await otpRequestsService.verifyOtp({
         phone_number,
         purpose,
         code,
@@ -31,18 +33,25 @@ async function verifyCode({ phone_number, purpose, code }) {
 
     // 3. check user has at least one active account
     const accountRolePairs = await userRolesService.getUserAccountsWithRoles(user._id);
+    const activeAccountRolePairs = accountRolePairs.filter((item) => item.account?.is_active);
 
-    if (!accountRolePairs.length) {
+    if (!activeAccountRolePairs.length) {
         throw new Error('no_account_access');
+    }
+
+    if (!SUPPORTED_OTP_CHANNELS.includes(verifiedOtpRequest.channel)) {
+        throw new Error('validation.channel_invalid');
     }
 
     // 4. mark phone as verified if not already
     await usersService.markPhoneAsVerified(user._id);
 
+    const loginMethod = `${verifiedOtpRequest.channel}_otp`;
+
     // 5. create session
     const { session, refreshToken } = await sessionsService.createSession({
         user_id: user._id,
-        login_method: 'whatsapp_otp',
+        login_method: loginMethod,
     });
 
     // 6. create access token

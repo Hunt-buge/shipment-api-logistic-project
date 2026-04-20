@@ -8,6 +8,7 @@ function mapReadableMessage(key) {
         'validation.account_id_invalid': 'Invalid account ID',
         'validation.phone_number_required': 'Phone number is required',
         'validation.role_invalid': 'Invalid role',
+        'validation.channel_invalid': 'Invalid OTP channel',
 
         'success.account_created': 'Account created successfully',
         'success.accounts_fetched': 'Accounts fetched successfully',

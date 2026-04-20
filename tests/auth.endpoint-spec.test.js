@@ -86,6 +86,35 @@ describe('Auth endpoint requirements (spec suite)', () => {
             });
         });
 
+        it('REQ: accepts whatsapp channel on request-code success path', async () => {
+            authService.requestCode.mockResolvedValue({
+                ...MOCK_OTP_RESPONSE,
+                otpRequest: {
+                    ...MOCK_OTP_RESPONSE.otpRequest,
+                    channel: 'whatsapp',
+                },
+            });
+
+            const res = await request(app)
+                .post('/auth/request-code')
+                .send({ phone_number: '+963991234567', channel: 'whatsapp', purpose: 'login' });
+
+            expect(res.status).toBe(201);
+            expect(res.body).toMatchObject({
+                message: 'otp_request_created',
+                data: {
+                    phone_number: '+963991234567',
+                    channel: 'whatsapp',
+                    purpose: 'login',
+                },
+            });
+            expect(authService.requestCode).toHaveBeenCalledWith({
+                phone_number: '+963991234567',
+                channel: 'whatsapp',
+                purpose: 'login',
+            });
+        });
+
         it('REQ: forwards phone_number, channel, purpose to service', async () => {
             await request(app)
                 .post('/auth/request-code')
@@ -106,6 +135,24 @@ describe('Auth endpoint requirements (spec suite)', () => {
                 .send({ phone_number: '+963991234567', channel: 'sms', purpose: 'login' });
 
             expect(res.status).toBe(500);
+        });
+
+        it('REQ: rejects voice channel with validation_failed', async () => {
+            const res = await request(app)
+                .post('/auth/request-code')
+                .send({ phone_number: '+963991234567', channel: 'voice', purpose: 'login' });
+
+            expect(res.status).toBe(400);
+            expect(res.body).toMatchObject({
+                message: 'validation_failed',
+                errors: [
+                    {
+                        field: 'channel',
+                        message_key: 'validation.channel_invalid',
+                    },
+                ],
+            });
+            expect(authService.requestCode).not.toHaveBeenCalled();
         });
     });
 
@@ -172,6 +219,20 @@ describe('Auth endpoint requirements (spec suite)', () => {
 
             expect(res.status).toBe(403);
             expect(res.body.message_key).toBe('auth.no_account_access');
+        });
+
+        it('REQ: returns 400 with message_key when verify-code hits unsupported channel error', async () => {
+            authService.verifyCode.mockRejectedValue(new Error('validation.channel_invalid'));
+
+            const res = await request(app)
+                .post('/auth/verify-code')
+                .send({ phone_number: '+963991234567', purpose: 'login', code: '123456' });
+
+            expect(res.status).toBe(400);
+            expect(res.body).toMatchObject({
+                message_key: 'validation.channel_invalid',
+                message: 'Invalid OTP channel',
+            });
         });
     });
 

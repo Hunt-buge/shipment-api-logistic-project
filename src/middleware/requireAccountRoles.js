@@ -8,7 +8,7 @@ function requireAccountRoles(allowedRoles) {
             const { user_id } = req.user;
             const accountId = req.account._id;
 
-            const userRoles = await userRolesService.getUserRolesByUserId(user_id);
+            const userRoles = req.userRoles || await userRolesService.getUserRolesByUserId(user_id);
 
             const hasAllowedRole = userRoles.some(
                 (ur) =>

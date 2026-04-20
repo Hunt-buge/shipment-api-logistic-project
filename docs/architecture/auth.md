@@ -7,6 +7,10 @@
 - POST /auth/verify-code
 - GET /auth/me
 
+### Supported OTP channels
+- whatsapp
+- sms
+
 ### OTP authentication flow
 1. Request code accepts phone_number, channel, purpose and creates an OTP request record.
 2. Verify code requires an existing user for the submitted phone number.
@@ -21,7 +25,7 @@
 - Access token expiry defaults to 15m unless JWT_ACCESS_EXPIRY is provided.
 - Refresh token is generated and returned once; only its hash is stored.
 - Session expiry is 30 days.
-- Login method stored in session is whatsapp_otp.
+- Login method stored in session is derived from the verified OTP channel.
 
 ### Auth middleware behavior
 - Bearer token is required.
@@ -41,7 +45,7 @@
 ## Partially implemented (exists but incomplete)
 
 - Session model supports revocation fields, but no refresh or logout endpoints are exposed.
-- Auth request validation file exists but has no active validators.
+- Request-code validation rejects unsupported OTP channels.
 - Auth response shape is not fully unified with the message_key-first style used in other modules.
 - request-code currently returns the OTP code in the response body (development only).
 

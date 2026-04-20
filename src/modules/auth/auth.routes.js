@@ -1,6 +1,8 @@
 const express = require('express');
 const authController = require('./auth.controller');
+const { requestCodeValidation } = require('./auth.validation');
 const authMiddleware = require('../../middleware/auth.middleware');
+const validateRequest = require('../../middleware/validateRequest');
 
 const router = express.Router();
 
@@ -38,7 +40,7 @@ const router = express.Router();
  *       500:
  *         description: Internal server error
  */
-router.post('/request-code', authController.requestCode);
+router.post('/request-code', requestCodeValidation, validateRequest, authController.requestCode);
 
 /**
  * @swagger

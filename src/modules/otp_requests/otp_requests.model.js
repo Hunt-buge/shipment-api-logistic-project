@@ -14,7 +14,7 @@ const otpRequestsSchema = new mongoose.Schema(
     channel: {
       type: String,
       required: true,
-      enum: ['whatsapp', 'sms', 'voice'],
+      enum: ['whatsapp', 'sms'],
     },
     purpose: {
       type: String,

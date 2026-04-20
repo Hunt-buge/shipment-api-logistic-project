@@ -14,7 +14,7 @@ const sessionsSchema = new mongoose.Schema(
     login_method: {
       type: String,
       required: true,
-      enum: ['whatsapp_otp', 'email_password'],
+      enum: ['whatsapp_otp', 'sms_otp', 'email_password'],
     },
     device_name: {
       type: String,
