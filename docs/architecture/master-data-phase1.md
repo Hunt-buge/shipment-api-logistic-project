@@ -54,6 +54,40 @@ Fields:
 - created_at
 - updated_at
 
+#### Destinations Hierarchy Rules
+Hierarchy matrix:
+- country -> governorate
+- governorate -> city
+- city -> district
+- district -> neighborhood
+- neighborhood -> no children
+
+Rules:
+- No skipped levels.
+- No same-level parenting.
+- No reverse parenting.
+- Country has no parent.
+
+#### Edit and Move Behavior
+- Parent change is allowed even if the node has children.
+- Move is valid only if the resulting tree remains valid.
+- Cycles are not allowed.
+
+#### Type Change Rules
+- Type change is allowed.
+- New type must have a valid parent for that type.
+- New type must keep valid direct children for that type.
+- Type change is blocked if children become invalid.
+- Validation is done on final state, not field-by-field.
+
+#### Validation Summary
+- Parent is required or forbidden by type.
+- Parent-child compatibility is enforced.
+- Self-parent is blocked.
+- Cycle prevention is enforced.
+- Uniqueness is enforced on name + parent + type.
+- Inactive does not affect structure.
+
 ---
 
 ### 2. Package Types

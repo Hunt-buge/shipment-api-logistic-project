@@ -4,10 +4,11 @@ const { mapReadableMessage } = require('../../utils/responseMessages');
 
 async function createDestination(req, res) {
     try {
-        const { name, parent_id, type } = req.body;
+        const { name, name_ar, parent_id, type } = req.body;
 
         const destination = await destinationsService.createDestination({
             name,
+            name_ar,
             parent_id,
             type,
         });

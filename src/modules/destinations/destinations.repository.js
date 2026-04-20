@@ -8,6 +8,24 @@ async function findById(id) {
     return await DestinationsModel.findById(id);
 }
 
+async function findByNameParentAndType({ name, parent_id, type, excludeId } = {}) {
+    const query = {
+        name,
+        parent_id: parent_id || null,
+        type,
+    };
+
+    if (excludeId) {
+        query._id = { $ne: excludeId };
+    }
+
+    return await DestinationsModel.findOne(query);
+}
+
+async function findChildrenByParentId(parent_id) {
+    return await DestinationsModel.find({ parent_id });
+}
+
 async function findAll({ parent_id, type, is_active } = {}) {
     const query = {};
 
@@ -37,6 +55,8 @@ async function updateById(id, update) {
 module.exports = {
     createDestination,
     findById,
+    findByNameParentAndType,
+    findChildrenByParentId,
     findAll,
     updateById,
 };

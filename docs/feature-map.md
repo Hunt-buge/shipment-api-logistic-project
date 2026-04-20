@@ -79,6 +79,10 @@ Notes:
   - destination edit
   - destination deactivate/reactivate
   - parent destination selection
+  - strict hierarchy matrix enforcement (no skipped/same-level/reverse parenting, and country has no parent)
+  - final-state validation for moves and type changes
+  - structural guards: self-parent blocked, cycle prevention, uniqueness on name + parent + type
+  - inactive status does not change structural validation
 - Main screens:
   - `DestinationsListView`
   - `CreateDestinationView`

@@ -15,6 +15,9 @@
   - Destinations create
   - Destinations edit
   - Destinations deactivate/reactivate
+  - Strict hierarchy matrix is enforced (country -> governorate -> city -> district -> neighborhood).
+  - Parent change and type change are allowed only when final state remains valid.
+  - Self-parent and cycle moves are blocked, and direct child compatibility is validated on type change.
 - Operator IA split under Accounts is implemented:
   - Customers (list and create)
   - Logistics Partners (list and create)
