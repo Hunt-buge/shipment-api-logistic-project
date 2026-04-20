@@ -12,20 +12,21 @@
 - sms
 
 ### OTP authentication flow
-1. Request code accepts phone_number, channel, purpose and creates an OTP request record.
+1. Request code validates supported channels and creates an OTP request record for phone_number, channel, and purpose.
 2. Verify code requires an existing user for the submitted phone number.
 3. OTP verification enforces expiry and max-attempt protection.
-4. User must have at least one active account role, otherwise authentication is rejected.
-5. Phone verification is marked after successful OTP verification.
-6. Session is created with hashed refresh token and expiry.
-7. Access token is issued with user_id payload.
+4. Verified OTP channel must be supported before login continues.
+5. User must have at least one active account role, otherwise authentication is rejected.
+6. Phone verification is marked only on the successful login path.
+7. Session is created with hashed refresh token and expiry.
+8. Access token is issued with user_id payload.
 
 ### Token and session behavior
 - Access token is JWT signed with JWT_ACCESS_SECRET.
 - Access token expiry defaults to 15m unless JWT_ACCESS_EXPIRY is provided.
 - Refresh token is generated and returned once; only its hash is stored.
 - Session expiry is 30 days.
-- Login method stored in session is derived from the verified OTP channel.
+- Login method stored in session is derived from the verified OTP channel (whatsapp_otp, sms_otp).
 
 ### Auth middleware behavior
 - Bearer token is required.

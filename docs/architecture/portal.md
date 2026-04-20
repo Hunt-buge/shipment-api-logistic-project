@@ -18,6 +18,7 @@
 - Backend is source of truth for auth, account membership, and roles.
 - Frontend derives visible capabilities from active account type plus roles.
 - Account context is mandatory for all protected portal behavior.
+- Inactive accounts are ignored during auth bootstrap and account selection.
 - API client sends x-account-id on every account-scoped request.
 - UI baseline for phase-1 is Option A Minimal Ops.
 
