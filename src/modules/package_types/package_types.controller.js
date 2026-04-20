@@ -30,7 +30,10 @@ async function createPackageType(req, res) {
 
 async function listPackageTypes(req, res) {
     try {
-        const list = await packageTypesService.listPackageTypes();
+        const includeInactive = req.query.include_inactive === 'true';
+        const list = await packageTypesService.listPackageTypes({
+            is_active: includeInactive ? undefined : true,
+        });
 
         return res.status(200).json({
             message_key: messageKeys.success.packageTypesFetched,

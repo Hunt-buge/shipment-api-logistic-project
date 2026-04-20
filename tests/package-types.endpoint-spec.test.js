@@ -6,7 +6,10 @@ jest.mock('../src/middleware/auth.middleware', () => (req, res, next) => {
     next();
 });
 
-jest.mock('../src/middleware/requireOperatorAdmin', () => (req, res, next) => next());
+jest.mock('../src/middleware/requireOperatorAdmin', () => {
+    const middleware = jest.fn((req, res, next) => next());
+    return middleware;
+});
 
 jest.mock('../src/modules/package_types/package_types.service', () => ({
     createPackageType: jest.fn(),
@@ -18,6 +21,7 @@ jest.mock('../src/modules/package_types/package_types.service', () => ({
 
 const packageTypesService = require('../src/modules/package_types/package_types.service');
 const packageTypesRoutes = require('../src/modules/package_types/package_types.routes');
+const requireOperatorAdmin = require('../src/middleware/requireOperatorAdmin');
 
 function buildApp() {
     const app = express();
@@ -87,6 +91,29 @@ describe('Package Types endpoint requirements (spec suite)', () => {
             expect(res.body.message_key).toBe('success.package_types_fetched');
             expect(Array.isArray(res.body.data)).toBe(true);
             expect(res.body.data[0]).toMatchObject({ name: 'Fragile' });
+            expect(packageTypesService.listPackageTypes).toHaveBeenCalledWith({
+                is_active: true,
+            });
+            expect(requireOperatorAdmin).toHaveBeenCalled();
+        });
+
+        it('REQ: returns 403 when requester is not operator-admin', async () => {
+            requireOperatorAdmin.mockImplementationOnce((req, res) => {
+                res.status(403).json({ message: 'forbidden' });
+            });
+
+            const res = await request(app).get('/package-types');
+
+            expect(res.status).toBe(403);
+        });
+
+        it('REQ: includes inactive package types when requested', async () => {
+            const res = await request(app).get('/package-types?include_inactive=true');
+
+            expect(res.status).toBe(200);
+            expect(packageTypesService.listPackageTypes).toHaveBeenCalledWith({
+                is_active: undefined,
+            });
         });
     });
 
@@ -99,6 +126,17 @@ describe('Package Types endpoint requirements (spec suite)', () => {
             expect(res.status).toBe(200);
             expect(res.body.message_key).toBe('success.package_type_fetched');
             expect(res.body.data).toMatchObject({ name: 'Fragile' });
+            expect(requireOperatorAdmin).toHaveBeenCalled();
+        });
+
+        it('REQ: returns 403 when requester is not operator-admin', async () => {
+            requireOperatorAdmin.mockImplementationOnce((req, res) => {
+                res.status(403).json({ message: 'forbidden' });
+            });
+
+            const res = await request(app).get(`/package-types/${VALID_ID}`);
+
+            expect(res.status).toBe(403);
         });
 
         it('REQ: returns 404 when package type not found', async () => {

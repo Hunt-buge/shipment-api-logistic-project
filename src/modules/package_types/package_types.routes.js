@@ -7,6 +7,7 @@ const validateRequest = require('../../middleware/validateRequest');
 
 const {
     createPackageTypeValidation,
+    listPackageTypesValidation,
     packageTypeIdValidation,
 } = require('./package_types.validation');
 
@@ -62,11 +63,11 @@ router.post(
  *       - bearerAuth: []
  *     parameters:
  *       - in: query
- *         name: is_active
+ *         name: include_inactive
  *         schema:
  *           type: boolean
- *           default: true
- *         description: Filter by active status
+ *           default: false
+ *         description: Include inactive package types when true
  *     responses:
  *       200:
  *         description: List of package types
@@ -74,6 +75,9 @@ router.post(
 router.get(
     '/',
     authMiddleware,
+    requireOperatorAdmin,
+    listPackageTypesValidation,
+    validateRequest,
     packageTypesController.listPackageTypes
 );
 
@@ -101,6 +105,7 @@ router.get(
 router.get(
     '/:id',
     authMiddleware,
+    requireOperatorAdmin,
     packageTypeIdValidation,
     validateRequest,
     packageTypesController.getPackageTypeById

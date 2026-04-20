@@ -11,7 +11,7 @@ async function getPackageTypeById(id) {
     return await packageTypesRepository.findById(id);
 }
 
-async function listPackageTypes({ is_active = true } = {}) {
+async function listPackageTypes({ is_active } = {}) {
     return await packageTypesRepository.findAll({
         is_active,
     });

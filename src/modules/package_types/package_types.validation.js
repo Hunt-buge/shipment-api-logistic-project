@@ -1,4 +1,4 @@
-const { body, param } = require('express-validator');
+const { body, param, query } = require('express-validator');
 const { messageKeys } = require('../../config/messageKeys');
 
 const createPackageTypeValidation = [
@@ -18,7 +18,15 @@ const packageTypeIdValidation = [
         .withMessage('validation.package_type_id_invalid'),
 ];
 
+const listPackageTypesValidation = [
+    query('include_inactive')
+        .optional()
+        .isIn(['true', 'false'])
+        .withMessage('validation.is_active_invalid'),
+];
+
 module.exports = {
     createPackageTypeValidation,
+    listPackageTypesValidation,
     packageTypeIdValidation,
 };

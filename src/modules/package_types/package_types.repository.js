@@ -8,7 +8,7 @@ async function findById(id) {
     return await PackageTypesModel.findById(id);
 }
 
-async function findAll({ is_active = true } = {}) {
+async function findAll({ is_active } = {}) {
     const query = {};
 
     if (is_active !== undefined) {
