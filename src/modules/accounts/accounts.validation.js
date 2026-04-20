@@ -34,10 +34,25 @@ const addUserToAccountValidation = [
         .isMongoId()
         .withMessage('validation.account_id_invalid'),
 
+    body('first_name')
+        .trim()
+        .notEmpty()
+        .withMessage(messageKeys.validation.nameRequired),
+
+    body('last_name')
+        .trim()
+        .notEmpty()
+        .withMessage(messageKeys.validation.nameRequired),
+
     body('phone_number')
         .trim()
         .notEmpty()
         .withMessage('validation.phone_number_required'),
+
+    body('email')
+        .optional({ nullable: true, checkFalsy: true })
+        .isEmail()
+        .withMessage('validation.email_invalid'),
 
     body('role')
         .isIn(['admin', 'operations', 'driver'])
@@ -45,10 +60,25 @@ const addUserToAccountValidation = [
 ];
 
 const addUserToCurrentAccountValidation = [
+    body('first_name')
+        .trim()
+        .notEmpty()
+        .withMessage(messageKeys.validation.nameRequired),
+
+    body('last_name')
+        .trim()
+        .notEmpty()
+        .withMessage(messageKeys.validation.nameRequired),
+
     body('phone_number')
         .trim()
         .notEmpty()
         .withMessage(messageKeys.validation.phoneNumberRequired),
+
+    body('email')
+        .optional({ nullable: true, checkFalsy: true })
+        .isEmail()
+        .withMessage('validation.email_invalid'),
 
     body('role')
         .isIn(['admin', 'operations', 'driver'])
@@ -80,10 +110,28 @@ const updateAccountValidation = [
         .withMessage(messageKeys.validation.isActiveInvalid),
 ];
 
+const editMemberValidation = [
+    param('accountId').isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
+    param('userRoleId').isMongoId().withMessage('validation.user_role_id_invalid'),
+
+    body('first_name').optional().trim().notEmpty().withMessage(messageKeys.validation.nameRequired),
+    body('last_name').optional().trim().notEmpty().withMessage(messageKeys.validation.nameRequired),
+    body('phone_number').optional().trim().notEmpty().withMessage(messageKeys.validation.phoneNumberRequired),
+    body('email').optional({ nullable: true, checkFalsy: true }).isEmail().withMessage('validation.email_invalid'),
+    body('role').isIn(['admin', 'operations', 'driver']).withMessage('validation.role_invalid'),
+];
+
+const memberActionValidation = [
+    param('accountId').isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
+    param('userRoleId').isMongoId().withMessage('validation.user_role_id_invalid'),
+];
+
 module.exports = {
     createAccountValidation,
     addUserToAccountValidation,
     addUserToCurrentAccountValidation,
     accountIdParamValidation,
     updateAccountValidation,
+    editMemberValidation,
+    memberActionValidation,
 };

@@ -14,11 +14,14 @@ function mapReadableMessage(key) {
         'success.account_fetched': 'Account fetched successfully',
         'success.account_updated': 'Account updated successfully',
         'success.user_added_to_account': 'User added to account successfully',
+        'success.members_fetched': 'Members fetched successfully',
         'success.otp_request_created': 'OTP request created successfully',
         'success.otp_verified': 'OTP verified successfully',
         'success.me': 'Profile loaded successfully',
         'account.user_already_has_role':
             'User already has this role in this account',
+        'account.last_active_admin_required':
+            'At least one active admin must remain in the account',
         'validation.phone_number_invalid': 'Invalid phone number format',
         'success.account_context_loaded': 'Account context loaded successfully',
         'account_context.missing_account_id': 'Missing account context',

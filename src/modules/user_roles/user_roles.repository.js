@@ -8,6 +8,7 @@ async function findUserRolesByUserId(userId) {
   return UserRolesModel.find({
     user_id: userId,
     is_active: true,
+    is_deleted: { $ne: true },
   }).populate('account_id');
 }
 
@@ -17,11 +18,36 @@ async function findUserRole({ user_id, account_id, role }) {
     account_id,
     role,
     is_active: true,
+    is_deleted: { $ne: true },
   });
+}
+
+async function findUserRolesByAccountId(accountId, { includeInactive = true } = {}) {
+  const query = {
+    account_id: accountId,
+    is_deleted: { $ne: true },
+  };
+
+  if (!includeInactive) {
+    query.is_active = true;
+  }
+
+  return UserRolesModel.find(query).populate('user_id');
+}
+
+async function findUserRoleById(userRoleId) {
+  return UserRolesModel.findById(userRoleId).populate('user_id');
+}
+
+async function updateUserRoleById(userRoleId, updates) {
+  return UserRolesModel.findByIdAndUpdate(userRoleId, updates, { new: true, runValidators: true });
 }
 
 module.exports = {
   createUserRole,
   findUserRolesByUserId,
   findUserRole,
+  findUserRolesByAccountId,
+  findUserRoleById,
+  updateUserRoleById,
 };

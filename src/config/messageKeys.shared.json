@@ -30,6 +30,7 @@
         "accountFetched": "success.account_fetched",
         "accountUpdated": "success.account_updated",
         "userAddedToAccount": "success.user_added_to_account",
+        "membersFetched": "success.members_fetched",
         "otpRequestCreated": "success.otp_request_created",
         "otpVerified": "success.otp_verified",
         "me": "success.me",
@@ -59,7 +60,8 @@
         "pickupLocationDeactivated": "success.pickup_location_deactivated"
     },
     "accounts": {
-        "userAlreadyHasRole": "account.user_already_has_role"
+        "userAlreadyHasRole": "account.user_already_has_role",
+        "lastActiveAdminRequired": "account.last_active_admin_required"
     },
     "accountContext": {
         "missingAccountId": "account_context.missing_account_id",

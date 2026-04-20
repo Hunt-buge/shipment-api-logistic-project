@@ -26,8 +26,28 @@ async function getUserAccountsWithRoles(userId) {
 }
 
 
+async function getMembersByAccountId(accountId, options = {}) {
+    return userRolesRepository.findUserRolesByAccountId(accountId, options);
+}
+
+async function updateMemberRole(userRoleId, role) {
+    return userRolesRepository.updateUserRoleById(userRoleId, { role });
+}
+
+async function getUserRoleById(userRoleId) {
+    return userRolesRepository.findUserRoleById(userRoleId);
+}
+
+async function updateMemberById(userRoleId, updates) {
+    return userRolesRepository.updateUserRoleById(userRoleId, updates);
+}
+
 module.exports = {
-  createUserRole,
-  getUserRolesByUserId,
-  getUserAccountsWithRoles,
+    createUserRole,
+    getUserRolesByUserId,
+    getUserAccountsWithRoles,
+    getMembersByAccountId,
+    updateMemberRole,
+    getUserRoleById,
+    updateMemberById,
 };

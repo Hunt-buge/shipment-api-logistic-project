@@ -27,6 +27,10 @@ jest.mock('../src/modules/accounts/accounts.service', () => ({
     createAccount: jest.fn(),
     updateAccount: jest.fn(),
     addUserToAccount: jest.fn(),
+    editAccountMember: jest.fn(),
+    inactivateAccountMember: jest.fn(),
+    activateAccountMember: jest.fn(),
+    removeAccountMember: jest.fn(),
 }));
 
 const accountsService = require('../src/modules/accounts/accounts.service');
@@ -90,6 +94,28 @@ describe('Accounts endpoint requirements (spec suite)', () => {
                 role: 'admin',
                 is_active: true,
             },
+        });
+
+        accountsService.editAccountMember.mockResolvedValue({
+            _id: '69e50ac60f0fe9a7a51c6968',
+            account_id: '69e3fe91f104639da44ca2af',
+            role: 'admin',
+        });
+
+        accountsService.inactivateAccountMember.mockResolvedValue({
+            _id: '69e50ac60f0fe9a7a51c6968',
+            is_active: false,
+        });
+
+        accountsService.activateAccountMember.mockResolvedValue({
+            _id: '69e50ac60f0fe9a7a51c6968',
+            is_active: true,
+        });
+
+        accountsService.removeAccountMember.mockResolvedValue({
+            _id: '69e50ac60f0fe9a7a51c6968',
+            is_active: false,
+            is_deleted: true,
         });
     });
 
@@ -233,6 +259,8 @@ describe('Accounts endpoint requirements (spec suite)', () => {
         const response = await request(app)
             .post('/accounts/users')
             .send({
+                first_name: 'Ahmad',
+                last_name: 'Ali',
                 phone_number: '+963900005601',
                 role: 'wrong',
             });
@@ -246,6 +274,8 @@ describe('Accounts endpoint requirements (spec suite)', () => {
         const response = await request(app)
             .post('/accounts/users')
             .send({
+                first_name: 'Ahmad',
+                last_name: 'Ali',
                 phone_number: '+963900005601',
                 role: 'admin',
             });
@@ -259,6 +289,80 @@ describe('Accounts endpoint requirements (spec suite)', () => {
         expect(response.body.data.user_role).toMatchObject({
             role: 'admin',
             account_id: '69e3fe91f104639da44ca2af',
+        });
+    });
+
+    it('PATCH /accounts/:accountId/members/:userRoleId rejects invalid userRoleId', async () => {
+        const response = await request(app)
+            .patch('/accounts/69e3fe91f104639da44ca2af/members/not-an-id')
+            .send({
+                first_name: 'Ahmad',
+                last_name: 'Ali',
+                phone_number: '+963900005602',
+                role: 'operations',
+            });
+
+        expect(response.status).toBe(400);
+        expect(response.body.message).toBe('validation_failed');
+        expect(response.body.errors.some((err) => err.message_key === 'validation.user_role_id_invalid')).toBe(true);
+    });
+
+    it('PATCH /accounts/:accountId/members/:userRoleId accepts phone_number and returns success', async () => {
+        const response = await request(app)
+            .patch('/accounts/69e3fe91f104639da44ca2af/members/69e50ac60f0fe9a7a51c6968')
+            .send({
+                first_name: 'Ahmad',
+                last_name: 'Ali',
+                phone_number: '+963900005602',
+                role: 'operations',
+            });
+
+        expect(response.status).toBe(200);
+        expect(response.body.message).toBe('Member updated successfully');
+        expect(accountsService.editAccountMember).toHaveBeenCalledWith({
+            account_id: '69e3fe91f104639da44ca2af',
+            user_role_id: '69e50ac60f0fe9a7a51c6968',
+            first_name: 'Ahmad',
+            last_name: 'Ali',
+            phone_number: '+963900005602',
+            email: undefined,
+            role: 'operations',
+        });
+    });
+
+    it('PATCH /accounts/:accountId/members/:userRoleId/inactivate returns success', async () => {
+        const response = await request(app)
+            .patch('/accounts/69e3fe91f104639da44ca2af/members/69e50ac60f0fe9a7a51c6968/inactivate');
+
+        expect(response.status).toBe(200);
+        expect(response.body.message).toBe('Member inactivated successfully');
+        expect(accountsService.inactivateAccountMember).toHaveBeenCalledWith({
+            account_id: '69e3fe91f104639da44ca2af',
+            user_role_id: '69e50ac60f0fe9a7a51c6968',
+        });
+    });
+
+    it('PATCH /accounts/:accountId/members/:userRoleId/activate returns success', async () => {
+        const response = await request(app)
+            .patch('/accounts/69e3fe91f104639da44ca2af/members/69e50ac60f0fe9a7a51c6968/activate');
+
+        expect(response.status).toBe(200);
+        expect(response.body.message).toBe('Member activated successfully');
+        expect(accountsService.activateAccountMember).toHaveBeenCalledWith({
+            account_id: '69e3fe91f104639da44ca2af',
+            user_role_id: '69e50ac60f0fe9a7a51c6968',
+        });
+    });
+
+    it('DELETE /accounts/:accountId/members/:userRoleId returns success', async () => {
+        const response = await request(app)
+            .delete('/accounts/69e3fe91f104639da44ca2af/members/69e50ac60f0fe9a7a51c6968');
+
+        expect(response.status).toBe(200);
+        expect(response.body.message).toBe('Member removed successfully');
+        expect(accountsService.removeAccountMember).toHaveBeenCalledWith({
+            account_id: '69e3fe91f104639da44ca2af',
+            user_role_id: '69e50ac60f0fe9a7a51c6968',
         });
     });
 });

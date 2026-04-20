@@ -142,11 +142,14 @@ async function updateAccount(req, res) {
 async function addUserToAccount(req, res) {
     try {
         const { accountId } = req.params;
-        const { phone_number, role } = req.body;
+        const { phone_number, first_name, last_name, email, role } = req.body;
 
         const result = await accountsService.addUserToAccount({
             account_id: accountId,
             phone_number,
+            first_name,
+            last_name,
+            email,
             role,
         });
 
@@ -156,7 +159,10 @@ async function addUserToAccount(req, res) {
             data: {
                 user: {
                     id: result.user._id,
+                    first_name: result.user.first_name,
+                    last_name: result.user.last_name,
                     phone_number: result.user.phone_number,
+                    email: result.user.email,
                     is_phone_verified: result.user.is_phone_verified,
                 },
                 user_role: {
@@ -182,6 +188,21 @@ async function addUserToAccount(req, res) {
                 message: mapReadableMessage(messageKeys.accounts.userAlreadyHasRole),
             });
         }
+
+        if (error.message === 'validation.role_invalid') {
+            return res.status(400).json({
+                message_key: messageKeys.validation.roleInvalid,
+                message: mapReadableMessage(messageKeys.validation.roleInvalid),
+            });
+        }
+
+        if (error.message === 'account_not_found') {
+            return res.status(404).json({
+                message_key: messageKeys.validation.accountNotFound,
+                message: mapReadableMessage(messageKeys.validation.accountNotFound),
+            });
+        }
+
         return res.status(400).json({
             message: error.message,
         });
@@ -190,11 +211,14 @@ async function addUserToAccount(req, res) {
 
 async function addUserToCurrentAccount(req, res) {
     try {
-        const { phone_number, role } = req.body;
+        const { phone_number, first_name, last_name, email, role } = req.body;
 
         const result = await accountsService.addUserToAccount({
             account_id: req.account._id,
             phone_number,
+            first_name,
+            last_name,
+            email,
             role,
         });
 
@@ -204,7 +228,10 @@ async function addUserToCurrentAccount(req, res) {
             data: {
                 user: {
                     id: result.user._id,
+                    first_name: result.user.first_name,
+                    last_name: result.user.last_name,
                     phone_number: result.user.phone_number,
+                    email: result.user.email,
                     is_phone_verified: result.user.is_phone_verified,
                 },
                 user_role: {
@@ -231,6 +258,74 @@ async function addUserToCurrentAccount(req, res) {
             });
         }
 
+        if (error.message === 'validation.role_invalid') {
+            return res.status(400).json({
+                message_key: messageKeys.validation.roleInvalid,
+                message: mapReadableMessage(messageKeys.validation.roleInvalid),
+            });
+        }
+
+        return res.status(400).json({
+            message: error.message,
+        });
+    }
+}
+
+async function getAccountMembers(req, res) {
+    try {
+        const { accountId } = req.params;
+        const members = await accountsService.getAccountMembers(accountId);
+
+        return res.status(200).json({
+            message_key: messageKeys.success.membersFetched,
+            message: mapReadableMessage(messageKeys.success.membersFetched),
+            data: {
+                members: members.map((ur) => ({
+                    user_role_id: ur._id,
+                    role: ur.role,
+                    is_active: ur.is_active,
+                    user: {
+                        id: ur.user_id._id,
+                        first_name: ur.user_id.first_name,
+                        last_name: ur.user_id.last_name,
+                        phone_number: ur.user_id.phone_number,
+                        email: ur.user_id.email,
+                        is_phone_verified: ur.user_id.is_phone_verified,
+                    },
+                })),
+            },
+        });
+    } catch (error) {
+        return res.status(400).json({
+            message: error.message,
+        });
+    }
+}
+
+async function getCurrentAccountMembers(req, res) {
+    try {
+        const members = await accountsService.getAccountMembers(req.account._id);
+
+        return res.status(200).json({
+            message_key: messageKeys.success.membersFetched,
+            message: mapReadableMessage(messageKeys.success.membersFetched),
+            data: {
+                members: members.map((ur) => ({
+                    user_role_id: ur._id,
+                    role: ur.role,
+                    is_active: ur.is_active,
+                    user: {
+                        id: ur.user_id._id,
+                        first_name: ur.user_id.first_name,
+                        last_name: ur.user_id.last_name,
+                        phone_number: ur.user_id.phone_number,
+                        email: ur.user_id.email,
+                        is_phone_verified: ur.user_id.is_phone_verified,
+                    },
+                })),
+            },
+        });
+    } catch (error) {
         return res.status(400).json({
             message: error.message,
         });
@@ -252,6 +347,110 @@ async function getAccountContext(req, res) {
         },
     });
 }
+
+async function editAccountMember(req, res) {
+    try {
+        const { accountId, userRoleId } = req.params;
+        const { first_name, last_name, phone_number, email, role } = req.body;
+
+        await accountsService.editAccountMember({
+            account_id: accountId,
+            user_role_id: userRoleId,
+            first_name,
+            last_name,
+            phone_number,
+            email,
+            role,
+        });
+
+        return res.status(200).json({
+            message: 'Member updated successfully',
+        });
+    } catch (error) {
+        if (error.message === 'last_active_admin_required') {
+            return res.status(400).json({
+                message_key: messageKeys.accounts.lastActiveAdminRequired,
+                message: mapReadableMessage(messageKeys.accounts.lastActiveAdminRequired),
+            });
+        }
+
+        return res.status(400).json({
+            message: error.message,
+        });
+    }
+}
+
+async function inactivateAccountMember(req, res) {
+    try {
+        const { accountId, userRoleId } = req.params;
+
+        await accountsService.inactivateAccountMember({
+            account_id: accountId,
+            user_role_id: userRoleId,
+        });
+
+        return res.status(200).json({
+            message: 'Member inactivated successfully',
+        });
+    } catch (error) {
+        if (error.message === 'last_active_admin_required') {
+            return res.status(400).json({
+                message_key: messageKeys.accounts.lastActiveAdminRequired,
+                message: mapReadableMessage(messageKeys.accounts.lastActiveAdminRequired),
+            });
+        }
+
+        return res.status(400).json({
+            message: error.message,
+        });
+    }
+}
+
+async function activateAccountMember(req, res) {
+    try {
+        const { accountId, userRoleId } = req.params;
+
+        await accountsService.activateAccountMember({
+            account_id: accountId,
+            user_role_id: userRoleId,
+        });
+
+        return res.status(200).json({
+            message: 'Member activated successfully',
+        });
+    } catch (error) {
+        return res.status(400).json({
+            message: error.message,
+        });
+    }
+}
+
+async function removeAccountMember(req, res) {
+    try {
+        const { accountId, userRoleId } = req.params;
+
+        await accountsService.removeAccountMember({
+            account_id: accountId,
+            user_role_id: userRoleId,
+        });
+
+        return res.status(200).json({
+            message: 'Member removed successfully',
+        });
+    } catch (error) {
+        if (error.message === 'last_active_admin_required') {
+            return res.status(400).json({
+                message_key: messageKeys.accounts.lastActiveAdminRequired,
+                message: mapReadableMessage(messageKeys.accounts.lastActiveAdminRequired),
+            });
+        }
+
+        return res.status(400).json({
+            message: error.message,
+        });
+    }
+}
+
 module.exports = {
     listAccounts,
     getAccountById,
@@ -260,4 +459,10 @@ module.exports = {
     addUserToAccount,
     getAccountContext,
     addUserToCurrentAccount,
+    getAccountMembers,
+    getCurrentAccountMembers,
+    editAccountMember,
+    inactivateAccountMember,
+    activateAccountMember,
+    removeAccountMember,
 };

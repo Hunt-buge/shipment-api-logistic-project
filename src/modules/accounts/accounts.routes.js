@@ -12,8 +12,9 @@ const {
     addUserToCurrentAccountValidation,
     accountIdParamValidation,
     updateAccountValidation,
+    editMemberValidation,
+    memberActionValidation,
 } = require('./accounts.validation');
-
 const validateRequest = require('../../middleware/validateRequest');
 
 const router = express.Router();
@@ -122,6 +123,14 @@ router.post(
     accountsController.addUserToCurrentAccount
 );
 
+router.get(
+    '/users',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin']),
+    accountsController.getCurrentAccountMembers
+);
+
 /**
  * @swagger
  * /accounts/context/current:
@@ -167,6 +176,60 @@ router.patch(
     updateAccountValidation,
     validateRequest,
     accountsController.updateAccount
+);
+
+router.get(
+    '/:accountId/members',
+    authMiddleware,
+    requireOperatorAdmin,
+    accountIdParamValidation,
+    validateRequest,
+    accountsController.getAccountMembers
+);
+
+router.post(
+    '/:accountId/members',
+    authMiddleware,
+    requireOperatorAdmin,
+    addUserToAccountValidation,
+    validateRequest,
+    accountsController.addUserToAccount
+);
+
+router.patch(
+    '/:accountId/members/:userRoleId',
+    authMiddleware,
+    requireOperatorAdmin,
+    editMemberValidation,
+    validateRequest,
+    accountsController.editAccountMember
+);
+
+router.patch(
+    '/:accountId/members/:userRoleId/inactivate',
+    authMiddleware,
+    requireOperatorAdmin,
+    memberActionValidation,
+    validateRequest,
+    accountsController.inactivateAccountMember
+);
+
+router.patch(
+    '/:accountId/members/:userRoleId/activate',
+    authMiddleware,
+    requireOperatorAdmin,
+    memberActionValidation,
+    validateRequest,
+    accountsController.activateAccountMember
+);
+
+router.delete(
+    '/:accountId/members/:userRoleId',
+    authMiddleware,
+    requireOperatorAdmin,
+    memberActionValidation,
+    validateRequest,
+    accountsController.removeAccountMember
 );
 
 module.exports = router;
