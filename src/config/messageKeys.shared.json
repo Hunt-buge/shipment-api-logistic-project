@@ -1,0 +1,73 @@
+{
+    "validation": {
+        "nameRequired": "validation.name_required",
+        "accountTypeInvalid": "validation.account_type_invalid",
+        "accountProfileInvalid": "validation.account_profile_invalid",
+        "accountProfileNotAllowedForAccountType": "validation.account_profile_not_allowed_for_account_type",
+        "phoneNumberRequired": "validation.phone_number_required",
+        "roleInvalid": "validation.role_invalid",
+        "phoneNumberInvalid": "validation.phone_number_invalid",
+        "destinationTypeInvalid": "validation.destination_type_invalid",
+        "parentIdInvalid": "validation.parent_id_invalid",
+        "destinationIdInvalid": "validation.destination_id_invalid",
+        "packageTypeIdInvalid": "validation.package_type_id_invalid",
+        "routeIdInvalid": "validation.route_id_invalid",
+        "sameDestinationNotAllowed": "validation.same_destination_not_allowed",
+        "destinationNotFound": "validation.destination_not_found",
+        "routeAlreadyExists": "validation.route_already_exists",
+        "accountIdInvalid": "validation.account_id_invalid",
+        "accountRouteIdInvalid": "validation.account_route_id_invalid",
+        "accountNotFound": "validation.account_not_found",
+        "accountNotLogistics": "validation.account_not_logistics",
+        "accountRouteAlreadyExists": "validation.account_route_already_exists",
+        "pickupLocationIdInvalid": "validation.pickup_location_id_invalid",
+        "pickupLocationAlreadyExists": "validation.pickup_location_already_exists"
+    },
+    "success": {
+        "accountCreated": "success.account_created",
+        "userAddedToAccount": "success.user_added_to_account",
+        "otpRequestCreated": "success.otp_request_created",
+        "otpVerified": "success.otp_verified",
+        "me": "success.me",
+        "accountContextLoaded": "success.account_context_loaded",
+        "destinationCreated": "success.destination_created",
+        "destinationsFetched": "success.destinations_fetched",
+        "destinationFetched": "success.destination_fetched",
+        "destinationUpdated": "success.destination_updated",
+        "destinationDeactivated": "success.destination_deactivated",
+        "packageTypeCreated": "success.package_type_created",
+        "packageTypesFetched": "success.package_types_fetched",
+        "packageTypeFetched": "success.package_type_fetched",
+        "packageTypeUpdated": "success.package_type_updated",
+        "packageTypeDeactivated": "success.package_type_deactivated",
+        "routeCreated": "success.route_created",
+        "routesFetched": "success.routes_fetched",
+        "routeFetched": "success.route_fetched",
+        "routeUpdated": "success.route_updated",
+        "routeDeactivated": "success.route_deactivated",
+        "accountRouteCreated": "success.account_route_created",
+        "accountRoutesFetched": "success.account_routes_fetched",
+        "accountRouteDeactivated": "success.account_route_deactivated",
+        "pickupLocationCreated": "success.pickup_location_created",
+        "pickupLocationsFetched": "success.pickup_locations_fetched",
+        "pickupLocationFetched": "success.pickup_location_fetched",
+        "pickupLocationUpdated": "success.pickup_location_updated",
+        "pickupLocationDeactivated": "success.pickup_location_deactivated"
+    },
+    "accounts": {
+        "userAlreadyHasRole": "account.user_already_has_role"
+    },
+    "accountContext": {
+        "missingAccountId": "account_context.missing_account_id",
+        "accountNotFound": "account_context.account_not_found",
+        "forbiddenAccount": "account_context.forbidden_account"
+    },
+    "auth": {
+        "invalidOrExpiredToken": "auth.invalid_or_expired_token",
+        "forbidden": "auth.forbidden",
+        "otpMaxAttemptsReached": "auth.otp_max_attempts_reached",
+        "invalidOtpCode": "auth.invalid_otp_code",
+        "userNotFound": "auth.user_not_found",
+        "noAccountAccess": "auth.no_account_access"
+    }
+}
