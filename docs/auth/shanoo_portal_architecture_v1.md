@@ -164,7 +164,8 @@ Switching account should update:
 
 ## 5.2 Portal Routes
 - `/dashboard`
-- `/accounts`
+- `/accounts/customers`
+- `/accounts/logistics-partners`
 - `/accounts/[id]`
 - `/master-data/destinations`
 - `/master-data/package-types`
@@ -196,16 +197,28 @@ The header should include:
 - active account name
 - account type indicator
 - account switcher
+- language switch (`en` / `ar`)
+- theme switch (light / dark)
 - user menu
 
 ## 6.3 Sidebar
 Sidebar items are generated from capabilities.
 
+Sidebar behavior requirements:
+- collapsible (expanded and icon-only modes)
+- icon-first navigation for recognition in collapsed state
+- label tooltips when collapsed
+- mobile drawer behavior with the same capability rules
+- settings action pinned at sidebar bottom
+
 ### Operator Example
 - Dashboard
 - Accounts
-- Master Data
+- Customers
+- Logistics Partners
 - Users
+- Network (Destinations, Routes, Pickup Locations)
+- Package Types
 - Settings
 
 ### Logistics Example
@@ -222,6 +235,28 @@ Sidebar items are generated from capabilities.
 - Shipments
 - Tracking
 - Team
+
+## 6.4 Dashboard UX Baseline (Phase-1)
+
+For phase-1, the dashboard baseline is **Option A: Minimal Ops**.
+
+Purpose:
+- keep first delivery operational and clear
+- avoid speculative analytics not yet defined in product docs
+- provide a reusable shell that can scale to logistics and business workspaces
+
+Required dashboard composition (phase-1):
+- top bar controls: language switch, theme switch, profile menu, account switcher
+- collapsible icon sidebar with capability-driven sections
+- KPI cards for doc-backed counts only
+- quick actions panel for high-frequency operator tasks
+- operational table preview with links to full module pages
+
+Out of scope for this baseline:
+- non-doc trend analytics
+- decorative demo charts from starter templates
+
+Implementation detail should live in the UI plan; architecture keeps this section as the governing baseline.
 
 ---
 
@@ -347,6 +382,12 @@ The frontend should have one shared API client that:
 
 This is required for multi-tenant correctness.
 
+For operator account management screens, the client uses:
+- `GET /accounts?account_type=customer`
+- `GET /accounts?account_type=logistics`
+- `POST /accounts`
+- `GET /accounts/:accountId`
+
 ---
 
 # 11. Guard System
@@ -406,8 +447,9 @@ This keeps first delivery small and meaningful.
 3. auth bootstrap (`/auth/me`)
 4. account switcher
 5. portal shell
-6. capability mapping
-7. sidebar generation
+6. language and theme switchers
+7. collapsible icon sidebar generation
+8. capability mapping
 
 ## Phase B — Operator Modules
 1. accounts list

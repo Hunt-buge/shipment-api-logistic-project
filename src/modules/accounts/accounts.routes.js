@@ -10,11 +10,20 @@ const {
     createAccountValidation,
     addUserToAccountValidation,
     addUserToCurrentAccountValidation,
+    accountIdParamValidation,
+    updateAccountValidation,
 } = require('./accounts.validation');
 
 const validateRequest = require('../../middleware/validateRequest');
 
 const router = express.Router();
+
+router.get(
+    '/',
+    authMiddleware,
+    requireOperatorAdmin,
+    accountsController.listAccounts
+);
 
 /**
  * @swagger
@@ -139,6 +148,25 @@ router.get(
     authMiddleware,
     requireAccountContext,
     accountsController.getAccountContext
+);
+
+router.get(
+    '/:accountId',
+    authMiddleware,
+    requireOperatorAdmin,
+    accountIdParamValidation,
+    validateRequest,
+    accountsController.getAccountById
+);
+
+router.patch(
+    '/:accountId',
+    authMiddleware,
+    requireOperatorAdmin,
+    accountIdParamValidation,
+    updateAccountValidation,
+    validateRequest,
+    accountsController.updateAccount
 );
 
 module.exports = router;

@@ -10,6 +10,9 @@ function mapReadableMessage(key) {
         'validation.role_invalid': 'Invalid role',
 
         'success.account_created': 'Account created successfully',
+        'success.accounts_fetched': 'Accounts fetched successfully',
+        'success.account_fetched': 'Account fetched successfully',
+        'success.account_updated': 'Account updated successfully',
         'success.user_added_to_account': 'User added to account successfully',
         'success.otp_request_created': 'OTP request created successfully',
         'success.otp_verified': 'OTP verified successfully',
@@ -54,6 +57,7 @@ function mapReadableMessage(key) {
         'validation.route_id_invalid': 'Invalid route ID',
         'validation.pickup_location_id_invalid': 'Invalid pickup location ID',
         'validation.pickup_location_already_exists': 'Pickup location already exists for this account',
+        'validation.is_active_invalid': 'Invalid account status value',
         'success.pickup_location_created': 'Pickup location created successfully',
         'success.pickup_locations_fetched': 'Pickup locations fetched successfully',
         'success.pickup_location_fetched': 'Pickup location fetched successfully',

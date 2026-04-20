@@ -21,10 +21,14 @@
         "accountNotLogistics": "validation.account_not_logistics",
         "accountRouteAlreadyExists": "validation.account_route_already_exists",
         "pickupLocationIdInvalid": "validation.pickup_location_id_invalid",
-        "pickupLocationAlreadyExists": "validation.pickup_location_already_exists"
+        "pickupLocationAlreadyExists": "validation.pickup_location_already_exists",
+        "isActiveInvalid": "validation.is_active_invalid"
     },
     "success": {
         "accountCreated": "success.account_created",
+        "accountsFetched": "success.accounts_fetched",
+        "accountFetched": "success.account_fetched",
+        "accountUpdated": "success.account_updated",
         "userAddedToAccount": "success.user_added_to_account",
         "otpRequestCreated": "success.otp_request_created",
         "otpVerified": "success.otp_verified",

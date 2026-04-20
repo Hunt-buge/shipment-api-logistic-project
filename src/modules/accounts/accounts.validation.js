@@ -55,8 +55,35 @@ const addUserToCurrentAccountValidation = [
         .withMessage(messageKeys.validation.roleInvalid),
 ];
 
+const accountIdParamValidation = [
+    param('accountId')
+        .isMongoId()
+        .withMessage(messageKeys.validation.accountIdInvalid),
+];
+
+const updateAccountValidation = [
+    body('name')
+        .optional()
+        .isString()
+        .trim()
+        .notEmpty()
+        .withMessage(messageKeys.validation.nameRequired),
+
+    body('account_profile')
+        .optional()
+        .isIn(['business', 'individual'])
+        .withMessage(messageKeys.validation.accountProfileInvalid),
+
+    body('is_active')
+        .optional()
+        .isBoolean()
+        .withMessage(messageKeys.validation.isActiveInvalid),
+];
+
 module.exports = {
     createAccountValidation,
     addUserToAccountValidation,
     addUserToCurrentAccountValidation,
+    accountIdParamValidation,
+    updateAccountValidation,
 };
