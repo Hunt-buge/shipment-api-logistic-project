@@ -39,6 +39,7 @@ const router = express.Router();
  *                 example: "دمشق"
  *               parent_id:
  *                 type: string
+ *                 nullable: true
  *                 example: "60d5ecb74b24c72b8c8b4567"
  *               type:
  *                 type: string
@@ -74,12 +75,13 @@ router.post(
  *         name: type
  *         schema:
  *           type: string
+ *           enum: [country, governorate, city, district, neighborhood]
  *         description: Filter by type
  *       - in: query
  *         name: parent_id
  *         schema:
  *           type: string
- *         description: Filter by parent
+ *         description: Filter by direct parent destination ID
  *       - in: query
  *         name: include_inactive
  *         schema:

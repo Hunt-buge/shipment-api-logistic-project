@@ -11,6 +11,9 @@ Implementation map for the current portal codebase.
 | `/:locale/select-account` | auth + account-context | `SelectAccountPage` (uses `AuthGuard`, `useAccountContext`) |
 | `/:locale/dashboard` | dashboard | `DashboardView` |
 | `/:locale/users` | users | `UsersView` |
+| `/:locale/master-data/destinations` | destinations | `DestinationsListView` |
+| `/:locale/master-data/destinations/create` | destinations | `CreateDestinationView` |
+| `/:locale/master-data/destinations/:id/edit` | destinations | `EditDestinationView` |
 | `/:locale/accounts/customers` | accounts | `AccountsListView` (`accountType="customer"`) |
 | `/:locale/accounts/customers/create` | accounts | `CreateAccountView` (`accountType="customer"`) |
 | `/:locale/accounts/logistics-partners` | accounts | `AccountsListView` (`accountType="logistics"`) |
@@ -69,6 +72,22 @@ Notes:
   - `components/UsersView.tsx`
 - Status: **implemented** (basic management only)
 
+### `src/features/destinations`
+- Owns:
+  - hierarchical destinations list
+  - destination create
+  - destination edit
+  - destination deactivate/reactivate
+  - parent destination selection
+- Main screens:
+  - `DestinationsListView`
+  - `CreateDestinationView`
+  - `EditDestinationView`
+- Key components:
+  - `components/ParentDestinationPicker.tsx`
+  - `lib/destination-ui.ts`
+- Status: **implemented**
+
 ### `src/features/dashboard`
 - Owns:
   - dashboard landing content
@@ -104,6 +123,6 @@ Notes:
 ## 4. Current gaps (short)
 
 1. Dashboard foundation is still placeholder; Option A KPI/quick actions/operational table not implemented yet.
-2. Sidebar includes routes for `/master-data/*` and `/settings`, but those pages do not exist yet.
+2. Sidebar includes routes for `/master-data/routes`, `/master-data/pickup-locations`, `/master-data/package-types`, and `/settings`, but those pages do not exist yet.
 3. Shared `src/hooks/` and shared `components/forms` / `components/tables` layers are still empty.
 4. Users feature is basic; it currently supports listing and add-user only.

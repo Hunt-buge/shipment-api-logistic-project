@@ -10,6 +10,11 @@
 - Topbar controls implemented: language switch, theme switch, profile menu, account switcher.
 - Sidebar supports collapsible desktop mode and mobile drawer mode.
 - Capability-based sidebar visibility is implemented.
+- Operator master-data destinations workflow is implemented:
+  - Destinations list
+  - Destinations create
+  - Destinations edit
+  - Destinations deactivate/reactivate
 - Operator IA split under Accounts is implemented:
   - Customers (list and create)
   - Logistics Partners (list and create)
