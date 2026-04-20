@@ -1,12 +1,20 @@
 const express = require('express');
 const request = require('supertest');
 
+let mockDenyOperatorAdmin = false;
+
 jest.mock('../src/middleware/auth.middleware', () => (req, res, next) => {
     req.user = { user_id: 'test-user-id' };
     next();
 });
 
-jest.mock('../src/middleware/requireOperatorAdmin', () => (req, res, next) => next());
+jest.mock('../src/middleware/requireOperatorAdmin', () => (req, res, next) => {
+    if (mockDenyOperatorAdmin) {
+        return res.status(403).json({ message: 'forbidden' });
+    }
+
+    next();
+});
 
 jest.mock('../src/modules/destinations/destinations.service', () => ({
     createDestination: jest.fn(),
@@ -42,6 +50,7 @@ describe('Destinations endpoint requirements (spec suite)', () => {
     let app;
 
     beforeEach(() => {
+        mockDenyOperatorAdmin = false;
         app = buildApp();
         jest.clearAllMocks();
         destinationsService.createDestination.mockResolvedValue(MOCK_DESTINATION);
@@ -87,12 +96,32 @@ describe('Destinations endpoint requirements (spec suite)', () => {
             expect(res.body.data[0]).toMatchObject({ name: 'Damascus', type: 'governorate' });
         });
 
+        it('REQ: blocks non-operator access to list endpoint', async () => {
+            mockDenyOperatorAdmin = true;
+
+            const res = await request(app).get('/destinations');
+
+            expect(res.status).toBe(403);
+            expect(destinationsService.listDestinations).not.toHaveBeenCalled();
+        });
+
         it('REQ: forwards type and parent_id query filters to service', async () => {
             await request(app).get(`/destinations?type=city&parent_id=${VALID_ID}`);
 
             expect(destinationsService.listDestinations).toHaveBeenCalledWith({
                 type: 'city',
                 parent_id: VALID_ID,
+                is_active: true,
+            });
+        });
+
+        it('REQ: include_inactive=true forwards no active filter to service', async () => {
+            await request(app).get('/destinations?include_inactive=true');
+
+            expect(destinationsService.listDestinations).toHaveBeenCalledWith({
+                parent_id: undefined,
+                type: undefined,
+                is_active: undefined,
             });
         });
     });
@@ -129,6 +158,25 @@ describe('Destinations endpoint requirements (spec suite)', () => {
             expect(res.status).toBe(200);
             expect(res.body.message_key).toBe('success.destination_updated');
             expect(res.body.data.name).toBe('Updated');
+        });
+
+        it('REQ: supports reactivation by setting is_active=true', async () => {
+            destinationsService.updateDestination.mockResolvedValue({
+                ...MOCK_DESTINATION,
+                is_active: true,
+            });
+
+            const res = await request(app)
+                .patch(`/destinations/${VALID_ID}`)
+                .send({ is_active: true });
+
+            expect(res.status).toBe(200);
+            expect(res.body.message_key).toBe('success.destination_updated');
+            expect(res.body.data.is_active).toBe(true);
+            expect(destinationsService.updateDestination).toHaveBeenCalledWith(
+                VALID_ID,
+                { is_active: true }
+            );
         });
     });
 

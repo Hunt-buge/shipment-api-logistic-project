@@ -81,11 +81,11 @@ router.post(
  *           type: string
  *         description: Filter by parent
  *       - in: query
- *         name: is_active
+ *         name: include_inactive
  *         schema:
  *           type: boolean
- *           default: true
- *         description: Filter by active status
+ *           default: false
+ *         description: Include inactive destinations in results when true
  *     responses:
  *       200:
  *         description: List of destinations
@@ -93,6 +93,7 @@ router.post(
 router.get(
     '/',
     authMiddleware,
+    requireOperatorAdmin,
     listDestinationsValidation,
     validateRequest,
     destinationsController.listDestinations

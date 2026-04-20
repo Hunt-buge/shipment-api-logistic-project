@@ -33,11 +33,13 @@ async function createDestination(req, res) {
 
 async function listDestinations(req, res) {
     try {
-        const { parent_id, type } = req.query;
+        const { parent_id, type, include_inactive } = req.query;
+        const includeInactive = include_inactive === 'true';
 
         const destinations = await destinationsService.listDestinations({
             parent_id,
             type,
+            is_active: includeInactive ? undefined : true,
         });
 
         return res.status(200).json({

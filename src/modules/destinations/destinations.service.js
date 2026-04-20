@@ -12,7 +12,7 @@ async function getDestinationById(id) {
     return await destinationsRepository.findById(id);
 }
 
-async function listDestinations({ parent_id, type, is_active = true } = {}) {
+async function listDestinations({ parent_id, type, is_active } = {}) {
     return await destinationsRepository.findAll({
         parent_id,
         type,

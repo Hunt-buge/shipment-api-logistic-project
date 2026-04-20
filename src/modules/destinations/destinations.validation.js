@@ -33,6 +33,11 @@ const listDestinationsValidation = [
         .optional()
         .isIn(destinationTypes)
         .withMessage('validation.destination_type_invalid'),
+
+    query('include_inactive')
+        .optional()
+        .isIn(['true', 'false'])
+        .withMessage('validation.is_active_invalid'),
 ];
 
 const destinationIdValidation = [

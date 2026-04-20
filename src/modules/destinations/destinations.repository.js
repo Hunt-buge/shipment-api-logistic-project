@@ -8,7 +8,7 @@ async function findById(id) {
     return await DestinationsModel.findById(id);
 }
 
-async function findAll({ parent_id, type, is_active = true } = {}) {
+async function findAll({ parent_id, type, is_active } = {}) {
     const query = {};
 
     if (parent_id !== undefined) {
