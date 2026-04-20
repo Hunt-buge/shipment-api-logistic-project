@@ -123,6 +123,6 @@ Notes:
 ## 4. Current gaps (short)
 
 1. Dashboard foundation is still placeholder; Option A KPI/quick actions/operational table not implemented yet.
-2. Sidebar includes routes for `/master-data/routes`, `/master-data/pickup-locations`, `/master-data/package-types`, and `/settings`, but those pages do not exist yet.
+2. Sidebar includes routes for `/master-data/locations` and `/settings`, but those pages do not exist yet.
 3. Shared `src/hooks/` and shared `components/forms` / `components/tables` layers are still empty.
 4. Users feature is basic; it currently supports listing and add-user only.

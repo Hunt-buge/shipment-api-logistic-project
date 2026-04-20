@@ -13,6 +13,9 @@ Use this map when changing API code to know which tests must be updated or added
 - Accounts endpoint requirements and response contracts
   - Source: `src/modules/accounts/*`
   - Test: `tests/accounts.endpoint-spec.test.js`
+- Locations endpoint requirements and response contracts
+  - Source: `src/modules/locations/*`
+  - Test: `tests/locations.endpoint-spec.test.js`
 
 ## Change Impact Matrix
 

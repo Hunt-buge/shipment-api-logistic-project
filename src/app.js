@@ -7,7 +7,7 @@ const authRoutes = require('./modules/auth/auth.routes');
 const destinationsRoutes = require('./modules/destinations/destinations.routes');
 const routesRoutes = require('./modules/routes/routes.routes');
 const packageTypesRoutes = require('./modules/package_types/package_types.routes');
-const pickupLocationsRoutes = require('./modules/pickup_locations/pickup_locations.routes');
+const locationsRoutes = require('./modules/locations/locations.routes');
 const accountRoutesRoutes = require('./modules/account_routes/account_routes.routes');
 
 const app = express();
@@ -33,7 +33,7 @@ app.use('/accounts', accountsRoutes);
 app.use('/package-types', packageTypesRoutes);
 app.use('/routes', routesRoutes);
 app.use('/destinations', destinationsRoutes);
-app.use('/pickup-locations', pickupLocationsRoutes);
+app.use('/locations', locationsRoutes);
 app.use('/account-routes', accountRoutesRoutes);
 
 // global error handler — must be last

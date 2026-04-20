@@ -1,11 +1,11 @@
-const PickupLocationsModel = require('./pickup_locations.model');
+const LocationsModel = require('./locations.model');
 
-async function createPickupLocation(data) {
-    return await PickupLocationsModel.create(data);
+async function createLocation(data) {
+    return await LocationsModel.create(data);
 }
 
 async function findById(id) {
-    return await PickupLocationsModel.findById(id);
+    return await LocationsModel.findById(id);
 }
 
 async function findAll({ account_id, destination_id, is_active = true } = {}) {
@@ -23,26 +23,31 @@ async function findAll({ account_id, destination_id, is_active = true } = {}) {
         query.is_active = is_active;
     }
 
-    return await PickupLocationsModel.find(query).sort({ name: 1 });
+    return await LocationsModel.find(query).sort({ name: 1 });
 }
 
 async function findByAccountAndName(account_id, name) {
-    return await PickupLocationsModel.findOne({
+    return await LocationsModel.findOne({
         account_id,
         name,
     });
 }
 
+async function countByAccountId(account_id) {
+    return await LocationsModel.countDocuments({ account_id });
+}
+
 async function updateById(id, update) {
-    return await PickupLocationsModel.findByIdAndUpdate(id, update, {
+    return await LocationsModel.findByIdAndUpdate(id, update, {
         returnDocument: 'after',
     });
 }
 
 module.exports = {
-    createPickupLocation,
+    createLocation,
     findById,
     findAll,
     findByAccountAndName,
+    countByAccountId,
     updateById,
 };

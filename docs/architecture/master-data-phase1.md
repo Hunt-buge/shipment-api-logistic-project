@@ -11,7 +11,7 @@ This phase includes ONLY:
 - Package Types
 - Routes (undirected)
 - Account Routes (assignment layer)
-- Pickup Locations
+- Locations
 
 This phase EXCLUDES:
 - Pricing
@@ -37,7 +37,7 @@ This phase EXCLUDES:
 
 5. Clean Separation  
    - Global data (routes)
-   - Account-specific data (route assignments, pickup locations)
+   - Account-specific data (route assignments, locations)
 
 ---
 
@@ -112,7 +112,7 @@ A route is usable only if:
 
 ---
 
-### 5. Pickup Locations
+### 5. Locations
 
 Fields:
 - id
@@ -130,7 +130,7 @@ Fields:
 - updated_at
 
 Purpose:
-Defines pickup locations for logistics accounts.
+Defines generic account-owned locations tied to destinations.
 
 Fields:
 - id
@@ -145,7 +145,10 @@ Fields:
 - updated_at
 
 Notes:
-- Belongs to logistics account
+- Belongs to one account
+- Belongs to one destination
+- Customer business accounts are limited to one location
+- Operator and logistics accounts may have multiple locations
 - Multiple per destination allowed
 
 ---
@@ -188,11 +191,11 @@ Driver:
 - POST /account-routes
 - PATCH /account-routes/:id/deactivate
 
-### Pickup Locations
-- GET /pickup-locations
-- POST /pickup-locations
-- PATCH /pickup-locations/:id
-- PATCH /pickup-locations/:id/deactivate
+### Locations
+- GET /locations
+- POST /locations
+- PATCH /locations/:id
+- PATCH /locations/:id/deactivate
 
 ---
 
@@ -202,7 +205,7 @@ Driver:
 2. Package Types  
 3. Routes  
 4. Account Routes  
-5. Pickup Locations  
+5. Locations  
 
 ---
 
@@ -227,7 +230,7 @@ It ensures:
 - Valid package types
 - Valid operational routes
 - Account-level route constraints
-- Pickup origin setup
+- Location setup
 
 No pricing. No shipments.
 

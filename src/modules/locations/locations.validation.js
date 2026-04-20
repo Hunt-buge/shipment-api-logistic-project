@@ -1,7 +1,7 @@
 const { body, param, query } = require('express-validator');
 const { messageKeys } = require('../../config/messageKeys');
 
-const createPickupLocationValidation = [
+const createLocationValidation = [
     body('account_id')
         .isMongoId()
         .withMessage('validation.account_id_invalid'),
@@ -32,7 +32,7 @@ const createPickupLocationValidation = [
         .isString(),
 ];
 
-const listPickupLocationsValidation = [
+const listLocationsValidation = [
     query('account_id')
         .optional()
         .isMongoId()
@@ -44,14 +44,14 @@ const listPickupLocationsValidation = [
         .withMessage(messageKeys.validation.destinationIdInvalid),
 ];
 
-const pickupLocationIdValidation = [
+const locationIdValidation = [
     param('id')
         .isMongoId()
-        .withMessage('validation.pickup_location_id_invalid'),
+        .withMessage('validation.location_id_invalid'),
 ];
 
 module.exports = {
-    createPickupLocationValidation,
-    listPickupLocationsValidation,
-    pickupLocationIdValidation,
+    createLocationValidation,
+    listLocationsValidation,
+    locationIdValidation,
 };

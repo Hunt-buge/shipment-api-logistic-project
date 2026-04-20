@@ -20,8 +20,9 @@
         "accountNotFound": "validation.account_not_found",
         "accountNotLogistics": "validation.account_not_logistics",
         "accountRouteAlreadyExists": "validation.account_route_already_exists",
-        "pickupLocationIdInvalid": "validation.pickup_location_id_invalid",
-        "pickupLocationAlreadyExists": "validation.pickup_location_already_exists",
+        "locationIdInvalid": "validation.location_id_invalid",
+        "locationAlreadyExists": "validation.location_already_exists",
+        "businessAccountLocationLimitReached": "validation.business_account_location_limit_reached",
         "isActiveInvalid": "validation.is_active_invalid"
     },
     "success": {
@@ -53,11 +54,11 @@
         "accountRouteCreated": "success.account_route_created",
         "accountRoutesFetched": "success.account_routes_fetched",
         "accountRouteDeactivated": "success.account_route_deactivated",
-        "pickupLocationCreated": "success.pickup_location_created",
-        "pickupLocationsFetched": "success.pickup_locations_fetched",
-        "pickupLocationFetched": "success.pickup_location_fetched",
-        "pickupLocationUpdated": "success.pickup_location_updated",
-        "pickupLocationDeactivated": "success.pickup_location_deactivated"
+        "locationCreated": "success.location_created",
+        "locationsFetched": "success.locations_fetched",
+        "locationFetched": "success.location_fetched",
+        "locationUpdated": "success.location_updated",
+        "locationDeactivated": "success.location_deactivated"
     },
     "accounts": {
         "userAlreadyHasRole": "account.user_already_has_role",

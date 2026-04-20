@@ -1,24 +1,24 @@
 const express = require('express');
-const pickupLocationsController = require('./pickup_locations.controller');
+const locationsController = require('./locations.controller');
 
 const authMiddleware = require('../../middleware/auth.middleware');
 const requireOperatorAdmin = require('../../middleware/requireOperatorAdmin');
 const validateRequest = require('../../middleware/validateRequest');
 
 const {
-    createPickupLocationValidation,
-    listPickupLocationsValidation,
-    pickupLocationIdValidation,
-} = require('./pickup_locations.validation');
+    createLocationValidation,
+    listLocationsValidation,
+    locationIdValidation,
+} = require('./locations.validation');
 
 const router = express.Router();
 
 /**
  * @swagger
- * /pickup-locations:
+ * /locations:
  *   post:
- *     summary: Create a new pickup location
- *     tags: [Pickup Locations]
+ *     summary: Create a new location
+ *     tags: [Locations]
  *     security:
  *       - bearerAuth: []
  *     requestBody:
@@ -61,7 +61,7 @@ const router = express.Router();
  *                 example: "+963900000000"
  *     responses:
  *       201:
- *         description: Pickup location created
+ *         description: Location created
  *       400:
  *         description: Validation error
  *       403:
@@ -71,17 +71,17 @@ router.post(
     '/',
     authMiddleware,
     requireOperatorAdmin,
-    createPickupLocationValidation,
+    createLocationValidation,
     validateRequest,
-    pickupLocationsController.createPickupLocation
+    locationsController.createLocation
 );
 
 /**
  * @swagger
- * /pickup-locations:
+ * /locations:
  *   get:
- *     summary: List pickup locations
- *     tags: [Pickup Locations]
+ *     summary: List locations
+ *     tags: [Locations]
  *     security:
  *       - bearerAuth: []
  *     parameters:
@@ -98,22 +98,22 @@ router.post(
  *         description: Filter by active status
  *     responses:
  *       200:
- *         description: List of pickup locations
+ *         description: List of locations
  */
 router.get(
     '/',
     authMiddleware,
-    listPickupLocationsValidation,
+    listLocationsValidation,
     validateRequest,
-    pickupLocationsController.listPickupLocations
+    locationsController.listLocations
 );
 
 /**
  * @swagger
- * /pickup-locations/{id}:
+ * /locations/{id}:
  *   get:
- *     summary: Get pickup location by ID
- *     tags: [Pickup Locations]
+ *     summary: Get location by ID
+ *     tags: [Locations]
  *     security:
  *       - bearerAuth: []
  *     parameters:
@@ -122,27 +122,27 @@ router.get(
  *         required: true
  *         schema:
  *           type: string
- *         description: Pickup location ID
+ *         description: Location ID
  *     responses:
  *       200:
- *         description: Pickup location details
+ *         description: Location details
  *       404:
- *         description: Pickup location not found
+ *         description: Location not found
  */
 router.get(
     '/:id',
     authMiddleware,
-    pickupLocationIdValidation,
+    locationIdValidation,
     validateRequest,
-    pickupLocationsController.getPickupLocationById
+    locationsController.getLocationById
 );
 
 /**
  * @swagger
- * /pickup-locations/{id}:
+ * /locations/{id}:
  *   patch:
- *     summary: Update pickup location
- *     tags: [Pickup Locations]
+ *     summary: Update location
+ *     tags: [Locations]
  *     security:
  *       - bearerAuth: []
  *     parameters:
@@ -151,7 +151,7 @@ router.get(
  *         required: true
  *         schema:
  *           type: string
- *         description: Pickup location ID
+ *         description: Location ID
  *     requestBody:
  *       required: true
  *       content:
@@ -175,30 +175,30 @@ router.get(
  *                 type: string
  *     responses:
  *       200:
- *         description: Pickup location updated
+ *         description: Location updated
  *       400:
  *         description: Validation error
  *       403:
  *         description: Forbidden
  *       404:
- *         description: Pickup location not found
+ *         description: Location not found
  */
 router.patch(
     '/:id',
     authMiddleware,
     requireOperatorAdmin,
-    pickupLocationIdValidation,
+    locationIdValidation,
     validateRequest,
-    pickupLocationsController.updatePickupLocation
+    locationsController.updateLocation
 );
 
 router.patch(
     '/:id/deactivate',
     authMiddleware,
     requireOperatorAdmin,
-    pickupLocationIdValidation,
+    locationIdValidation,
     validateRequest,
-    pickupLocationsController.deactivatePickupLocation
+    locationsController.deactivateLocation
 );
 
 module.exports = router;

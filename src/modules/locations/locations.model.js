@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 
-const pickupLocationsSchema = new mongoose.Schema(
+const locationsSchema = new mongoose.Schema(
     {
         account_id: {
             type: mongoose.Schema.Types.ObjectId,
@@ -52,11 +52,11 @@ const pickupLocationsSchema = new mongoose.Schema(
     }
 );
 
-pickupLocationsSchema.index(
+locationsSchema.index(
     { account_id: 1, name: 1 },
     { unique: true }
 );
 
-const PickupLocationsModel = mongoose.model('pickup_locations', pickupLocationsSchema);
+const LocationsModel = mongoose.model('locations', locationsSchema);
 
-module.exports = PickupLocationsModel;
+module.exports = LocationsModel;
