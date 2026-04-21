@@ -82,11 +82,12 @@ async function createLocation(req, res) {
 
 async function listLocations(req, res) {
     try {
-        const { account_id, destination_id } = req.query;
+        const { account_id, destination_id, include_inactive } = req.query;
 
         const list = await locationsService.listLocations({
             account_id,
             destination_id,
+            include_inactive: include_inactive === 'true',
         });
 
         return res.status(200).json({
@@ -155,6 +156,12 @@ async function updateLocation(req, res) {
 
         const updated = await locationsService.updateLocation(id, req.body);
 
+        if (!updated) {
+            return res.status(404).json({
+                message: 'location_not_found',
+            });
+        }
+
         return res.status(200).json({
             message_key: messageKeys.success.locationUpdated,
             message: mapReadableMessage(messageKeys.success.locationUpdated),
@@ -173,6 +180,13 @@ async function updateLocation(req, res) {
             },
         });
     } catch (error) {
+        if (error.message === 'location_already_exists') {
+            return res.status(400).json({
+                message_key: messageKeys.validation.locationAlreadyExists,
+                message: mapReadableMessage(messageKeys.validation.locationAlreadyExists),
+            });
+        }
+
         return res.status(400).json({
             message: error.message,
         });

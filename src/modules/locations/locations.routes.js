@@ -9,6 +9,7 @@ const {
     createLocationValidation,
     listLocationsValidation,
     locationIdValidation,
+    updateLocationValidation,
 } = require('./locations.validation');
 
 const router = express.Router();
@@ -91,11 +92,17 @@ router.post(
  *           type: string
  *         description: Filter by account
  *       - in: query
- *         name: is_active
+ *         name: destination_id
  *         schema:
- *           type: boolean
- *           default: true
- *         description: Filter by active status
+ *           type: string
+ *         description: Filter by destination
+ *       - in: query
+ *         name: include_inactive
+ *         schema:
+ *           type: string
+ *           enum: ["true", "false"]
+ *           default: "false"
+ *         description: When true, include both active and inactive locations. By default, only active locations are returned.
  *     responses:
  *       200:
  *         description: List of locations
@@ -158,11 +165,17 @@ router.get(
  *         application/json:
  *           schema:
  *             type: object
+ *             additionalProperties: false
  *             properties:
  *               name:
  *                 type: string
+ *                 description: Optional non-empty trimmed string
  *               name_ar:
  *                 type: string
+ *                 description: Optional trimmed string
+ *               destination_id:
+ *                 type: string
+ *                 description: Optional destination MongoId
  *               latitude:
  *                 type: number
  *               longitude:
@@ -173,6 +186,9 @@ router.get(
  *                 type: string
  *               phone_number:
  *                 type: string
+ *               is_active:
+ *                 type: boolean
+ *             description: Only the listed fields are allowed in the update payload.
  *     responses:
  *       200:
  *         description: Location updated
@@ -188,6 +204,7 @@ router.patch(
     authMiddleware,
     requireOperatorAdmin,
     locationIdValidation,
+    updateLocationValidation,
     validateRequest,
     locationsController.updateLocation
 );

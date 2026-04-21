@@ -44,6 +44,13 @@ const MOCK_LOCATION = {
     is_active: true,
 };
 
+const MOCK_INACTIVE_LOCATION = {
+    ...MOCK_LOCATION,
+    _id: '507f1f77bcf86cd799439099',
+    name: 'Old Warehouse',
+    is_active: false,
+};
+
 describe('Locations endpoint requirements (spec suite)', () => {
     let app;
 
@@ -131,7 +138,28 @@ describe('Locations endpoint requirements (spec suite)', () => {
             expect(locationsService.listLocations).toHaveBeenCalledWith({
                 account_id: ACCOUNT_ID,
                 destination_id: DEST_ID,
+                include_inactive: false,
             });
+        });
+
+        it('REQ: include_inactive=true forwards flag and does not filter inactive rows from response', async () => {
+            locationsService.listLocations.mockResolvedValue([MOCK_LOCATION, MOCK_INACTIVE_LOCATION]);
+
+            const res = await request(app).get('/locations?include_inactive=true');
+
+            expect(locationsService.listLocations).toHaveBeenCalledWith({
+                account_id: undefined,
+                destination_id: undefined,
+                include_inactive: true,
+            });
+
+            expect(res.status).toBe(200);
+            expect(res.body.data).toEqual(
+                expect.arrayContaining([
+                    expect.objectContaining({ name: 'Main Warehouse', is_active: true }),
+                    expect.objectContaining({ name: 'Old Warehouse', is_active: false }),
+                ])
+            );
         });
     });
 

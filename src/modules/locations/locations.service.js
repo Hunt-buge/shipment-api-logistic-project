@@ -20,7 +20,7 @@ async function createLocation({
     }
 
     if (account.account_type === 'customer' && account.account_profile === 'business') {
-        const existingLocationsCount = await locationsRepository.countByAccountId(account_id);
+        const existingLocationsCount = await locationsRepository.countActiveByAccountId(account_id);
 
         if (existingLocationsCount >= 1) {
             throw new Error('business_account_location_limit_reached');
@@ -59,8 +59,10 @@ async function getLocationById(id) {
 async function listLocations({
     account_id,
     destination_id,
-    is_active = true,
+    include_inactive = false,
 } = {}) {
+    const is_active = include_inactive === true ? undefined : true;
+
     return await locationsRepository.findAll({
         account_id,
         destination_id,
@@ -69,6 +71,16 @@ async function listLocations({
 }
 
 async function updateLocation(id, update) {
+    const existingLocation = await locationsRepository.findById(id);
+
+    if (existingLocation && typeof update.name === 'string' && update.name !== existingLocation.name) {
+        const duplicate = await locationsRepository.findByAccountAndName(existingLocation.account_id, update.name);
+
+        if (duplicate && String(duplicate._id) !== String(existingLocation._id)) {
+            throw new Error('location_already_exists');
+        }
+    }
+
     return await locationsRepository.updateById(id, update);
 }
 

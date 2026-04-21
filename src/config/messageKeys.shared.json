@@ -24,6 +24,8 @@
         "locationAlreadyExists": "validation.location_already_exists",
         "businessAccountLocationLimitReached": "validation.business_account_location_limit_reached",
         "isActiveInvalid": "validation.is_active_invalid",
+        "locationUpdatePayloadInvalid": "validation.location_update_payload_invalid",
+        "locationUpdateFieldNotAllowed": "validation.location_update_field_not_allowed",
         "coverageAccountTypeNotAllowed": "validation.coverage_account_type_not_allowed",
         "coverageDestinationNotFound": "validation.coverage_destination_not_found",
         "coverageDestinationNotCity": "validation.coverage_destination_not_city",
