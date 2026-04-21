@@ -20,6 +20,7 @@ Implementation map for the current portal codebase.
 | `/:locale/accounts/logistics-partners/create` | accounts | `CreateAccountView` (`accountType="logistics"`) |
 | `/:locale/accounts/:accountId` | accounts | `AccountDetailsView` |
 | `/:locale/accounts/:accountId/edit` | accounts | `EditAccountView` |
+| `/:locale/coverage` | coverage | `CoverageManagementView` |
 | `/:locale` | routing shell | redirect to `/login` |
 
 Notes:
@@ -92,6 +93,18 @@ Notes:
   - `lib/destination-ui.ts`
 - Status: **implemented**
 
+### `src/features/coverage`
+- Owns:
+  - City-level account coverage management (ship from / deliver to)
+  - Embedded `AccountCoverageSection` on logistics account detail page
+  - Standalone coverage management page at `/coverage`
+- Main screens:
+  - `CoverageManagementView`
+- Key components:
+  - `components/AccountCoverageSection.tsx`
+  - `lib/coverage-ui.ts`
+- Status: **implemented**
+
 ### `src/features/dashboard`
 - Owns:
   - dashboard landing content
@@ -130,3 +143,4 @@ Notes:
 2. Sidebar includes routes for `/master-data/locations` and `/settings`, but those pages do not exist yet.
 3. Shared `src/hooks/` and shared `components/forms` / `components/tables` layers are still empty.
 4. Users feature is basic; it currently supports listing and add-user only.
+5. Account Routes and Pickup Locations features exist in the API but have no portal implementation yet.

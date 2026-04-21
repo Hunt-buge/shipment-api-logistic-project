@@ -21,6 +21,12 @@
 - Operator IA split under Accounts is implemented:
   - Customers (list and create)
   - Logistics Partners (list and create)
+- Logistics account detail embeds city-level `AccountCoverageSection`:
+  - Read mode groups covered cities into Ship From + Deliver To / Deliver To Only / Ship From Only
+  - Edit mode opens a Dialog popup with searchable city table and per-row Ship From / Deliver To checkboxes
+  - Inactive covered cities appear with an amber `(inactive)` label; they can be removed but not re-added
+  - Save filters inactive city IDs from the payload before syncing to backend
+  - Duplicate city IDs in the same array are explicitly rejected by the backend
 
 ### Architecture principles in force
 - Backend is source of truth for auth, account membership, and roles.

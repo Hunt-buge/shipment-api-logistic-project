@@ -12,6 +12,7 @@ This phase includes ONLY:
 - Routes (undirected)
 - Account Routes (assignment layer)
 - Locations
+- Account Coverage (city-level ship-from / deliver-to per account)
 
 This phase EXCLUDES:
 - Pricing
@@ -187,13 +188,49 @@ Notes:
 
 ---
 
+### 6. Account Coverage
+
+Fields:
+- id
+- account_id (required, ref to accounts)
+- destination_id (required, ref to destinations, must be type = city)
+- can_ship_from (boolean)
+- can_deliver_to (boolean)
+- is_active (default: true)
+- created_at
+- updated_at
+
+Purpose:
+Defines which cities a logistics or operator account can ship from and deliver to.
+
+Business Rules:
+- `account_id` must belong to an account with `account_type` of `logistics` or `operator`
+- `destination_id` must reference a destination with `type = city`
+- Destination must be `is_active = true` at time of sync
+- Managed via sync endpoint (PUT): full replace — union upsert then deactivate removed rows
+- Duplicate city IDs within the same submitted array are explicitly rejected before processing
+
+Lifecycle:
+- Rows are never hard-deleted
+- Deactivated when omitted from sync payload
+- Inactive persisted rows are surfaced in the edit UI but filtered from the sync payload on save
+
+Indexes:
+- Unique on (account_id, destination_id)
+- (account_id, is_active)
+- (destination_id, is_active)
+
+---
+
 ## Permissions
 
 Operator Admin:
 - Full CRUD on all modules
+- Full sync on any account's coverage
 
 Logistics Admin:
 - No control in Phase 1 (read-only later)
+- Read own account coverage
 
 Driver:
 - No access
