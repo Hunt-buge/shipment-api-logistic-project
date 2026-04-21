@@ -293,28 +293,99 @@ function classifyLabelState({ packages, activeLabels, packageCount }) {
     return 'partial';
 }
 
-function makeStorageKey({ trackingId, version, packageTrackingId }) {
-    return `shipments/${trackingId}/v${version}/${packageTrackingId}.pdf`;
+function makeShipmentStorageKey({ trackingId, version }) {
+    return `shipments/${trackingId}/v${version}/${trackingId}-shipment.pdf`;
+}
+
+function extractHeadBlock(html) {
+    const headStart = html.indexOf('<head>');
+    const headEnd = html.indexOf('</head>');
+
+    if (headStart === -1 || headEnd === -1 || headEnd <= headStart) {
+        throw new Error('shipment_label_template_failed');
+    }
+
+    return html.slice(headStart, headEnd + '</head>'.length);
+}
+
+function extractLabelWrapper(html) {
+    const wrapperStart = html.indexOf('<div class="label-wrapper">');
+    const bodyEnd = html.indexOf('</body>');
+
+    if (wrapperStart === -1 || bodyEnd === -1 || bodyEnd <= wrapperStart) {
+        throw new Error('shipment_label_template_failed');
+    }
+
+    const wrapper = html.slice(wrapperStart, bodyEnd).trim();
+    if (!wrapper.startsWith('<div class="label-wrapper">')) {
+        throw new Error('shipment_label_template_failed');
+    }
+
+    return wrapper;
+}
+
+function buildMultiPageLabelHtml(pageHtmlList) {
+    if (!Array.isArray(pageHtmlList) || pageHtmlList.length === 0) {
+        throw new Error('shipment_label_template_failed');
+    }
+
+    const headBlock = extractHeadBlock(pageHtmlList[0]);
+    const wrappers = pageHtmlList.map(extractLabelWrapper);
+
+    const pageBreakCss = `
+<style>
+@page {
+    size: 100mm 150mm;
+    margin: 0;
+}
+html, body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #fff !important;
+}
+body {
+    display: block !important;
+    min-height: auto !important;
+}
+.label-wrapper {
+    width: 100mm !important;
+    height: 150mm !important;
+    min-height: 150mm !important;
+    margin: 0 !important;
+    page-break-after: always;
+    break-after: page;
+}
+.label-wrapper:last-of-type {
+    page-break-after: auto;
+    break-after: auto;
+}
+</style>`;
+
+    const combinedHead = headBlock.replace('</head>', `${pageBreakCss}\n</head>`);
+
+    return `<!DOCTYPE html>
+<html lang="ar">
+${combinedHead}
+<body>
+${wrappers.join('\n')}
+</body>
+</html>`;
 }
 
 async function cleanupUploadedFiles(keys) {
-    const failedDeleteKeys = [];
-
     for (const key of keys) {
-        try {
-            await withStorageRetry(() => labelStorageAdapter.deleteObject(key));
-        } catch (cleanupError) {
-            failedDeleteKeys.push(key);
-            console.error('label_cleanup_failed', { key, error: cleanupError.message });
+        for (let attempt = 1; attempt <= 3; attempt += 1) {
+            try {
+                await labelStorageAdapter.deleteObject(key);
+                break;
+            } catch (err) {
+                if (attempt === 3) {
+                    console.error('label_cleanup_failed', { key, error: err.message });
+                } else {
+                    await new Promise((r) => setTimeout(r, 200 * attempt));
+                }
+            }
         }
-    }
-
-    if (failedDeleteKeys.length > 0) {
-        console.error('label_cleanup_summary', {
-            total_requested: keys.length,
-            failed_count: failedDeleteKeys.length,
-            failed_keys: failedDeleteKeys,
-        });
     }
 }
 
@@ -431,6 +502,7 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by }) 
                 shipment,
                 version: activeLabels[0].version,
                 labels: activeLabels,
+                shipment_label_url: activeLabels[0].label_url,
             };
         }
 
@@ -451,9 +523,10 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by }) 
             to_city_name: toCity?.name_ar || toCity?.name || String(shipment.to_city_id),
         };
 
-        const labelRows = [];
+        const labelPages = [];
+        const packageRowsMeta = [];
 
-        // Generate one PDF per package
+        // Build one label page per package, then render all pages into one shipment PDF.
         for (const shipmentPackage of packages) {
             if (Date.now() >= nextLockExtendAt) {
                 const extended = await labelLockRepository.extendLock(shipmentId, lockOwner, LOCK_TTL_MS);
@@ -517,78 +590,126 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by }) 
                 throw new Error('shipment_label_template_failed');
             }
 
-            let pdfBuffer;
-            try {
-                console.log('[LABEL_STEP]', {
-                    errorId,
-                    step: 'render_pdf',
-                    package_tracking_id: shipmentPackage.package_tracking_id,
-                });
-                pdfBuffer = await renderShipmentLabel(labelHtml, {
-                    timeoutMs: Number(process.env.SHIPMENT_LABEL_RENDER_TIMEOUT_MS || 15000),
-                });
-            } catch (error) {
-                if (error.message === 'shipment_label_render_timeout') {
-                    console.error('[LABEL_RENDER_TIMEOUT]', {
-                        errorId,
-                        package_tracking_id: shipmentPackage.package_tracking_id,
-                        timeout_ms: Number(process.env.SHIPMENT_LABEL_RENDER_TIMEOUT_MS || 15000),
-                    });
-                    throw error;
-                }
-                console.error('[LABEL_RENDER_FAILED]', {
-                    errorId,
-                    package_tracking_id: shipmentPackage.package_tracking_id,
-                    error: error.message,
-                });
-                throw new Error('shipment_label_template_failed');
-            }
-
-            const storageKey = makeStorageKey({
-                trackingId: shipment.tracking_id,
-                version,
-                packageTrackingId: shipmentPackage.package_tracking_id,
-            });
-
-            let stored;
-            try {
-                console.log('[LABEL_STEP]', {
-                    errorId,
-                    step: 'storage_upload',
-                    storage_key: storageKey,
-                });
-                stored = await withStorageRetry(() => labelStorageAdapter.putPdf(pdfBuffer, storageKey));
-            } catch (error) {
-                console.error('[LABEL_STORAGE_FAILED]', {
-                    errorId,
-                    storage_key: storageKey,
-                    error: error.message,
-                });
-                throw new Error('shipment_label_storage_failed');
-            }
-
-            uploadedKeys.push(storageKey);
-
-            labelRows.push({
-                shipment_id: shipment._id,
+            labelPages.push(labelHtml);
+            packageRowsMeta.push({
                 shipment_package_id: shipmentPackage._id,
                 package_tracking_id: shipmentPackage.package_tracking_id,
                 package_index: shipmentPackage.package_index,
-                label_type: 'shipment_package_label',
-                format: 'pdf',
-                version,
-                is_active: true,
-                storage_key: stored.storage_key,
-                label_url: stored.label_url,
-                generated_by,
-                generated_at: new Date(),
             });
         }
 
+        if (Date.now() >= nextLockExtendAt) {
+            const extended = await labelLockRepository.extendLock(shipmentId, lockOwner, LOCK_TTL_MS);
+            if (!extended) {
+                throw new Error('shipment_labels_lock_lost');
+            }
+            nextLockExtendAt = Date.now() + LOCK_EXTEND_INTERVAL_MS;
+        }
+
+        let multiPageHtml;
+        try {
+            multiPageHtml = buildMultiPageLabelHtml(labelPages);
+        } catch (error) {
+            console.error('[LABEL_MULTIPAGE_BUILD_FAILED]', {
+                errorId,
+                shipment_id: shipmentId,
+                error: error.message,
+            });
+            throw new Error('shipment_label_template_failed');
+        }
+
+        let shipmentPdfBuffer;
+        try {
+            const lockExtendedBeforeRender = await labelLockRepository.extendLock(shipmentId, lockOwner, LOCK_TTL_MS);
+            if (!lockExtendedBeforeRender) {
+                throw new Error('shipment_labels_lock_lost');
+            }
+
+            console.log('[LABEL_STEP]', {
+                errorId,
+                step: 'render_pdf_multipage',
+                pages: labelPages.length,
+            });
+            shipmentPdfBuffer = await renderShipmentLabel(multiPageHtml, {
+                timeoutMs: Number(process.env.SHIPMENT_LABEL_RENDER_TIMEOUT_MS || 15000),
+            });
+
+            const lockExtendedAfterRender = await labelLockRepository.extendLock(shipmentId, lockOwner, LOCK_TTL_MS);
+            if (!lockExtendedAfterRender) {
+                throw new Error('shipment_labels_lock_lost');
+            }
+        } catch (error) {
+            if (error.message === 'shipment_label_render_timeout') {
+                console.error('[LABEL_RENDER_TIMEOUT]', {
+                    errorId,
+                    shipment_id: shipmentId,
+                    timeout_ms: Number(process.env.SHIPMENT_LABEL_RENDER_TIMEOUT_MS || 15000),
+                });
+                throw error;
+            }
+
+            console.error('[LABEL_RENDER_FAILED]', {
+                errorId,
+                shipment_id: shipmentId,
+                error: error.message,
+            });
+            throw new Error('shipment_label_template_failed');
+        }
+
+        const storageKey = makeShipmentStorageKey({
+            trackingId: shipment.tracking_id,
+            version,
+        });
+
+        let stored;
+        try {
+            const lockExtendedBeforeUpload = await labelLockRepository.extendLock(shipmentId, lockOwner, LOCK_TTL_MS);
+            if (!lockExtendedBeforeUpload) {
+                throw new Error('shipment_labels_lock_lost');
+            }
+
+            console.log('[LABEL_STEP]', {
+                errorId,
+                step: 'storage_upload',
+                storage_key: storageKey,
+            });
+            stored = await withStorageRetry(() => labelStorageAdapter.putPdf(shipmentPdfBuffer, storageKey));
+        } catch (error) {
+            console.error('[LABEL_STORAGE_FAILED]', {
+                errorId,
+                storage_key: storageKey,
+                error: error.message,
+            });
+            throw new Error('shipment_label_storage_failed');
+        }
+
+        uploadedKeys.push(storageKey);
+
+        const generatedAt = new Date();
+        const labelRows = packageRowsMeta.map((pkg) => ({
+            shipment_id: shipment._id,
+            shipment_package_id: pkg.shipment_package_id,
+            package_tracking_id: pkg.package_tracking_id,
+            package_index: pkg.package_index,
+            label_type: 'shipment_package_label',
+            format: 'pdf',
+            version,
+            is_active: true,
+            storage_key: stored.storage_key,
+            label_url: stored.label_url,
+            generated_by,
+            generated_at: generatedAt,
+        }));
+
         const session = await mongoose.startSession();
         try {
-            const stillOwnLock = await labelLockRepository.assertLockOwned(shipmentId, lockOwner);
-            if (!stillOwnLock) {
+            const lockExtendedBeforeDb = await labelLockRepository.extendLock(shipmentId, lockOwner, LOCK_TTL_MS);
+            if (!lockExtendedBeforeDb) {
+                throw new Error('shipment_labels_lock_lost');
+            }
+
+            const stillOwned = await labelLockRepository.assertLockOwned(shipmentId, lockOwner);
+            if (!stillOwned) {
                 throw new Error('shipment_labels_lock_lost');
             }
 
@@ -599,7 +720,7 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by }) 
 
                 const persistedCount = await shipmentLabelsRepository.countByShipmentIdAndVersion(shipmentId, version, { session });
                 if (persistedCount !== Number(shipment.package_count)) {
-                    throw new Error('shipment_label_generation_failed');
+                    throw new Error('shipment_label_package_count_mismatch');
                 }
             });
             console.log('[LABEL_STEP]', { errorId, step: 'db_persist_complete', version });
@@ -628,8 +749,13 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by }) 
                 version,
                 error: error.message,
             });
-
-            throw new Error('shipment_label_generation_failed');
+            console.error('[LABEL_GEN_ERROR]', {
+                shipmentId,
+                stage: 'db',
+                error: error.message,
+                stack: error.stack,
+            });
+            throw new Error(`shipment_label_generation_failed:${error.message || 'unknown'}`);
         } finally {
             await session.endSession();
         }
@@ -640,6 +766,7 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by }) 
             shipment,
             version,
             labels,
+            shipment_label_url: labels[0]?.label_url,
         };
     } catch (error) {
         if (!cleanupExecuted && uploadedKeys.length > 0) {
@@ -664,7 +791,10 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by }) 
             'shipment_label_package_count_mismatch',
         ]);
 
-        if (knownErrorCodes.has(error.message)) {
+        if (
+            knownErrorCodes.has(error.message)
+            || String(error.message || '').startsWith('shipment_label_generation_failed:')
+        ) {
             throw error;
         }
 
@@ -676,8 +806,13 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by }) 
             error_message: error.message,
             error_stack: error.stack,
         });
-
-        throw new Error('shipment_label_generation_failed');
+        console.error('[LABEL_GEN_ERROR]', {
+            shipmentId,
+            stage: 'unknown',
+            error: error.message,
+            stack: error.stack,
+        });
+        throw new Error(`shipment_label_generation_failed:${error.message || 'unknown'}`);
     } finally {
         console.log('[LABEL_GEN_CLEANUP]', { errorId });
         try {

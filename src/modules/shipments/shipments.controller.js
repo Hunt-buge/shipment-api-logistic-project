@@ -38,6 +38,10 @@ function formatPackages(packages) {
 }
 
 function mapCreateErrors(error) {
+    if (String(error?.message || '').startsWith('shipment_label_generation_failed:')) {
+        return messageKeys.validation.shipmentLabelGenerationFailed;
+    }
+
     const mapping = {
         shipment_created_by_invalid: messageKeys.validation.shipmentCreatedByInvalid,
         shipment_sender_phone_invalid: messageKeys.validation.phoneNumberInvalid,
@@ -73,7 +77,9 @@ function mapCreateErrors(error) {
         shipment_label_render_timeout: messageKeys.validation.shipmentLabelRenderTimeout,
         shipment_label_template_failed: messageKeys.validation.shipmentLabelTemplateFailed,
         shipment_label_barcode_failed: messageKeys.validation.shipmentLabelBarcodeFailed,
+        shipment_label_qrcode_failed: messageKeys.validation.shipmentLabelQrcodeFailed,
         shipment_label_storage_failed: messageKeys.validation.shipmentLabelStorageFailed,
+        shipment_label_package_count_mismatch: messageKeys.validation.shipmentLabelPackageCountMismatch,
         shipment_label_generation_failed: messageKeys.validation.shipmentLabelGenerationFailed,
     };
 
@@ -123,6 +129,7 @@ async function generateLabels(req, res) {
                 shipment_id: result.shipment._id,
                 tracking_id: result.shipment.tracking_id,
                 version: result.version,
+                shipment_label_url: result.shipment_label_url,
                 labels: result.labels.map((label) => ({
                     package_index: label.package_index,
                     package_tracking_id: label.package_tracking_id,
@@ -140,8 +147,13 @@ async function generateLabels(req, res) {
         if (
             error.message === 'shipment_labels_generation_in_progress'
             || error.message === 'shipment_labels_lock_lost'
+            || error.message === 'shipment_label_package_count_mismatch'
         ) {
             return handleShipmentError(res, error, 409);
+        }
+
+        if (error.message === 'shipment_label_qrcode_failed') {
+            return handleShipmentError(res, error, 500);
         }
 
         return handleShipmentError(res, error, 400);

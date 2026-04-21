@@ -142,6 +142,7 @@ function mapReadableMessage(key) {
         'validation.shipment_label_render_timeout': 'Shipment label rendering timed out',
         'validation.shipment_label_template_failed': 'Shipment label template processing failed',
         'validation.shipment_label_barcode_failed': 'Shipment label barcode generation failed',
+        'validation.shipment_label_qrcode_failed': 'Shipment label QR code generation failed',
         'validation.shipment_label_storage_failed': 'Shipment label storage failed',
         'validation.shipment_label_package_count_mismatch': 'Shipment package count does not match the number of packages provided',
         'validation.shipment_label_generation_failed': 'Shipment label generation failed',
