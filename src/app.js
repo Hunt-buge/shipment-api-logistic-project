@@ -10,6 +10,7 @@ const packageTypesRoutes = require('./modules/package_types/package_types.routes
 const locationsRoutes = require('./modules/locations/locations.routes');
 const accountRoutesRoutes = require('./modules/account_routes/account_routes.routes');
 const accountCoverageRoutes = require('./modules/account_coverage/account_coverage.routes');
+const shipmentsRoutes = require('./modules/shipments/shipments.routes');
 
 const app = express();
 
@@ -37,6 +38,7 @@ app.use('/destinations', destinationsRoutes);
 app.use('/locations', locationsRoutes);
 app.use('/account-routes', accountRoutesRoutes);
 app.use('/account-coverage', accountCoverageRoutes);
+app.use('/shipments', shipmentsRoutes);
 
 // global error handler — must be last
 app.use((err, req, res, next) => {

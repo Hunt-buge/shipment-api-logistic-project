@@ -1,0 +1,61 @@
+const ShipmentsModel = require('./shipments.model');
+
+async function createShipment(data, options = {}) {
+    const [shipment] = await ShipmentsModel.create([data], { session: options.session });
+    return shipment;
+}
+
+async function findById(id) {
+    return await ShipmentsModel.findById(id);
+}
+
+async function findByTrackingId(tracking_id) {
+    return await ShipmentsModel.findOne({ tracking_id });
+}
+
+async function existsByTrackingId(tracking_id, options = {}) {
+    const found = await ShipmentsModel.findOne({ tracking_id }).session(options.session || null).select('_id').lean();
+    return Boolean(found);
+}
+
+async function listShipments({ filters = {}, limit = 20, skip = 0 } = {}) {
+    const query = {};
+
+    if (filters.logistics_account_id) {
+        query.logistics_account_id = filters.logistics_account_id;
+    }
+
+    if (filters.status) {
+        query.status = filters.status;
+    }
+
+    if (filters.tracking_id) {
+        query.tracking_id = filters.tracking_id;
+    }
+
+    if (filters.from_city_id) {
+        query.from_city_id = filters.from_city_id;
+    }
+
+    if (filters.to_city_id) {
+        query.to_city_id = filters.to_city_id;
+    }
+
+    const [items, total] = await Promise.all([
+        ShipmentsModel.find(query)
+            .sort({ created_at: -1 })
+            .skip(skip)
+            .limit(limit),
+        ShipmentsModel.countDocuments(query),
+    ]);
+
+    return { items, total };
+}
+
+module.exports = {
+    createShipment,
+    findById,
+    findByTrackingId,
+    existsByTrackingId,
+    listShipments,
+};
