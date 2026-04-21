@@ -10,7 +10,7 @@ async function findById(id) {
 
 async function updateById(id, updates) {
   return AccountsModel.findByIdAndUpdate(id, updates, {
-    new: true,
+    returnDocument: 'after',
     runValidators: true,
   });
 }

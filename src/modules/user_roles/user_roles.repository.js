@@ -40,7 +40,7 @@ async function findUserRoleById(userRoleId) {
 }
 
 async function updateUserRoleById(userRoleId, updates) {
-  return UserRolesModel.findByIdAndUpdate(userRoleId, updates, { new: true, runValidators: true });
+  return UserRolesModel.findByIdAndUpdate(userRoleId, updates, { returnDocument: 'after', runValidators: true });
 }
 
 module.exports = {

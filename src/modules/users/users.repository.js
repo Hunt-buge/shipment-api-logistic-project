@@ -21,7 +21,7 @@ async function markPhoneAsVerified(userId) {
 }
 
 async function updateById(id, updates) {
-  return UsersModel.findByIdAndUpdate(id, updates, { new: true, runValidators: true });
+  return UsersModel.findByIdAndUpdate(id, updates, { returnDocument: 'after', runValidators: true });
 }
 
 module.exports = {
