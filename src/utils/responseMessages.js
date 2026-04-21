@@ -70,6 +70,18 @@ function mapReadableMessage(key) {
         'success.location_deactivated': 'Location deactivated successfully',
         'auth.otp_max_attempts_reached': 'Too many incorrect attempts. Please request a new code.',
         'auth.invalid_otp_code': 'Incorrect code. Please try again.',
+        'validation.coverage_account_type_not_allowed': 'Coverage is only allowed for logistics and operator accounts',
+        'validation.coverage_destination_not_found': 'One or more submitted cities were not found',
+        'validation.coverage_destination_not_city': 'One or more submitted destinations are not cities',
+        'validation.coverage_destination_not_active': 'One or more submitted cities are inactive',
+        'validation.coverage_duplicate_ship_from_ids': 'Duplicate city IDs found in ship_from_city_ids',
+        'validation.coverage_duplicate_deliver_to_ids': 'Duplicate city IDs found in deliver_to_city_ids',
+        'validation.ship_from_city_ids_must_be_array': 'ship_from_city_ids must be an array',
+        'validation.ship_from_city_ids_invalid': 'One or more ship_from_city_ids values are invalid',
+        'validation.deliver_to_city_ids_must_be_array': 'deliver_to_city_ids must be an array',
+        'validation.deliver_to_city_ids_invalid': 'One or more deliver_to_city_ids values are invalid',
+        'success.account_coverage_fetched': 'Coverage fetched successfully',
+        'success.account_coverage_synced': 'Coverage synced successfully',
 
     };
 

@@ -23,7 +23,13 @@
         "locationIdInvalid": "validation.location_id_invalid",
         "locationAlreadyExists": "validation.location_already_exists",
         "businessAccountLocationLimitReached": "validation.business_account_location_limit_reached",
-        "isActiveInvalid": "validation.is_active_invalid"
+        "isActiveInvalid": "validation.is_active_invalid",
+        "coverageAccountTypeNotAllowed": "validation.coverage_account_type_not_allowed",
+        "coverageDestinationNotFound": "validation.coverage_destination_not_found",
+        "coverageDestinationNotCity": "validation.coverage_destination_not_city",
+        "coverageDestinationNotActive": "validation.coverage_destination_not_active",
+        "coverageDuplicateShipFromIds": "validation.coverage_duplicate_ship_from_ids",
+        "coverageDuplicateDeliverToIds": "validation.coverage_duplicate_deliver_to_ids"
     },
     "success": {
         "accountCreated": "success.account_created",
@@ -58,7 +64,9 @@
         "locationsFetched": "success.locations_fetched",
         "locationFetched": "success.location_fetched",
         "locationUpdated": "success.location_updated",
-        "locationDeactivated": "success.location_deactivated"
+        "locationDeactivated": "success.location_deactivated",
+        "accountCoverageFetched": "success.account_coverage_fetched",
+        "accountCoverageSynced": "success.account_coverage_synced"
     },
     "accounts": {
         "userAlreadyHasRole": "account.user_already_has_role",
