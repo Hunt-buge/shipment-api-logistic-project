@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const swaggerUi = require('swagger-ui-express');
 const swaggerSpec = require('./config/swagger');
+const { LABEL_STORAGE_ROOT } = require('./modules/shipments/label/storage/localLabelStorage');
 const accountsRoutes = require('./modules/accounts/accounts.routes');
 const authRoutes = require('./modules/auth/auth.routes');
 const destinationsRoutes = require('./modules/destinations/destinations.routes');
@@ -13,10 +14,14 @@ const accountCoverageRoutes = require('./modules/account_coverage/account_covera
 const shipmentsRoutes = require('./modules/shipments/shipments.routes');
 
 const app = express();
+const storageDriver = (process.env.LABEL_STORAGE_DRIVER || 'local').toLowerCase();
 
 // middleware first
 app.use(cors());
 app.use(express.json());
+if (storageDriver === 'local') {
+  app.use('/labels', express.static(LABEL_STORAGE_ROOT));
+}
 
 // swagger docs
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));

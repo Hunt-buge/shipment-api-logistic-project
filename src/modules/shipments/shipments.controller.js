@@ -66,6 +66,15 @@ function mapCreateErrors(error) {
         shipment_sender_location_account_mismatch: messageKeys.validation.shipmentSenderLocationAccountMismatch,
         shipment_tracking_generation_failed: messageKeys.validation.shipmentTrackingGenerationFailed,
         shipment_operation_failed: messageKeys.validation.shipmentOperationFailed,
+        shipment_labels_generation_in_progress: messageKeys.validation.shipmentLabelsGenerationInProgress,
+        shipment_labels_lock_lost: messageKeys.validation.shipmentLabelsLockLost,
+        shipment_labels_partial_state: messageKeys.validation.shipmentLabelsPartialState,
+        shipment_labels_not_found: messageKeys.validation.shipmentLabelsNotFound,
+        shipment_label_render_timeout: messageKeys.validation.shipmentLabelRenderTimeout,
+        shipment_label_template_failed: messageKeys.validation.shipmentLabelTemplateFailed,
+        shipment_label_barcode_failed: messageKeys.validation.shipmentLabelBarcodeFailed,
+        shipment_label_storage_failed: messageKeys.validation.shipmentLabelStorageFailed,
+        shipment_label_generation_failed: messageKeys.validation.shipmentLabelGenerationFailed,
     };
 
     return mapping[error.message];
@@ -95,6 +104,46 @@ async function createShipment(req, res) {
             },
         });
     } catch (error) {
+        return handleShipmentError(res, error, 400);
+    }
+}
+
+async function generateLabels(req, res) {
+    try {
+        const { id } = req.params;
+        const regenerate = req.body?.regenerate === true;
+        const generated_by = req.user.user_id;
+
+        const result = await shipmentsService.generateLabels(id, { regenerate, generated_by });
+
+        return res.status(200).json({
+            message_key: messageKeys.success.shipmentLabelsGenerated,
+            message: mapReadableMessage(messageKeys.success.shipmentLabelsGenerated),
+            data: {
+                shipment_id: result.shipment._id,
+                tracking_id: result.shipment.tracking_id,
+                version: result.version,
+                labels: result.labels.map((label) => ({
+                    package_index: label.package_index,
+                    package_tracking_id: label.package_tracking_id,
+                    label_url: label.label_url,
+                    file_path: label.label_url && !String(label.label_url).startsWith('http') ? label.label_url : undefined,
+                })),
+            },
+        });
+    } catch (error) {
+        console.error('[LABEL_GEN_RESPONSE]', {
+            endpoint: 'POST /shipments/:id/generate-labels',
+            error_message: error.message,
+        });
+
+        if (
+            error.message === 'shipment_labels_generation_in_progress'
+            || error.message === 'shipment_labels_lock_lost'
+        ) {
+            return handleShipmentError(res, error, 409);
+        }
+
         return handleShipmentError(res, error, 400);
     }
 }
@@ -175,6 +224,7 @@ async function listShipments(req, res) {
 
 module.exports = {
     createShipment,
+    generateLabels,
     getShipmentById,
     getShipmentByTrackingId,
     listShipments,

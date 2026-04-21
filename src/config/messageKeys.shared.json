@@ -57,7 +57,17 @@
         "shipmentSenderLocationAccountMismatch": "validation.shipment_sender_location_account_mismatch",
         "shipmentSenderLocationInactive": "validation.shipment_sender_location_inactive",
         "shipmentTrackingGenerationFailed": "validation.shipment_tracking_generation_failed",
-        "shipmentOperationFailed": "validation.shipment_operation_failed"
+        "shipmentOperationFailed": "validation.shipment_operation_failed",
+        "shipmentLabelsGenerationInProgress": "validation.shipment_labels_generation_in_progress",
+        "shipmentLabelsLockLost": "validation.shipment_labels_lock_lost",
+        "shipmentLabelsPartialState": "validation.shipment_labels_partial_state",
+        "shipmentLabelsNotFound": "validation.shipment_labels_not_found",
+        "shipmentLabelRenderTimeout": "validation.shipment_label_render_timeout",
+        "shipmentLabelTemplateFailed": "validation.shipment_label_template_failed",
+        "shipmentLabelBarcodeFailed": "validation.shipment_label_barcode_failed",
+        "shipmentLabelStorageFailed": "validation.shipment_label_storage_failed",
+        "shipmentLabelPackageCountMismatch": "validation.shipment_label_package_count_mismatch",
+        "shipmentLabelGenerationFailed": "validation.shipment_label_generation_failed"
     },
     "success": {
         "accountCreated": "success.account_created",
@@ -97,7 +107,8 @@
         "accountCoverageSynced": "success.account_coverage_synced",
         "shipmentCreated": "success.shipment_created",
         "shipmentFetched": "success.shipment_fetched",
-        "shipmentsFetched": "success.shipments_fetched"
+        "shipmentsFetched": "success.shipments_fetched",
+        "shipmentLabelsGenerated": "success.shipment_labels_generated"
     },
     "accounts": {
         "userAlreadyHasRole": "account.user_already_has_role",

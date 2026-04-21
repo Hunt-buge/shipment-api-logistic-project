@@ -116,9 +116,15 @@ const listShipmentsValidation = [
     query('page').optional().isInt({ min: 1 }).withMessage('validation.page_invalid'),
 ];
 
+const generateLabelsValidation = [
+    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
+    body('regenerate').optional().isBoolean().withMessage('validation.regenerate_invalid'),
+];
+
 module.exports = {
     createShipmentValidation,
     getShipmentByIdValidation,
     getShipmentByTrackingValidation,
     listShipmentsValidation,
+    generateLabelsValidation,
 };

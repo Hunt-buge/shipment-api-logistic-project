@@ -134,9 +134,21 @@ function mapReadableMessage(key) {
         'validation.shipment_status_invalid': 'Invalid shipment status value',
         'validation.limit_invalid': 'limit must be an integer between 1 and 100',
         'validation.page_invalid': 'page must be an integer greater than or equal to 1',
+        'validation.regenerate_invalid': 'regenerate must be a boolean',
+        'validation.shipment_labels_generation_in_progress': 'Label generation is already in progress for this shipment',
+        'validation.shipment_labels_lock_lost': 'Label generation lock was lost during processing; please retry',
+        'validation.shipment_labels_partial_state': 'Shipment labels are in a partial state; use regenerate=true to recover',
+        'validation.shipment_labels_not_found': 'Shipment or shipment packages were not found for label generation',
+        'validation.shipment_label_render_timeout': 'Shipment label rendering timed out',
+        'validation.shipment_label_template_failed': 'Shipment label template processing failed',
+        'validation.shipment_label_barcode_failed': 'Shipment label barcode generation failed',
+        'validation.shipment_label_storage_failed': 'Shipment label storage failed',
+        'validation.shipment_label_package_count_mismatch': 'Shipment package count does not match the number of packages provided',
+        'validation.shipment_label_generation_failed': 'Shipment label generation failed',
         'success.shipment_created': 'Shipment created successfully',
         'success.shipment_fetched': 'Shipment fetched successfully',
         'success.shipments_fetched': 'Shipments fetched successfully',
+        'success.shipment_labels_generated': 'Shipment labels generated successfully',
 
     };
 

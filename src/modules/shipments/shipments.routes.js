@@ -8,6 +8,7 @@ const {
     getShipmentByIdValidation,
     getShipmentByTrackingValidation,
     listShipmentsValidation,
+    generateLabelsValidation,
 } = require('./shipments.validation');
 
 const router = express.Router();
@@ -31,6 +32,15 @@ router.post(
     createShipmentValidation,
     validateRequest,
     shipmentsController.createShipment
+);
+
+router.post(
+    '/:id/generate-labels',
+    authMiddleware,
+    requireOperatorAdmin,
+    generateLabelsValidation,
+    validateRequest,
+    shipmentsController.generateLabels
 );
 
 /**
