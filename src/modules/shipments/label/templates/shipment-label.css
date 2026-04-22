@@ -1,3 +1,52 @@
+@font-face {
+    font-family: 'Cairo';
+    src: url('../fonts/Cairo-Regular.ttf') format('truetype');
+    font-weight: 400;
+    font-style: normal;
+}
+
+@font-face {
+    font-family: 'Cairo';
+    src: url('../fonts/Cairo-SemiBold.ttf') format('truetype');
+    font-weight: 600;
+    font-style: normal;
+}
+
+@font-face {
+    font-family: 'Cairo';
+    src: url('../fonts/Cairo-Bold.ttf') format('truetype');
+    font-weight: 700;
+    font-style: normal;
+}
+
+@font-face {
+    font-family: 'Inter';
+    src: url('../fonts/Inter-Regular.ttf') format('truetype');
+    font-weight: 400;
+    font-style: normal;
+}
+
+@font-face {
+    font-family: 'Inter';
+    src: url('../fonts/Inter-Bold.ttf') format('truetype');
+    font-weight: 700;
+    font-style: normal;
+}
+
+@font-face {
+    font-family: 'Barlow';
+    src: url('../fonts/Barlow-Regular.ttf') format('truetype');
+    font-weight: 400;
+    font-style: normal;
+}
+
+@font-face {
+    font-family: 'Barlow';
+    src: url('../fonts/Barlow-Bold.ttf') format('truetype');
+    font-weight: 700;
+    font-style: normal;
+}
+
 * {
     box-sizing: border-box;
     margin: 0;
@@ -47,7 +96,7 @@ body {
     min-width: 0;
     color: #fff;
     text-align: right;
-    font-family: Cairo, -apple-system, Roboto, Helvetica, sans-serif;
+    font-family: 'Cairo', Arial, sans-serif;
     font-size: 12px;
     font-weight: 700;
     overflow: hidden;
@@ -113,7 +162,7 @@ body {
 .person-role-label {
     color: #000;
     text-align: right;
-    font-family: Cairo, -apple-system, Roboto, Helvetica, sans-serif;
+    font-family: 'Cairo', Arial, sans-serif;
     font-size: 12px;
     font-weight: 400;
 }
@@ -121,7 +170,7 @@ body {
 .person-name {
     color: #000;
     text-align: right;
-    font-family: Cairo, -apple-system, Roboto, Helvetica, sans-serif;
+    font-family: 'Cairo', Arial, sans-serif;
     font-size: 20px;
     font-weight: 700;
     line-height: 28px;
@@ -135,7 +184,7 @@ body {
 .person-phone {
     color: #000;
     text-align: right;
-    font-family: Inter, -apple-system, Roboto, Helvetica, sans-serif;
+    font-family: 'Inter', Arial, sans-serif;
     font-size: 14px;
     font-weight: 400;
     padding-top: 2px;
@@ -162,7 +211,7 @@ body {
 .address-label-text {
     color: #000;
     text-align: right;
-    font-family: Cairo, -apple-system, Roboto, Helvetica, sans-serif;
+    font-family: 'Cairo', Arial, sans-serif;
     font-size: 12px;
     font-weight: 700;
 }
@@ -185,7 +234,7 @@ body {
     max-width: 100%;
     color: #000;
     text-align: right;
-    font-family: Cairo, -apple-system, Roboto, Helvetica, sans-serif;
+    font-family: 'Cairo', Arial, sans-serif;
     font-size: 12px;
     font-weight: 400;
     white-space: normal;
@@ -232,7 +281,7 @@ body {
 .tracking-number {
     color: #000;
     text-align: right;
-    font-family: Barlow, -apple-system, Roboto, Helvetica, sans-serif;
+    font-family: 'Barlow', Arial, sans-serif;
     font-size: 45px;
     font-weight: 700;
     white-space: nowrap;
@@ -302,7 +351,7 @@ body {
 .city-name {
     color: #000;
     text-align: right;
-    font-family: Cairo, -apple-system, Roboto, Helvetica, sans-serif;
+    font-family: 'Cairo', Arial, sans-serif;
     font-size: var(--route-city-font-size);
     font-weight: 700;
     white-space: nowrap;
@@ -365,7 +414,7 @@ body {
 .delivery-badge-text {
     color: #fff;
     text-align: right;
-    font-family: Cairo, -apple-system, Roboto, Helvetica, sans-serif;
+    font-family: 'Cairo', Arial, sans-serif;
     font-size: 12px;
     font-weight: 700;
 }
@@ -399,7 +448,7 @@ body {
     align-self: stretch;
     color: #000;
     text-align: center;
-    font-family: Cairo, -apple-system, Roboto, Helvetica, sans-serif;
+    font-family: 'Cairo', Arial, sans-serif;
     font-size: 12px;
     font-weight: 400;
     line-height: 16px;
@@ -409,7 +458,7 @@ body {
     align-self: stretch;
     color: #000;
     text-align: center;
-    font-family: Inter, -apple-system, Roboto, Helvetica, sans-serif;
+    font-family: 'Inter', Arial, sans-serif;
     font-size: 20px;
     font-weight: 700;
 }
@@ -453,7 +502,7 @@ body {
 .slogan-text {
     color: #000;
     text-align: right;
-    font-family: Cairo, -apple-system, Roboto, Helvetica, sans-serif;
+    font-family: 'Cairo', Arial, sans-serif;
     font-size: 12px;
     font-weight: 400;
     line-height: 16px;
@@ -472,7 +521,7 @@ body {
 .date-badge-text {
     color: #fff;
     text-align: right;
-    font-family: Barlow, -apple-system, Roboto, Helvetica, sans-serif;
+    font-family: 'Barlow', Arial, sans-serif;
     font-size: 12px;
     font-weight: 700;
 }

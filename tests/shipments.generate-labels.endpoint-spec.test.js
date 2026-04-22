@@ -85,4 +85,25 @@ describe('POST /shipments/:id/generate-labels', () => {
         expect(res.status).toBe(400);
         expect(Array.isArray(res.body.errors)).toBe(true);
     });
+
+    it('rejects package_indices explicitly in v1', async () => {
+        const res = await request(app)
+            .post(`/shipments/${SHIPMENT_ID}/generate-labels`)
+            .send({ package_indices: [1, 2] });
+
+        expect(res.status).toBe(400);
+        expect(res.body.message_key).toBe('validation.shipment_labels_package_indices_not_supported');
+        expect(shipmentsService.generateLabels).not.toHaveBeenCalled();
+    });
+
+    it('maps cancelled shipment generation error', async () => {
+        shipmentsService.generateLabels.mockRejectedValue(new Error('shipment_labels_cancelled_not_allowed'));
+
+        const res = await request(app)
+            .post(`/shipments/${SHIPMENT_ID}/generate-labels`)
+            .send({ regenerate: true });
+
+        expect(res.status).toBe(400);
+        expect(res.body.message_key).toBe('validation.shipment_labels_cancelled_not_allowed');
+    });
 });

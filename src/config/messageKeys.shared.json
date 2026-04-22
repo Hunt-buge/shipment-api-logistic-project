@@ -68,7 +68,9 @@
         "shipmentLabelQrcodeFailed": "validation.shipment_label_qrcode_failed",
         "shipmentLabelStorageFailed": "validation.shipment_label_storage_failed",
         "shipmentLabelPackageCountMismatch": "validation.shipment_label_package_count_mismatch",
-        "shipmentLabelGenerationFailed": "validation.shipment_label_generation_failed"
+        "shipmentLabelGenerationFailed": "validation.shipment_label_generation_failed",
+        "shipmentLabelsCancelledNotAllowed": "validation.shipment_labels_cancelled_not_allowed",
+        "shipmentLabelsPackageIndicesNotSupported": "validation.shipment_labels_package_indices_not_supported"
     },
     "success": {
         "accountCreated": "success.account_created",

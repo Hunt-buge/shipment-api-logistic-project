@@ -81,6 +81,8 @@ function mapCreateErrors(error) {
         shipment_label_storage_failed: messageKeys.validation.shipmentLabelStorageFailed,
         shipment_label_package_count_mismatch: messageKeys.validation.shipmentLabelPackageCountMismatch,
         shipment_label_generation_failed: messageKeys.validation.shipmentLabelGenerationFailed,
+        shipment_labels_cancelled_not_allowed: messageKeys.validation.shipmentLabelsCancelledNotAllowed,
+        shipment_labels_package_indices_not_supported: messageKeys.validation.shipmentLabelsPackageIndicesNotSupported,
     };
 
     return mapping[error.message];
@@ -118,9 +120,14 @@ async function generateLabels(req, res) {
     try {
         const { id } = req.params;
         const regenerate = req.body?.regenerate === true;
+        const package_indices = req.body?.package_indices;
         const generated_by = req.user.user_id;
 
-        const result = await shipmentsService.generateLabels(id, { regenerate, generated_by });
+        if (package_indices !== undefined) {
+            return handleShipmentError(res, new Error('shipment_labels_package_indices_not_supported'), 400);
+        }
+
+        const result = await shipmentsService.generateLabels(id, { regenerate, generated_by, package_indices });
 
         return res.status(200).json({
             message_key: messageKeys.success.shipmentLabelsGenerated,

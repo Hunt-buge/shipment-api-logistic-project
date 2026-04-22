@@ -146,6 +146,8 @@ function mapReadableMessage(key) {
         'validation.shipment_label_storage_failed': 'Shipment label storage failed',
         'validation.shipment_label_package_count_mismatch': 'Shipment package count does not match the number of packages provided',
         'validation.shipment_label_generation_failed': 'Shipment label generation failed',
+        'validation.shipment_labels_cancelled_not_allowed': 'Shipment labels cannot be generated for cancelled shipments',
+        'validation.shipment_labels_package_indices_not_supported': 'package_indices is not supported for shipment label generation in v1',
         'success.shipment_created': 'Shipment created successfully',
         'success.shipment_fetched': 'Shipment fetched successfully',
         'success.shipments_fetched': 'Shipments fetched successfully',

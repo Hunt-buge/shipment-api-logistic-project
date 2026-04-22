@@ -5,11 +5,6 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Shipment Label</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-        href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;700&family=Cairo:wght@400;700&family=Inter:wght@400;700&display=swap"
-        rel="stylesheet" />
     <link rel="stylesheet" href="./shipment-label.css" />
 </head>
 
@@ -25,7 +20,7 @@
                     <path d="M10 10L8 10L8 12.6667L3.33333 8L8 3.33333L8 6L10 6L10 10Z" stroke="white"
                         stroke-width="1.33" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
-                <span class="destination-badge-text">DEIR EL ZUIR</span>
+                <span class="destination-badge-text">{{destination_badge_text}}</span>
                 <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
                     <path d="M12.6666 10L12.6666 6" stroke="white" stroke-width="1.33" stroke-linecap="round"
                         stroke-linejoin="round" />
@@ -68,8 +63,8 @@
             <div class="recipient-section">
                 <div class="person-info">
                     <span class="person-role-label">المستلم</span>
-                    <span class="person-name">أحمد بشير</span>
-                    <span class="person-phone">093 888 8797</span>
+                    <span class="person-name">{{recipient_name}}</span>
+                    <span class="person-phone">{{recipient_phone}}</span>
                 </div>
                 <div class="address-block">
                     <div class="address-label-row">
@@ -84,11 +79,11 @@
                         </svg>
                     </div>
                     <div class="city-area-row">
-                        <span class="area-text">حي طيزي</span>
-                        <span class="city-text">دمشق</span>
+                        <span class="area-text">{{recipient_area}}</span>
+                        <span class="city-text">{{recipient_city}}</span>
                     </div>
                     <div class="address-details-row">
-                        <span class="address-details-text">تفاصيل تانية</span>
+                        <span class="address-details-text">{{recipient_address_details}}</span>
                     </div>
                 </div>
             </div>
@@ -99,8 +94,8 @@
             <div class="sender-section">
                 <div class="person-info">
                     <span class="person-role-label">المرسل</span>
-                    <span class="person-name">فارس الشواف</span>
-                    <span class="person-phone">093 888 8797</span>
+                    <span class="person-name">{{sender_name}}</span>
+                    <span class="person-phone">{{sender_phone}}</span>
                 </div>
             </div>
         </div>
@@ -112,7 +107,7 @@
 
         <!-- Tracking Number -->
         <div class="tracking-number-row">
-            <span class="tracking-number">1722 1749 7848</span>
+            <span class="tracking-number">{{tracking_id}}</span>
         </div>
 
         <!-- Divider -->
@@ -123,18 +118,16 @@
         <!-- Route + QR Code -->
         <div class="route-qr-row">
             <div class="city-to-city">
-                <span class="city-name">دير الزور</span>
+                <span class="city-name">{{to_city_name}}</span>
                 <div class="route-arrow">
                     <svg width="37" height="40" viewBox="0 0 37 40" fill="none" xmlns="http://www.w3.org/2000/svg">
                         <path d="M26.8 24.2L26.8 29.6L10 20.4875L26.8 10L26.8 16.1L26.8 24.2Z" fill="black"
                             stroke="black" stroke-width="1.33" stroke-linecap="round" stroke-linejoin="round" />
                     </svg>
                 </div>
-                <span class="city-name">حماه</span>
+                <span class="city-name">{{from_city_name}}</span>
             </div>
-            <img class="qr-code"
-                src="https://api.builder.io/api/v1/image/assets/TEMP/3d7b35c8f5e6ffefa34416651f8238cdfcb8d21e?width=144"
-                alt="QR CODE" />
+            <img class="qr-code" src="{{qr_src}}" alt="QR CODE" />
         </div>
 
         <!-- Divider -->
@@ -145,7 +138,7 @@
         <!-- Delivery Method -->
         <div class="delivery-method-row">
             <div class="delivery-badge">
-                <span class="delivery-badge-text">استلام من الفرف</span>
+                <span class="delivery-badge-text">{{delivery_method_text}}</span>
                 <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
                     <path
                         d="M14.778 6.87124C14.778 6.80445 14.8181 6.74434 14.8315 6.67755C14.8632 6.56833 14.8855 6.45661 14.8982 6.3436V6.18998C14.9149 6.02118 14.9149 5.85116 14.8982 5.68236L14.6444 3.67864C14.5768 3.09016 14.3454 2.53248 13.9765 2.06898C13.6728 1.6847 13.2862 1.37399 12.8455 1.16004C12.4049 0.94608 11.9216 0.834404 11.4318 0.833344H4.57904C3.77891 0.836077 3.00749 1.13184 2.41061 1.66472C1.81374 2.1976 1.43276 2.93068 1.33968 3.72539L1.10591 5.83598C1.08921 5.99808 1.08921 6.16146 1.10591 6.32356V6.4705C1.11788 6.57488 1.14026 6.6778 1.17271 6.77774C1.18653 6.84333 1.20438 6.90802 1.22614 6.97143C1.22614 7.0449 1.28625 7.11169 1.31965 7.18516C1.35304 7.25863 1.37308 7.32542 1.41315 7.39221V11.4932C1.41492 12.4669 1.80251 13.4003 2.49105 14.0888C3.17958 14.7773 4.11292 15.1649 5.08665 15.1667H10.8908C11.3732 15.1667 11.8509 15.0717 12.2966 14.887C12.7423 14.7024 13.1472 14.4318 13.4883 14.0907C13.8295 13.7496 14.1 13.3447 14.2847 12.899C14.4693 12.4533 14.5643 11.9756 14.5643 11.4932V7.31874C14.6 7.25509 14.6291 7.18795 14.6511 7.11837C14.6994 7.03922 14.7418 6.95662 14.778 6.87124ZM11.4385 1.78845C11.7787 1.78927 12.1144 1.86652 12.4207 2.01449C12.7271 2.16247 12.9963 2.37739 13.2084 2.64338C13.4675 2.96617 13.6317 3.35468 13.6826 3.76547L13.9365 5.76919C13.9465 5.87805 13.9465 5.98761 13.9365 6.09647V6.21669C13.9396 6.27676 13.9396 6.33696 13.9365 6.39703C13.9365 6.45046 13.9031 6.51057 13.8763 6.57068C13.8682 6.60068 13.857 6.62977 13.8429 6.65751C13.8116 6.73204 13.7736 6.80358 13.7294 6.87124C13.676 6.94471 13.6292 7.01818 13.5758 7.08497C13.4167 7.26475 13.2214 7.40885 13.0027 7.50784C12.784 7.60684 12.5468 7.65848 12.3068 7.65938C11.8838 7.67175 11.4718 7.52372 11.1534 7.245C10.8351 6.96627 10.6339 6.57746 10.5902 6.15658L10.3832 3.77214L10.2162 1.76842L11.4385 1.78845ZM9.25441 1.78845V1.97547L9.59504 5.98292C9.61459 6.20064 9.58845 6.42004 9.51829 6.62707C9.44813 6.83409 9.3355 7.02419 9.18762 7.18516C9.03699 7.34007 8.85683 7.46321 8.65778 7.54729C8.45875 7.63137 8.24487 7.6747 8.02879 7.6747C7.81272 7.6747 7.59884 7.63137 7.3998 7.54729C7.20076 7.46321 7.0206 7.34007 6.86997 7.18516C6.72143 7.02797 6.60683 6.8419 6.53329 6.63852C6.45975 6.43514 6.42885 6.2188 6.44251 6.00296L6.58277 3.22446L6.67628 1.78845H9.25441ZM2.31483 3.83226C2.37408 3.27246 2.63796 2.75425 3.05582 2.37706C3.47369 1.99987 4.01612 1.79026 4.57904 1.78845H5.71449L5.43397 6.21669C5.40853 6.61776 5.2315 6.99414 4.93879 7.2695C4.64607 7.54485 4.25958 7.69856 3.8577 7.69945H3.65065C3.42866 7.69884 3.20929 7.65155 3.00677 7.56065C2.80425 7.46974 2.62312 7.33726 2.47513 7.1718C2.4247 7.1139 2.37997 7.05127 2.34155 6.98479C2.29731 6.91713 2.25931 6.84559 2.228 6.77106C2.22549 6.7511 2.22549 6.7309 2.228 6.71095C2.20202 6.65298 2.18188 6.59257 2.16789 6.53061C2.16409 6.4817 2.16409 6.43258 2.16789 6.38367C2.16467 6.34143 2.16467 6.29901 2.16789 6.25677C2.15789 6.15683 2.15789 6.05614 2.16789 5.95621L2.31483 3.83226ZM6.72303 14.1849V12.849C6.72303 12.4948 6.86377 12.155 7.11428 11.9045C7.3648 11.654 7.70457 11.5132 8.05885 11.5132C8.41313 11.5132 8.7529 11.654 9.00342 11.9045C9.25393 12.155 9.39467 12.4948 9.39467 12.849V14.1849H6.72303ZM10.9108 14.1849H10.3765V12.849C10.3765 12.2344 10.1323 11.6449 9.69767 11.2102C9.26303 10.7756 8.67353 10.5314 8.05885 10.5314C7.44417 10.5314 6.85467 10.7756 6.42003 11.2102C5.98538 11.6449 5.74121 12.2344 5.74121 12.849V14.1849H5.0733C4.36473 14.1849 3.68519 13.9034 3.18416 13.4023C2.68313 12.9013 2.40166 12.2218 2.40166 11.5132V8.34064C2.77847 8.55515 3.20373 8.67008 3.63729 8.6746H3.84434C4.24933 8.67259 4.64808 8.57471 5.00796 8.38897C5.36784 8.20322 5.67862 7.93489 5.91486 7.60594C5.97362 7.69867 6.04068 7.78586 6.11523 7.86643C6.35524 8.12412 6.64574 8.32963 6.96864 8.47014C7.29154 8.61066 7.63991 8.68318 7.99206 8.68318C8.34421 8.68318 8.69258 8.61066 9.01548 8.47014C9.33838 8.32963 9.62888 8.12412 9.86889 7.86643C9.9437 7.77968 10.0129 7.68821 10.0759 7.59259C10.4616 8.13298 11.0373 8.50762 11.6876 8.64139C12.3379 8.77517 13.0148 8.6582 13.5825 8.31393V11.5132C13.5825 11.8641 13.5134 12.2115 13.3791 12.5356C13.2448 12.8597 13.048 13.1543 12.8 13.4023C12.5519 13.6504 12.2574 13.8472 11.9332 13.9815C11.6091 14.1157 11.2617 14.1849 10.9108 14.1849Z"
@@ -175,7 +168,7 @@
                 </svg>
                 <div class="qty-info">
                     <span class="info-label">عدد الطرود</span>
-                    <span class="info-value">1 / 2</span>
+                    <span class="info-value">{{package_count_display}}</span>
                 </div>
             </div>
 
@@ -184,7 +177,7 @@
             <div class="cod-block">
                 <div class="cod-info">
                     <span class="info-label">الدفع عند الاستلام</span>
-                    <span class="info-value">12 USD</span>
+                    <span class="info-value">{{cod_amount_text}}</span>
                 </div>
                 <svg width="20" height="30" viewBox="0 0 20 30" fill="none" xmlns="http://www.w3.org/2000/svg">
                     <path
@@ -207,9 +200,7 @@
         </div>
 
         <!-- Barcode -->
-        <img class="barcode-image"
-            src="https://api.builder.io/api/v1/image/assets/TEMP/67799af5d975b7b82a9fdeb5912b74cc2527db8c?width=686"
-            alt="Barcode" />
+        <img class="barcode-image" src="{{barcode_src}}" alt="Barcode" />
 
         <!-- Divider -->
         <div class="divider-slim">
@@ -220,7 +211,7 @@
         <div class="label-footer">
             <span class="slogan-text">شحن آمن ... وصول سريع</span>
             <div class="date-badge">
-                <span class="date-badge-text">DATE: 01-12-2026</span>
+                <span class="date-badge-text">{{shipment_date_text}}</span>
             </div>
         </div>
 

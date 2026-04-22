@@ -441,11 +441,15 @@ async function withStorageRetry(operation) {
     throw lastError;
 }
 
-async function generateLabels(shipmentId, { regenerate = false, generated_by }) {
+async function generateLabels(shipmentId, { regenerate = false, generated_by, package_indices } = {}) {
     const errorId = `LBL-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
     if (!mongoose.isValidObjectId(generated_by)) {
         throw new Error('shipment_created_by_invalid');
+    }
+
+    if (package_indices !== undefined) {
+        throw new Error('shipment_labels_package_indices_not_supported');
     }
 
     console.log('[LABEL_GEN_START]', {
@@ -471,6 +475,10 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by }) 
         const shipment = await shipmentsRepository.findById(shipmentId);
         if (!shipment) {
             throw new Error('shipment_labels_not_found');
+        }
+
+        if (shipment.status === 'cancelled') {
+            throw new Error('shipment_labels_cancelled_not_allowed');
         }
 
         const packages = await shipmentPackagesRepository.findByShipmentId(shipmentId);
@@ -526,6 +534,34 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by }) 
         const labelPages = [];
         const packageRowsMeta = [];
 
+        // Generate barcode and QR once per shipment — tracking_id is the same for all packages.
+        let barcodeSvg;
+        try {
+            console.log('[LABEL_STEP]', { errorId, shipmentId, step: 'barcode_generate' });
+            barcodeSvg = generateCode128Svg(shipment.tracking_id);
+        } catch (error) {
+            console.error('[LABEL_BARCODE_FAILED]', {
+                errorId,
+                shipment_tracking_id: shipment.tracking_id,
+                error: error.message,
+            });
+            throw new Error('shipment_label_barcode_failed');
+        }
+
+        let qrSvg;
+        try {
+            console.log('[LABEL_STEP]', { errorId, shipmentId, step: 'qrcode_generate' });
+            qrSvg = generateQrCodeSvg(shipment.tracking_id);
+        } catch (error) {
+            console.error('[LABEL_QRCODE_FAILED]', {
+                errorId,
+                shipment_tracking_id: shipment.tracking_id,
+                error: error.message,
+            });
+            throw new Error('shipment_label_qrcode_failed');
+        }
+
+        const t0BuildHtml = Date.now();
         // Build one label page per package, then render all pages into one shipment PDF.
         for (const shipmentPackage of packages) {
             if (Date.now() >= nextLockExtendAt) {
@@ -541,40 +577,6 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by }) 
                 shipmentPackage,
                 resolvedNames,
             });
-
-            let barcodeSvg;
-            try {
-                console.log('[LABEL_STEP]', {
-                    errorId,
-                    step: 'barcode_generate',
-                    package_tracking_id: shipmentPackage.package_tracking_id,
-                });
-                barcodeSvg = generateCode128Svg(shipment.tracking_id);
-            } catch (error) {
-                console.error('[LABEL_BARCODE_FAILED]', {
-                    errorId,
-                    package_tracking_id: shipmentPackage.package_tracking_id,
-                    error: error.message,
-                });
-                throw new Error('shipment_label_barcode_failed');
-            }
-
-            let qrSvg;
-            try {
-                console.log('[LABEL_STEP]', {
-                    errorId,
-                    step: 'qrcode_generate',
-                    shipment_tracking_id: shipment.tracking_id,
-                });
-                qrSvg = generateQrCodeSvg(shipment.tracking_id);
-            } catch (error) {
-                console.error('[LABEL_QRCODE_FAILED]', {
-                    errorId,
-                    shipment_tracking_id: shipment.tracking_id,
-                    error: error.message,
-                });
-                throw new Error('shipment_label_qrcode_failed');
-            }
 
             console.log('[LABEL_STEP]', { errorId, step: 'template_data_ready' });
 
@@ -597,6 +599,7 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by }) 
                 package_index: shipmentPackage.package_index,
             });
         }
+        console.log('[LABEL_STEP]', { errorId, shipmentId, step: 'build_html_done', durationMs: Date.now() - t0BuildHtml });
 
         if (Date.now() >= nextLockExtendAt) {
             const extended = await labelLockRepository.extendLock(shipmentId, lockOwner, LOCK_TTL_MS);
@@ -630,9 +633,11 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by }) 
                 step: 'render_pdf_multipage',
                 pages: labelPages.length,
             });
+            const t0Render = Date.now();
             shipmentPdfBuffer = await renderShipmentLabel(multiPageHtml, {
                 timeoutMs: Number(process.env.SHIPMENT_LABEL_RENDER_TIMEOUT_MS || 15000),
             });
+            console.log('[LABEL_STEP]', { errorId, shipmentId, step: 'render_done', durationMs: Date.now() - t0Render });
 
             const lockExtendedAfterRender = await labelLockRepository.extendLock(shipmentId, lockOwner, LOCK_TTL_MS);
             if (!lockExtendedAfterRender) {
@@ -673,7 +678,9 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by }) 
                 step: 'storage_upload',
                 storage_key: storageKey,
             });
+            const t0Upload = Date.now();
             stored = await withStorageRetry(() => labelStorageAdapter.putPdf(shipmentPdfBuffer, storageKey));
+            console.log('[LABEL_STEP]', { errorId, shipmentId, step: 'upload_done', durationMs: Date.now() - t0Upload });
         } catch (error) {
             console.error('[LABEL_STORAGE_FAILED]', {
                 errorId,
@@ -789,6 +796,8 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by }) 
             'shipment_label_storage_failed',
             'shipment_label_generation_failed',
             'shipment_label_package_count_mismatch',
+            'shipment_labels_cancelled_not_allowed',
+            'shipment_labels_package_indices_not_supported',
         ]);
 
         if (

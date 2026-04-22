@@ -44,7 +44,8 @@ async function renderShipmentLabel(html, { timeoutMs = 15000 } = {}) {
 
     try {
         const renderPromise = (async () => {
-            await page.setContent(html, { waitUntil: 'networkidle0' });
+            await page.setContent(html, { waitUntil: 'domcontentloaded' });
+            await page.evaluateHandle('document.fonts.ready');
             const pdfBuffer = await page.pdf({
                 width: '100mm',
                 height: '150mm',

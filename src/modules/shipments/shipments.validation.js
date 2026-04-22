@@ -119,6 +119,8 @@ const listShipmentsValidation = [
 const generateLabelsValidation = [
     param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
     body('regenerate').optional().isBoolean().withMessage('validation.regenerate_invalid'),
+    // Accepted for explicit v1 rejection in controller/service; partial generation is not supported.
+    body('package_indices').optional(),
 ];
 
 module.exports = {
