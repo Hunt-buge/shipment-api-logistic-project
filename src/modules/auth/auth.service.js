@@ -2,8 +2,8 @@ const otpRequestsService = require('../otp_requests/otp_requests.service');
 const usersService = require('../users/users.service');
 const sessionsService = require('../sessions/sessions.service');
 const { generateAccessToken } = require('../../utils/jwt');
-
 const userRolesService = require('../user_roles/user_roles.service');
+const { isDevBypassAttempt } = require('../../config/devBypass');
 
 const { SUPPORTED_OTP_CHANNELS } = otpRequestsService;
 
@@ -24,12 +24,20 @@ async function verifyCode({ phone_number, purpose, code }) {
         throw new Error('user_not_found');
     }
 
-    // 2. verify OTP
-    const verifiedOtpRequest = await otpRequestsService.verifyOtp({
-        phone_number,
-        purpose,
-        code,
-    });
+    // 2. verify OTP — or accept dev bypass in non-production environments
+    let verifiedOtpRequest;
+    if (isDevBypassAttempt(code)) {
+        console.warn(
+            `[DEV OTP BYPASS] Bypass used | phone=${phone_number} | env=${process.env.NODE_ENV || 'undefined'} | time=${new Date().toISOString()}`
+        );
+        verifiedOtpRequest = { channel: 'whatsapp' };
+    } else {
+        verifiedOtpRequest = await otpRequestsService.verifyOtp({
+            phone_number,
+            purpose,
+            code,
+        });
+    }
 
     // 3. check user has at least one active account
     const accountRolePairs = await userRolesService.getUserAccountsWithRoles(user._id);

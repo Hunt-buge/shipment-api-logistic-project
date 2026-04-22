@@ -2,6 +2,7 @@ require('dotenv').config();
 
 const app = require('./app');
 const connectDb = require('./config/db');
+const { validateDevBypassConfig } = require('./config/devBypass');
 
 const PORT = process.env.PORT || 3000;
 
@@ -20,6 +21,7 @@ function validateStorageConfig() {
 
 async function startServer() {
   validateStorageConfig();
+  validateDevBypassConfig();
   await connectDb();
 
   app.listen(PORT, () => {
