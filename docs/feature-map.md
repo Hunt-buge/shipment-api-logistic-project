@@ -143,4 +143,4 @@ Notes:
 2. Sidebar includes routes for `/master-data/locations` and `/settings`, but those pages do not exist yet.
 3. Shared `src/hooks/` and shared `components/forms` / `components/tables` layers are still empty.
 4. Users feature is basic; it currently supports listing and add-user only.
-5. Account Routes and Pickup Locations features exist in the API but have no portal implementation yet.
+5. Pickup Locations legacy naming may appear in older references, but active API master-data serviceability is coverage-based.

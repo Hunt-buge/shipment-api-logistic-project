@@ -5,9 +5,8 @@
 ### Phase 1 — Backend foundation
 - Destinations module
 - Package types module
-- Routes module
-- Account routes module
 - Locations module
+- Account coverage module
 - One-time DB migration for existing environments: rename Mongo collection `pickup_locations` -> `locations` via `npm run migrate:rename-pickup-locations`
 - Auth endpoints: POST /auth/request-code, POST /auth/verify-code, GET /auth/me
 - Access middleware: authMiddleware, requireAccountContext, requireAccountRoles, requireOperatorAdmin
