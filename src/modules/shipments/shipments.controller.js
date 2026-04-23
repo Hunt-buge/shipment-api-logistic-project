@@ -135,7 +135,12 @@ async function generateLabels(req, res) {
             return handleShipmentError(res, new Error('shipment_labels_package_indices_not_supported'), 400);
         }
 
-        const result = await shipmentsService.generateLabels(id, { regenerate, generated_by, package_indices });
+        const result = await shipmentsService.generateLabels(id, {
+            regenerate,
+            generated_by,
+            package_indices,
+            account: req.account,
+        });
 
         return res.status(200).json({
             message_key: messageKeys.success.shipmentLabelsGenerated,
@@ -169,6 +174,10 @@ async function generateLabels(req, res) {
 
         if (error.message === 'shipment_label_qrcode_failed') {
             return handleShipmentError(res, error, 500);
+        }
+
+        if (error.message === 'shipment_logistics_account_context_mismatch') {
+            return handleShipmentError(res, error, 403);
         }
 
         return handleShipmentError(res, error, 400);

@@ -1,7 +1,6 @@
 const express = require('express');
 const shipmentsController = require('./shipments.controller');
 const authMiddleware = require('../../middleware/auth.middleware');
-const requireOperatorAdmin = require('../../middleware/requireOperatorAdmin');
 const requireAccountContext = require('../../middleware/requireAccountContext');
 const requireAccountRoles = require('../../middleware/requireAccountRoles');
 const validateRequest = require('../../middleware/validateRequest');
@@ -40,7 +39,8 @@ router.post(
 router.post(
     '/:id/generate-labels',
     authMiddleware,
-    requireOperatorAdmin,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations']),
     generateLabelsValidation,
     validateRequest,
     shipmentsController.generateLabels
@@ -58,7 +58,7 @@ router.post(
 router.get(
     '/by-tracking/:tracking_id',
     authMiddleware,
-    requireOperatorAdmin,
+    require('../../middleware/requireOperatorAdmin'),
     getShipmentByTrackingValidation,
     validateRequest,
     shipmentsController.getShipmentByTrackingId
@@ -76,7 +76,7 @@ router.get(
 router.get(
     '/:id',
     authMiddleware,
-    requireOperatorAdmin,
+    require('../../middleware/requireOperatorAdmin'),
     getShipmentByIdValidation,
     validateRequest,
     shipmentsController.getShipmentById
@@ -94,7 +94,7 @@ router.get(
 router.get(
     '/',
     authMiddleware,
-    requireOperatorAdmin,
+    require('../../middleware/requireOperatorAdmin'),
     listShipmentsValidation,
     validateRequest,
     shipmentsController.listShipments

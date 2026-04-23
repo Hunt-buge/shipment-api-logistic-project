@@ -6,7 +6,16 @@ jest.mock('../src/middleware/auth.middleware', () => (req, res, next) => {
     next();
 });
 
-jest.mock('../src/middleware/requireOperatorAdmin', () => (req, res, next) => next());
+jest.mock('../src/middleware/requireAccountContext', () => (req, res, next) => {
+    req.account = { _id: '507f1f77bcf86cd799439099', account_type: 'logistics', is_active: true };
+    req.activeMembership = { _id: '507f1f77bcf86cd799439012', role: 'admin' };
+    req.userRoles = [
+        { account_id: { _id: '507f1f77bcf86cd799439099' }, role: 'admin' },
+    ];
+    next();
+});
+
+jest.mock('../src/middleware/requireAccountRoles', () => () => (req, res, next) => next());
 
 jest.mock('../src/modules/shipments/shipments.service', () => ({
     createShipment: jest.fn(),
@@ -62,7 +71,10 @@ describe('POST /shipments/:id/generate-labels', () => {
 
         expect(shipmentsService.generateLabels).toHaveBeenCalledWith(
             SHIPMENT_ID,
-            expect.objectContaining({ regenerate: true })
+            expect.objectContaining({
+                regenerate: true,
+                account: expect.objectContaining({ _id: '507f1f77bcf86cd799439099' }),
+            })
         );
     });
 
@@ -105,5 +117,16 @@ describe('POST /shipments/:id/generate-labels', () => {
 
         expect(res.status).toBe(400);
         expect(res.body.message_key).toBe('validation.shipment_labels_cancelled_not_allowed');
+    });
+
+    it('returns 403 when shipment belongs to a different logistics account', async () => {
+        shipmentsService.generateLabels.mockRejectedValue(new Error('shipment_logistics_account_context_mismatch'));
+
+        const res = await request(app)
+            .post(`/shipments/${SHIPMENT_ID}/generate-labels`)
+            .send({ regenerate: true });
+
+        expect(res.status).toBe(403);
+        expect(res.body.message_key).toBe('validation.shipment_logistics_account_context_mismatch');
     });
 });

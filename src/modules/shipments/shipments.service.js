@@ -482,7 +482,7 @@ async function withStorageRetry(operation) {
     throw lastError;
 }
 
-async function generateLabels(shipmentId, { regenerate = false, generated_by, package_indices } = {}) {
+async function generateLabels(shipmentId, { regenerate = false, generated_by, package_indices, account } = {}) {
     const errorId = `LBL-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
     if (!mongoose.isValidObjectId(generated_by)) {
@@ -516,6 +516,10 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by, pa
         const shipment = await shipmentsRepository.findById(shipmentId);
         if (!shipment) {
             throw new Error('shipment_labels_not_found');
+        }
+
+        if (!account || String(shipment.logistics_account_id) !== String(account._id)) {
+            throw new Error('shipment_logistics_account_context_mismatch');
         }
 
         if (shipment.status === 'cancelled') {
@@ -839,6 +843,7 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by, pa
             'shipment_label_package_count_mismatch',
             'shipment_labels_cancelled_not_allowed',
             'shipment_labels_package_indices_not_supported',
+            'shipment_logistics_account_context_mismatch',
         ]);
 
         if (

@@ -37,6 +37,7 @@ const labelLockRepository = require('../src/modules/shipments/label/locks/shipme
 describe('shipments.service.generateLabels', () => {
     const shipmentId = '507f1f77bcf86cd799439100';
     const generated_by = '507f1f77bcf86cd799439011';
+    const activeAccount = { _id: '507f1f77bcf86cd799439099' };
 
     beforeEach(() => {
         jest.clearAllMocks();
@@ -47,12 +48,13 @@ describe('shipments.service.generateLabels', () => {
     it('rejects cancelled shipments', async () => {
         shipmentsRepository.findById.mockResolvedValue({
             _id: shipmentId,
+            logistics_account_id: activeAccount._id,
             status: 'cancelled',
             package_count: 1,
         });
 
         await expect(
-            shipmentsService.generateLabels(shipmentId, { regenerate: false, generated_by })
+            shipmentsService.generateLabels(shipmentId, { regenerate: false, generated_by, account: activeAccount })
         ).rejects.toThrow('shipment_labels_cancelled_not_allowed');
 
         expect(shipmentPackagesRepository.findByShipmentId).not.toHaveBeenCalled();
@@ -65,5 +67,21 @@ describe('shipments.service.generateLabels', () => {
         ).rejects.toThrow('shipment_labels_package_indices_not_supported');
 
         expect(labelLockRepository.acquireLock).not.toHaveBeenCalled();
+    });
+
+    it('rejects shipments outside the active logistics account context', async () => {
+        shipmentsRepository.findById.mockResolvedValue({
+            _id: shipmentId,
+            logistics_account_id: '507f1f77bcf86cd7994390aa',
+            status: 'created',
+            package_count: 1,
+        });
+
+        await expect(
+            shipmentsService.generateLabels(shipmentId, { regenerate: false, generated_by, account: activeAccount })
+        ).rejects.toThrow('shipment_logistics_account_context_mismatch');
+
+        expect(shipmentPackagesRepository.findByShipmentId).not.toHaveBeenCalled();
+        expect(labelLockRepository.releaseLock).toHaveBeenCalled();
     });
 });
