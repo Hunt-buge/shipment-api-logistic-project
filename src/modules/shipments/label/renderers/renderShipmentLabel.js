@@ -46,19 +46,42 @@ async function renderShipmentLabel(html, { timeoutMs = 15000 } = {}) {
         const renderPromise = (async () => {
             await page.setContent(html, { waitUntil: 'domcontentloaded' });
             await page.evaluateHandle('document.fonts.ready');
+            await page.setViewport({ width: 378, height: 567, deviceScaleFactor: 2 });
+
             const pdfBuffer = await page.pdf({
                 width: '100mm',
                 height: '150mm',
                 printBackground: true,
             });
-            return pdfBuffer;
+
+            let previewBuffer = null;
+
+            try {
+                const firstLabel = await page.$('.label-wrapper');
+
+                if (firstLabel) {
+                    previewBuffer = await firstLabel.screenshot({
+                        type: 'png',
+                        omitBackground: false,
+                    });
+                }
+            } catch (error) {
+                console.error('[LABEL_PREVIEW_RENDER_FAILED]', {
+                    error: error.message,
+                });
+            }
+
+            return {
+                pdfBuffer,
+                previewBuffer,
+            };
         })();
 
-        const pdfBuffer = await runWithTimeout(renderPromise, timeoutMs, async () => {
+        const renderedArtifacts = await runWithTimeout(renderPromise, timeoutMs, async () => {
             await page.close().catch(() => { });
         });
 
-        return pdfBuffer;
+        return renderedArtifacts;
     } finally {
         await page.close().catch(() => { });
     }

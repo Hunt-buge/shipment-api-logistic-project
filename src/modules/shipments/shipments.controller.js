@@ -150,6 +150,7 @@ async function generateLabels(req, res) {
                 tracking_id: result.shipment.tracking_id,
                 version: result.version,
                 shipment_label_url: result.shipment_label_url,
+                shipment_label_preview_url: result.shipment_label_preview_url || null,
                 labels: result.labels.map((label) => ({
                     package_index: label.package_index,
                     package_tracking_id: label.package_tracking_id,

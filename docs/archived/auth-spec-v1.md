@@ -1,7 +1,6 @@
 # Auth System Specification (v1)
 
-## Status
-Locked for implementation
+> **Status:** archived. Superseded by `docs/architecture/auth.md`. Kept for historical reference only; does not reflect current code.
 
 ## Owner
 Auth / Core Platform

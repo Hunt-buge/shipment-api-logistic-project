@@ -338,6 +338,21 @@ function makeShipmentStorageKey({ trackingId, version }) {
     return `shipments/${trackingId}/v${version}/${trackingId}-shipment.pdf`;
 }
 
+function makeShipmentPreviewStorageKey({ trackingId, version }) {
+    return `shipments/${trackingId}/v${version}/${trackingId}-preview.png`;
+}
+
+async function resolveExistingShipmentLabelPreviewUrl({ trackingId, version }) {
+    const previewStorageKey = makeShipmentPreviewStorageKey({ trackingId, version });
+    const previewExists = await labelStorageAdapter.objectExists(previewStorageKey);
+
+    if (!previewExists) {
+        return null;
+    }
+
+    return labelStorageAdapter.getObjectUrl(previewStorageKey);
+}
+
 function extractHeadBlock(html) {
     const headStart = html.indexOf('<head>');
     const headEnd = html.indexOf('</head>');
@@ -551,11 +566,17 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by, pa
         });
 
         if (!regenerate && state === 'full') {
+            const shipmentLabelPreviewUrl = await resolveExistingShipmentLabelPreviewUrl({
+                trackingId: shipment.tracking_id,
+                version: activeLabels[0].version,
+            });
+
             return {
                 shipment,
                 version: activeLabels[0].version,
                 labels: activeLabels,
                 shipment_label_url: activeLabels[0].label_url,
+                shipment_label_preview_url: shipmentLabelPreviewUrl,
             };
         }
 
@@ -667,6 +688,7 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by, pa
         }
 
         let shipmentPdfBuffer;
+        let shipmentPreviewBuffer = null;
         try {
             const lockExtendedBeforeRender = await labelLockRepository.extendLock(shipmentId, lockOwner, LOCK_TTL_MS);
             if (!lockExtendedBeforeRender) {
@@ -679,9 +701,11 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by, pa
                 pages: labelPages.length,
             });
             const t0Render = Date.now();
-            shipmentPdfBuffer = await renderShipmentLabel(multiPageHtml, {
+            const renderedArtifacts = await renderShipmentLabel(multiPageHtml, {
                 timeoutMs: Number(process.env.SHIPMENT_LABEL_RENDER_TIMEOUT_MS || 15000),
             });
+            shipmentPdfBuffer = renderedArtifacts.pdfBuffer;
+            shipmentPreviewBuffer = renderedArtifacts.previewBuffer || null;
             console.log('[LABEL_STEP]', { errorId, shipmentId, step: 'render_done', durationMs: Date.now() - t0Render });
 
             const lockExtendedAfterRender = await labelLockRepository.extendLock(shipmentId, lockOwner, LOCK_TTL_MS);
@@ -710,8 +734,13 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by, pa
             trackingId: shipment.tracking_id,
             version,
         });
+        const previewStorageKey = makeShipmentPreviewStorageKey({
+            trackingId: shipment.tracking_id,
+            version,
+        });
 
         let stored;
+        let storedPreview = null;
         try {
             const lockExtendedBeforeUpload = await labelLockRepository.extendLock(shipmentId, lockOwner, LOCK_TTL_MS);
             if (!lockExtendedBeforeUpload) {
@@ -725,6 +754,21 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by, pa
             });
             const t0Upload = Date.now();
             stored = await withStorageRetry(() => labelStorageAdapter.putPdf(shipmentPdfBuffer, storageKey));
+
+            if (shipmentPreviewBuffer) {
+                try {
+                    storedPreview = await withStorageRetry(() => labelStorageAdapter.putPreview(shipmentPreviewBuffer, previewStorageKey));
+                    uploadedKeys.push(previewStorageKey);
+                } catch (previewError) {
+                    console.error('[LABEL_PREVIEW_STORAGE_FAILED]', {
+                        errorId,
+                        storage_key: previewStorageKey,
+                        error: previewError.message,
+                    });
+                    storedPreview = null;
+                }
+            }
+
             console.log('[LABEL_STEP]', { errorId, shipmentId, step: 'upload_done', durationMs: Date.now() - t0Upload });
         } catch (error) {
             console.error('[LABEL_STORAGE_FAILED]', {
@@ -819,6 +863,7 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by, pa
             version,
             labels,
             shipment_label_url: labels[0]?.label_url,
+            shipment_label_preview_url: storedPreview?.preview_url || null,
         };
     } catch (error) {
         if (!cleanupExecuted && uploadedKeys.length > 0) {

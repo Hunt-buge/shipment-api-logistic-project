@@ -44,6 +44,7 @@ describe('POST /shipments/:id/generate-labels', () => {
         shipmentsService.generateLabels.mockResolvedValue({
             shipment: { _id: SHIPMENT_ID, tracking_id: '123456789012' },
             version: 2,
+            shipment_label_preview_url: 'https://example.test/labels/123456789012-preview.png',
             labels: [
                 {
                     package_index: 1,
@@ -62,6 +63,7 @@ describe('POST /shipments/:id/generate-labels', () => {
         expect(res.status).toBe(200);
         expect(res.body.message_key).toBe('success.shipment_labels_generated');
         expect(res.body.data.version).toBe(2);
+        expect(res.body.data.shipment_label_preview_url).toBe('https://example.test/labels/123456789012-preview.png');
         expect(res.body.data.labels).toEqual([
             expect.objectContaining({
                 package_index: 1,
