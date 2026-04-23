@@ -333,6 +333,9 @@ async function getCurrentAccountMembers(req, res) {
 }
 
 async function getAccountContext(req, res) {
+    const membership = req.activeMembership;
+    const defaultShipFromCity = membership?.default_ship_from_city_id || null;
+
     return res.status(200).json({
         message_key: messageKeys.success.accountContextLoaded,
         message: mapReadableMessage(messageKeys.success.accountContextLoaded),
@@ -343,6 +346,19 @@ async function getAccountContext(req, res) {
                 account_type: req.account.account_type,
                 account_profile: req.account.account_profile,
                 is_active: req.account.is_active,
+            },
+            membership: {
+                membership_id: membership?._id || null,
+                role: membership?.role || null,
+                default_ship_from_city_id: defaultShipFromCity ? (defaultShipFromCity._id || defaultShipFromCity) : null,
+                default_ship_from_city: defaultShipFromCity
+                    ? {
+                        id: defaultShipFromCity._id,
+                        name: defaultShipFromCity.name,
+                        name_ar: defaultShipFromCity.name_ar,
+                        is_active: defaultShipFromCity.is_active,
+                    }
+                    : null,
             },
         },
     });

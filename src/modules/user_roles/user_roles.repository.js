@@ -9,7 +9,9 @@ async function findUserRolesByUserId(userId) {
     user_id: userId,
     is_active: true,
     is_deleted: { $ne: true },
-  }).populate('account_id');
+  })
+    .populate('account_id')
+    .populate('default_ship_from_city_id');
 }
 
 async function findUserRole({ user_id, account_id, role }) {

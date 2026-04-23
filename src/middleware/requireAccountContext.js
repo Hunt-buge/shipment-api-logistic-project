@@ -26,9 +26,11 @@ async function requireAccountContext(req, res, next) {
             });
         }
 
-        const hasAccess = userRoles.some(
-            (ur) => String(ur.account_id._id) === String(accountId)
+        const activeMembership = userRoles.find(
+            (ur) => String(ur.account_id?._id || ur.account_id) === String(accountId)
         );
+
+        const hasAccess = Boolean(activeMembership);
 
         if (!hasAccess) {
             return res.status(403).json({
@@ -38,6 +40,7 @@ async function requireAccountContext(req, res, next) {
         }
 
         req.account = account;
+        req.activeMembership = activeMembership;
         req.userRoles = userRoles; // attach roles so other middleware can reuse them
 
         next();

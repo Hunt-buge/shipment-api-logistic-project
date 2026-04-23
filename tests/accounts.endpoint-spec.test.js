@@ -16,6 +16,16 @@ jest.mock('../src/middleware/requireAccountContext', () => (req, res, next) => {
         account_profile: 'business',
         is_active: true,
     };
+    req.activeMembership = {
+        _id: '69e3fe91f104639da44ca300',
+        role: 'admin',
+        default_ship_from_city_id: {
+            _id: '69e3fe91f104639da44ca301',
+            name: 'Damascus',
+            name_ar: 'دمشق',
+            is_active: true,
+        },
+    };
     next();
 });
 
@@ -252,6 +262,17 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             id: '69e3fe91f104639da44ca2af',
             account_type: 'operator',
             account_profile: 'business',
+        });
+        expect(response.body.data.membership).toMatchObject({
+            membership_id: '69e3fe91f104639da44ca300',
+            role: 'admin',
+            default_ship_from_city_id: '69e3fe91f104639da44ca301',
+            default_ship_from_city: {
+                id: '69e3fe91f104639da44ca301',
+                name: 'Damascus',
+                name_ar: 'دمشق',
+                is_active: true,
+            },
         });
     });
 
