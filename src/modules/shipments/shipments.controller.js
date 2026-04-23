@@ -49,6 +49,10 @@ function mapCreateErrors(error) {
         shipment_cod_amount_invalid: messageKeys.validation.shipmentCodAmountInvalid,
         shipment_logistics_account_not_found: messageKeys.validation.shipmentLogisticsAccountNotFound,
         shipment_logistics_account_not_logistics: messageKeys.validation.shipmentLogisticsAccountNotLogistics,
+        shipment_logistics_account_context_mismatch: messageKeys.validation.shipmentLogisticsAccountContextMismatch,
+        shipment_member_default_ship_from_city_required: messageKeys.validation.shipmentMemberDefaultShipFromCityRequired,
+        shipment_member_default_ship_from_city_invalid_or_inactive: messageKeys.validation.shipmentMemberDefaultShipFromCityInvalidOrInactive,
+        shipment_from_city_context_mismatch: messageKeys.validation.shipmentFromCityContextMismatch,
         shipment_from_city_not_found: messageKeys.validation.shipmentFromCityNotFound,
         shipment_from_city_not_city: messageKeys.validation.shipmentFromCityNotCity,
         shipment_from_city_not_active: messageKeys.validation.shipmentFromCityNotActive,
@@ -101,7 +105,11 @@ async function createShipment(req, res) {
     try {
         const created_by = req.user.user_id;
 
-        const { shipment, packages } = await shipmentsService.createShipment(req.body, { created_by });
+        const { shipment, packages } = await shipmentsService.createShipment(req.body, {
+            created_by,
+            account: req.account,
+            membership: req.activeMembership,
+        });
 
         return res.status(201).json({
             message_key: messageKeys.success.shipmentCreated,

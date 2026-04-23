@@ -82,6 +82,16 @@ async function validateCity(cityId, prefix) {
     return city;
 }
 
+async function validateMemberDefaultShipFromCity(cityId) {
+    const city = await destinationsRepository.findById(cityId);
+
+    if (!city || city.type !== 'city' || !city.is_active) {
+        throw new Error('shipment_member_default_ship_from_city_invalid_or_inactive');
+    }
+
+    return city;
+}
+
 async function validateCoverage(logistics_account_id, from_city_id, to_city_id) {
     const fromCoverage = await accountCoverageRepository.findByAccountAndDestination(logistics_account_id, from_city_id);
 
@@ -96,10 +106,41 @@ async function validateCoverage(logistics_account_id, from_city_id, to_city_id) 
     }
 }
 
-async function createShipment(payload, { created_by }) {
+function resolveCreateShipmentContext(payload, { account, membership }) {
+    if (!account || String(account.account_type) !== 'logistics') {
+        throw new Error('shipment_logistics_account_not_logistics');
+    }
+
+    const activeAccountId = String(account._id);
+
+    if (payload.logistics_account_id && String(payload.logistics_account_id) !== activeAccountId) {
+        throw new Error('shipment_logistics_account_context_mismatch');
+    }
+
+    const membershipDefaultShipFromCityId = membership?.default_ship_from_city_id
+        ? String(membership.default_ship_from_city_id._id || membership.default_ship_from_city_id)
+        : null;
+
+    if (!membershipDefaultShipFromCityId) {
+        throw new Error('shipment_member_default_ship_from_city_required');
+    }
+
+    if (payload.from_city_id && String(payload.from_city_id) !== membershipDefaultShipFromCityId) {
+        throw new Error('shipment_from_city_context_mismatch');
+    }
+
+    return {
+        logistics_account_id: activeAccountId,
+        from_city_id: membershipDefaultShipFromCityId,
+    };
+}
+
+async function createShipment(payload, { created_by, account, membership }) {
     if (!mongoose.isValidObjectId(created_by)) {
         throw new Error('shipment_created_by_invalid');
     }
+
+    const context = resolveCreateShipmentContext(payload, { account, membership });
 
     const senderPhone = ensureValidPhone(payload.sender.phone, 'shipment_sender_phone_invalid');
     const recipientPhone = ensureValidPhone(payload.recipient.phone, 'shipment_recipient_phone_invalid');
@@ -115,7 +156,7 @@ async function createShipment(payload, { created_by }) {
         }
     }
 
-    const logisticsAccount = await accountsService.getAccountById(payload.logistics_account_id);
+    const logisticsAccount = await accountsService.getAccountById(context.logistics_account_id);
 
     if (!logisticsAccount) {
         throw new Error('shipment_logistics_account_not_found');
@@ -125,10 +166,10 @@ async function createShipment(payload, { created_by }) {
         throw new Error('shipment_logistics_account_not_logistics');
     }
 
-    await validateCity(payload.from_city_id, 'shipment_from_city');
+    await validateMemberDefaultShipFromCity(context.from_city_id);
     await validateCity(payload.to_city_id, 'shipment_to_city');
 
-    await validateCoverage(payload.logistics_account_id, payload.from_city_id, payload.to_city_id);
+    await validateCoverage(context.logistics_account_id, context.from_city_id, payload.to_city_id);
 
     const packageType = await packageTypesService.getPackageTypeById(payload.package_type_id);
 
@@ -147,7 +188,7 @@ async function createShipment(payload, { created_by }) {
             throw new Error('shipment_branch_location_not_found');
         }
 
-        if (String(branchLocation.account_id) !== String(payload.logistics_account_id)) {
+        if (String(branchLocation.account_id) !== String(context.logistics_account_id)) {
             throw new Error('shipment_branch_location_account_mismatch');
         }
 
@@ -214,7 +255,7 @@ async function createShipment(payload, { created_by }) {
                                 name: payload.recipient.name.trim(),
                                 phone: recipientPhone,
                             },
-                            from_city_id: payload.from_city_id,
+                            from_city_id: context.from_city_id,
                             to_city_id: payload.to_city_id,
                             delivery_type: payload.delivery_type,
                             handover_method: payload.handover_method,
@@ -227,7 +268,7 @@ async function createShipment(payload, { created_by }) {
                             cod_amount: payload.is_cod ? Number(payload.cod_amount) : 0,
                             unit_price: payload.unit_price,
                             total_amount: payload.total_amount,
-                            logistics_account_id: payload.logistics_account_id,
+                            logistics_account_id: context.logistics_account_id,
                             reference_number: payload.reference_number,
                             status: 'created',
                             created_by,

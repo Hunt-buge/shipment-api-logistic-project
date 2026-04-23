@@ -2,6 +2,8 @@ const express = require('express');
 const shipmentsController = require('./shipments.controller');
 const authMiddleware = require('../../middleware/auth.middleware');
 const requireOperatorAdmin = require('../../middleware/requireOperatorAdmin');
+const requireAccountContext = require('../../middleware/requireAccountContext');
+const requireAccountRoles = require('../../middleware/requireAccountRoles');
 const validateRequest = require('../../middleware/validateRequest');
 const {
     createShipmentValidation,
@@ -28,7 +30,8 @@ const router = express.Router();
 router.post(
     '/',
     authMiddleware,
-    requireOperatorAdmin,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations', 'driver']),
     createShipmentValidation,
     validateRequest,
     shipmentsController.createShipment
