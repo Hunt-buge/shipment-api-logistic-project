@@ -284,6 +284,17 @@ async function getAccountMembers(req, res) {
                     user_role_id: ur._id,
                     role: ur.role,
                     is_active: ur.is_active,
+                    default_ship_from_city_id: ur.default_ship_from_city_id
+                        ? (ur.default_ship_from_city_id._id || ur.default_ship_from_city_id)
+                        : null,
+                    default_ship_from_city: ur.default_ship_from_city_id && ur.default_ship_from_city_id._id
+                        ? {
+                            id: ur.default_ship_from_city_id._id,
+                            name: ur.default_ship_from_city_id.name,
+                            name_ar: ur.default_ship_from_city_id.name_ar,
+                            is_active: ur.default_ship_from_city_id.is_active,
+                        }
+                        : null,
                     user: {
                         id: ur.user_id._id,
                         first_name: ur.user_id.first_name,
@@ -314,6 +325,17 @@ async function getCurrentAccountMembers(req, res) {
                     user_role_id: ur._id,
                     role: ur.role,
                     is_active: ur.is_active,
+                    default_ship_from_city_id: ur.default_ship_from_city_id
+                        ? (ur.default_ship_from_city_id._id || ur.default_ship_from_city_id)
+                        : null,
+                    default_ship_from_city: ur.default_ship_from_city_id && ur.default_ship_from_city_id._id
+                        ? {
+                            id: ur.default_ship_from_city_id._id,
+                            name: ur.default_ship_from_city_id.name,
+                            name_ar: ur.default_ship_from_city_id.name_ar,
+                            is_active: ur.default_ship_from_city_id.is_active,
+                        }
+                        : null,
                     user: {
                         id: ur.user_id._id,
                         first_name: ur.user_id.first_name,
@@ -367,7 +389,7 @@ async function getAccountContext(req, res) {
 async function editAccountMember(req, res) {
     try {
         const { accountId, userRoleId } = req.params;
-        const { first_name, last_name, phone_number, email, role } = req.body;
+        const { first_name, last_name, phone_number, email, role, default_ship_from_city_id } = req.body;
 
         await accountsService.editAccountMember({
             account_id: accountId,
@@ -377,6 +399,7 @@ async function editAccountMember(req, res) {
             phone_number,
             email,
             role,
+            default_ship_from_city_id,
         });
 
         return res.status(200).json({

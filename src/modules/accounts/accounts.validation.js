@@ -119,6 +119,10 @@ const editMemberValidation = [
     body('phone_number').optional().trim().notEmpty().withMessage(messageKeys.validation.phoneNumberRequired),
     body('email').optional({ nullable: true, checkFalsy: true }).isEmail().withMessage('validation.email_invalid'),
     body('role').isIn(['admin', 'operations', 'driver']).withMessage('validation.role_invalid'),
+    body('default_ship_from_city_id')
+        .optional({ nullable: true })
+        .isMongoId()
+        .withMessage(messageKeys.validation.destinationIdInvalid),
 ];
 
 const memberActionValidation = [

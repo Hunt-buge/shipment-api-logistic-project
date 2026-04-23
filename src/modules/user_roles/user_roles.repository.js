@@ -34,7 +34,9 @@ async function findUserRolesByAccountId(accountId, { includeInactive = true } = 
     query.is_active = true;
   }
 
-  return UserRolesModel.find(query).populate('user_id');
+  return UserRolesModel.find(query)
+    .populate('user_id')
+    .populate('default_ship_from_city_id');
 }
 
 async function findUserRoleById(userRoleId) {

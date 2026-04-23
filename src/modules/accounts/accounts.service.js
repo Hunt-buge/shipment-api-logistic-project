@@ -1,6 +1,7 @@
 const accountsRepository = require('./accounts.repository');
 const usersService = require('../users/users.service');
 const userRolesService = require('../user_roles/user_roles.service');
+const destinationsRepository = require('../destinations/destinations.repository');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
 const mongoose = require('mongoose');
 
@@ -178,7 +179,16 @@ async function ensureAccountRetainsActiveAdmin({
   }
 }
 
-async function editAccountMember({ account_id, user_role_id, first_name, last_name, phone_number, email, role }) {
+async function editAccountMember({
+  account_id,
+  user_role_id,
+  first_name,
+  last_name,
+  phone_number,
+  email,
+  role,
+  default_ship_from_city_id,
+}) {
   if (!mongoose.Types.ObjectId.isValid(account_id) || !mongoose.Types.ObjectId.isValid(user_role_id)) {
     throw new Error('invalid_id');
   }
@@ -194,9 +204,25 @@ async function editAccountMember({ account_id, user_role_id, first_name, last_na
     nextRole: role,
   });
 
+  if (default_ship_from_city_id !== undefined && default_ship_from_city_id !== null) {
+    const city = await destinationsRepository.findById(default_ship_from_city_id);
+
+    if (!city || city.type !== 'city' || !city.is_active) {
+      throw new Error('shipment_member_default_ship_from_city_invalid_or_inactive');
+    }
+  }
+
   const userId = memberRole.user_id?._id || memberRole.user_id;
 
-  const userRole = await userRolesService.updateMemberRole(user_role_id, role);
+  const memberRoleUpdates = {
+    role,
+  };
+
+  if (default_ship_from_city_id !== undefined) {
+    memberRoleUpdates.default_ship_from_city_id = default_ship_from_city_id;
+  }
+
+  const userRole = await userRolesService.updateMemberById(user_role_id, memberRoleUpdates);
   if (!userRole) {
     throw new Error('member_not_found');
   }

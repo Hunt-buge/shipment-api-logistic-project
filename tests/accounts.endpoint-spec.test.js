@@ -336,6 +336,7 @@ describe('Accounts endpoint requirements (spec suite)', () => {
                 last_name: 'Ali',
                 phone_number: '+963900005602',
                 role: 'operations',
+                default_ship_from_city_id: '69e3fe91f104639da44ca301',
             });
 
         expect(response.status).toBe(200);
@@ -348,7 +349,21 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             phone_number: '+963900005602',
             email: undefined,
             role: 'operations',
+            default_ship_from_city_id: '69e3fe91f104639da44ca301',
         });
+    });
+
+    it('PATCH /accounts/:accountId/members/:userRoleId rejects invalid default_ship_from_city_id', async () => {
+        const response = await request(app)
+            .patch('/accounts/69e3fe91f104639da44ca2af/members/69e50ac60f0fe9a7a51c6968')
+            .send({
+                role: 'operations',
+                default_ship_from_city_id: 'not-an-id',
+            });
+
+        expect(response.status).toBe(400);
+        expect(response.body.message).toBe('validation_failed');
+        expect(response.body.errors.some((err) => err.message_key === 'validation.destination_id_invalid')).toBe(true);
     });
 
     it('PATCH /accounts/:accountId/members/:userRoleId/inactivate returns success', async () => {
