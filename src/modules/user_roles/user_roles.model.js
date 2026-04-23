@@ -17,6 +17,12 @@ const userRolesSchema = new mongoose.Schema(
       required: true,
       enum: ['admin', 'operations', 'driver'],
     },
+    default_ship_from_city_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'destinations',
+      required: false,
+      default: null,
+    },
     is_active: {
       type: Boolean,
       default: true,
@@ -38,6 +44,8 @@ userRolesSchema.index(
   { user_id: 1, account_id: 1, role: 1 },
   { unique: true }
 );
+
+userRolesSchema.index({ account_id: 1, default_ship_from_city_id: 1 });
 
 const UserRolesModel = mongoose.model('user_roles', userRolesSchema);
 

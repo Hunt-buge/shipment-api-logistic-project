@@ -52,7 +52,7 @@ const createShipmentValidation = [
         .custom((value) => Boolean(normalizeAndValidatePhone(value)))
         .withMessage(messageKeys.validation.phoneNumberInvalid),
 
-    body('from_city_id').isMongoId().withMessage('validation.from_city_id_invalid'),
+    body('from_city_id').optional().isMongoId().withMessage('validation.from_city_id_invalid'),
     body('to_city_id').isMongoId().withMessage('validation.to_city_id_invalid'),
 
     body('delivery_type').isIn(DELIVERY_TYPES).withMessage('validation.delivery_type_invalid'),
@@ -90,7 +90,7 @@ const createShipmentValidation = [
         return true;
     }).withMessage(messageKeys.validation.shipmentCodAmountInvalid),
 
-    body('logistics_account_id').isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
+    body('logistics_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
 
     body('unit_price').optional().isFloat({ min: 0 }).withMessage('validation.unit_price_invalid'),
     body('total_amount').optional().isFloat({ min: 0 }).withMessage('validation.total_amount_invalid'),
