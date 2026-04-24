@@ -23,8 +23,8 @@ Labels are print artifacts generated per package.
 | delivery_type | enum | Yes | branch_pickup or to_address |
 | handover_method | enum | Yes | dropoff or collection |
 | branch_location_id | objectId | Conditional | Required when delivery_type is branch_pickup |
-| area | string | No | Area descriptor for address deliveries |
-| address | string | Conditional | Required when delivery_type is to_address |
+| area | string | Conditional | Required when delivery_type is to_address |
+| address | string | No | Optional detailed address note for address deliveries |
 | package_type_id | objectId | Yes | Package type reference |
 | package_count | number | Yes | Must be 1 or more |
 | is_cod | boolean | Yes | COD flag |
@@ -89,7 +89,8 @@ Sender fields must always exist:
 
 ### Delivery rules
 - branch_location_id is required when delivery_type is branch_pickup
-- address is required when delivery_type is to_address
+- area is required when delivery_type is to_address
+- address is optional when delivery_type is to_address
 
 ### COD rules
 - If is_cod is true: cod_amount is required

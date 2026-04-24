@@ -66,11 +66,13 @@ const createShipmentValidation = [
         .isMongoId()
         .withMessage(messageKeys.validation.locationIdInvalid),
 
-    body('address')
+    body('area')
         .if(body('delivery_type').equals('to_address'))
         .trim()
         .notEmpty()
-        .withMessage('validation.address_required_for_delivery'),
+        .withMessage('validation.area_required_for_delivery'),
+
+    body('address').optional().isString(),
 
     body('package_type_id').isMongoId().withMessage(messageKeys.validation.packageTypeIdInvalid),
     body('package_count').isInt({ min: 1 }).withMessage('validation.package_count_invalid'),
@@ -95,7 +97,6 @@ const createShipmentValidation = [
     body('unit_price').optional().isFloat({ min: 0 }).withMessage('validation.unit_price_invalid'),
     body('total_amount').optional().isFloat({ min: 0 }).withMessage('validation.total_amount_invalid'),
     body('reference_number').optional().isString(),
-    body('area').optional().isString(),
 ];
 
 const getShipmentByIdValidation = [
