@@ -120,7 +120,6 @@ function mapCreateErrors(error) {
         shipment_pickup_from_sender_location_inactive: messageKeys.validation.shipmentPickupFromSenderLocationInactive,
         shipment_pickup_from_sender_location_account_mismatch: messageKeys.validation.shipmentPickupFromSenderLocationAccountMismatch,
         shipment_pickup_from_sender_driver_not_found: messageKeys.validation.shipmentPickupFromSenderDriverNotFound,
-        shipment_pickup_from_sender_driver_inactive: messageKeys.validation.shipmentPickupFromSenderDriverInactive,
         shipment_pickup_from_sender_not_in_created_status: messageKeys.validation.shipmentPickupFromSenderNotInCreatedStatus,
     };
 

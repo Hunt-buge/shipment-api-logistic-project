@@ -94,6 +94,7 @@
         "shipmentPickupFromSenderToHolderTypeRequired": "validation.shipment_pickup_from_sender_to_holder_type_required",
         "shipmentPickupFromSenderToHolderTypeInvalid": "validation.shipment_pickup_from_sender_to_holder_type_invalid",
         "shipmentPickupFromSenderToLocationIdRequired": "validation.shipment_pickup_from_sender_to_location_id_required",
+        "shipmentPickupFromSenderToLocationIdInvalid": "validation.shipment_pickup_from_sender_to_location_id_invalid",
         "shipmentPickupFromSenderToLocationIdForbidden": "validation.shipment_pickup_from_sender_to_location_id_forbidden",
         "shipmentPickupFromSenderToUserIdRequired": "validation.shipment_pickup_from_sender_to_user_id_required",
         "shipmentPickupFromSenderToUserIdInvalid": "validation.shipment_pickup_from_sender_to_user_id_invalid",

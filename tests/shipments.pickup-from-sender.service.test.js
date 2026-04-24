@@ -357,33 +357,6 @@ describe('shipments.service pickupFromSender Phase 5', () => {
                 });
             });
 
-            it('rejects when driver is inactive', async () => {
-                shipmentsRepository.findById.mockResolvedValue({
-                    _id: shipmentId,
-                    current_status: 'created',
-                    current_holder: { account_id: accountId },
-                });
-                userRolesRepository.findUserRole.mockResolvedValue({
-                    _id: '507f1f77bcf86cd799439066',
-                    user_id: driverId,
-                    account_id: accountId,
-                    role: 'driver',
-                    is_active: false,
-                });
-
-                await expect(
-                    shipmentsService.pickupFromSender(shipmentId, {
-                        to_holder_type: 'driver',
-                        to_location_id: null,
-                        to_user_id: driverId,
-                        confirmation_method: 'scan',
-                        override_reason: null,
-                        account: activeAccount,
-                        initiated_by_user_id: initiatedByUserId,
-                    })
-                ).rejects.toThrow('shipment_pickup_from_sender_driver_inactive');
-            });
-
             it('successfully transfers custody to driver with otp confirmation', async () => {
                 const originalHolder = {
                     holder_type: 'account',
@@ -520,6 +493,218 @@ describe('shipments.service pickupFromSender Phase 5', () => {
                         confirmation_method: 'signature',
                     })
                 );
+            });
+
+            it('rejects when driver membership is inactive', async () => {
+                shipmentsRepository.findById.mockResolvedValue({
+                    _id: shipmentId,
+                    current_status: 'created',
+                    current_holder: { account_id: accountId },
+                });
+                userRolesRepository.findUserRole.mockResolvedValue({
+                    _id: '507f1f77bcf86cd799439066',
+                    user_id: driverId,
+                    account_id: accountId,
+                    role: 'driver',
+                    is_active: false,
+                });
+
+                await expect(
+                    shipmentsService.pickupFromSender(shipmentId, {
+                        to_holder_type: 'driver',
+                        to_location_id: null,
+                        to_user_id: driverId,
+                        confirmation_method: 'scan',
+                        override_reason: null,
+                        account: activeAccount,
+                        initiated_by_user_id: initiatedByUserId,
+                    })
+                ).rejects.toThrow('shipment_pickup_from_sender_driver_not_found');
+            });
+        });
+
+        describe('confirmation method validation', () => {
+            it('rejects when confirmation_method is missing', async () => {
+                shipmentsRepository.findById.mockResolvedValue({
+                    _id: shipmentId,
+                    current_status: 'created',
+                    current_holder: { account_id: accountId },
+                });
+                locationsService.getLocationById.mockResolvedValue({
+                    _id: locationId,
+                    account_id: accountId,
+                    is_active: true,
+                });
+
+                await expect(
+                    shipmentsService.pickupFromSender(shipmentId, {
+                        to_holder_type: 'location',
+                        to_location_id: locationId,
+                        to_user_id: null,
+                        confirmation_method: undefined,
+                        override_reason: null,
+                        account: activeAccount,
+                        initiated_by_user_id: initiatedByUserId,
+                    })
+                ).rejects.toThrow('shipment_pickup_from_sender_confirmation_method_required');
+            });
+
+            it('rejects when confirmation_method is manual_override without override_reason', async () => {
+                shipmentsRepository.findById.mockResolvedValue({
+                    _id: shipmentId,
+                    current_status: 'created',
+                    current_holder: { account_id: accountId },
+                });
+                locationsService.getLocationById.mockResolvedValue({
+                    _id: locationId,
+                    account_id: accountId,
+                    is_active: true,
+                });
+
+                await expect(
+                    shipmentsService.pickupFromSender(shipmentId, {
+                        to_holder_type: 'location',
+                        to_location_id: locationId,
+                        to_user_id: null,
+                        confirmation_method: 'manual_override',
+                        override_reason: undefined,
+                        account: activeAccount,
+                        initiated_by_user_id: initiatedByUserId,
+                    })
+                ).rejects.toThrow('shipment_pickup_from_sender_override_reason_required');
+            });
+        });
+
+        describe('transfer log creation', () => {
+            it('creates exactly one transfer log on success', async () => {
+                shipmentsRepository.findById.mockResolvedValue({
+                    _id: shipmentId,
+                    current_status: 'created',
+                    current_holder: {
+                        holder_type: 'account',
+                        account_id: accountId,
+                        location_id: null,
+                        user_id: null,
+                        acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                    },
+                });
+                locationsService.getLocationById.mockResolvedValue({
+                    _id: locationId,
+                    account_id: accountId,
+                    is_active: true,
+                });
+                shipmentsRepository.updateShipmentCustodyTransfer.mockResolvedValue({
+                    _id: shipmentId,
+                    current_status: 'in_transit',
+                    current_holder: {
+                        holder_type: 'location',
+                        account_id: accountId,
+                        location_id: locationId,
+                        user_id: null,
+                        acquired_at: expect.any(Date),
+                    },
+                    last_transfer_at: expect.any(Date),
+                });
+                shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
+                shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(1);
+
+                await shipmentsService.pickupFromSender(shipmentId, {
+                    to_holder_type: 'location',
+                    to_location_id: locationId,
+                    to_user_id: null,
+                    confirmation_method: 'scan',
+                    override_reason: null,
+                    account: activeAccount,
+                    initiated_by_user_id: initiatedByUserId,
+                });
+
+                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledTimes(1);
+            });
+        });
+
+        describe('immutable fields after pickup', () => {
+            it('does not modify active_assignment during pickup', async () => {
+                const originalAssignment = {
+                    driver_user_id: '507f1f77bcf86cd799439088',
+                    account_id: accountId,
+                    assignment_type: 'delivery',
+                    assigned_by: '507f1f77bcf86cd799439022',
+                };
+
+                shipmentsRepository.findById.mockResolvedValue({
+                    _id: shipmentId,
+                    current_status: 'created',
+                    current_holder: { account_id: accountId },
+                    active_assignment: originalAssignment,
+                });
+                locationsService.getLocationById.mockResolvedValue({
+                    _id: locationId,
+                    account_id: accountId,
+                    is_active: true,
+                });
+                shipmentsRepository.updateShipmentCustodyTransfer.mockResolvedValue({
+                    _id: shipmentId,
+                    current_status: 'in_transit',
+                    current_holder: {
+                        holder_type: 'location',
+                        account_id: accountId,
+                        location_id: locationId,
+                        user_id: null,
+                        acquired_at: expect.any(Date),
+                    },
+                    active_assignment: originalAssignment,
+                    last_transfer_at: expect.any(Date),
+                });
+                shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
+                shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(1);
+
+                const result = await shipmentsService.pickupFromSender(shipmentId, {
+                    to_holder_type: 'location',
+                    to_location_id: locationId,
+                    to_user_id: null,
+                    confirmation_method: 'scan',
+                    override_reason: null,
+                    account: activeAccount,
+                    initiated_by_user_id: initiatedByUserId,
+                });
+
+                expect(result.shipment.active_assignment).toEqual(originalAssignment);
+                // Verify repository was NOT sent active_assignment in the update
+                expect(shipmentsRepository.updateShipmentCustodyTransfer).toHaveBeenCalledWith(
+                    shipmentId,
+                    expect.objectContaining({
+                        current_status: 'in_transit',
+                        current_holder: expect.any(Object),
+                        last_transfer_at: expect.any(Date),
+                    })
+                );
+                // Ensure active_assignment is not included in the update call
+                const updateCall = shipmentsRepository.updateShipmentCustodyTransfer.mock.calls[0][1];
+                expect(updateCall).not.toHaveProperty('active_assignment');
+            });
+        });
+
+        describe('holder account mismatch scenarios', () => {
+            it('rejects on location account mismatch (current_holder.account_id differs)', async () => {
+                const differentAccountId = '507f1f77bcf86cd799439098';
+
+                shipmentsRepository.findById.mockResolvedValue({
+                    _id: shipmentId,
+                    current_status: 'created',
+                    current_holder: { account_id: differentAccountId },
+                });
+
+                await expect(
+                    shipmentsService.pickupFromSender(shipmentId, {
+                        to_holder_type: 'location',
+                        to_location_id: locationId,
+                        to_user_id: null,
+                        confirmation_method: 'scan',
+                        override_reason: null,
+                        account: activeAccount,
+                        initiated_by_user_id: initiatedByUserId,
+                    })
+                ).rejects.toThrow('shipment_holder_account_mismatch');
             });
         });
     });

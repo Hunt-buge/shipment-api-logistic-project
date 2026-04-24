@@ -1098,6 +1098,14 @@ async function pickupFromSender(shipmentId, { to_holder_type, to_location_id, to
 
     const controllingAccountId = requireControllingAccountMatch(shipment, account);
 
+    if (!confirmation_method) {
+        throw new Error('shipment_pickup_from_sender_confirmation_method_required');
+    }
+
+    if (confirmation_method === 'manual_override' && !override_reason) {
+        throw new Error('shipment_pickup_from_sender_override_reason_required');
+    }
+
     let newCurrentHolder;
 
     if (to_holder_type === 'location') {
@@ -1130,12 +1138,8 @@ async function pickupFromSender(shipmentId, { to_holder_type, to_location_id, to
             role: 'driver',
         });
 
-        if (!driverMembership) {
+        if (!driverMembership || !driverMembership.is_active) {
             throw new Error('shipment_pickup_from_sender_driver_not_found');
-        }
-
-        if (!driverMembership.is_active) {
-            throw new Error('shipment_pickup_from_sender_driver_inactive');
         }
 
         newCurrentHolder = {
