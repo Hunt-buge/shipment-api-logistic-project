@@ -54,6 +54,8 @@ function mapCreateErrors(error) {
         shipment_sender_phone_invalid: messageKeys.validation.phoneNumberInvalid,
         shipment_recipient_phone_invalid: messageKeys.validation.phoneNumberInvalid,
         shipment_cod_amount_invalid: messageKeys.validation.shipmentCodAmountInvalid,
+        shipment_owner_account_context_mismatch: messageKeys.validation.shipmentFulfillmentAccountContextMismatch,
+        shipment_fulfillment_private_mismatch: messageKeys.validation.shipmentFulfillmentAccountContextMismatch,
         shipment_fulfillment_account_not_found: messageKeys.validation.shipmentFulfillmentAccountNotFound,
         shipment_fulfillment_account_not_logistics: messageKeys.validation.shipmentFulfillmentAccountNotLogistics,
         shipment_fulfillment_account_context_mismatch: messageKeys.validation.shipmentFulfillmentAccountContextMismatch,

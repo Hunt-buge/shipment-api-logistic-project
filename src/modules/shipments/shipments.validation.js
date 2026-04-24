@@ -7,7 +7,8 @@ const DELIVERY_TYPES = ['pickup_location', 'to_address'];
 const HANDOVER_METHODS = ['request_pickup', 'drop_off'];
 const FULFILLMENT_TYPES = ['network', 'private'];
 
-const FORBIDDEN_CREATE_FIELDS = ['current_status', 'current_holder', 'active_assignment', 'tracking_id', 'created_at', 'updated_at', 'created_by'];
+const FORBIDDEN_CREATE_FIELDS = ['current_status', 'current_holder', 'active_assignment', 'status_reason_code', 'last_transfer_at', 'tracking_id', 'created_at', 'updated_at', 'created_by'];
+const LEGACY_CREATE_FIELDS = ['logistics_account_id', 'branch_location_id', 'status'];
 
 function normalizeAndValidatePhone(value) {
     const normalized = normalizePhoneNumber(value);
@@ -21,9 +22,14 @@ const createShipmentValidation = [
         }
 
         const forbidden = FORBIDDEN_CREATE_FIELDS.filter((field) => Object.prototype.hasOwnProperty.call(value, field));
+        const legacy = LEGACY_CREATE_FIELDS.filter((field) => Object.prototype.hasOwnProperty.call(value, field));
 
         if (forbidden.length > 0) {
             throw new Error('validation.shipment_forbidden_field');
+        }
+
+        if (legacy.length > 0) {
+            throw new Error(messageKeys.validation.shipmentLegacyLifecycleUnsupported);
         }
 
         return true;
@@ -53,12 +59,15 @@ const createShipmentValidation = [
         .custom((value) => Boolean(normalizeAndValidatePhone(value)))
         .withMessage(messageKeys.validation.phoneNumberInvalid),
 
-    body('from_city_id').optional().isMongoId().withMessage('validation.from_city_id_invalid'),
+    body('from_city_id').isMongoId().withMessage('validation.from_city_id_invalid'),
     body('to_city_id').isMongoId().withMessage('validation.to_city_id_invalid'),
 
     body('delivery_type').isIn(DELIVERY_TYPES).withMessage('validation.delivery_type_invalid'),
     body('handover_method').isIn(HANDOVER_METHODS).withMessage(messageKeys.validation.shipmentHandoverMethodInvalid),
-    body('fulfillment_type').optional().isIn(FULFILLMENT_TYPES).withMessage(messageKeys.validation.shipmentFulfillmentTypeInvalid),
+    body('fulfillment_type').isIn(FULFILLMENT_TYPES).withMessage(messageKeys.validation.shipmentFulfillmentTypeInvalid),
+    body('owner_account_id').isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
+    body('fulfillment_account_id').isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
+    body('operator_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
 
     body('pickup_location_id')
         .if(body('delivery_type').equals('pickup_location'))
@@ -93,8 +102,6 @@ const createShipmentValidation = [
 
         return true;
     }).withMessage(messageKeys.validation.shipmentCodAmountInvalid),
-
-    body('fulfillment_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
 
     body('unit_price').optional().isFloat({ min: 0 }).withMessage('validation.unit_price_invalid'),
     body('total_amount').optional().isFloat({ min: 0 }).withMessage('validation.total_amount_invalid'),

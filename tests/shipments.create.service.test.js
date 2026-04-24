@@ -5,6 +5,10 @@ jest.mock('../src/modules/shipments/shipments.repository', () => ({
     createShipment: jest.fn(),
 }));
 
+jest.mock('../src/modules/shipments/shipment_transfer_logs.repository', () => ({
+    createTransferLog: jest.fn(),
+}));
+
 jest.mock('../src/modules/shipment_packages/shipment_packages.repository', () => ({
     createMany: jest.fn(),
 }));
@@ -25,18 +29,24 @@ jest.mock('../src/modules/locations/locations.service', () => ({
     getLocationById: jest.fn(),
 }));
 
-jest.mock('../src/modules/account_coverage/account_coverage.repository', () => ({
-    findByAccountAndDestination: jest.fn(),
-}));
-
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
+const shipmentTransferLogsRepository = require('../src/modules/shipments/shipment_transfer_logs.repository');
 const shipmentPackagesRepository = require('../src/modules/shipment_packages/shipment_packages.repository');
 const accountsService = require('../src/modules/accounts/accounts.service');
 const destinationsRepository = require('../src/modules/destinations/destinations.repository');
 const packageTypesService = require('../src/modules/package_types/package_types.service');
 const locationsService = require('../src/modules/locations/locations.service');
-const accountCoverageRepository = require('../src/modules/account_coverage/account_coverage.repository');
+
+const ACTIVE_ACCOUNT_ID = '507f1f77bcf86cd799439012';
+const CREATED_BY = '507f1f77bcf86cd799439011';
+const NETWORK_FULFILLMENT_ACCOUNT_ID = '507f1f77bcf86cd799439099';
+const OPERATOR_ACCOUNT_ID = '507f1f77bcf86cd799439088';
+const SENDER_ACCOUNT_ID = '507f1f77bcf86cd799439077';
+const SENDER_LOCATION_ID = '507f1f77bcf86cd799439066';
+const FROM_CITY_ID = '507f1f77bcf86cd799439020';
+const TO_CITY_ID = '507f1f77bcf86cd799439021';
+const PACKAGE_TYPE_ID = '507f1f77bcf86cd799439022';
 
 function buildBasePayload(overrides = {}) {
     return {
@@ -48,11 +58,14 @@ function buildBasePayload(overrides = {}) {
             name: 'Recipient',
             phone: '0937654321',
         },
-        to_city_id: '507f1f77bcf86cd799439021',
+        from_city_id: FROM_CITY_ID,
+        to_city_id: TO_CITY_ID,
         delivery_type: 'to_address',
         handover_method: 'drop_off',
         fulfillment_type: 'private',
-        package_type_id: '507f1f77bcf86cd799439022',
+        owner_account_id: ACTIVE_ACCOUNT_ID,
+        fulfillment_account_id: ACTIVE_ACCOUNT_ID,
+        package_type_id: PACKAGE_TYPE_ID,
         package_count: 2,
         is_cod: false,
         cod_amount: 0,
@@ -62,35 +75,26 @@ function buildBasePayload(overrides = {}) {
 
 function buildContext(overrides = {}) {
     return {
-        created_by: '507f1f77bcf86cd799439011',
+        created_by: CREATED_BY,
         account: {
-            _id: '507f1f77bcf86cd799439012',
-            account_type: 'logistics',
+            _id: ACTIVE_ACCOUNT_ID,
+            account_type: 'customer',
             is_active: true,
         },
         membership: {
             _id: '507f1f77bcf86cd799439013',
             role: 'admin',
-            default_ship_from_city_id: '507f1f77bcf86cd799439020',
+            default_ship_from_city_id: null,
         },
         ...overrides,
     };
 }
 
-describe('shipments.service.createShipment Phase 1 contract surface', () => {
+describe('shipments.service.createShipment Phase 2 create refactor', () => {
     let session;
 
     beforeEach(() => {
         jest.clearAllMocks();
-
-        shipmentsRepository.existsByTrackingId.mockReset();
-        shipmentsRepository.createShipment.mockReset();
-        shipmentPackagesRepository.createMany.mockReset();
-        accountsService.getAccountById.mockReset();
-        destinationsRepository.findById.mockReset();
-        packageTypesService.getPackageTypeById.mockReset();
-        locationsService.getLocationById.mockReset();
-        accountCoverageRepository.findByAccountAndDestination.mockReset();
 
         session = {
             withTransaction: jest.fn(async (fn) => fn()),
@@ -100,109 +104,305 @@ describe('shipments.service.createShipment Phase 1 contract surface', () => {
         jest.spyOn(mongoose, 'startSession').mockResolvedValue(session);
 
         shipmentsRepository.existsByTrackingId.mockResolvedValue(false);
-        shipmentsRepository.createShipment.mockResolvedValue({
+        shipmentsRepository.createShipment.mockImplementation(async (data) => ({
             _id: '507f1f77bcf86cd799439030',
-            tracking_id: '123456789012',
+            ...data,
+        }));
+        shipmentTransferLogsRepository.createTransferLog.mockResolvedValue({
+            _id: '507f1f77bcf86cd799439040',
         });
         shipmentPackagesRepository.createMany.mockResolvedValue([
             { _id: '507f1f77bcf86cd799439031', package_index: 1, package_tracking_id: '123456789012-01' },
             { _id: '507f1f77bcf86cd799439032', package_index: 2, package_tracking_id: '123456789012-02' },
         ]);
 
-        accountsService.getAccountById.mockResolvedValue({
-            _id: '507f1f77bcf86cd799439012',
-            account_type: 'logistics',
-            is_active: true,
+        accountsService.getAccountById.mockImplementation(async (id) => {
+            const accountId = String(id);
+
+            if (accountId === ACTIVE_ACCOUNT_ID) {
+                return { _id: ACTIVE_ACCOUNT_ID, account_type: 'customer', is_active: true };
+            }
+
+            if (accountId === NETWORK_FULFILLMENT_ACCOUNT_ID) {
+                return { _id: NETWORK_FULFILLMENT_ACCOUNT_ID, account_type: 'logistics', is_active: true };
+            }
+
+            if (accountId === OPERATOR_ACCOUNT_ID) {
+                return { _id: OPERATOR_ACCOUNT_ID, account_type: 'operator', is_active: true };
+            }
+
+            if (accountId === SENDER_ACCOUNT_ID) {
+                return { _id: SENDER_ACCOUNT_ID, account_type: 'customer', is_active: true };
+            }
+
+            return null;
         });
 
-        destinationsRepository.findById
-            .mockResolvedValueOnce({ _id: '507f1f77bcf86cd799439020', type: 'city', is_active: true })
-            .mockResolvedValueOnce({ _id: '507f1f77bcf86cd799439021', type: 'city', is_active: true });
+        destinationsRepository.findById.mockImplementation(async (id) => ({ _id: id, type: 'city', is_active: true }));
+        packageTypesService.getPackageTypeById.mockResolvedValue({ _id: PACKAGE_TYPE_ID, is_active: true });
+        locationsService.getLocationById.mockImplementation(async (id) => {
+            if (String(id) !== SENDER_LOCATION_ID) {
+                return null;
+            }
 
-        packageTypesService.getPackageTypeById.mockResolvedValue({ _id: '507f1f77bcf86cd799439022', is_active: true });
-
-        accountCoverageRepository.findByAccountAndDestination
-            .mockResolvedValueOnce({ is_active: true, can_ship_from: true })
-            .mockResolvedValueOnce({ is_active: true, can_deliver_to: true });
+            return {
+                _id: SENDER_LOCATION_ID,
+                account_id: SENDER_ACCOUNT_ID,
+                destination_id: FROM_CITY_ID,
+                is_active: true,
+            };
+        });
     });
 
     afterEach(() => {
         jest.restoreAllMocks();
     });
 
-    it('creates shipment successfully when membership default ship-from city exists and is valid', async () => {
+    it('creates a private shipment when owner and fulfillment match the active customer account', async () => {
         const result = await shipmentsService.createShipment(buildBasePayload(), buildContext());
         const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
+        const transferLog = shipmentTransferLogsRepository.createTransferLog.mock.calls[0][0];
 
         expect(result.shipment).toBeTruthy();
         expect(persistedShipment).toEqual(
             expect.objectContaining({
-                fulfillment_account_id: '507f1f77bcf86cd799439012',
+                owner_account_id: ACTIVE_ACCOUNT_ID,
+                fulfillment_account_id: ACTIVE_ACCOUNT_ID,
                 fulfillment_type: 'private',
-                from_city_id: '507f1f77bcf86cd799439020',
-                to_city_id: '507f1f77bcf86cd799439021',
+                from_city_id: FROM_CITY_ID,
+                to_city_id: TO_CITY_ID,
                 current_status: 'created',
                 delivery_type: 'to_address',
                 handover_method: 'drop_off',
-                owner_account_id: null,
+                current_holder: expect.objectContaining({
+                    holder_type: 'account',
+                    account_id: ACTIVE_ACCOUNT_ID,
+                    location_id: null,
+                    user_id: null,
+                }),
+                active_assignment: null,
+                status_reason_code: null,
+                last_transfer_at: null,
                 operator_account_id: null,
                 pickup_location_id: null,
             })
         );
-    });
-
-    it('ignores client-provided current_status, current_holder, and active_assignment fields', async () => {
-        await shipmentsService.createShipment(
-            buildBasePayload({
-                current_status: 'delivered',
-                current_holder: {
-                    holder_type: 'driver',
-                    account_id: '507f1f77bcf86cd799439099',
-                    user_id: '507f1f77bcf86cd799439098',
-                    acquired_at: new Date('2026-01-01T00:00:00.000Z'),
-                },
-                active_assignment: {
-                    driver_user_id: '507f1f77bcf86cd799439098',
-                    account_id: '507f1f77bcf86cd799439099',
-                    assignment_type: 'delivery',
-                    assigned_by: '507f1f77bcf86cd799439011',
-                    assigned_at: new Date('2026-01-01T00:00:00.000Z'),
-                },
-            }),
-            buildContext()
+        expect(persistedShipment.current_holder.holder_type).not.toBe('driver');
+        expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledTimes(1);
+        expect(transferLog).toEqual(
+            expect.objectContaining({
+                shipment_id: result.shipment._id,
+                sequence_no: 1,
+                action: 'create_shipment',
+                from_holder: null,
+                to_holder: persistedShipment.current_holder,
+                status_before: null,
+                status_after: 'created',
+                initiated_by_user_id: CREATED_BY,
+                confirmed_by_user_id: null,
+                confirmation_method: null,
+            })
         );
-
-        const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
-        expect(persistedShipment.current_status).toBe('created');
-        expect(Object.prototype.hasOwnProperty.call(persistedShipment, 'current_holder')).toBe(false);
-        expect(Object.prototype.hasOwnProperty.call(persistedShipment, 'active_assignment')).toBe(false);
+        expect(transferLog.occurred_at).toBeInstanceOf(Date);
     });
 
-    it('creates pickup_location shipments with renamed delivery and handover values', async () => {
-        locationsService.getLocationById.mockResolvedValue({
-            _id: '507f1f77bcf86cd799439023',
-            account_id: '507f1f77bcf86cd799439012',
-            destination_id: '507f1f77bcf86cd799439021',
-            is_active: true,
-        });
+    it('fails private create when owner_account_id and fulfillment_account_id differ', async () => {
+        await expect(
+            shipmentsService.createShipment(
+                buildBasePayload({
+                    fulfillment_account_id: NETWORK_FULFILLMENT_ACCOUNT_ID,
+                }),
+                buildContext()
+            )
+        ).rejects.toThrow('shipment_fulfillment_private_mismatch');
+    });
 
+    it('fails create when owner_account_id does not match the active customer account', async () => {
+        await expect(
+            shipmentsService.createShipment(
+                buildBasePayload({
+                    owner_account_id: NETWORK_FULFILLMENT_ACCOUNT_ID,
+                    fulfillment_account_id: NETWORK_FULFILLMENT_ACCOUNT_ID,
+                }),
+                buildContext()
+            )
+        ).rejects.toThrow('shipment_owner_account_context_mismatch');
+    });
+
+    it('creates a network shipment with owner, fulfillment, and optional operator account ids', async () => {
         await shipmentsService.createShipment(
             buildBasePayload({
-                delivery_type: 'pickup_location',
-                handover_method: 'request_pickup',
-                pickup_location_id: '507f1f77bcf86cd799439023',
+                fulfillment_type: 'network',
+                fulfillment_account_id: NETWORK_FULFILLMENT_ACCOUNT_ID,
+                operator_account_id: OPERATOR_ACCOUNT_ID,
             }),
             buildContext()
         );
 
         expect(shipmentsRepository.createShipment).toHaveBeenCalledWith(
             expect.objectContaining({
-                delivery_type: 'pickup_location',
-                handover_method: 'request_pickup',
-                pickup_location_id: '507f1f77bcf86cd799439023',
-                fulfillment_account_id: '507f1f77bcf86cd799439012',
+                fulfillment_type: 'network',
+                owner_account_id: ACTIVE_ACCOUNT_ID,
+                fulfillment_account_id: NETWORK_FULFILLMENT_ACCOUNT_ID,
+                operator_account_id: OPERATOR_ACCOUNT_ID,
+                current_status: 'created',
+                active_assignment: null,
             }),
             expect.any(Object)
         );
+    });
+
+    it('fails network create when owner_account_id does not match the active customer account', async () => {
+        await expect(
+            shipmentsService.createShipment(
+                buildBasePayload({
+                    fulfillment_type: 'network',
+                    owner_account_id: NETWORK_FULFILLMENT_ACCOUNT_ID,
+                    fulfillment_account_id: NETWORK_FULFILLMENT_ACCOUNT_ID,
+                }),
+                buildContext()
+            )
+        ).rejects.toThrow('shipment_owner_account_context_mismatch');
+    });
+
+    it('requires pickup_location_id only when delivery_type is pickup_location', async () => {
+        await expect(
+            shipmentsService.createShipment(
+                buildBasePayload({
+                    delivery_type: 'pickup_location',
+                    handover_method: 'request_pickup',
+                    pickup_location_id: undefined,
+                }),
+                buildContext()
+            )
+        ).rejects.toThrow('shipment_pickup_location_required');
+
+        await expect(shipmentsService.createShipment(buildBasePayload(), buildContext())).resolves.toEqual(
+            expect.objectContaining({
+                shipment: expect.any(Object),
+            })
+        );
+    });
+
+    it('does not validate pickup_location ownership or city matching in Phase 2', async () => {
+        await shipmentsService.createShipment(
+            buildBasePayload({
+                delivery_type: 'pickup_location',
+                handover_method: 'request_pickup',
+                pickup_location_id: '507f1f77bcf86cd799439023',
+                fulfillment_type: 'network',
+                fulfillment_account_id: NETWORK_FULFILLMENT_ACCOUNT_ID,
+            }),
+            buildContext()
+        );
+
+        expect(locationsService.getLocationById).not.toHaveBeenCalled();
+    });
+
+    it('initializes current_holder to location when sender has a known origin location', async () => {
+        await shipmentsService.createShipment(
+            buildBasePayload({
+                sender: {
+                    name: 'Sender',
+                    phone: '0931234567',
+                    account_id: SENDER_ACCOUNT_ID,
+                    location_id: SENDER_LOCATION_ID,
+                },
+            }),
+            buildContext()
+        );
+
+        const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persistedShipment.current_holder).toEqual(
+            expect.objectContaining({
+                holder_type: 'location',
+                account_id: SENDER_ACCOUNT_ID,
+                location_id: SENDER_LOCATION_ID,
+                user_id: null,
+            })
+        );
+        expect(persistedShipment.current_holder.holder_type).not.toBe('driver');
+    });
+
+    it('initializes current_holder to sender account when sender account is known without a location', async () => {
+        await shipmentsService.createShipment(
+            buildBasePayload({
+                sender: {
+                    name: 'Sender',
+                    phone: '0931234567',
+                    account_id: SENDER_ACCOUNT_ID,
+                },
+            }),
+            buildContext()
+        );
+
+        const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persistedShipment.current_holder).toEqual(
+            expect.objectContaining({
+                holder_type: 'account',
+                account_id: SENDER_ACCOUNT_ID,
+                location_id: null,
+                user_id: null,
+            })
+        );
+        expect(persistedShipment.current_holder.holder_type).not.toBe('driver');
+    });
+
+    it('keeps server-controlled lifecycle fields deterministic at creation', async () => {
+        await shipmentsService.createShipment(
+            buildBasePayload({
+                current_status: 'delivered',
+                current_holder: {
+                    holder_type: 'driver',
+                    account_id: NETWORK_FULFILLMENT_ACCOUNT_ID,
+                    user_id: '507f1f77bcf86cd799439098',
+                    acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                },
+                active_assignment: {
+                    driver_user_id: '507f1f77bcf86cd799439098',
+                    account_id: NETWORK_FULFILLMENT_ACCOUNT_ID,
+                    assignment_type: 'delivery',
+                    assigned_by: CREATED_BY,
+                    assigned_at: new Date('2026-01-01T00:00:00.000Z'),
+                },
+                status_reason_code: 'manually-set',
+                last_transfer_at: new Date('2026-01-01T00:00:00.000Z'),
+            }),
+            buildContext()
+        );
+
+        const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persistedShipment.current_status).toBe('created');
+        expect(persistedShipment.current_holder).toEqual(
+            expect.objectContaining({
+                holder_type: 'account',
+                account_id: ACTIVE_ACCOUNT_ID,
+            })
+        );
+        expect(persistedShipment.active_assignment).toBeNull();
+        expect(persistedShipment.status_reason_code).toBeNull();
+        expect(persistedShipment.last_transfer_at).toBeNull();
+    });
+
+    it('does not read legacy create field names when new contract fields are present', async () => {
+        await shipmentsService.createShipment(
+            buildBasePayload({
+                delivery_type: 'pickup_location',
+                handover_method: 'request_pickup',
+                pickup_location_id: '507f1f77bcf86cd799439023',
+                logistics_account_id: '507f1f77bcf86cd799439055',
+                branch_location_id: '507f1f77bcf86cd799439056',
+                status: 'picked_up',
+            }),
+            buildContext()
+        );
+
+        const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persistedShipment.fulfillment_account_id).toBe(ACTIVE_ACCOUNT_ID);
+        expect(persistedShipment.pickup_location_id).toBe('507f1f77bcf86cd799439023');
+        expect(persistedShipment.current_status).toBe('created');
+        expect(Object.prototype.hasOwnProperty.call(persistedShipment, 'logistics_account_id')).toBe(false);
+        expect(Object.prototype.hasOwnProperty.call(persistedShipment, 'branch_location_id')).toBe(false);
+        expect(Object.prototype.hasOwnProperty.call(persistedShipment, 'status')).toBe(false);
     });
 });

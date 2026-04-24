@@ -1,0 +1,175 @@
+const express = require('express');
+const request = require('supertest');
+
+jest.mock('../src/middleware/auth.middleware', () => (req, res, next) => {
+    req.user = { user_id: '507f1f77bcf86cd799439011' };
+    next();
+});
+
+jest.mock('../src/middleware/requireAccountContext', () => (req, res, next) => {
+    req.account = {
+        _id: '507f1f77bcf86cd799439012',
+        account_type: 'customer',
+        is_active: true,
+    };
+    req.activeMembership = {
+        _id: '507f1f77bcf86cd799439013',
+        role: 'admin',
+    };
+    req.userRoles = [
+        { account_id: { _id: '507f1f77bcf86cd799439012' }, role: 'admin' },
+    ];
+    next();
+});
+
+jest.mock('../src/middleware/requireAccountRoles', () => () => (req, res, next) => next());
+
+jest.mock('../src/modules/shipments/shipments.service', () => ({
+    createShipment: jest.fn(),
+    generateLabels: jest.fn(),
+    getShipmentById: jest.fn(),
+    getShipmentByTrackingId: jest.fn(),
+    listShipments: jest.fn(),
+}));
+
+const shipmentsRoutes = require('../src/modules/shipments/shipments.routes');
+const shipmentsService = require('../src/modules/shipments/shipments.service');
+
+function buildApp() {
+    const app = express();
+    app.use(express.json());
+    app.use('/shipments', shipmentsRoutes);
+    return app;
+}
+
+function buildPayload(overrides = {}) {
+    return {
+        sender: {
+            name: 'Sender',
+            phone: '0931234567',
+        },
+        recipient: {
+            name: 'Recipient',
+            phone: '0937654321',
+        },
+        from_city_id: '507f1f77bcf86cd799439020',
+        to_city_id: '507f1f77bcf86cd799439021',
+        delivery_type: 'to_address',
+        handover_method: 'drop_off',
+        area: 'Mazzeh',
+        fulfillment_type: 'private',
+        owner_account_id: '507f1f77bcf86cd799439012',
+        fulfillment_account_id: '507f1f77bcf86cd799439012',
+        package_type_id: '507f1f77bcf86cd799439022',
+        package_count: 1,
+        is_cod: false,
+        cod_amount: 0,
+        ...overrides,
+    };
+}
+
+describe('POST /shipments create Phase 2 contract', () => {
+    const app = buildApp();
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        shipmentsService.createShipment.mockResolvedValue({
+            shipment: {
+                _id: '507f1f77bcf86cd799439030',
+                tracking_id: '123456789012',
+                sender: { name: 'Sender', phone: '0931234567' },
+                recipient: { name: 'Recipient', phone: '0937654321' },
+                from_city_id: '507f1f77bcf86cd799439020',
+                to_city_id: '507f1f77bcf86cd799439021',
+                delivery_type: 'to_address',
+                handover_method: 'drop_off',
+                pickup_location_id: null,
+                package_type_id: '507f1f77bcf86cd799439022',
+                package_count: 1,
+                is_cod: false,
+                cod_amount: 0,
+                fulfillment_type: 'private',
+                owner_account_id: '507f1f77bcf86cd799439012',
+                operator_account_id: null,
+                fulfillment_account_id: '507f1f77bcf86cd799439012',
+                current_status: 'created',
+                current_holder: {
+                    holder_type: 'account',
+                    account_id: '507f1f77bcf86cd799439012',
+                    location_id: null,
+                    user_id: null,
+                    acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                },
+                active_assignment: null,
+                status_reason_code: null,
+                last_transfer_at: null,
+                created_by: '507f1f77bcf86cd799439011',
+                created_at: new Date('2026-01-01T00:00:00.000Z'),
+                updated_at: new Date('2026-01-01T00:00:00.000Z'),
+            },
+            packages: [
+                {
+                    package_tracking_id: '123456789012-01',
+                    package_index: 1,
+                },
+            ],
+        });
+    });
+
+    it('accepts the Phase 2 request contract and returns the new create response shape', async () => {
+        const response = await request(app)
+            .post('/shipments')
+            .send(buildPayload());
+
+        expect(response.status).toBe(201);
+        expect(response.body.message_key).toBe('success.shipment_created');
+        expect(response.body.data).toMatchObject({
+            tracking_id: '123456789012',
+            fulfillment_type: 'private',
+            owner_account_id: '507f1f77bcf86cd799439012',
+            operator_account_id: null,
+            fulfillment_account_id: '507f1f77bcf86cd799439012',
+            current_status: 'created',
+            active_assignment: null,
+            status_reason_code: null,
+            last_transfer_at: null,
+        });
+        expect(response.body.data.current_holder).toMatchObject({
+            holder_type: 'account',
+            account_id: '507f1f77bcf86cd799439012',
+        });
+    });
+
+    it('rejects legacy create field names', async () => {
+        const response = await request(app)
+            .post('/shipments')
+            .send(buildPayload({
+                logistics_account_id: '507f1f77bcf86cd799439099',
+                branch_location_id: '507f1f77bcf86cd799439098',
+                status: 'picked_up',
+            }));
+
+        expect(response.status).toBe(400);
+        expect(response.body.message).toBe('validation_failed');
+        expect(
+            response.body.errors.some((error) => error.message_key === 'validation.shipment_legacy_lifecycle_unsupported')
+        ).toBe(true);
+        expect(shipmentsService.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('requires pickup_location_id only for pickup_location delivery', async () => {
+        const response = await request(app)
+            .post('/shipments')
+            .send(buildPayload({
+                delivery_type: 'pickup_location',
+                handover_method: 'request_pickup',
+            }));
+
+        expect(response.status).toBe(400);
+        expect(response.body.message).toBe('validation_failed');
+        expect(
+            response.body.errors.some((error) => error.message_key === 'validation.shipment_pickup_location_required')
+        ).toBe(true);
+        expect(shipmentsService.createShipment).not.toHaveBeenCalled();
+    });
+});

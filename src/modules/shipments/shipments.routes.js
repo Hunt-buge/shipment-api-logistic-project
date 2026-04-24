@@ -30,7 +30,7 @@ router.post(
     '/',
     authMiddleware,
     requireAccountContext,
-    requireAccountRoles(['admin', 'operations', 'driver']),
+    requireAccountRoles(['admin', 'operations']),
     createShipmentValidation,
     validateRequest,
     shipmentsController.createShipment

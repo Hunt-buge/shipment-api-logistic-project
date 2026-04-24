@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const shipmentsRepository = require('./shipments.repository');
 const shipmentPackagesRepository = require('../shipment_packages/shipment_packages.repository');
 const shipmentLabelsRepository = require('../shipment_labels/shipment_labels.repository');
+const shipmentTransferLogsRepository = require('./shipment_transfer_logs.repository');
 const accountsService = require('../accounts/accounts.service');
 const destinationsRepository = require('../destinations/destinations.repository');
 const packageTypesService = require('../package_types/package_types.service');
@@ -81,43 +82,65 @@ async function validateCity(cityId, prefix) {
     return city;
 }
 
-async function validateMemberDefaultShipFromCity(cityId) {
-    const city = await destinationsRepository.findById(cityId);
-
-    if (!city || city.type !== 'city' || !city.is_active) {
-        throw new Error('shipment_member_default_ship_from_city_invalid_or_inactive');
+function resolveCreateShipmentContext(payload, { account }) {
+    if (!account || String(account.account_type) !== 'customer') {
+        throw new Error('shipment_legacy_lifecycle_unsupported');
     }
 
-    return city;
-}
-
-function resolveCreateShipmentContext(payload, { account, membership }) {
     const activeAccountId = String(account._id);
 
-    const membershipDefaultShipFromCityId = membership?.default_ship_from_city_id
-        ? String(membership.default_ship_from_city_id._id || membership.default_ship_from_city_id)
-        : null;
-
-    if (!membershipDefaultShipFromCityId) {
-        throw new Error('shipment_member_default_ship_from_city_required');
+    if (String(payload.owner_account_id) !== activeAccountId) {
+        throw new Error('shipment_owner_account_context_mismatch');
     }
 
-    if (payload.from_city_id && String(payload.from_city_id) !== membershipDefaultShipFromCityId) {
-        throw new Error('shipment_from_city_context_mismatch');
+    if (payload.fulfillment_type === 'private' && String(payload.fulfillment_account_id) !== activeAccountId) {
+        throw new Error('shipment_fulfillment_private_mismatch');
     }
 
     return {
-        fulfillment_account_id: activeAccountId,
-        from_city_id: membershipDefaultShipFromCityId,
+        owner_account_id: activeAccountId,
+        fulfillment_account_id: String(payload.fulfillment_account_id),
+        operator_account_id: payload.operator_account_id ? String(payload.operator_account_id) : null,
+        from_city_id: String(payload.from_city_id),
     };
 }
 
-async function createShipment(payload, { created_by, account, membership }) {
+async function validateCreateAccounts(payload, context) {
+    if (payload.fulfillment_type === 'network') {
+        const fulfillmentAccount = await accountsService.getAccountById(context.fulfillment_account_id);
+
+        if (!fulfillmentAccount) {
+            throw new Error('shipment_fulfillment_account_not_found');
+        }
+    }
+}
+
+function buildInitialCurrentHolder({ sender, owner_account_id, acquired_at }) {
+    if (sender.account_id && sender.location_id) {
+        return {
+            holder_type: 'location',
+            account_id: sender.account_id,
+            location_id: sender.location_id,
+            user_id: null,
+            acquired_at,
+        };
+    }
+
+    return {
+        holder_type: 'account',
+        account_id: sender.account_id || owner_account_id,
+        location_id: null,
+        user_id: null,
+        acquired_at,
+    };
+}
+
+async function createShipment(payload, { created_by, account }) {
     if (!mongoose.isValidObjectId(created_by)) {
         throw new Error('shipment_created_by_invalid');
     }
 
-    const context = resolveCreateShipmentContext(payload, { account, membership });
+    const context = resolveCreateShipmentContext(payload, { account });
 
     const senderPhone = ensureValidPhone(payload.sender.phone, 'shipment_sender_phone_invalid');
     const recipientPhone = ensureValidPhone(payload.recipient.phone, 'shipment_recipient_phone_invalid');
@@ -133,8 +156,13 @@ async function createShipment(payload, { created_by, account, membership }) {
         }
     }
 
-    await validateMemberDefaultShipFromCity(context.from_city_id);
+    if (payload.delivery_type === 'pickup_location' && !payload.pickup_location_id) {
+        throw new Error('shipment_pickup_location_required');
+    }
+
+    await validateCity(context.from_city_id, 'shipment_from_city');
     await validateCity(payload.to_city_id, 'shipment_to_city');
+    await validateCreateAccounts(payload, context);
 
     const packageType = await packageTypesService.getPackageTypeById(payload.package_type_id);
 
@@ -186,6 +214,12 @@ async function createShipment(payload, { created_by, account, membership }) {
             try {
                 await session.withTransaction(async () => {
                     const tracking_id = await generateUniqueTrackingId(session);
+                    const createdAt = new Date();
+                    const currentHolder = buildInitialCurrentHolder({
+                        sender: payload.sender,
+                        owner_account_id: context.owner_account_id,
+                        acquired_at: createdAt,
+                    });
 
                     shipment = await shipmentsRepository.createShipment(
                         {
@@ -213,12 +247,16 @@ async function createShipment(payload, { created_by, account, membership }) {
                             cod_amount: payload.is_cod ? Number(payload.cod_amount) : 0,
                             unit_price: payload.unit_price,
                             total_amount: payload.total_amount,
-                            fulfillment_type: payload.fulfillment_type || 'private',
-                            owner_account_id: null,
-                            operator_account_id: null,
+                            fulfillment_type: payload.fulfillment_type,
+                            owner_account_id: context.owner_account_id,
+                            operator_account_id: context.operator_account_id,
                             fulfillment_account_id: context.fulfillment_account_id,
                             reference_number: payload.reference_number,
                             current_status: 'created',
+                            current_holder: currentHolder,
+                            active_assignment: null,
+                            status_reason_code: null,
+                            last_transfer_at: null,
                             created_by,
                         },
                         { session }
@@ -234,6 +272,24 @@ async function createShipment(payload, { created_by, account, membership }) {
                     });
 
                     packages = await shipmentPackagesRepository.createMany(packageRows, { session });
+
+                    await shipmentTransferLogsRepository.createTransferLog(
+                        {
+                            shipment_id: shipment._id,
+                            sequence_no: 1,
+                            action: 'create_shipment',
+                            from_holder: null,
+                            to_holder: { ...currentHolder },
+                            status_before: null,
+                            status_after: 'created',
+                            initiated_by_user_id: created_by,
+                            confirmed_by_user_id: null,
+                            confirmation_method: null,
+                            occurred_at: createdAt,
+                            confirmed_at: null,
+                        },
+                        { session }
+                    );
                 });
 
                 lastError = null;
