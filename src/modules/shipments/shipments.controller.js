@@ -50,6 +50,7 @@ function mapCreateErrors(error) {
     }
 
     const mapping = {
+        shipment_not_found: messageKeys.validation.shipmentNotFound,
         shipment_created_by_invalid: messageKeys.validation.shipmentCreatedByInvalid,
         shipment_sender_phone_invalid: messageKeys.validation.phoneNumberInvalid,
         shipment_recipient_phone_invalid: messageKeys.validation.phoneNumberInvalid,
@@ -104,6 +105,17 @@ function mapCreateErrors(error) {
         shipment_label_generation_failed: messageKeys.validation.shipmentLabelGenerationFailed,
         shipment_labels_cancelled_not_allowed: messageKeys.validation.shipmentLabelsCancelledNotAllowed,
         shipment_labels_package_indices_not_supported: messageKeys.validation.shipmentLabelsPackageIndicesNotSupported,
+        shipment_assignment_payload_invalid: messageKeys.validation.shipmentAssignmentPayloadInvalid,
+        shipment_assignment_field_not_allowed: messageKeys.validation.shipmentAssignmentFieldNotAllowed,
+        shipment_assignment_driver_user_id_required: messageKeys.validation.shipmentAssignmentDriverUserIdRequired,
+        shipment_assignment_driver_user_id_invalid: messageKeys.validation.shipmentAssignmentDriverUserIdInvalid,
+        shipment_assignment_type_required: messageKeys.validation.shipmentAssignmentTypeRequired,
+        shipment_assignment_type_invalid: messageKeys.validation.shipmentAssignmentTypeInvalid,
+        shipment_lifecycle_field_missing: messageKeys.validation.shipmentLifecycleFieldMissing,
+        shipment_terminal_not_assignable: messageKeys.validation.shipmentTerminalNotAssignable,
+        shipment_holder_account_mismatch: messageKeys.validation.shipmentHolderAccountMismatch,
+        shipment_assignment_driver_invalid: messageKeys.validation.shipmentAssignmentDriverInvalid,
+        shipment_driver_holder_mismatch: messageKeys.validation.shipmentDriverHolderMismatch,
     };
 
     return mapping[error.message];
@@ -138,6 +150,73 @@ async function createShipment(req, res) {
         });
     } catch (error) {
         return handleShipmentError(res, error, 400);
+    }
+}
+
+function resolveAssignmentErrorStatus(error) {
+    if (error.message === 'shipment_not_found') {
+        return 404;
+    }
+
+    if (error.message === 'shipment_holder_account_mismatch') {
+        return 403;
+    }
+
+    if (
+        error.message === 'shipment_lifecycle_field_missing'
+        || error.message === 'shipment_terminal_not_assignable'
+        || error.message === 'shipment_driver_holder_mismatch'
+    ) {
+        return 409;
+    }
+
+    return 400;
+}
+
+async function assignShipment(req, res) {
+    try {
+        const { id } = req.params;
+        const { driver_user_id, assignment_type } = req.body;
+        const assigned_by = req.user.user_id;
+
+        const result = await shipmentsService.assignShipment(id, {
+            driver_user_id,
+            assignment_type,
+            assigned_by,
+            account: req.account,
+        });
+
+        return res.status(200).json({
+            message_key: messageKeys.success.shipmentAssigned,
+            message: mapReadableMessage(messageKeys.success.shipmentAssigned),
+            data: {
+                ...formatShipment(result.shipment),
+                packages: formatPackages(result.packages),
+            },
+        });
+    } catch (error) {
+        return handleShipmentError(res, error, resolveAssignmentErrorStatus(error));
+    }
+}
+
+async function unassignShipment(req, res) {
+    try {
+        const { id } = req.params;
+
+        const result = await shipmentsService.unassignShipment(id, {
+            account: req.account,
+        });
+
+        return res.status(200).json({
+            message_key: messageKeys.success.shipmentUnassigned,
+            message: mapReadableMessage(messageKeys.success.shipmentUnassigned),
+            data: {
+                ...formatShipment(result.shipment),
+                packages: formatPackages(result.packages),
+            },
+        });
+    } catch (error) {
+        return handleShipmentError(res, error, resolveAssignmentErrorStatus(error));
     }
 }
 
@@ -285,6 +364,8 @@ async function listShipments(req, res) {
 
 module.exports = {
     createShipment,
+    assignShipment,
+    unassignShipment,
     generateLabels,
     getShipmentById,
     getShipmentByTrackingId,

@@ -3,6 +3,7 @@ const shipmentsRepository = require('./shipments.repository');
 const shipmentPackagesRepository = require('../shipment_packages/shipment_packages.repository');
 const shipmentLabelsRepository = require('../shipment_labels/shipment_labels.repository');
 const shipmentTransferLogsRepository = require('./shipment_transfer_logs.repository');
+const userRolesRepository = require('../user_roles/user_roles.repository');
 const accountsService = require('../accounts/accounts.service');
 const destinationsRepository = require('../destinations/destinations.repository');
 const packageTypesService = require('../package_types/package_types.service');
@@ -22,6 +23,7 @@ const LOCK_TTL_MS = Number(process.env.SHIPMENT_LABEL_LOCK_TTL_MS || 60000);
 const LOCK_EXTEND_INTERVAL_MS = Number(process.env.SHIPMENT_LABEL_LOCK_EXTEND_INTERVAL_MS || 25000);
 const STORAGE_MAX_ATTEMPTS = 3;
 const STORAGE_RETRY_BASE_MS = Number(process.env.SHIPMENT_LABEL_STORAGE_RETRY_BASE_MS || 200);
+const TERMINAL_ASSIGNMENT_STATUSES = new Set(['delivered', 'returned', 'cancelled']);
 
 function computeChecksum(core11) {
     const sum = core11.split('').reduce((acc, digit) => acc + Number(digit), 0);
@@ -947,6 +949,88 @@ async function getShipmentByTrackingId(tracking_id) {
     return { shipment, packages };
 }
 
+function requireAssignableShipment(shipment) {
+    if (!shipment) {
+        throw new Error('shipment_not_found');
+    }
+
+    if (!shipment.current_status || !shipment.current_holder) {
+        throw new Error('shipment_lifecycle_field_missing');
+    }
+}
+
+function requireControllingAccountMatch(shipment, account) {
+    const holderAccountId = shipment.current_holder?.account_id ? String(shipment.current_holder.account_id) : null;
+
+    if (!account?._id || !holderAccountId || holderAccountId !== String(account._id)) {
+        throw new Error('shipment_holder_account_mismatch');
+    }
+
+    return holderAccountId;
+}
+
+async function assignShipment(shipmentId, { driver_user_id, assignment_type, assigned_by, account }) {
+    const shipment = await shipmentsRepository.findById(shipmentId);
+
+    requireAssignableShipment(shipment);
+
+    if (TERMINAL_ASSIGNMENT_STATUSES.has(shipment.current_status)) {
+        throw new Error('shipment_terminal_not_assignable');
+    }
+
+    const controllingAccountId = requireControllingAccountMatch(shipment, account);
+
+    const driverMembership = await userRolesRepository.findUserRole({
+        user_id: driver_user_id,
+        account_id: controllingAccountId,
+        role: 'driver',
+    });
+
+    if (!driverMembership) {
+        throw new Error('shipment_assignment_driver_invalid');
+    }
+
+    if (
+        shipment.current_holder.holder_type === 'driver'
+        && String(shipment.current_holder.user_id || '') !== String(driver_user_id)
+    ) {
+        throw new Error('shipment_driver_holder_mismatch');
+    }
+
+    const updatedShipment = await shipmentsRepository.updateShipmentAssignment(shipmentId, {
+        driver_user_id,
+        account_id: controllingAccountId,
+        assignment_type,
+        assigned_by,
+        assigned_at: new Date(),
+    });
+
+    if (!updatedShipment) {
+        throw new Error('shipment_not_found');
+    }
+
+    const packages = await shipmentPackagesRepository.findByShipmentId(updatedShipment._id);
+
+    return { shipment: updatedShipment, packages };
+}
+
+async function unassignShipment(shipmentId, { account }) {
+    const shipment = await shipmentsRepository.findById(shipmentId);
+
+    requireAssignableShipment(shipment);
+    requireControllingAccountMatch(shipment, account);
+
+    const updatedShipment = await shipmentsRepository.updateShipmentAssignment(shipmentId, null);
+
+    if (!updatedShipment) {
+        throw new Error('shipment_not_found');
+    }
+
+    const packages = await shipmentPackagesRepository.findByShipmentId(updatedShipment._id);
+
+    return { shipment: updatedShipment, packages };
+}
+
 async function listShipments({
     fulfillment_account_id,
     current_status,
@@ -1008,5 +1092,7 @@ module.exports = {
     generateLabels,
     getShipmentById,
     getShipmentByTrackingId,
+    assignShipment,
+    unassignShipment,
     listShipments,
 };

@@ -18,6 +18,19 @@ async function existsByTrackingId(tracking_id, options = {}) {
     return Boolean(found);
 }
 
+async function updateShipmentAssignment(id, active_assignment) {
+    return await ShipmentsModel.findByIdAndUpdate(
+        id,
+        {
+            $set: { active_assignment },
+        },
+        {
+            returnDocument: 'after',
+            runValidators: true,
+        }
+    );
+}
+
 async function listShipments({ filters = {}, limit = 20, skip = 0 } = {}) {
     const query = {};
 
@@ -93,5 +106,6 @@ module.exports = {
     findById,
     findByTrackingId,
     existsByTrackingId,
+    updateShipmentAssignment,
     listShipments,
 };

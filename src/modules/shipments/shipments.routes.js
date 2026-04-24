@@ -8,8 +8,10 @@ const {
     createShipmentValidation,
     getShipmentByIdValidation,
     getShipmentByTrackingValidation,
+    assignShipmentValidation,
     listShipmentsValidation,
     generateLabelsValidation,
+    unassignShipmentValidation,
 } = require('./shipments.validation');
 
 const router = express.Router();
@@ -44,6 +46,26 @@ router.post(
     generateLabelsValidation,
     validateRequest,
     shipmentsController.generateLabels
+);
+
+router.post(
+    '/:id/assignments',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations']),
+    assignShipmentValidation,
+    validateRequest,
+    shipmentsController.assignShipment
+);
+
+router.delete(
+    '/:id/assignments/current',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations']),
+    unassignShipmentValidation,
+    validateRequest,
+    shipmentsController.unassignShipment
 );
 
 /**

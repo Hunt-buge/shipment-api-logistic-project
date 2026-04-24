@@ -7,9 +7,11 @@ const DELIVERY_TYPES = ['pickup_location', 'to_address'];
 const HANDOVER_METHODS = ['request_pickup', 'drop_off'];
 const FULFILLMENT_TYPES = ['network', 'private'];
 const HOLDER_TYPES = ['account', 'location', 'driver', 'recipient'];
+const ASSIGNMENT_TYPES = ['pickup', 'linehaul', 'delivery', 'return'];
 
 const FORBIDDEN_CREATE_FIELDS = ['current_status', 'current_holder', 'active_assignment', 'status_reason_code', 'last_transfer_at', 'tracking_id', 'created_at', 'updated_at', 'created_by'];
 const LEGACY_CREATE_FIELDS = ['logistics_account_id', 'branch_location_id', 'status'];
+const ASSIGNMENT_FIELDS = ['driver_user_id', 'assignment_type'];
 
 function normalizeAndValidatePhone(value) {
     const normalized = normalizePhoneNumber(value);
@@ -117,6 +119,35 @@ const getShipmentByTrackingValidation = [
     param('tracking_id').matches(/^\d{12}$/).withMessage('validation.shipment_tracking_id_invalid'),
 ];
 
+const assignShipmentValidation = [
+    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
+    body().custom((value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+            throw new Error(messageKeys.validation.shipmentAssignmentPayloadInvalid);
+        }
+
+        const extraFields = Object.keys(value).filter((field) => !ASSIGNMENT_FIELDS.includes(field));
+
+        if (extraFields.length > 0) {
+            throw new Error(messageKeys.validation.shipmentAssignmentFieldNotAllowed);
+        }
+
+        return true;
+    }),
+    body('driver_user_id')
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentAssignmentDriverUserIdRequired)
+        .bail()
+        .isMongoId()
+        .withMessage(messageKeys.validation.shipmentAssignmentDriverUserIdInvalid),
+    body('assignment_type')
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentAssignmentTypeRequired)
+        .bail()
+        .isIn(ASSIGNMENT_TYPES)
+        .withMessage(messageKeys.validation.shipmentAssignmentTypeInvalid),
+];
+
 const listShipmentsValidation = [
     query('fulfillment_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
     query('current_status').optional().isIn(CURRENT_STATUSES).withMessage(messageKeys.validation.shipmentCurrentStatusInvalid),
@@ -143,10 +174,16 @@ const generateLabelsValidation = [
     body('package_indices').optional(),
 ];
 
+const unassignShipmentValidation = [
+    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
+];
+
 module.exports = {
     createShipmentValidation,
     getShipmentByIdValidation,
     getShipmentByTrackingValidation,
+    assignShipmentValidation,
     listShipmentsValidation,
     generateLabelsValidation,
+    unassignShipmentValidation,
 };
