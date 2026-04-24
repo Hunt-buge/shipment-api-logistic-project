@@ -1,0 +1,200 @@
+jest.mock('../src/modules/shipments/shipments.repository', () => ({
+    findById: jest.fn(),
+    findByTrackingId: jest.fn(),
+    listShipments: jest.fn(),
+    existsByTrackingId: jest.fn(),
+    createShipment: jest.fn(),
+}));
+
+jest.mock('../src/modules/shipment_packages/shipment_packages.repository', () => ({
+    findByShipmentId: jest.fn(),
+    createMany: jest.fn(),
+}));
+
+jest.mock('../src/modules/shipment_labels/shipment_labels.repository', () => ({}));
+jest.mock('../src/modules/shipments/shipment_transfer_logs.repository', () => ({
+    createTransferLog: jest.fn(),
+}));
+jest.mock('../src/modules/accounts/accounts.service', () => ({
+    getAccountById: jest.fn(),
+}));
+jest.mock('../src/modules/destinations/destinations.repository', () => ({
+    findById: jest.fn(),
+}));
+jest.mock('../src/modules/package_types/package_types.service', () => ({
+    getPackageTypeById: jest.fn(),
+}));
+jest.mock('../src/modules/locations/locations.service', () => ({
+    getLocationById: jest.fn(),
+}));
+jest.mock('../src/modules/shipments/label/helpers/labelTemplateData', () => ({
+    buildShipmentLabelTemplateData: jest.fn(),
+}));
+jest.mock('../src/modules/shipments/label/helpers/barcode', () => ({
+    generateCode128Svg: jest.fn(),
+}));
+jest.mock('../src/modules/shipments/label/helpers/qrcode', () => ({
+    generateQrCodeSvg: jest.fn(),
+}));
+jest.mock('../src/modules/shipments/label/builders/buildShipmentLabelHtml', () => ({
+    buildShipmentLabelHtml: jest.fn(),
+}));
+jest.mock('../src/modules/shipments/label/renderers/renderShipmentLabel', () => ({
+    renderShipmentLabel: jest.fn(),
+}));
+jest.mock('../src/modules/shipments/label/storage/labelStorageAdapter', () => ({
+    putPdf: jest.fn(),
+    putPreview: jest.fn(),
+    deleteObject: jest.fn(),
+    objectExists: jest.fn(),
+    getObjectUrl: jest.fn(),
+}));
+jest.mock('../src/modules/shipments/label/locks/shipment_label_lock.repository', () => ({
+    acquireLock: jest.fn(),
+    extendLock: jest.fn(),
+    releaseLock: jest.fn(),
+}));
+
+const shipmentsService = require('../src/modules/shipments/shipments.service');
+const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
+const shipmentPackagesRepository = require('../src/modules/shipment_packages/shipment_packages.repository');
+
+describe('shipments.service read APIs Phase 3', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
+    it('getShipmentById returns null when shipment does not exist', async () => {
+        shipmentsRepository.findById.mockResolvedValue(null);
+
+        const result = await shipmentsService.getShipmentById('507f1f77bcf86cd799439030');
+
+        expect(result).toBeNull();
+        expect(shipmentPackagesRepository.findByShipmentId).not.toHaveBeenCalled();
+    });
+
+    it('getShipmentById returns shipment and packages when found', async () => {
+        shipmentsRepository.findById.mockResolvedValue({ _id: '507f1f77bcf86cd799439030', tracking_id: '123456789012' });
+        shipmentPackagesRepository.findByShipmentId.mockResolvedValue([{ package_tracking_id: '123456789012-01', package_index: 1 }]);
+
+        const result = await shipmentsService.getShipmentById('507f1f77bcf86cd799439030');
+
+        expect(result).toEqual({
+            shipment: { _id: '507f1f77bcf86cd799439030', tracking_id: '123456789012' },
+            packages: [{ package_tracking_id: '123456789012-01', package_index: 1 }],
+        });
+        expect(shipmentPackagesRepository.findByShipmentId).toHaveBeenCalledWith('507f1f77bcf86cd799439030');
+    });
+
+    it('getShipmentByTrackingId returns null when shipment does not exist', async () => {
+        shipmentsRepository.findByTrackingId.mockResolvedValue(null);
+
+        const result = await shipmentsService.getShipmentByTrackingId('123456789012');
+
+        expect(result).toBeNull();
+        expect(shipmentPackagesRepository.findByShipmentId).not.toHaveBeenCalled();
+    });
+
+    it('getShipmentByTrackingId returns shipment and packages when found', async () => {
+        shipmentsRepository.findByTrackingId.mockResolvedValue({ _id: '507f1f77bcf86cd799439030', tracking_id: '123456789012' });
+        shipmentPackagesRepository.findByShipmentId.mockResolvedValue([{ package_tracking_id: '123456789012-01', package_index: 1 }]);
+
+        const result = await shipmentsService.getShipmentByTrackingId('123456789012');
+
+        expect(result).toEqual({
+            shipment: { _id: '507f1f77bcf86cd799439030', tracking_id: '123456789012' },
+            packages: [{ package_tracking_id: '123456789012-01', package_index: 1 }],
+        });
+        expect(shipmentPackagesRepository.findByShipmentId).toHaveBeenCalledWith('507f1f77bcf86cd799439030');
+    });
+
+    it('listShipments forwards lifecycle-aware filters and pagination to repository', async () => {
+        shipmentsRepository.listShipments.mockResolvedValue({
+            items: [{ _id: '507f1f77bcf86cd799439030', tracking_id: '123456789012' }],
+            total: 7,
+        });
+
+        const result = await shipmentsService.listShipments({
+            tracking_id: '123456789012',
+            current_status: 'in_transit',
+            fulfillment_type: 'network',
+            owner_account_id: '507f1f77bcf86cd799439012',
+            operator_account_id: '507f1f77bcf86cd799439088',
+            fulfillment_account_id: '507f1f77bcf86cd799439099',
+            current_holder_type: 'location',
+            current_holder_account_id: '507f1f77bcf86cd799439099',
+            current_holder_location_id: '507f1f77bcf86cd799439024',
+            current_holder_user_id: '507f1f77bcf86cd799439055',
+            from_city_id: '507f1f77bcf86cd799439020',
+            to_city_id: '507f1f77bcf86cd799439021',
+            has_active_assignment: 'true',
+            status_reason_code: 'handover_confirmed',
+            page: '2',
+            limit: '5',
+        });
+
+        expect(shipmentsRepository.listShipments).toHaveBeenCalledWith({
+            filters: {
+                tracking_id: '123456789012',
+                current_status: 'in_transit',
+                fulfillment_type: 'network',
+                owner_account_id: '507f1f77bcf86cd799439012',
+                operator_account_id: '507f1f77bcf86cd799439088',
+                fulfillment_account_id: '507f1f77bcf86cd799439099',
+                current_holder_type: 'location',
+                current_holder_account_id: '507f1f77bcf86cd799439099',
+                current_holder_location_id: '507f1f77bcf86cd799439024',
+                current_holder_user_id: '507f1f77bcf86cd799439055',
+                from_city_id: '507f1f77bcf86cd799439020',
+                to_city_id: '507f1f77bcf86cd799439021',
+                has_active_assignment: true,
+                status_reason_code: 'handover_confirmed',
+            },
+            limit: 5,
+            skip: 5,
+        });
+        expect(result.pagination).toEqual({
+            page: 2,
+            limit: 5,
+            total: 7,
+            total_pages: 2,
+        });
+        expect(result.items).toHaveLength(1);
+    });
+
+    it('listShipments defaults to page 1 and limit 20', async () => {
+        shipmentsRepository.listShipments.mockResolvedValue({
+            items: [],
+            total: 0,
+        });
+
+        const result = await shipmentsService.listShipments({});
+
+        expect(shipmentsRepository.listShipments).toHaveBeenCalledWith({
+            filters: {
+                fulfillment_account_id: undefined,
+                current_status: undefined,
+                tracking_id: undefined,
+                fulfillment_type: undefined,
+                owner_account_id: undefined,
+                operator_account_id: undefined,
+                current_holder_type: undefined,
+                current_holder_account_id: undefined,
+                current_holder_location_id: undefined,
+                current_holder_user_id: undefined,
+                from_city_id: undefined,
+                to_city_id: undefined,
+                has_active_assignment: undefined,
+                status_reason_code: undefined,
+            },
+            limit: 20,
+            skip: 0,
+        });
+        expect(result.pagination).toEqual({
+            page: 1,
+            limit: 20,
+            total: 0,
+            total_pages: 1,
+        });
+    });
+});

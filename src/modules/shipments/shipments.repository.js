@@ -33,12 +33,48 @@ async function listShipments({ filters = {}, limit = 20, skip = 0 } = {}) {
         query.tracking_id = filters.tracking_id;
     }
 
+    if (filters.fulfillment_type) {
+        query.fulfillment_type = filters.fulfillment_type;
+    }
+
+    if (filters.owner_account_id) {
+        query.owner_account_id = filters.owner_account_id;
+    }
+
+    if (filters.operator_account_id) {
+        query.operator_account_id = filters.operator_account_id;
+    }
+
+    if (filters.current_holder_type) {
+        query['current_holder.holder_type'] = filters.current_holder_type;
+    }
+
+    if (filters.current_holder_account_id) {
+        query['current_holder.account_id'] = filters.current_holder_account_id;
+    }
+
+    if (filters.current_holder_location_id) {
+        query['current_holder.location_id'] = filters.current_holder_location_id;
+    }
+
+    if (filters.current_holder_user_id) {
+        query['current_holder.user_id'] = filters.current_holder_user_id;
+    }
+
     if (filters.from_city_id) {
         query.from_city_id = filters.from_city_id;
     }
 
     if (filters.to_city_id) {
         query.to_city_id = filters.to_city_id;
+    }
+
+    if (typeof filters.has_active_assignment === 'boolean') {
+        query.active_assignment = filters.has_active_assignment ? { $ne: null } : null;
+    }
+
+    if (filters.status_reason_code) {
+        query.status_reason_code = filters.status_reason_code;
     }
 
     const [items, total] = await Promise.all([

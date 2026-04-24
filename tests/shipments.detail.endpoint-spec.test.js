@@ -1,0 +1,188 @@
+const express = require('express');
+const request = require('supertest');
+
+let mockDenyOperatorAdmin = false;
+
+jest.mock('../src/middleware/auth.middleware', () => (req, res, next) => {
+    req.user = { user_id: '507f1f77bcf86cd799439011' };
+    next();
+});
+
+jest.mock('../src/middleware/requireOperatorAdmin', () => (req, res, next) => {
+    if (mockDenyOperatorAdmin) {
+        return res.status(403).json({ message: 'forbidden' });
+    }
+
+    next();
+});
+
+jest.mock('../src/modules/shipments/shipments.service', () => ({
+    createShipment: jest.fn(),
+    generateLabels: jest.fn(),
+    getShipmentById: jest.fn(),
+    getShipmentByTrackingId: jest.fn(),
+    listShipments: jest.fn(),
+}));
+
+const shipmentsRoutes = require('../src/modules/shipments/shipments.routes');
+const shipmentsService = require('../src/modules/shipments/shipments.service');
+
+function buildApp() {
+    const app = express();
+    app.use(express.json());
+    app.use('/shipments', shipmentsRoutes);
+    return app;
+}
+
+function buildShipment(overrides = {}) {
+    return {
+        _id: '507f1f77bcf86cd799439030',
+        tracking_id: '123456789012',
+        sender: { name: 'Sender', phone: '0931234567' },
+        recipient: { name: 'Recipient', phone: '0937654321' },
+        from_city_id: '507f1f77bcf86cd799439020',
+        to_city_id: '507f1f77bcf86cd799439021',
+        delivery_type: 'to_address',
+        handover_method: 'drop_off',
+        pickup_location_id: '507f1f77bcf86cd799439024',
+        area: 'Mazzeh',
+        address: 'Street 1',
+        package_type_id: '507f1f77bcf86cd799439022',
+        package_count: 1,
+        is_cod: false,
+        cod_amount: 0,
+        unit_price: 0,
+        total_amount: 0,
+        fulfillment_type: 'network',
+        owner_account_id: '507f1f77bcf86cd799439012',
+        operator_account_id: '507f1f77bcf86cd799439088',
+        fulfillment_account_id: '507f1f77bcf86cd799439099',
+        reference_number: 'REF-1',
+        current_status: 'in_transit',
+        current_holder: {
+            holder_type: 'location',
+            account_id: '507f1f77bcf86cd799439099',
+            location_id: '507f1f77bcf86cd799439024',
+            user_id: null,
+            acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+        },
+        active_assignment: {
+            driver_user_id: '507f1f77bcf86cd799439055',
+            account_id: '507f1f77bcf86cd799439099',
+            assignment_type: 'delivery',
+            assigned_by: '507f1f77bcf86cd799439011',
+            assigned_at: new Date('2026-01-01T01:00:00.000Z'),
+        },
+        status_reason_code: 'handover_confirmed',
+        last_transfer_at: new Date('2026-01-01T02:00:00.000Z'),
+        created_by: '507f1f77bcf86cd799439011',
+        created_at: new Date('2026-01-01T00:00:00.000Z'),
+        updated_at: new Date('2026-01-01T02:00:00.000Z'),
+        ...overrides,
+    };
+}
+
+describe('Shipment detail endpoints Phase 3 read contract', () => {
+    const app = buildApp();
+
+    beforeEach(() => {
+        mockDenyOperatorAdmin = false;
+        jest.clearAllMocks();
+    });
+
+    it('GET /shipments/:id returns detail with lifecycle and custody fields', async () => {
+        shipmentsService.getShipmentById.mockResolvedValue({
+            shipment: buildShipment(),
+            packages: [{ package_tracking_id: '123456789012-01', package_index: 1 }],
+        });
+
+        const response = await request(app).get('/shipments/507f1f77bcf86cd799439030');
+
+        expect(response.status).toBe(200);
+        expect(response.body.message_key).toBe('success.shipment_fetched');
+        expect(response.body.data).toMatchObject({
+            id: '507f1f77bcf86cd799439030',
+            tracking_id: '123456789012',
+            current_status: 'in_transit',
+            current_holder: {
+                holder_type: 'location',
+                account_id: '507f1f77bcf86cd799439099',
+                location_id: '507f1f77bcf86cd799439024',
+                user_id: null,
+            },
+            active_assignment: {
+                driver_user_id: '507f1f77bcf86cd799439055',
+                assignment_type: 'delivery',
+            },
+            fulfillment_account_id: '507f1f77bcf86cd799439099',
+            owner_account_id: '507f1f77bcf86cd799439012',
+            operator_account_id: '507f1f77bcf86cd799439088',
+            pickup_location_id: '507f1f77bcf86cd799439024',
+            status_reason_code: 'handover_confirmed',
+        });
+        expect(response.body.data.last_transfer_at).toBeTruthy();
+        expect(response.body.data.packages).toEqual([
+            { package_tracking_id: '123456789012-01', package_index: 1 },
+        ]);
+        expect(shipmentsService.getShipmentById).toHaveBeenCalledWith('507f1f77bcf86cd799439030');
+    });
+
+    it('GET /shipments/by-tracking/:tracking_id returns detail with lifecycle and custody fields', async () => {
+        shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+            shipment: buildShipment({ tracking_id: '999999999999' }),
+            packages: [{ package_tracking_id: '999999999999-01', package_index: 1 }],
+        });
+
+        const response = await request(app).get('/shipments/by-tracking/999999999999');
+
+        expect(response.status).toBe(200);
+        expect(response.body.message_key).toBe('success.shipment_fetched');
+        expect(response.body.data).toMatchObject({
+            tracking_id: '999999999999',
+            current_status: 'in_transit',
+            current_holder: expect.any(Object),
+            active_assignment: expect.any(Object),
+            fulfillment_account_id: '507f1f77bcf86cd799439099',
+            owner_account_id: '507f1f77bcf86cd799439012',
+            operator_account_id: '507f1f77bcf86cd799439088',
+            pickup_location_id: '507f1f77bcf86cd799439024',
+            status_reason_code: 'handover_confirmed',
+        });
+        expect(response.body.data.last_transfer_at).toBeTruthy();
+        expect(shipmentsService.getShipmentByTrackingId).toHaveBeenCalledWith('999999999999');
+    });
+
+    it('returns 404 when shipment is not found by id', async () => {
+        shipmentsService.getShipmentById.mockResolvedValue(null);
+
+        const response = await request(app).get('/shipments/507f1f77bcf86cd799439030');
+
+        expect(response.status).toBe(404);
+        expect(response.body.message_key).toBe('validation.shipment_not_found');
+    });
+
+    it('returns validation_failed for invalid id', async () => {
+        const response = await request(app).get('/shipments/not-an-id');
+
+        expect(response.status).toBe(400);
+        expect(response.body.message).toBe('validation_failed');
+        expect(shipmentsService.getShipmentById).not.toHaveBeenCalled();
+    });
+
+    it('returns validation_failed for invalid tracking id', async () => {
+        const response = await request(app).get('/shipments/by-tracking/TRK-001');
+
+        expect(response.status).toBe(400);
+        expect(response.body.message).toBe('validation_failed');
+        expect(shipmentsService.getShipmentByTrackingId).not.toHaveBeenCalled();
+    });
+
+    it('blocks non-operator admin access to detail endpoints', async () => {
+        mockDenyOperatorAdmin = true;
+
+        const response = await request(app).get('/shipments/507f1f77bcf86cd799439030');
+
+        expect(response.status).toBe(403);
+        expect(shipmentsService.getShipmentById).not.toHaveBeenCalled();
+    });
+});

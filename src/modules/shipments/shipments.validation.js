@@ -6,6 +6,7 @@ const CURRENT_STATUSES = ['created', 'in_transit', 'ready_for_pickup', 'out_for_
 const DELIVERY_TYPES = ['pickup_location', 'to_address'];
 const HANDOVER_METHODS = ['request_pickup', 'drop_off'];
 const FULFILLMENT_TYPES = ['network', 'private'];
+const HOLDER_TYPES = ['account', 'location', 'driver', 'recipient'];
 
 const FORBIDDEN_CREATE_FIELDS = ['current_status', 'current_holder', 'active_assignment', 'status_reason_code', 'last_transfer_at', 'tracking_id', 'created_at', 'updated_at', 'created_by'];
 const LEGACY_CREATE_FIELDS = ['logistics_account_id', 'branch_location_id', 'status'];
@@ -120,8 +121,17 @@ const listShipmentsValidation = [
     query('fulfillment_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
     query('current_status').optional().isIn(CURRENT_STATUSES).withMessage(messageKeys.validation.shipmentCurrentStatusInvalid),
     query('tracking_id').optional().matches(/^\d{12}$/).withMessage('validation.shipment_tracking_id_invalid'),
+    query('fulfillment_type').optional().isIn(FULFILLMENT_TYPES).withMessage(messageKeys.validation.shipmentFulfillmentTypeInvalid),
+    query('owner_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
+    query('operator_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
+    query('current_holder_type').optional().isIn(HOLDER_TYPES).withMessage(messageKeys.validation.shipmentCurrentHolderInvalid),
+    query('current_holder_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
+    query('current_holder_location_id').optional().isMongoId().withMessage(messageKeys.validation.locationIdInvalid),
+    query('current_holder_user_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
     query('from_city_id').optional().isMongoId().withMessage('validation.from_city_id_invalid'),
     query('to_city_id').optional().isMongoId().withMessage('validation.to_city_id_invalid'),
+    query('has_active_assignment').optional().isBoolean().withMessage('validation.has_active_assignment_invalid'),
+    query('status_reason_code').optional().isString().withMessage('validation.status_reason_code_invalid'),
     query('limit').optional().isInt({ min: 1, max: 100 }).withMessage('validation.limit_invalid'),
     query('page').optional().isInt({ min: 1 }).withMessage('validation.page_invalid'),
 ];

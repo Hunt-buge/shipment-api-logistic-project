@@ -947,17 +947,46 @@ async function getShipmentByTrackingId(tracking_id) {
     return { shipment, packages };
 }
 
-async function listShipments({ fulfillment_account_id, current_status, tracking_id, from_city_id, to_city_id, page, limit }) {
+async function listShipments({
+    fulfillment_account_id,
+    current_status,
+    tracking_id,
+    fulfillment_type,
+    owner_account_id,
+    operator_account_id,
+    current_holder_type,
+    current_holder_account_id,
+    current_holder_location_id,
+    current_holder_user_id,
+    from_city_id,
+    to_city_id,
+    has_active_assignment,
+    status_reason_code,
+    page,
+    limit,
+}) {
     const parsedPage = Number(page) > 0 ? Number(page) : 1;
     const parsedLimit = Number(limit) > 0 ? Number(limit) : 20;
+    const parsedHasActiveAssignment = has_active_assignment === undefined
+        ? undefined
+        : String(has_active_assignment) === 'true';
 
     const { items, total } = await shipmentsRepository.listShipments({
         filters: {
             fulfillment_account_id,
             current_status,
             tracking_id,
+            fulfillment_type,
+            owner_account_id,
+            operator_account_id,
+            current_holder_type,
+            current_holder_account_id,
+            current_holder_location_id,
+            current_holder_user_id,
             from_city_id,
             to_city_id,
+            has_active_assignment: parsedHasActiveAssignment,
+            status_reason_code,
         },
         limit: parsedLimit,
         skip: (parsedPage - 1) * parsedLimit,
