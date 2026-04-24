@@ -101,11 +101,29 @@ async function listShipments({ filters = {}, limit = 20, skip = 0 } = {}) {
     return { items, total };
 }
 
+async function updateShipmentCustodyTransfer(id, { current_status, current_holder, last_transfer_at }) {
+    return await ShipmentsModel.findByIdAndUpdate(
+        id,
+        {
+            $set: {
+                current_status,
+                current_holder,
+                last_transfer_at,
+            },
+        },
+        {
+            returnDocument: 'after',
+            runValidators: true,
+        }
+    );
+}
+
 module.exports = {
     createShipment,
     findById,
     findByTrackingId,
     existsByTrackingId,
     updateShipmentAssignment,
+    updateShipmentCustodyTransfer,
     listShipments,
 };

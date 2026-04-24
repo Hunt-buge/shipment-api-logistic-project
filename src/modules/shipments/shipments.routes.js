@@ -12,6 +12,7 @@ const {
     listShipmentsValidation,
     generateLabelsValidation,
     unassignShipmentValidation,
+    pickupFromSenderValidation,
 } = require('./shipments.validation');
 
 const router = express.Router();
@@ -66,6 +67,16 @@ router.delete(
     unassignShipmentValidation,
     validateRequest,
     shipmentsController.unassignShipment
+);
+
+router.post(
+    '/:id/pickup-from-sender',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations']),
+    pickupFromSenderValidation,
+    validateRequest,
+    shipmentsController.pickupFromSender
 );
 
 /**

@@ -116,6 +116,12 @@ function mapCreateErrors(error) {
         shipment_holder_account_mismatch: messageKeys.validation.shipmentHolderAccountMismatch,
         shipment_assignment_driver_invalid: messageKeys.validation.shipmentAssignmentDriverInvalid,
         shipment_driver_holder_mismatch: messageKeys.validation.shipmentDriverHolderMismatch,
+        shipment_pickup_from_sender_location_not_found: messageKeys.validation.shipmentPickupFromSenderLocationNotFound,
+        shipment_pickup_from_sender_location_inactive: messageKeys.validation.shipmentPickupFromSenderLocationInactive,
+        shipment_pickup_from_sender_location_account_mismatch: messageKeys.validation.shipmentPickupFromSenderLocationAccountMismatch,
+        shipment_pickup_from_sender_driver_not_found: messageKeys.validation.shipmentPickupFromSenderDriverNotFound,
+        shipment_pickup_from_sender_driver_inactive: messageKeys.validation.shipmentPickupFromSenderDriverInactive,
+        shipment_pickup_from_sender_not_in_created_status: messageKeys.validation.shipmentPickupFromSenderNotInCreatedStatus,
     };
 
     return mapping[error.message];
@@ -173,6 +179,28 @@ function resolveAssignmentErrorStatus(error) {
     return 400;
 }
 
+function resolvePickupFromSenderErrorStatus(error) {
+    if (error.message === 'shipment_not_found') {
+        return 404;
+    }
+
+    if (
+        error.message === 'shipment_holder_account_mismatch'
+        || error.message === 'shipment_pickup_from_sender_location_account_mismatch'
+    ) {
+        return 403;
+    }
+
+    if (
+        error.message === 'shipment_lifecycle_field_missing'
+        || error.message === 'shipment_pickup_from_sender_not_in_created_status'
+    ) {
+        return 409;
+    }
+
+    return 400;
+}
+
 async function assignShipment(req, res) {
     try {
         const { id } = req.params;
@@ -217,6 +245,35 @@ async function unassignShipment(req, res) {
         });
     } catch (error) {
         return handleShipmentError(res, error, resolveAssignmentErrorStatus(error));
+    }
+}
+
+async function pickupFromSender(req, res) {
+    try {
+        const { id } = req.params;
+        const { to_holder_type, to_location_id, to_user_id, confirmation_method, override_reason } = req.body;
+        const initiated_by_user_id = req.user.user_id;
+
+        const result = await shipmentsService.pickupFromSender(id, {
+            to_holder_type,
+            to_location_id,
+            to_user_id,
+            confirmation_method,
+            override_reason,
+            account: req.account,
+            initiated_by_user_id,
+        });
+
+        return res.status(200).json({
+            message_key: messageKeys.success.shipmentPickedUpFromSender,
+            message: mapReadableMessage(messageKeys.success.shipmentPickedUpFromSender),
+            data: {
+                ...formatShipment(result.shipment),
+                packages: formatPackages(result.packages),
+            },
+        });
+    } catch (error) {
+        return handleShipmentError(res, error, resolvePickupFromSenderErrorStatus(error));
     }
 }
 
@@ -366,6 +423,7 @@ module.exports = {
     createShipment,
     assignShipment,
     unassignShipment,
+    pickupFromSender,
     generateLabels,
     getShipmentById,
     getShipmentByTrackingId,

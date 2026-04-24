@@ -88,7 +88,25 @@
         "shipmentLabelPackageCountMismatch": "validation.shipment_label_package_count_mismatch",
         "shipmentLabelGenerationFailed": "validation.shipment_label_generation_failed",
         "shipmentLabelsCancelledNotAllowed": "validation.shipment_labels_cancelled_not_allowed",
-        "shipmentLabelsPackageIndicesNotSupported": "validation.shipment_labels_package_indices_not_supported"
+        "shipmentLabelsPackageIndicesNotSupported": "validation.shipment_labels_package_indices_not_supported",
+        "shipmentPickupFromSenderPayloadInvalid": "validation.shipment_pickup_from_sender_payload_invalid",
+        "shipmentPickupFromSenderFieldNotAllowed": "validation.shipment_pickup_from_sender_field_not_allowed",
+        "shipmentPickupFromSenderToHolderTypeRequired": "validation.shipment_pickup_from_sender_to_holder_type_required",
+        "shipmentPickupFromSenderToHolderTypeInvalid": "validation.shipment_pickup_from_sender_to_holder_type_invalid",
+        "shipmentPickupFromSenderToLocationIdRequired": "validation.shipment_pickup_from_sender_to_location_id_required",
+        "shipmentPickupFromSenderToLocationIdForbidden": "validation.shipment_pickup_from_sender_to_location_id_forbidden",
+        "shipmentPickupFromSenderToUserIdRequired": "validation.shipment_pickup_from_sender_to_user_id_required",
+        "shipmentPickupFromSenderToUserIdInvalid": "validation.shipment_pickup_from_sender_to_user_id_invalid",
+        "shipmentPickupFromSenderToUserIdForbidden": "validation.shipment_pickup_from_sender_to_user_id_forbidden",
+        "shipmentPickupFromSenderConfirmationMethodRequired": "validation.shipment_pickup_from_sender_confirmation_method_required",
+        "shipmentPickupFromSenderConfirmationMethodInvalid": "validation.shipment_pickup_from_sender_confirmation_method_invalid",
+        "shipmentPickupFromSenderOverrideReasonRequired": "validation.shipment_pickup_from_sender_override_reason_required",
+        "shipmentPickupFromSenderNotInCreatedStatus": "validation.shipment_pickup_from_sender_not_in_created_status",
+        "shipmentPickupFromSenderDriverNotFound": "validation.shipment_pickup_from_sender_driver_not_found",
+        "shipmentPickupFromSenderDriverInactive": "validation.shipment_pickup_from_sender_driver_inactive",
+        "shipmentPickupFromSenderLocationNotFound": "validation.shipment_pickup_from_sender_location_not_found",
+        "shipmentPickupFromSenderLocationInactive": "validation.shipment_pickup_from_sender_location_inactive",
+        "shipmentPickupFromSenderLocationAccountMismatch": "validation.shipment_pickup_from_sender_location_account_mismatch"
     },
     "success": {
         "accountCreated": "success.account_created",
@@ -123,6 +141,7 @@
         "shipmentsFetched": "success.shipments_fetched",
         "shipmentAssigned": "success.shipment_assigned",
         "shipmentUnassigned": "success.shipment_unassigned",
+        "shipmentPickedUpFromSender": "success.shipment_picked_up_from_sender",
         "shipmentLabelsGenerated": "success.shipment_labels_generated"
     },
     "accounts": {

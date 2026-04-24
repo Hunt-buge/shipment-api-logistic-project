@@ -8,10 +8,12 @@ const HANDOVER_METHODS = ['request_pickup', 'drop_off'];
 const FULFILLMENT_TYPES = ['network', 'private'];
 const HOLDER_TYPES = ['account', 'location', 'driver', 'recipient'];
 const ASSIGNMENT_TYPES = ['pickup', 'linehaul', 'delivery', 'return'];
+const CONFIRMATION_METHODS = ['scan', 'otp', 'signature', 'manual_override'];
 
 const FORBIDDEN_CREATE_FIELDS = ['current_status', 'current_holder', 'active_assignment', 'status_reason_code', 'last_transfer_at', 'tracking_id', 'created_at', 'updated_at', 'created_by'];
 const LEGACY_CREATE_FIELDS = ['logistics_account_id', 'branch_location_id', 'status'];
 const ASSIGNMENT_FIELDS = ['driver_user_id', 'assignment_type'];
+const PICKUP_FROM_SENDER_FIELDS = ['to_holder_type', 'to_location_id', 'to_user_id', 'confirmation_method', 'override_reason'];
 
 function normalizeAndValidatePhone(value) {
     const normalized = normalizePhoneNumber(value);
@@ -178,6 +180,61 @@ const unassignShipmentValidation = [
     param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
 ];
 
+const pickupFromSenderValidation = [
+    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
+    body().custom((value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+            throw new Error(messageKeys.validation.shipmentPickupFromSenderPayloadInvalid);
+        }
+
+        const extraFields = Object.keys(value).filter((field) => !PICKUP_FROM_SENDER_FIELDS.includes(field));
+
+        if (extraFields.length > 0) {
+            throw new Error(messageKeys.validation.shipmentPickupFromSenderFieldNotAllowed);
+        }
+
+        return true;
+    }),
+    body('to_holder_type')
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentPickupFromSenderToHolderTypeRequired)
+        .bail()
+        .isIn(['location', 'driver'])
+        .withMessage(messageKeys.validation.shipmentPickupFromSenderToHolderTypeInvalid),
+    body('to_location_id')
+        .if(body('to_holder_type').equals('location'))
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentPickupFromSenderToLocationIdRequired)
+        .bail()
+        .isMongoId()
+        .withMessage(messageKeys.validation.shipmentPickupFromSenderToLocationIdInvalid),
+    body('to_location_id')
+        .if(body('to_holder_type').equals('driver'))
+        .isEmpty()
+        .withMessage(messageKeys.validation.shipmentPickupFromSenderToLocationIdForbidden),
+    body('to_user_id')
+        .if(body('to_holder_type').equals('driver'))
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentPickupFromSenderToUserIdRequired)
+        .bail()
+        .isMongoId()
+        .withMessage(messageKeys.validation.shipmentPickupFromSenderToUserIdInvalid),
+    body('to_user_id')
+        .if(body('to_holder_type').equals('location'))
+        .isEmpty()
+        .withMessage(messageKeys.validation.shipmentPickupFromSenderToUserIdForbidden),
+    body('confirmation_method')
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentPickupFromSenderConfirmationMethodRequired)
+        .bail()
+        .isIn(CONFIRMATION_METHODS)
+        .withMessage(messageKeys.validation.shipmentPickupFromSenderConfirmationMethodInvalid),
+    body('override_reason')
+        .if(body('confirmation_method').equals('manual_override'))
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentPickupFromSenderOverrideReasonRequired),
+];
+
 module.exports = {
     createShipmentValidation,
     getShipmentByIdValidation,
@@ -186,4 +243,5 @@ module.exports = {
     listShipmentsValidation,
     generateLabelsValidation,
     unassignShipmentValidation,
+    pickupFromSenderValidation,
 };
