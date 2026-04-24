@@ -1,12 +1,23 @@
 const express = require('express');
 const request = require('supertest');
 
+// Module-level flags for auth/role testing
+let mockDenyAuth = false;
+let mockDenyAccountContext = false;
+let mockDenyRole = false;
+
 jest.mock('../src/middleware/auth.middleware', () => (req, res, next) => {
+    if (mockDenyAuth) {
+        return res.status(401).json({ message: 'Unauthorized' });
+    }
     req.user = { user_id: '507f1f77bcf86cd799439011' };
     next();
 });
 
 jest.mock('../src/middleware/requireAccountContext', () => (req, res, next) => {
+    if (mockDenyAccountContext) {
+        return res.status(403).json({ message: 'Account context required' });
+    }
     req.account = {
         _id: '507f1f77bcf86cd799439012',
         account_type: 'customer',
@@ -19,7 +30,12 @@ jest.mock('../src/middleware/requireAccountContext', () => (req, res, next) => {
     next();
 });
 
-jest.mock('../src/middleware/requireAccountRoles', () => () => (req, res, next) => next());
+jest.mock('../src/middleware/requireAccountRoles', () => () => (req, res, next) => {
+    if (mockDenyRole) {
+        return res.status(403).json({ message: 'Forbidden' });
+    }
+    next();
+});
 
 jest.mock('../src/modules/shipments/shipments.service', () => ({
     assignShipment: jest.fn(),
@@ -90,6 +106,9 @@ describe('shipment assignment endpoints Phase 4', () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        mockDenyAuth = false;
+        mockDenyAccountContext = false;
+        mockDenyRole = false;
     });
 
     it('POST /shipments/:id/assignments returns the formatted shipment response', async () => {
@@ -306,6 +325,114 @@ describe('shipment assignment endpoints Phase 4', () => {
             expect(
                 response.body.errors.some((error) => error.message_key === 'validation.shipment_id_invalid')
             ).toBe(true);
+            expect(shipmentsService.unassignShipment).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('POST /shipments/:id/assignments auth and role enforcement', () => {
+        it('returns 401 when auth middleware denies access', async () => {
+            mockDenyAuth = true;
+            const response = await request(app)
+                .post(`/shipments/${shipmentId}/assignments`)
+                .send({
+                    driver_user_id: driverId,
+                    assignment_type: 'delivery',
+                });
+
+            expect(response.status).toBe(401);
+            expect(shipmentsService.assignShipment).not.toHaveBeenCalled();
+        });
+
+        it('returns 403 when account context middleware denies access', async () => {
+            mockDenyAccountContext = true;
+            const response = await request(app)
+                .post(`/shipments/${shipmentId}/assignments`)
+                .send({
+                    driver_user_id: driverId,
+                    assignment_type: 'delivery',
+                });
+
+            expect(response.status).toBe(403);
+            expect(shipmentsService.assignShipment).not.toHaveBeenCalled();
+        });
+
+        it('returns 403 when role middleware denies access (driver forbidden)', async () => {
+            mockDenyRole = true;
+            const response = await request(app)
+                .post(`/shipments/${shipmentId}/assignments`)
+                .send({
+                    driver_user_id: driverId,
+                    assignment_type: 'delivery',
+                });
+
+            expect(response.status).toBe(403);
+            expect(shipmentsService.assignShipment).not.toHaveBeenCalled();
+        });
+
+        it('allows request when all auth and role checks pass (admin role)', async () => {
+            mockDenyRole = false;
+            shipmentsService.assignShipment.mockResolvedValue({
+                shipment: assignedShipment,
+                packages: [{ package_tracking_id: '123456789012-01', package_index: 1 }],
+            });
+
+            const response = await request(app)
+                .post(`/shipments/${shipmentId}/assignments`)
+                .send({
+                    driver_user_id: driverId,
+                    assignment_type: 'delivery',
+                });
+
+            expect(response.status).toBe(200);
+            expect(response.body.message_key).toBe('success.shipment_assigned');
+            expect(shipmentsService.assignShipment).toHaveBeenCalled();
+        });
+
+        it('allows request when all auth and role checks pass (operations role)', async () => {
+            mockDenyRole = false;
+            shipmentsService.assignShipment.mockResolvedValue({
+                shipment: assignedShipment,
+                packages: [{ package_tracking_id: '123456789012-01', package_index: 1 }],
+            });
+
+            const response = await request(app)
+                .post(`/shipments/${shipmentId}/assignments`)
+                .send({
+                    driver_user_id: driverId,
+                    assignment_type: 'delivery',
+                });
+
+            expect(response.status).toBe(200);
+            expect(response.body.message_key).toBe('success.shipment_assigned');
+            expect(shipmentsService.assignShipment).toHaveBeenCalled();
+        });
+    });
+
+    describe('DELETE /shipments/:id/assignments/current auth and role enforcement', () => {
+        it('returns 401 when auth middleware denies access', async () => {
+            mockDenyAuth = true;
+            const response = await request(app)
+                .delete(`/shipments/${shipmentId}/assignments/current`);
+
+            expect(response.status).toBe(401);
+            expect(shipmentsService.unassignShipment).not.toHaveBeenCalled();
+        });
+
+        it('returns 403 when account context middleware denies access', async () => {
+            mockDenyAccountContext = true;
+            const response = await request(app)
+                .delete(`/shipments/${shipmentId}/assignments/current`);
+
+            expect(response.status).toBe(403);
+            expect(shipmentsService.unassignShipment).not.toHaveBeenCalled();
+        });
+
+        it('returns 403 when role middleware denies access (driver forbidden)', async () => {
+            mockDenyRole = true;
+            const response = await request(app)
+                .delete(`/shipments/${shipmentId}/assignments/current`);
+
+            expect(response.status).toBe(403);
             expect(shipmentsService.unassignShipment).not.toHaveBeenCalled();
         });
     });
