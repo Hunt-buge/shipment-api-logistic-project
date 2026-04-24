@@ -21,12 +21,12 @@ async function existsByTrackingId(tracking_id, options = {}) {
 async function listShipments({ filters = {}, limit = 20, skip = 0 } = {}) {
     const query = {};
 
-    if (filters.logistics_account_id) {
-        query.logistics_account_id = filters.logistics_account_id;
+    if (filters.fulfillment_account_id) {
+        query.fulfillment_account_id = filters.fulfillment_account_id;
     }
 
-    if (filters.status) {
-        query.status = filters.status;
+    if (filters.current_status) {
+        query.current_status = filters.current_status;
     }
 
     if (filters.tracking_id) {

@@ -51,7 +51,7 @@ function buildShipmentLabelTemplateData({ shipment, shipmentPackage, resolvedNam
         },
         delivery: {
             type: shipment.delivery_type,
-            method_text: shipment.delivery_type === 'branch_pickup' ? 'استلام بالفرع' : 'توصيل',
+            method_text: shipment.delivery_type === 'pickup_location' ? 'استلام بالفرع' : 'توصيل',
             cod_amount_text: shipment.is_cod ? `${codAmountValue} USD` : '0 USD',
         },
         media: {

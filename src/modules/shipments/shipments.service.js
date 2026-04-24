@@ -6,7 +6,6 @@ const accountsService = require('../accounts/accounts.service');
 const destinationsRepository = require('../destinations/destinations.repository');
 const packageTypesService = require('../package_types/package_types.service');
 const locationsService = require('../locations/locations.service');
-const accountCoverageRepository = require('../account_coverage/account_coverage.repository');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
 const labelLockRepository = require('./label/locks/shipment_label_lock.repository');
 const { buildShipmentLabelTemplateData } = require('./label/helpers/labelTemplateData');
@@ -92,30 +91,8 @@ async function validateMemberDefaultShipFromCity(cityId) {
     return city;
 }
 
-async function validateCoverage(logistics_account_id, from_city_id, to_city_id) {
-    const fromCoverage = await accountCoverageRepository.findByAccountAndDestination(logistics_account_id, from_city_id);
-
-    if (!fromCoverage || !fromCoverage.is_active || !fromCoverage.can_ship_from) {
-        throw new Error('shipment_coverage_ship_from_not_allowed');
-    }
-
-    const toCoverage = await accountCoverageRepository.findByAccountAndDestination(logistics_account_id, to_city_id);
-
-    if (!toCoverage || !toCoverage.is_active || !toCoverage.can_deliver_to) {
-        throw new Error('shipment_coverage_deliver_to_not_allowed');
-    }
-}
-
 function resolveCreateShipmentContext(payload, { account, membership }) {
-    if (!account || String(account.account_type) !== 'logistics') {
-        throw new Error('shipment_logistics_account_not_logistics');
-    }
-
     const activeAccountId = String(account._id);
-
-    if (payload.logistics_account_id && String(payload.logistics_account_id) !== activeAccountId) {
-        throw new Error('shipment_logistics_account_context_mismatch');
-    }
 
     const membershipDefaultShipFromCityId = membership?.default_ship_from_city_id
         ? String(membership.default_ship_from_city_id._id || membership.default_ship_from_city_id)
@@ -130,7 +107,7 @@ function resolveCreateShipmentContext(payload, { account, membership }) {
     }
 
     return {
-        logistics_account_id: activeAccountId,
+        fulfillment_account_id: activeAccountId,
         from_city_id: membershipDefaultShipFromCityId,
     };
 }
@@ -156,20 +133,8 @@ async function createShipment(payload, { created_by, account, membership }) {
         }
     }
 
-    const logisticsAccount = await accountsService.getAccountById(context.logistics_account_id);
-
-    if (!logisticsAccount) {
-        throw new Error('shipment_logistics_account_not_found');
-    }
-
-    if (logisticsAccount.account_type !== 'logistics') {
-        throw new Error('shipment_logistics_account_not_logistics');
-    }
-
     await validateMemberDefaultShipFromCity(context.from_city_id);
     await validateCity(payload.to_city_id, 'shipment_to_city');
-
-    await validateCoverage(context.logistics_account_id, context.from_city_id, payload.to_city_id);
 
     const packageType = await packageTypesService.getPackageTypeById(payload.package_type_id);
 
@@ -179,26 +144,6 @@ async function createShipment(payload, { created_by, account, membership }) {
 
     if (!packageType.is_active) {
         throw new Error('shipment_package_type_inactive');
-    }
-
-    if (payload.delivery_type === 'branch_pickup') {
-        const branchLocation = await locationsService.getLocationById(payload.branch_location_id);
-
-        if (!branchLocation) {
-            throw new Error('shipment_branch_location_not_found');
-        }
-
-        if (String(branchLocation.account_id) !== String(context.logistics_account_id)) {
-            throw new Error('shipment_branch_location_account_mismatch');
-        }
-
-        if (!branchLocation.is_active) {
-            throw new Error('shipment_branch_location_inactive');
-        }
-
-        if (String(branchLocation.destination_id) !== String(payload.to_city_id)) {
-            throw new Error('shipment_branch_location_city_mismatch');
-        }
     }
 
     if (payload.sender.account_id) {
@@ -259,7 +204,7 @@ async function createShipment(payload, { created_by, account, membership }) {
                             to_city_id: payload.to_city_id,
                             delivery_type: payload.delivery_type,
                             handover_method: payload.handover_method,
-                            branch_location_id: payload.branch_location_id,
+                            pickup_location_id: payload.delivery_type === 'pickup_location' ? payload.pickup_location_id : null,
                             area: payload.area,
                             address: payload.address,
                             package_type_id: payload.package_type_id,
@@ -268,9 +213,12 @@ async function createShipment(payload, { created_by, account, membership }) {
                             cod_amount: payload.is_cod ? Number(payload.cod_amount) : 0,
                             unit_price: payload.unit_price,
                             total_amount: payload.total_amount,
-                            logistics_account_id: context.logistics_account_id,
+                            fulfillment_type: payload.fulfillment_type || 'private',
+                            owner_account_id: null,
+                            operator_account_id: null,
+                            fulfillment_account_id: context.fulfillment_account_id,
                             reference_number: payload.reference_number,
-                            status: 'created',
+                            current_status: 'created',
                             created_by,
                         },
                         { session }
@@ -497,7 +445,7 @@ async function withStorageRetry(operation) {
     throw lastError;
 }
 
-async function generateLabels(shipmentId, { regenerate = false, generated_by, package_indices, account } = {}) {
+async function generateLabels(shipmentId, { regenerate = false, generated_by, package_indices } = {}) {
     const errorId = `LBL-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
     if (!mongoose.isValidObjectId(generated_by)) {
@@ -531,14 +479,6 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by, pa
         const shipment = await shipmentsRepository.findById(shipmentId);
         if (!shipment) {
             throw new Error('shipment_labels_not_found');
-        }
-
-        if (!account || String(shipment.logistics_account_id) !== String(account._id)) {
-            throw new Error('shipment_logistics_account_context_mismatch');
-        }
-
-        if (shipment.status === 'cancelled') {
-            throw new Error('shipment_labels_cancelled_not_allowed');
         }
 
         const packages = await shipmentPackagesRepository.findByShipmentId(shipmentId);
@@ -886,9 +826,7 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by, pa
             'shipment_label_storage_failed',
             'shipment_label_generation_failed',
             'shipment_label_package_count_mismatch',
-            'shipment_labels_cancelled_not_allowed',
             'shipment_labels_package_indices_not_supported',
-            'shipment_logistics_account_context_mismatch',
         ]);
 
         if (
@@ -953,14 +891,14 @@ async function getShipmentByTrackingId(tracking_id) {
     return { shipment, packages };
 }
 
-async function listShipments({ logistics_account_id, status, tracking_id, from_city_id, to_city_id, page, limit }) {
+async function listShipments({ fulfillment_account_id, current_status, tracking_id, from_city_id, to_city_id, page, limit }) {
     const parsedPage = Number(page) > 0 ? Number(page) : 1;
     const parsedLimit = Number(limit) > 0 ? Number(limit) : 20;
 
     const { items, total } = await shipmentsRepository.listShipments({
         filters: {
-            logistics_account_id,
-            status,
+            fulfillment_account_id,
+            current_status,
             tracking_id,
             from_city_id,
             to_city_id,

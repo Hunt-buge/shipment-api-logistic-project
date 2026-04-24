@@ -1,5 +1,76 @@
 const mongoose = require('mongoose');
 
+const DELIVERY_TYPES = ['pickup_location', 'to_address'];
+const HANDOVER_METHODS = ['request_pickup', 'drop_off'];
+const CURRENT_STATUSES = ['created', 'in_transit', 'ready_for_pickup', 'out_for_delivery', 'delivery_failed', 'delivered', 'returning', 'returned', 'cancelled'];
+const FULFILLMENT_TYPES = ['network', 'private'];
+const HOLDER_TYPES = ['account', 'location', 'driver', 'recipient'];
+const ASSIGNMENT_TYPES = ['pickup', 'linehaul', 'delivery', 'return'];
+
+const currentHolderSchema = new mongoose.Schema(
+    {
+        holder_type: {
+            type: String,
+            enum: HOLDER_TYPES,
+            required: true,
+        },
+        account_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'accounts',
+            default: null,
+        },
+        location_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'locations',
+            default: null,
+        },
+        user_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'users',
+            default: null,
+        },
+        acquired_at: {
+            type: Date,
+            required: true,
+        },
+    },
+    {
+        _id: false,
+    }
+);
+
+const activeAssignmentSchema = new mongoose.Schema(
+    {
+        driver_user_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'users',
+            required: true,
+        },
+        account_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'accounts',
+            required: true,
+        },
+        assignment_type: {
+            type: String,
+            enum: ASSIGNMENT_TYPES,
+            required: true,
+        },
+        assigned_by: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'users',
+            required: true,
+        },
+        assigned_at: {
+            type: Date,
+            required: true,
+        },
+    },
+    {
+        _id: false,
+    }
+);
+
 const shipmentsSchema = new mongoose.Schema(
     {
         tracking_id: {
@@ -54,17 +125,18 @@ const shipmentsSchema = new mongoose.Schema(
         },
         delivery_type: {
             type: String,
-            enum: ['branch_pickup', 'to_address'],
+            enum: DELIVERY_TYPES,
             required: true,
         },
         handover_method: {
             type: String,
-            enum: ['dropoff', 'collection'],
+            enum: HANDOVER_METHODS,
             required: true,
         },
-        branch_location_id: {
+        pickup_location_id: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'locations',
+            default: null,
         },
         area: {
             type: String,
@@ -99,7 +171,22 @@ const shipmentsSchema = new mongoose.Schema(
         total_amount: {
             type: Number,
         },
-        logistics_account_id: {
+        fulfillment_type: {
+            type: String,
+            enum: FULFILLMENT_TYPES,
+            required: true,
+        },
+        owner_account_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'accounts',
+            default: null,
+        },
+        operator_account_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'accounts',
+            default: null,
+        },
+        fulfillment_account_id: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'accounts',
             required: true,
@@ -109,11 +196,28 @@ const shipmentsSchema = new mongoose.Schema(
             type: String,
             trim: true,
         },
-        status: {
+        current_status: {
             type: String,
-            enum: ['created', 'picked_up', 'in_transit', 'delivered', 'failed'],
+            enum: CURRENT_STATUSES,
             default: 'created',
             required: true,
+        },
+        current_holder: {
+            type: currentHolderSchema,
+            default: null,
+        },
+        active_assignment: {
+            type: activeAssignmentSchema,
+            default: null,
+        },
+        status_reason_code: {
+            type: String,
+            trim: true,
+            default: null,
+        },
+        last_transfer_at: {
+            type: Date,
+            default: null,
         },
         created_by: {
             type: mongoose.Schema.Types.ObjectId,
@@ -131,9 +235,12 @@ const shipmentsSchema = new mongoose.Schema(
 );
 
 shipmentsSchema.index({ tracking_id: 1 }, { unique: true });
-shipmentsSchema.index({ logistics_account_id: 1, created_at: -1 });
-shipmentsSchema.index({ status: 1, created_at: -1 });
+shipmentsSchema.index({ fulfillment_account_id: 1, created_at: -1 });
+shipmentsSchema.index({ current_status: 1, created_at: -1 });
+shipmentsSchema.index({ owner_account_id: 1, created_at: -1 });
 shipmentsSchema.index({ from_city_id: 1, to_city_id: 1 });
+shipmentsSchema.index({ 'current_holder.account_id': 1 });
+shipmentsSchema.index({ 'current_holder.location_id': 1 });
 
 const ShipmentsModel = mongoose.model('shipments', shipmentsSchema);
 
