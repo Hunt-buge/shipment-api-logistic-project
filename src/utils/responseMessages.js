@@ -170,6 +170,15 @@ function mapReadableMessage(key) {
         'validation.shipment_receive_at_location_location_inactive': 'Location is inactive',
         'validation.shipment_receive_at_location_location_account_mismatch': 'Location does not belong to the controlling account',
         'success.shipment_received_at_location': 'Shipment received at location successfully',
+        'validation.shipment_handover_to_account_confirmation_method_required': 'confirmation_method is required',
+        'validation.shipment_handover_to_account_override_reason_required': 'override_reason is required when confirmation_method is manual_override',
+        'validation.shipment_handover_to_account_not_in_transit': 'Shipment must be in transit to hand over to account',
+        'validation.shipment_handover_to_account_holder_not_location': 'Shipment must be held by a location',
+        'validation.shipment_handover_to_account_receiver_not_found': 'Receiving account was not found',
+        'validation.shipment_handover_to_account_receiver_inactive': 'Receiving account is inactive',
+        'validation.shipment_handover_to_account_receiver_same_as_holder': 'Receiving account must differ from current holder account',
+        'validation.shipment_handover_to_account_receiver_not_linked': 'Receiving account is not linked to this shipment',
+        'success.shipment_handed_over_to_account': 'Shipment handed over to account successfully',
 
     };
 

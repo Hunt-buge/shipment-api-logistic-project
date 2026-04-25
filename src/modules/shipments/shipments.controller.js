@@ -126,6 +126,12 @@ function mapCreateErrors(error) {
         shipment_receive_at_location_location_not_found: messageKeys.validation.shipmentReceiveAtLocationLocationNotFound,
         shipment_receive_at_location_location_inactive: messageKeys.validation.shipmentReceiveAtLocationLocationInactive,
         shipment_receive_at_location_location_account_mismatch: messageKeys.validation.shipmentReceiveAtLocationLocationAccountMismatch,
+        shipment_handover_to_account_not_in_transit: messageKeys.validation.shipmentHandoverToAccountNotInTransit,
+        shipment_handover_to_account_holder_not_location: messageKeys.validation.shipmentHandoverToAccountHolderNotLocation,
+        shipment_handover_to_account_receiver_not_found: messageKeys.validation.shipmentHandoverToAccountReceiverNotFound,
+        shipment_handover_to_account_receiver_inactive: messageKeys.validation.shipmentHandoverToAccountReceiverInactive,
+        shipment_handover_to_account_receiver_same_as_holder: messageKeys.validation.shipmentHandoverToAccountReceiverSameAsHolder,
+        shipment_handover_to_account_receiver_not_linked: messageKeys.validation.shipmentHandoverToAccountReceiverNotLinked,
     };
 
     return mapping[error.message];
@@ -331,6 +337,57 @@ async function receiveAtLocation(req, res) {
     }
 }
 
+function resolveHandoverToAccountErrorStatus(error) {
+    if (error.message === 'shipment_not_found') {
+        return 404;
+    }
+
+    if (
+        error.message === 'shipment_holder_account_mismatch'
+        || error.message === 'shipment_handover_to_account_receiver_same_as_holder'
+        || error.message === 'shipment_handover_to_account_receiver_not_linked'
+    ) {
+        return 403;
+    }
+
+    if (
+        error.message === 'shipment_lifecycle_field_missing'
+        || error.message === 'shipment_handover_to_account_not_in_transit'
+        || error.message === 'shipment_handover_to_account_holder_not_location'
+    ) {
+        return 409;
+    }
+
+    return 400;
+}
+
+async function handoverToAccount(req, res) {
+    try {
+        const { id } = req.params;
+        const { to_account_id, confirmation_method, override_reason } = req.body;
+        const initiated_by_user_id = req.user.user_id;
+
+        const result = await shipmentsService.handoverToAccount(id, {
+            to_account_id,
+            confirmation_method,
+            override_reason,
+            account: req.account,
+            initiated_by_user_id,
+        });
+
+        return res.status(200).json({
+            message_key: messageKeys.success.shipmentHandedOverToAccount,
+            message: mapReadableMessage(messageKeys.success.shipmentHandedOverToAccount),
+            data: {
+                ...formatShipment(result.shipment),
+                packages: formatPackages(result.packages),
+            },
+        });
+    } catch (error) {
+        return handleShipmentError(res, error, resolveHandoverToAccountErrorStatus(error));
+    }
+}
+
 async function generateLabels(req, res) {
     try {
         const { id } = req.params;
@@ -479,6 +536,7 @@ module.exports = {
     unassignShipment,
     pickupFromSender,
     receiveAtLocation,
+    handoverToAccount,
     generateLabels,
     getShipmentById,
     getShipmentByTrackingId,

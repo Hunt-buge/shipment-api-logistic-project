@@ -1265,6 +1265,97 @@ async function receiveAtLocation(shipmentId, { to_location_id, confirmation_meth
     return { shipment: updatedShipment, packages };
 }
 
+async function handoverToAccount(shipmentId, { to_account_id, confirmation_method, override_reason, account, initiated_by_user_id }) {
+    const shipment = await shipmentsRepository.findById(shipmentId);
+
+    requireAssignableShipment(shipment);
+
+    if (shipment.current_status !== 'in_transit') {
+        throw new Error('shipment_handover_to_account_not_in_transit');
+    }
+
+    if (shipment.current_holder.holder_type !== 'location') {
+        throw new Error('shipment_handover_to_account_holder_not_location');
+    }
+
+    const controllingAccountId = requireControllingAccountMatch(shipment, account);
+
+    if (!confirmation_method) {
+        throw new Error('shipment_handover_to_account_confirmation_method_required');
+    }
+
+    if (confirmation_method === 'manual_override' && !override_reason) {
+        throw new Error('shipment_handover_to_account_override_reason_required');
+    }
+
+    const receiverAccount = await accountsService.getAccountById(to_account_id);
+
+    if (!receiverAccount) {
+        throw new Error('shipment_handover_to_account_receiver_not_found');
+    }
+
+    if (!receiverAccount.is_active) {
+        throw new Error('shipment_handover_to_account_receiver_inactive');
+    }
+
+    if (String(receiverAccount._id) === String(controllingAccountId)) {
+        throw new Error('shipment_handover_to_account_receiver_same_as_holder');
+    }
+
+    const linkedAccountIds = [
+        shipment.owner_account_id,
+        shipment.operator_account_id,
+        shipment.fulfillment_account_id,
+    ]
+        .filter(Boolean)
+        .map(String);
+
+    if (!linkedAccountIds.includes(String(receiverAccount._id))) {
+        throw new Error('shipment_handover_to_account_receiver_not_linked');
+    }
+
+    const newCurrentHolder = {
+        holder_type: 'account',
+        account_id: to_account_id,
+        location_id: null,
+        user_id: null,
+        acquired_at: new Date(),
+    };
+
+    const now = new Date();
+
+    const updatedShipment = await shipmentsRepository.updateShipmentCustodyTransfer(shipmentId, {
+        current_status: 'in_transit',
+        current_holder: newCurrentHolder,
+        last_transfer_at: now,
+    });
+
+    if (!updatedShipment) {
+        throw new Error('shipment_not_found');
+    }
+
+    const sequenceNo = await shipmentTransferLogsRepository.getNextSequenceNo(shipmentId);
+
+    await shipmentTransferLogsRepository.createTransferLog({
+        shipment_id: shipmentId,
+        sequence_no: sequenceNo,
+        action: 'handover_to_account',
+        from_holder: shipment.current_holder,
+        to_holder: newCurrentHolder,
+        status_before: 'in_transit',
+        status_after: 'in_transit',
+        initiated_by_user_id,
+        confirmation_method,
+        override_reason: override_reason || null,
+        occurred_at: now,
+        confirmed_at: now,
+    });
+
+    const packages = await shipmentPackagesRepository.findByShipmentId(updatedShipment._id);
+
+    return { shipment: updatedShipment, packages };
+}
+
 module.exports = {
     createShipment,
     generateLabels,
@@ -1275,4 +1366,5 @@ module.exports = {
     listShipments,
     pickupFromSender,
     receiveAtLocation,
+    handoverToAccount,
 };

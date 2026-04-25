@@ -119,7 +119,20 @@
         "shipmentReceiveAtLocationHolderNotDriver": "validation.shipment_receive_at_location_holder_not_driver",
         "shipmentReceiveAtLocationLocationNotFound": "validation.shipment_receive_at_location_location_not_found",
         "shipmentReceiveAtLocationLocationInactive": "validation.shipment_receive_at_location_location_inactive",
-        "shipmentReceiveAtLocationLocationAccountMismatch": "validation.shipment_receive_at_location_location_account_mismatch"
+        "shipmentReceiveAtLocationLocationAccountMismatch": "validation.shipment_receive_at_location_location_account_mismatch",
+        "shipmentHandoverToAccountPayloadInvalid": "validation.shipment_handover_to_account_payload_invalid",
+        "shipmentHandoverToAccountFieldNotAllowed": "validation.shipment_handover_to_account_field_not_allowed",
+        "shipmentHandoverToAccountToAccountIdRequired": "validation.shipment_handover_to_account_to_account_id_required",
+        "shipmentHandoverToAccountToAccountIdInvalid": "validation.shipment_handover_to_account_to_account_id_invalid",
+        "shipmentHandoverToAccountConfirmationMethodRequired": "validation.shipment_handover_to_account_confirmation_method_required",
+        "shipmentHandoverToAccountConfirmationMethodInvalid": "validation.shipment_handover_to_account_confirmation_method_invalid",
+        "shipmentHandoverToAccountOverrideReasonRequired": "validation.shipment_handover_to_account_override_reason_required",
+        "shipmentHandoverToAccountNotInTransit": "validation.shipment_handover_to_account_not_in_transit",
+        "shipmentHandoverToAccountHolderNotLocation": "validation.shipment_handover_to_account_holder_not_location",
+        "shipmentHandoverToAccountReceiverNotFound": "validation.shipment_handover_to_account_receiver_not_found",
+        "shipmentHandoverToAccountReceiverInactive": "validation.shipment_handover_to_account_receiver_inactive",
+        "shipmentHandoverToAccountReceiverSameAsHolder": "validation.shipment_handover_to_account_receiver_same_as_holder",
+        "shipmentHandoverToAccountReceiverNotLinked": "validation.shipment_handover_to_account_receiver_not_linked"
     },
     "success": {
         "accountCreated": "success.account_created",
@@ -156,6 +169,7 @@
         "shipmentUnassigned": "success.shipment_unassigned",
         "shipmentPickedUpFromSender": "success.shipment_picked_up_from_sender",
         "shipmentReceivedAtLocation": "success.shipment_received_at_location",
+        "shipmentHandedOverToAccount": "success.shipment_handed_over_to_account",
         "shipmentLabelsGenerated": "success.shipment_labels_generated"
     },
     "accounts": {

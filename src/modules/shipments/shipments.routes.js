@@ -14,6 +14,7 @@ const {
     unassignShipmentValidation,
     pickupFromSenderValidation,
     receiveAtLocationValidation,
+    handoverToAccountValidation,
 } = require('./shipments.validation');
 
 const router = express.Router();
@@ -88,6 +89,16 @@ router.post(
     receiveAtLocationValidation,
     validateRequest,
     shipmentsController.receiveAtLocation
+);
+
+router.post(
+    '/:id/handover-to-account',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations']),
+    handoverToAccountValidation,
+    validateRequest,
+    shipmentsController.handoverToAccount
 );
 
 /**

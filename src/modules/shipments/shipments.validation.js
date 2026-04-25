@@ -15,6 +15,7 @@ const LEGACY_CREATE_FIELDS = ['logistics_account_id', 'branch_location_id', 'sta
 const ASSIGNMENT_FIELDS = ['driver_user_id', 'assignment_type'];
 const PICKUP_FROM_SENDER_FIELDS = ['to_holder_type', 'to_location_id', 'to_user_id', 'confirmation_method', 'override_reason'];
 const RECEIVE_AT_LOCATION_FIELDS = ['to_location_id', 'confirmation_method', 'override_reason'];
+const HANDOVER_TO_ACCOUNT_FIELDS = ['to_account_id', 'confirmation_method', 'override_reason'];
 
 function normalizeAndValidatePhone(value) {
     const normalized = normalizePhoneNumber(value);
@@ -269,6 +270,39 @@ const receiveAtLocationValidation = [
         .withMessage(messageKeys.validation.shipmentReceiveAtLocationOverrideReasonRequired),
 ];
 
+const handoverToAccountValidation = [
+    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
+    body().custom((value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+            throw new Error(messageKeys.validation.shipmentHandoverToAccountPayloadInvalid);
+        }
+
+        const extraFields = Object.keys(value).filter((field) => !HANDOVER_TO_ACCOUNT_FIELDS.includes(field));
+
+        if (extraFields.length > 0) {
+            throw new Error(messageKeys.validation.shipmentHandoverToAccountFieldNotAllowed);
+        }
+
+        return true;
+    }),
+    body('to_account_id')
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentHandoverToAccountToAccountIdRequired)
+        .bail()
+        .isMongoId()
+        .withMessage(messageKeys.validation.shipmentHandoverToAccountToAccountIdInvalid),
+    body('confirmation_method')
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentHandoverToAccountConfirmationMethodRequired)
+        .bail()
+        .isIn(CONFIRMATION_METHODS)
+        .withMessage(messageKeys.validation.shipmentHandoverToAccountConfirmationMethodInvalid),
+    body('override_reason')
+        .if(body('confirmation_method').equals('manual_override'))
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentHandoverToAccountOverrideReasonRequired),
+];
+
 module.exports = {
     createShipmentValidation,
     getShipmentByIdValidation,
@@ -279,4 +313,5 @@ module.exports = {
     unassignShipmentValidation,
     pickupFromSenderValidation,
     receiveAtLocationValidation,
+    handoverToAccountValidation,
 };
