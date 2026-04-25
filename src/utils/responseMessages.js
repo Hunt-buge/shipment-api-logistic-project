@@ -162,6 +162,14 @@ function mapReadableMessage(key) {
         'success.shipment_assigned': 'Shipment assignment updated successfully',
         'success.shipment_unassigned': 'Shipment assignment cleared successfully',
         'success.shipment_labels_generated': 'Shipment labels generated successfully',
+        'validation.shipment_receive_at_location_confirmation_method_required': 'confirmation_method is required',
+        'validation.shipment_receive_at_location_override_reason_required': 'override_reason is required when confirmation_method is manual_override',
+        'validation.shipment_receive_at_location_not_in_transit': 'Shipment must be in transit to receive at location',
+        'validation.shipment_receive_at_location_holder_not_driver': 'Shipment must be held by a driver',
+        'validation.shipment_receive_at_location_location_not_found': 'Location was not found',
+        'validation.shipment_receive_at_location_location_inactive': 'Location is inactive',
+        'validation.shipment_receive_at_location_location_account_mismatch': 'Location does not belong to the controlling account',
+        'success.shipment_received_at_location': 'Shipment received at location successfully',
 
     };
 

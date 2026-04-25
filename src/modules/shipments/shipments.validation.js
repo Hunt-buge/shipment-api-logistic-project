@@ -14,6 +14,7 @@ const FORBIDDEN_CREATE_FIELDS = ['current_status', 'current_holder', 'active_ass
 const LEGACY_CREATE_FIELDS = ['logistics_account_id', 'branch_location_id', 'status'];
 const ASSIGNMENT_FIELDS = ['driver_user_id', 'assignment_type'];
 const PICKUP_FROM_SENDER_FIELDS = ['to_holder_type', 'to_location_id', 'to_user_id', 'confirmation_method', 'override_reason'];
+const RECEIVE_AT_LOCATION_FIELDS = ['to_location_id', 'confirmation_method', 'override_reason'];
 
 function normalizeAndValidatePhone(value) {
     const normalized = normalizePhoneNumber(value);
@@ -235,6 +236,39 @@ const pickupFromSenderValidation = [
         .withMessage(messageKeys.validation.shipmentPickupFromSenderOverrideReasonRequired),
 ];
 
+const receiveAtLocationValidation = [
+    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
+    body().custom((value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+            throw new Error(messageKeys.validation.shipmentReceiveAtLocationPayloadInvalid);
+        }
+
+        const extraFields = Object.keys(value).filter((field) => !RECEIVE_AT_LOCATION_FIELDS.includes(field));
+
+        if (extraFields.length > 0) {
+            throw new Error(messageKeys.validation.shipmentReceiveAtLocationFieldNotAllowed);
+        }
+
+        return true;
+    }),
+    body('to_location_id')
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentReceiveAtLocationToLocationIdRequired)
+        .bail()
+        .isMongoId()
+        .withMessage(messageKeys.validation.shipmentReceiveAtLocationToLocationIdInvalid),
+    body('confirmation_method')
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentReceiveAtLocationConfirmationMethodRequired)
+        .bail()
+        .isIn(CONFIRMATION_METHODS)
+        .withMessage(messageKeys.validation.shipmentReceiveAtLocationConfirmationMethodInvalid),
+    body('override_reason')
+        .if(body('confirmation_method').equals('manual_override'))
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentReceiveAtLocationOverrideReasonRequired),
+];
+
 module.exports = {
     createShipmentValidation,
     getShipmentByIdValidation,
@@ -244,4 +278,5 @@ module.exports = {
     generateLabelsValidation,
     unassignShipmentValidation,
     pickupFromSenderValidation,
+    receiveAtLocationValidation,
 };

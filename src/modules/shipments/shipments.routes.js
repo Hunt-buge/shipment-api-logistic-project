@@ -13,6 +13,7 @@ const {
     generateLabelsValidation,
     unassignShipmentValidation,
     pickupFromSenderValidation,
+    receiveAtLocationValidation,
 } = require('./shipments.validation');
 
 const router = express.Router();
@@ -77,6 +78,16 @@ router.post(
     pickupFromSenderValidation,
     validateRequest,
     shipmentsController.pickupFromSender
+);
+
+router.post(
+    '/:id/receive-at-location',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations']),
+    receiveAtLocationValidation,
+    validateRequest,
+    shipmentsController.receiveAtLocation
 );
 
 /**

@@ -107,7 +107,19 @@
         "shipmentPickupFromSenderDriverInactive": "validation.shipment_pickup_from_sender_driver_inactive",
         "shipmentPickupFromSenderLocationNotFound": "validation.shipment_pickup_from_sender_location_not_found",
         "shipmentPickupFromSenderLocationInactive": "validation.shipment_pickup_from_sender_location_inactive",
-        "shipmentPickupFromSenderLocationAccountMismatch": "validation.shipment_pickup_from_sender_location_account_mismatch"
+        "shipmentPickupFromSenderLocationAccountMismatch": "validation.shipment_pickup_from_sender_location_account_mismatch",
+        "shipmentReceiveAtLocationPayloadInvalid": "validation.shipment_receive_at_location_payload_invalid",
+        "shipmentReceiveAtLocationFieldNotAllowed": "validation.shipment_receive_at_location_field_not_allowed",
+        "shipmentReceiveAtLocationToLocationIdRequired": "validation.shipment_receive_at_location_to_location_id_required",
+        "shipmentReceiveAtLocationToLocationIdInvalid": "validation.shipment_receive_at_location_to_location_id_invalid",
+        "shipmentReceiveAtLocationConfirmationMethodRequired": "validation.shipment_receive_at_location_confirmation_method_required",
+        "shipmentReceiveAtLocationConfirmationMethodInvalid": "validation.shipment_receive_at_location_confirmation_method_invalid",
+        "shipmentReceiveAtLocationOverrideReasonRequired": "validation.shipment_receive_at_location_override_reason_required",
+        "shipmentReceiveAtLocationNotInTransit": "validation.shipment_receive_at_location_not_in_transit",
+        "shipmentReceiveAtLocationHolderNotDriver": "validation.shipment_receive_at_location_holder_not_driver",
+        "shipmentReceiveAtLocationLocationNotFound": "validation.shipment_receive_at_location_location_not_found",
+        "shipmentReceiveAtLocationLocationInactive": "validation.shipment_receive_at_location_location_inactive",
+        "shipmentReceiveAtLocationLocationAccountMismatch": "validation.shipment_receive_at_location_location_account_mismatch"
     },
     "success": {
         "accountCreated": "success.account_created",
@@ -143,6 +155,7 @@
         "shipmentAssigned": "success.shipment_assigned",
         "shipmentUnassigned": "success.shipment_unassigned",
         "shipmentPickedUpFromSender": "success.shipment_picked_up_from_sender",
+        "shipmentReceivedAtLocation": "success.shipment_received_at_location",
         "shipmentLabelsGenerated": "success.shipment_labels_generated"
     },
     "accounts": {

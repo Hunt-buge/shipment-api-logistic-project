@@ -121,6 +121,11 @@ function mapCreateErrors(error) {
         shipment_pickup_from_sender_location_account_mismatch: messageKeys.validation.shipmentPickupFromSenderLocationAccountMismatch,
         shipment_pickup_from_sender_driver_not_found: messageKeys.validation.shipmentPickupFromSenderDriverNotFound,
         shipment_pickup_from_sender_not_in_created_status: messageKeys.validation.shipmentPickupFromSenderNotInCreatedStatus,
+        shipment_receive_at_location_not_in_transit: messageKeys.validation.shipmentReceiveAtLocationNotInTransit,
+        shipment_receive_at_location_holder_not_driver: messageKeys.validation.shipmentReceiveAtLocationHolderNotDriver,
+        shipment_receive_at_location_location_not_found: messageKeys.validation.shipmentReceiveAtLocationLocationNotFound,
+        shipment_receive_at_location_location_inactive: messageKeys.validation.shipmentReceiveAtLocationLocationInactive,
+        shipment_receive_at_location_location_account_mismatch: messageKeys.validation.shipmentReceiveAtLocationLocationAccountMismatch,
     };
 
     return mapping[error.message];
@@ -276,6 +281,56 @@ async function pickupFromSender(req, res) {
     }
 }
 
+function resolveReceiveAtLocationErrorStatus(error) {
+    if (error.message === 'shipment_not_found') {
+        return 404;
+    }
+
+    if (
+        error.message === 'shipment_holder_account_mismatch'
+        || error.message === 'shipment_receive_at_location_location_account_mismatch'
+    ) {
+        return 403;
+    }
+
+    if (
+        error.message === 'shipment_lifecycle_field_missing'
+        || error.message === 'shipment_receive_at_location_not_in_transit'
+        || error.message === 'shipment_receive_at_location_holder_not_driver'
+    ) {
+        return 409;
+    }
+
+    return 400;
+}
+
+async function receiveAtLocation(req, res) {
+    try {
+        const { id } = req.params;
+        const { to_location_id, confirmation_method, override_reason } = req.body;
+        const initiated_by_user_id = req.user.user_id;
+
+        const result = await shipmentsService.receiveAtLocation(id, {
+            to_location_id,
+            confirmation_method,
+            override_reason,
+            account: req.account,
+            initiated_by_user_id,
+        });
+
+        return res.status(200).json({
+            message_key: messageKeys.success.shipmentReceivedAtLocation,
+            message: mapReadableMessage(messageKeys.success.shipmentReceivedAtLocation),
+            data: {
+                ...formatShipment(result.shipment),
+                packages: formatPackages(result.packages),
+            },
+        });
+    } catch (error) {
+        return handleShipmentError(res, error, resolveReceiveAtLocationErrorStatus(error));
+    }
+}
+
 async function generateLabels(req, res) {
     try {
         const { id } = req.params;
@@ -423,6 +478,7 @@ module.exports = {
     assignShipment,
     unassignShipment,
     pickupFromSender,
+    receiveAtLocation,
     generateLabels,
     getShipmentById,
     getShipmentByTrackingId,
