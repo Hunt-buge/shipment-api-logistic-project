@@ -140,6 +140,11 @@ function mapCreateErrors(error) {
         shipment_handover_to_account_receiver_inactive: messageKeys.validation.shipmentHandoverToAccountReceiverInactive,
         shipment_handover_to_account_receiver_same_as_holder: messageKeys.validation.shipmentHandoverToAccountReceiverSameAsHolder,
         shipment_handover_to_account_receiver_not_linked: messageKeys.validation.shipmentHandoverToAccountReceiverNotLinked,
+        shipment_dispatch_to_driver_not_in_in_transit_status: messageKeys.validation.shipmentDispatchToDriverNotInInTransitStatus,
+        shipment_dispatch_to_driver_holder_not_location: messageKeys.validation.shipmentDispatchToDriverHolderNotLocation,
+        shipment_dispatch_to_driver_confirmation_method_required: messageKeys.validation.shipmentDispatchToDriverConfirmationMethodRequired,
+        shipment_dispatch_to_driver_override_reason_required: messageKeys.validation.shipmentDispatchToDriverOverrideReasonRequired,
+        shipment_dispatch_to_driver_driver_not_found: messageKeys.validation.shipmentDispatchToDriverDriverNotFound,
     };
 
     return mapping[error.message];
@@ -396,6 +401,53 @@ async function handoverToAccount(req, res) {
     }
 }
 
+function resolveDispatchToDriverErrorStatus(error) {
+    if (error.message === 'shipment_not_found') {
+        return 404;
+    }
+
+    if (error.message === 'shipment_holder_account_mismatch') {
+        return 403;
+    }
+
+    if (
+        error.message === 'shipment_lifecycle_field_missing'
+        || error.message === 'shipment_dispatch_to_driver_not_in_in_transit_status'
+        || error.message === 'shipment_dispatch_to_driver_holder_not_location'
+    ) {
+        return 409;
+    }
+
+    return 400;
+}
+
+async function dispatchToDriver(req, res) {
+    try {
+        const { id } = req.params;
+        const { to_user_id, confirmation_method, override_reason } = req.body;
+        const initiated_by_user_id = req.user.user_id;
+
+        const result = await shipmentsService.dispatchToDriver(id, {
+            to_user_id,
+            confirmation_method,
+            override_reason,
+            account: req.account,
+            initiated_by_user_id,
+        });
+
+        return res.status(200).json({
+            message_key: messageKeys.success.shipmentDispatchedToDriver,
+            message: mapReadableMessage(messageKeys.success.shipmentDispatchedToDriver),
+            data: {
+                ...formatShipment(result.shipment),
+                packages: formatPackages(result.packages),
+            },
+        });
+    } catch (error) {
+        return handleShipmentError(res, error, resolveDispatchToDriverErrorStatus(error));
+    }
+}
+
 async function generateLabels(req, res) {
     try {
         const { id } = req.params;
@@ -545,6 +597,7 @@ module.exports = {
     pickupFromSender,
     receiveAtLocation,
     handoverToAccount,
+    dispatchToDriver,
     generateLabels,
     getShipmentById,
     getShipmentByTrackingId,

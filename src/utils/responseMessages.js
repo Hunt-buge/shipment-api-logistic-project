@@ -187,6 +187,17 @@ function mapReadableMessage(key) {
         'validation.shipment_handover_to_account_receiver_same_as_holder': 'Receiving account must differ from current holder account',
         'validation.shipment_handover_to_account_receiver_not_linked': 'Receiving account is not linked to this shipment',
         'success.shipment_handed_over_to_account': 'Shipment handed over to account successfully',
+        'validation.shipment_dispatch_to_driver_payload_invalid': 'Request body must be an object',
+        'validation.shipment_dispatch_to_driver_field_not_allowed': 'Request contains fields that are not allowed',
+        'validation.shipment_dispatch_to_driver_to_user_id_required': 'to_user_id is required',
+        'validation.shipment_dispatch_to_driver_to_user_id_invalid': 'to_user_id must be a valid id',
+        'validation.shipment_dispatch_to_driver_confirmation_method_required': 'confirmation_method is required',
+        'validation.shipment_dispatch_to_driver_confirmation_method_invalid': 'confirmation_method is invalid',
+        'validation.shipment_dispatch_to_driver_override_reason_required': 'override_reason is required when confirmation_method is manual_override',
+        'validation.shipment_dispatch_to_driver_not_in_in_transit_status': 'Shipment must be in transit to dispatch to driver',
+        'validation.shipment_dispatch_to_driver_holder_not_location': 'Shipment must be held by a location',
+        'validation.shipment_dispatch_to_driver_driver_not_found': 'Driver was not found in the controlling account',
+        'success.shipment_dispatched_to_driver': 'Shipment dispatched to driver successfully',
 
     };
 
