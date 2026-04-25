@@ -143,6 +143,13 @@
         "shipmentDispatchToDriverNotInInTransitStatus": "validation.shipment_dispatch_to_driver_not_in_in_transit_status",
         "shipmentDispatchToDriverHolderNotLocation": "validation.shipment_dispatch_to_driver_holder_not_location",
         "shipmentDispatchToDriverDriverNotFound": "validation.shipment_dispatch_to_driver_driver_not_found",
+        "shipmentDeliverToRecipientPayloadInvalid": "validation.shipment_deliver_to_recipient_payload_invalid",
+        "shipmentDeliverToRecipientFieldNotAllowed": "validation.shipment_deliver_to_recipient_field_not_allowed",
+        "shipmentDeliverToRecipientConfirmationMethodInvalid": "validation.shipment_deliver_to_recipient_confirmation_method_invalid",
+        "shipmentDeliverToRecipientOverrideReasonRequired": "validation.shipment_deliver_to_recipient_override_reason_required",
+        "shipmentDeliverToRecipientNotInInTransitStatus": "validation.shipment_deliver_to_recipient_not_in_in_transit_status",
+        "shipmentDeliverToRecipientHolderNotDriver": "validation.shipment_deliver_to_recipient_holder_not_driver",
+        "shipmentDeliverToRecipientDeliveryTypeNotToAddress": "validation.shipment_deliver_to_recipient_delivery_type_not_to_address",
         "shipmentLogisticsFulfillmentTypeMustBeNetwork": "validation.shipment_logistics_fulfillment_type_must_be_network",
         "shipmentLogisticsFulfillmentAccountMismatch": "validation.shipment_logistics_fulfillment_account_mismatch",
         "shipmentLogisticsOwnerAccountRequired": "validation.shipment_logistics_owner_account_required",
@@ -189,6 +196,7 @@
         "shipmentReceivedAtLocation": "success.shipment_received_at_location",
         "shipmentHandedOverToAccount": "success.shipment_handed_over_to_account",
         "shipmentDispatchedToDriver": "success.shipment_dispatched_to_driver",
+        "shipmentDeliveredToRecipient": "success.shipment_delivered_to_recipient",
         "shipmentLabelsGenerated": "success.shipment_labels_generated"
     },
     "accounts": {

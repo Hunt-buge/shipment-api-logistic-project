@@ -198,6 +198,14 @@ function mapReadableMessage(key) {
         'validation.shipment_dispatch_to_driver_holder_not_location': 'Shipment must be held by a location',
         'validation.shipment_dispatch_to_driver_driver_not_found': 'Driver was not found in the controlling account',
         'success.shipment_dispatched_to_driver': 'Shipment dispatched to driver successfully',
+        'validation.shipment_deliver_to_recipient_payload_invalid': 'Request body must be an object',
+        'validation.shipment_deliver_to_recipient_field_not_allowed': 'Request contains fields that are not allowed',
+        'validation.shipment_deliver_to_recipient_confirmation_method_invalid': 'confirmation_method is invalid',
+        'validation.shipment_deliver_to_recipient_override_reason_required': 'override_reason is required when confirmation_method is manual_override',
+        'validation.shipment_deliver_to_recipient_not_in_in_transit_status': 'Shipment must be in transit to deliver to recipient',
+        'validation.shipment_deliver_to_recipient_holder_not_driver': 'Shipment must be held by a driver to deliver to recipient',
+        'validation.shipment_deliver_to_recipient_delivery_type_not_to_address': 'Shipment delivery type must be to_address to deliver to recipient',
+        'success.shipment_delivered_to_recipient': 'Shipment delivered to recipient successfully',
 
     };
 
