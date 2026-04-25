@@ -345,6 +345,8 @@ Customer-side selection of a logistics partner is not part of the customer creat
 - Transfers must be validated against the live `current_holder`.
 - A transfer is valid only when it results in a custody change that is consistent with the live current_holder.
 - Non-custody actions do not change `current_holder`.
+- `active_assignment` may describe intended responsibility, but it does not approve, block, or complete custody transfer.
+- Some custody transfers are receiver-pull movements: the receiving holder’s confirmation is enough to complete the transfer when all lifecycle, holder, account, and proof rules are satisfied.
 - By default, custody-changing operations require the active account context to match `current_holder.account_id`. The only exception is the first pickup for customer-created network request-pickup shipments described below.
 
 ### Network request-pickup first custody
@@ -363,6 +365,30 @@ The first pickup transfer may be executed by the current `fulfillment_account_id
 - active account context equals `fulfillment_account_id`
 
 After the first pickup, normal holder rules apply and custody-changing operations again require the active account to match the live `current_holder.account_id`.
+
+### Receiver-confirmed custody patterns
+
+These patterns clarify how receiver confirmation applies to common custody movements. They do not change the general rule that `current_holder` is the source of truth.
+
+`location` → `driver`
+- A shipment may move from a `location` holder to a `driver` holder when the driver physically receives the shipment from an account-controlled location.
+- This movement is completed by the receiving driver’s confirmation.
+- No prior location approval, release, or assignment is required.
+- `active_assignment` is optional and does not gate this custody movement.
+- Required alignment: `current_status = in_transit`, `current_holder.holder_type = location`, active account context equals `current_holder.account_id`, and the receiving driver belongs to the controlling account.
+- Custody result: `current_holder.holder_type = driver`, `current_holder.account_id` remains the controlling account, `current_holder.location_id = null`, and `current_holder.user_id` is the receiving driver.
+- `current_status` remains `in_transit`.
+
+`driver` → `recipient`
+- A `to_address` shipment may move from a `driver` holder to a `recipient` holder when the driver confirms physical delivery to the recipient.
+- Required alignment: `delivery_type = to_address`, `current_status = in_transit`, `current_holder.holder_type = driver`, and active account context equals `current_holder.account_id`.
+- Custody result: `current_status = delivered`, `current_holder.holder_type = recipient`, `current_holder.location_id = null`, and `current_holder.user_id = null`.
+- Delivery confirmation is low-friction by default. If no explicit `confirmation_method` is provided, it defaults to `scan`.
+- A driver tap or scan of “Deliver” is sufficient to record delivery as `scan`.
+- `proof_ref` is optional and may reference supporting proof when available.
+- `otp` and `signature` may be used when stronger proof is required.
+- `manual_override` requires `override_reason`.
+- Assignment may express the planned delivery driver or delivery leg, but delivery is based on live driver custody and confirmed transfer.
 
 ### State transition intent
 
