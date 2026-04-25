@@ -121,8 +121,43 @@ function resolveCreateShipmentContext(payload, { account }) {
         throw new Error('shipment_owner_account_context_mismatch');
     }
 
-    if (payload.fulfillment_type === 'private' && String(payload.fulfillment_account_id) !== activeAccountId) {
-        throw new Error('shipment_fulfillment_private_mismatch');
+    if (payload.fulfillment_type === 'private') {
+        if (!payload.fulfillment_account_id) {
+            throw new Error('shipment_fulfillment_account_required');
+        }
+
+        if (String(payload.fulfillment_account_id) !== activeAccountId) {
+            throw new Error('shipment_fulfillment_private_mismatch');
+        }
+
+        return {
+            owner_account_id: activeAccountId,
+            fulfillment_account_id: activeAccountId,
+            operator_account_id: payload.operator_account_id ? String(payload.operator_account_id) : null,
+            from_city_id: String(payload.from_city_id),
+            _is_logistics_context: false,
+        };
+    }
+
+    // Customer + network fulfillment.
+    // Network request_pickup is fulfilled by the operator/Shanoo network by default.
+    // Customers cannot select a logistics partner; that is reserved for future operator reassignment.
+    if (payload.handover_method === 'request_pickup') {
+        return {
+            owner_account_id: activeAccountId,
+            fulfillment_account_id: null,
+            operator_account_id: null,
+            from_city_id: String(payload.from_city_id),
+            _is_logistics_context: false,
+            _customer_provided_fulfillment_account_id: payload.fulfillment_account_id
+                ? String(payload.fulfillment_account_id)
+                : null,
+            _is_network_request_pickup: true,
+        };
+    }
+
+    if (!payload.fulfillment_account_id) {
+        throw new Error('shipment_fulfillment_account_required');
     }
 
     return {
@@ -132,6 +167,31 @@ function resolveCreateShipmentContext(payload, { account }) {
         from_city_id: String(payload.from_city_id),
         _is_logistics_context: false,
     };
+}
+
+async function resolveOperatorAccountForNetworkRequestPickup(context) {
+    if (!context._is_network_request_pickup) {
+        return context;
+    }
+
+    const operatorAccount = await accountsService.getOperatorAccount();
+
+    if (!operatorAccount || !operatorAccount.is_active) {
+        throw new Error('shipment_operator_account_not_configured');
+    }
+
+    const operatorAccountId = String(operatorAccount._id);
+
+    if (
+        context._customer_provided_fulfillment_account_id
+        && context._customer_provided_fulfillment_account_id !== operatorAccountId
+    ) {
+        throw new Error('shipment_customer_fulfillment_account_not_allowed');
+    }
+
+    context.operator_account_id = operatorAccountId;
+    context.fulfillment_account_id = operatorAccountId;
+    return context;
 }
 
 async function validateCreateAccounts(payload, context) {
@@ -178,6 +238,7 @@ async function createShipment(payload, { created_by, account }) {
     }
 
     const context = resolveCreateShipmentContext(payload, { account });
+    await resolveOperatorAccountForNetworkRequestPickup(context);
 
     const senderPhone = ensureValidPhone(payload.sender.phone, 'shipment_sender_phone_invalid');
     const recipientPhone = ensureValidPhone(payload.recipient.phone, 'shipment_recipient_phone_invalid');
@@ -1004,6 +1065,43 @@ function requireControllingAccountMatch(shipment, account) {
     return holderAccountId;
 }
 
+// Pickup-from-sender (Phase 5) controlling-account resolution.
+//
+// Default rule: active account must equal current holder's account.
+//
+// Narrow exception: customer-created network + request_pickup shipments are
+// fulfilled by the configured fulfillment account (operator/Shanoo by default).
+// In that case the active fulfillment account may take custody from the
+// customer holder. Custody transitions to the fulfillment account.
+function resolvePickupFromSenderControllingAccount(shipment, account) {
+    const activeAccountId = account?._id ? String(account._id) : null;
+    const holderAccountId = shipment.current_holder?.account_id
+        ? String(shipment.current_holder.account_id)
+        : null;
+
+    if (activeAccountId && holderAccountId && holderAccountId === activeAccountId) {
+        return holderAccountId;
+    }
+
+    const isRequestPickupException =
+        shipment.fulfillment_type === 'network'
+        && shipment.handover_method === 'request_pickup'
+        && shipment.current_status === 'created'
+        && shipment.current_holder?.holder_type === 'account'
+        && holderAccountId
+        && shipment.owner_account_id
+        && holderAccountId === String(shipment.owner_account_id)
+        && shipment.fulfillment_account_id
+        && activeAccountId
+        && activeAccountId === String(shipment.fulfillment_account_id);
+
+    if (isRequestPickupException) {
+        return String(shipment.fulfillment_account_id);
+    }
+
+    throw new Error('shipment_holder_account_mismatch');
+}
+
 async function assignShipment(shipmentId, { driver_user_id, assignment_type, assigned_by, account }) {
     const shipment = await shipmentsRepository.findById(shipmentId);
 
@@ -1131,7 +1229,7 @@ async function pickupFromSender(shipmentId, { to_holder_type, to_location_id, to
         throw new Error('shipment_pickup_from_sender_not_in_created_status');
     }
 
-    const controllingAccountId = requireControllingAccountMatch(shipment, account);
+    const controllingAccountId = resolvePickupFromSenderControllingAccount(shipment, account);
 
     if (!confirmation_method) {
         throw new Error('shipment_pickup_from_sender_confirmation_method_required');

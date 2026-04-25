@@ -15,6 +15,7 @@ jest.mock('../src/modules/shipment_packages/shipment_packages.repository', () =>
 
 jest.mock('../src/modules/accounts/accounts.service', () => ({
     getAccountById: jest.fn(),
+    getOperatorAccount: jest.fn(),
 }));
 
 jest.mock('../src/modules/destinations/destinations.repository', () => ({
@@ -136,6 +137,12 @@ describe('shipments.service.createShipment Phase 2 create refactor', () => {
             }
 
             return null;
+        });
+
+        accountsService.getOperatorAccount.mockResolvedValue({
+            _id: OPERATOR_ACCOUNT_ID,
+            account_type: 'operator',
+            is_active: true,
         });
 
         destinationsRepository.findById.mockImplementation(async (id) => ({ _id: id, type: 'city', is_active: true }));
@@ -291,7 +298,7 @@ describe('shipments.service.createShipment Phase 2 create refactor', () => {
                 handover_method: 'request_pickup',
                 pickup_location_id: '507f1f77bcf86cd799439023',
                 fulfillment_type: 'network',
-                fulfillment_account_id: NETWORK_FULFILLMENT_ACCOUNT_ID,
+                fulfillment_account_id: undefined,
             }),
             buildContext()
         );
@@ -404,6 +411,80 @@ describe('shipments.service.createShipment Phase 2 create refactor', () => {
         expect(Object.prototype.hasOwnProperty.call(persistedShipment, 'logistics_account_id')).toBe(false);
         expect(Object.prototype.hasOwnProperty.call(persistedShipment, 'branch_location_id')).toBe(false);
         expect(Object.prototype.hasOwnProperty.call(persistedShipment, 'status')).toBe(false);
+    });
+
+    describe('customer network request_pickup fulfillment defaulting', () => {
+        it('creates a network request_pickup shipment without customer-supplied fulfillment_account_id', async () => {
+            const result = await shipmentsService.createShipment(
+                buildBasePayload({
+                    fulfillment_type: 'network',
+                    handover_method: 'request_pickup',
+                    fulfillment_account_id: undefined,
+                }),
+                buildContext()
+            );
+
+            expect(result.shipment).toBeTruthy();
+            expect(accountsService.getOperatorAccount).toHaveBeenCalled();
+
+            const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
+            expect(persistedShipment.owner_account_id).toBe(ACTIVE_ACCOUNT_ID);
+            expect(persistedShipment.fulfillment_type).toBe('network');
+            expect(persistedShipment.handover_method).toBe('request_pickup');
+            expect(persistedShipment.fulfillment_account_id).toBe(OPERATOR_ACCOUNT_ID);
+            expect(persistedShipment.operator_account_id).toBe(OPERATOR_ACCOUNT_ID);
+            expect(persistedShipment.current_status).toBe('created');
+            expect(persistedShipment.current_holder).toEqual(
+                expect.objectContaining({
+                    holder_type: 'account',
+                    account_id: ACTIVE_ACCOUNT_ID,
+                })
+            );
+        });
+
+        it('rejects when customer supplies an arbitrary logistics fulfillment_account_id for network request_pickup', async () => {
+            await expect(
+                shipmentsService.createShipment(
+                    buildBasePayload({
+                        fulfillment_type: 'network',
+                        handover_method: 'request_pickup',
+                        fulfillment_account_id: NETWORK_FULFILLMENT_ACCOUNT_ID,
+                    }),
+                    buildContext()
+                )
+            ).rejects.toThrow('shipment_customer_fulfillment_account_not_allowed');
+
+            expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+        });
+
+        it('rejects when no active operator account is configured', async () => {
+            accountsService.getOperatorAccount.mockResolvedValueOnce(null);
+
+            await expect(
+                shipmentsService.createShipment(
+                    buildBasePayload({
+                        fulfillment_type: 'network',
+                        handover_method: 'request_pickup',
+                        fulfillment_account_id: undefined,
+                    }),
+                    buildContext()
+                )
+            ).rejects.toThrow('shipment_operator_account_not_configured');
+        });
+
+        it('preserves private shipment behavior (fulfillment_account_id required and equal to active account)', async () => {
+            const result = await shipmentsService.createShipment(
+                buildBasePayload(),
+                buildContext()
+            );
+
+            const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
+            expect(result.shipment).toBeTruthy();
+            expect(persistedShipment.fulfillment_type).toBe('private');
+            expect(persistedShipment.owner_account_id).toBe(ACTIVE_ACCOUNT_ID);
+            expect(persistedShipment.fulfillment_account_id).toBe(ACTIVE_ACCOUNT_ID);
+            expect(accountsService.getOperatorAccount).not.toHaveBeenCalled();
+        });
     });
 });
 

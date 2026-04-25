@@ -708,4 +708,155 @@ describe('shipments.service pickupFromSender Phase 5', () => {
             });
         });
     });
+
+    describe('network request_pickup fulfillment exception', () => {
+        const ownerAccountId = '507f1f77bcf86cd799439001';
+        const fulfillmentAccountId = accountId; // active fulfillment-side account
+        const driverUserId = driverId;
+
+        const baseRequestPickupShipment = {
+            _id: shipmentId,
+            fulfillment_type: 'network',
+            handover_method: 'request_pickup',
+            current_status: 'created',
+            owner_account_id: ownerAccountId,
+            fulfillment_account_id: fulfillmentAccountId,
+            current_holder: {
+                holder_type: 'account',
+                account_id: ownerAccountId,
+                location_id: null,
+                user_id: null,
+            },
+        };
+
+        it('allows the active fulfillment account to pick up customer network request_pickup shipment to a driver', async () => {
+            shipmentsRepository.findById.mockResolvedValue(baseRequestPickupShipment);
+            userRolesRepository.findUserRole.mockResolvedValue({
+                _id: 'role-1',
+                user_id: driverUserId,
+                account_id: fulfillmentAccountId,
+                role: 'driver',
+                is_active: true,
+            });
+            shipmentsRepository.updateShipmentCustodyTransfer.mockResolvedValue({
+                _id: shipmentId,
+                current_status: 'in_transit',
+                current_holder: {
+                    holder_type: 'driver',
+                    account_id: fulfillmentAccountId,
+                    location_id: null,
+                    user_id: driverUserId,
+                    acquired_at: new Date(),
+                },
+            });
+            shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
+            shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(1);
+
+            const result = await shipmentsService.pickupFromSender(shipmentId, {
+                to_holder_type: 'driver',
+                to_location_id: null,
+                to_user_id: driverUserId,
+                confirmation_method: 'scan',
+                override_reason: null,
+                account: { _id: fulfillmentAccountId },
+                initiated_by_user_id: initiatedByUserId,
+            });
+
+            expect(result.shipment.current_status).toBe('in_transit');
+            expect(result.shipment.current_holder.holder_type).toBe('driver');
+            expect(result.shipment.current_holder.account_id).toBe(fulfillmentAccountId);
+            expect(result.shipment.current_holder.user_id).toBe(driverUserId);
+
+            expect(userRolesRepository.findUserRole).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    user_id: driverUserId,
+                    account_id: fulfillmentAccountId,
+                    role: 'driver',
+                })
+            );
+            expect(shipmentsRepository.updateShipmentCustodyTransfer).toHaveBeenCalledWith(
+                shipmentId,
+                expect.objectContaining({
+                    current_status: 'in_transit',
+                    current_holder: expect.objectContaining({
+                        holder_type: 'driver',
+                        account_id: fulfillmentAccountId,
+                        user_id: driverUserId,
+                    }),
+                })
+            );
+        });
+
+        it('rejects when the target driver does not belong to the active fulfillment account', async () => {
+            shipmentsRepository.findById.mockResolvedValue(baseRequestPickupShipment);
+            userRolesRepository.findUserRole.mockResolvedValue(null);
+
+            await expect(
+                shipmentsService.pickupFromSender(shipmentId, {
+                    to_holder_type: 'driver',
+                    to_location_id: null,
+                    to_user_id: driverUserId,
+                    confirmation_method: 'scan',
+                    override_reason: null,
+                    account: { _id: fulfillmentAccountId },
+                    initiated_by_user_id: initiatedByUserId,
+                })
+            ).rejects.toThrow('shipment_pickup_from_sender_driver_not_found');
+        });
+
+        it('rejects when an unrelated account attempts to use the request_pickup exception', async () => {
+            shipmentsRepository.findById.mockResolvedValue(baseRequestPickupShipment);
+
+            await expect(
+                shipmentsService.pickupFromSender(shipmentId, {
+                    to_holder_type: 'driver',
+                    to_location_id: null,
+                    to_user_id: driverUserId,
+                    confirmation_method: 'scan',
+                    override_reason: null,
+                    account: { _id: '507f1f77bcf86cd799439999' },
+                    initiated_by_user_id: initiatedByUserId,
+                })
+            ).rejects.toThrow('shipment_holder_account_mismatch');
+        });
+
+        it('rejects private shipment when active account is not the holder (no exception applies)', async () => {
+            shipmentsRepository.findById.mockResolvedValue({
+                ...baseRequestPickupShipment,
+                fulfillment_type: 'private',
+                fulfillment_account_id: ownerAccountId,
+            });
+
+            await expect(
+                shipmentsService.pickupFromSender(shipmentId, {
+                    to_holder_type: 'driver',
+                    to_location_id: null,
+                    to_user_id: driverUserId,
+                    confirmation_method: 'scan',
+                    override_reason: null,
+                    account: { _id: fulfillmentAccountId },
+                    initiated_by_user_id: initiatedByUserId,
+                })
+            ).rejects.toThrow('shipment_holder_account_mismatch');
+        });
+
+        it('rejects network drop_off shipment because the request_pickup exception only applies to request_pickup', async () => {
+            shipmentsRepository.findById.mockResolvedValue({
+                ...baseRequestPickupShipment,
+                handover_method: 'drop_off',
+            });
+
+            await expect(
+                shipmentsService.pickupFromSender(shipmentId, {
+                    to_holder_type: 'driver',
+                    to_location_id: null,
+                    to_user_id: driverUserId,
+                    confirmation_method: 'scan',
+                    override_reason: null,
+                    account: { _id: fulfillmentAccountId },
+                    initiated_by_user_id: initiatedByUserId,
+                })
+            ).rejects.toThrow('shipment_holder_account_mismatch');
+        });
+    });
 });

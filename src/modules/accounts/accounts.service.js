@@ -17,6 +17,10 @@ async function getAccountById(id) {
   return accountsRepository.findById(id);
 }
 
+async function getOperatorAccount() {
+  return accountsRepository.findOperatorAccount();
+}
+
 async function listAccounts({ account_type, search, is_active }) {
   const normalizedType = ['operator', 'logistics', 'customer'].includes(account_type)
     ? account_type
@@ -315,6 +319,7 @@ async function removeAccountMember({ account_id, user_role_id }) {
 module.exports = {
   createAccount,
   getAccountById,
+  getOperatorAccount,
   listAccounts,
   getAccountDetails,
   updateAccount,
