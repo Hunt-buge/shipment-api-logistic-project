@@ -1564,6 +1564,74 @@ async function dispatchToDriver(shipmentId, { to_user_id, confirmation_method, o
     return { shipment: updatedShipment, packages };
 }
 
+async function deliverToRecipient(shipmentId, { confirmation_method, proof_ref, override_reason, account, initiated_by_user_id }) {
+    const shipment = await shipmentsRepository.findById(shipmentId);
+
+    requireAssignableShipment(shipment);
+
+    if (shipment.delivery_type !== 'to_address') {
+        throw new Error('shipment_deliver_to_recipient_delivery_type_not_to_address');
+    }
+
+    if (shipment.current_status !== 'in_transit') {
+        throw new Error('shipment_deliver_to_recipient_not_in_in_transit_status');
+    }
+
+    if (shipment.current_holder.holder_type !== 'driver') {
+        throw new Error('shipment_deliver_to_recipient_holder_not_driver');
+    }
+
+    requireControllingAccountMatch(shipment, account);
+
+    const effectiveConfirmationMethod = confirmation_method || 'scan';
+
+    if (effectiveConfirmationMethod === 'manual_override' && !override_reason) {
+        throw new Error('shipment_deliver_to_recipient_override_reason_required');
+    }
+
+    const now = new Date();
+
+    const newCurrentHolder = {
+        holder_type: 'recipient',
+        account_id: null,
+        location_id: null,
+        user_id: null,
+        acquired_at: now,
+    };
+
+    const updatedShipment = await shipmentsRepository.updateShipmentCustodyTransfer(shipmentId, {
+        current_status: 'delivered',
+        current_holder: newCurrentHolder,
+        last_transfer_at: now,
+    });
+
+    if (!updatedShipment) {
+        throw new Error('shipment_not_found');
+    }
+
+    const sequenceNo = await shipmentTransferLogsRepository.getNextSequenceNo(shipmentId);
+
+    await shipmentTransferLogsRepository.createTransferLog({
+        shipment_id: shipmentId,
+        sequence_no: sequenceNo,
+        action: 'deliver_to_recipient',
+        from_holder: shipment.current_holder,
+        to_holder: newCurrentHolder,
+        status_before: 'in_transit',
+        status_after: 'delivered',
+        initiated_by_user_id,
+        confirmation_method: effectiveConfirmationMethod,
+        proof_ref: proof_ref || null,
+        override_reason: override_reason || null,
+        occurred_at: now,
+        confirmed_at: now,
+    });
+
+    const packages = await shipmentPackagesRepository.findByShipmentId(updatedShipment._id);
+
+    return { shipment: updatedShipment, packages };
+}
+
 module.exports = {
     createShipment,
     generateLabels,
@@ -1576,4 +1644,5 @@ module.exports = {
     receiveAtLocation,
     handoverToAccount,
     dispatchToDriver,
+    deliverToRecipient,
 };

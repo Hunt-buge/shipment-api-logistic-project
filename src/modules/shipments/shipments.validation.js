@@ -17,6 +17,7 @@ const PICKUP_FROM_SENDER_FIELDS = ['to_holder_type', 'to_location_id', 'to_user_
 const RECEIVE_AT_LOCATION_FIELDS = ['to_location_id', 'confirmation_method', 'override_reason'];
 const HANDOVER_TO_ACCOUNT_FIELDS = ['to_account_id', 'confirmation_method', 'override_reason'];
 const DISPATCH_TO_DRIVER_FIELDS = ['to_user_id', 'confirmation_method', 'override_reason'];
+const DELIVER_TO_RECIPIENT_FIELDS = ['confirmation_method', 'proof_ref', 'override_reason'];
 
 function normalizeAndValidatePhone(value) {
     const normalized = normalizePhoneNumber(value);
@@ -337,6 +338,31 @@ const dispatchToDriverValidation = [
         .withMessage(messageKeys.validation.shipmentDispatchToDriverOverrideReasonRequired),
 ];
 
+const deliverToRecipientValidation = [
+    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
+    body().custom((value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+            throw new Error(messageKeys.validation.shipmentDeliverToRecipientPayloadInvalid);
+        }
+
+        const extraFields = Object.keys(value).filter((field) => !DELIVER_TO_RECIPIENT_FIELDS.includes(field));
+
+        if (extraFields.length > 0) {
+            throw new Error(messageKeys.validation.shipmentDeliverToRecipientFieldNotAllowed);
+        }
+
+        return true;
+    }),
+    body('confirmation_method')
+        .optional()
+        .isIn(CONFIRMATION_METHODS)
+        .withMessage(messageKeys.validation.shipmentDeliverToRecipientConfirmationMethodInvalid),
+    body('override_reason')
+        .if(body('confirmation_method').equals('manual_override'))
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentDeliverToRecipientOverrideReasonRequired),
+];
+
 module.exports = {
     createShipmentValidation,
     getShipmentByIdValidation,
@@ -349,4 +375,5 @@ module.exports = {
     receiveAtLocationValidation,
     handoverToAccountValidation,
     dispatchToDriverValidation,
+    deliverToRecipientValidation,
 };

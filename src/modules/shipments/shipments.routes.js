@@ -16,6 +16,7 @@ const {
     receiveAtLocationValidation,
     handoverToAccountValidation,
     dispatchToDriverValidation,
+    deliverToRecipientValidation,
 } = require('./shipments.validation');
 
 const router = express.Router();
@@ -110,6 +111,16 @@ router.post(
     dispatchToDriverValidation,
     validateRequest,
     shipmentsController.dispatchToDriver
+);
+
+router.post(
+    '/:id/deliver-to-recipient',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations', 'driver']),
+    deliverToRecipientValidation,
+    validateRequest,
+    shipmentsController.deliverToRecipient
 );
 
 /**
