@@ -1,24 +1,41 @@
 const express = require('express');
 const request = require('supertest');
 
+let mockLogisticsContext = false;
+
 jest.mock('../src/middleware/auth.middleware', () => (req, res, next) => {
     req.user = { user_id: '507f1f77bcf86cd799439011' };
     next();
 });
 
 jest.mock('../src/middleware/requireAccountContext', () => (req, res, next) => {
-    req.account = {
-        _id: '507f1f77bcf86cd799439012',
-        account_type: 'customer',
-        is_active: true,
-    };
-    req.activeMembership = {
-        _id: '507f1f77bcf86cd799439013',
-        role: 'admin',
-    };
-    req.userRoles = [
-        { account_id: { _id: '507f1f77bcf86cd799439012' }, role: 'admin' },
-    ];
+    if (mockLogisticsContext) {
+        req.account = {
+            _id: '507f1f77bcf86cd799439055',
+            account_type: 'logistics',
+            is_active: true,
+        };
+        req.activeMembership = {
+            _id: '507f1f77bcf86cd799439013',
+            role: 'admin',
+        };
+        req.userRoles = [
+            { account_id: { _id: '507f1f77bcf86cd799439055' }, role: 'admin' },
+        ];
+    } else {
+        req.account = {
+            _id: '507f1f77bcf86cd799439012',
+            account_type: 'customer',
+            is_active: true,
+        };
+        req.activeMembership = {
+            _id: '507f1f77bcf86cd799439013',
+            role: 'admin',
+        };
+        req.userRoles = [
+            { account_id: { _id: '507f1f77bcf86cd799439012' }, role: 'admin' },
+        ];
+    }
     next();
 });
 
@@ -171,5 +188,110 @@ describe('POST /shipments create Phase 2 contract', () => {
             response.body.errors.some((error) => error.message_key === 'validation.shipment_pickup_location_required')
         ).toBe(true);
         expect(shipmentsService.createShipment).not.toHaveBeenCalled();
+    });
+});
+describe('POST /shipments create logistics context', () => {
+    const logisticsApp = buildApp();
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockLogisticsContext = true;
+
+        shipmentsService.createShipment.mockResolvedValue({
+            shipment: {
+                _id: '507f1f77bcf86cd799439030',
+                tracking_id: '123456789012',
+                sender: { name: 'Sender', phone: '0931234567' },
+                recipient: { name: 'Recipient', phone: '0937654321' },
+                from_city_id: '507f1f77bcf86cd799439020',
+                to_city_id: '507f1f77bcf86cd799439021',
+                delivery_type: 'to_address',
+                handover_method: 'drop_off',
+                pickup_location_id: null,
+                package_type_id: '507f1f77bcf86cd799439022',
+                package_count: 1,
+                is_cod: false,
+                cod_amount: 0,
+                fulfillment_type: 'network',
+                owner_account_id: '507f1f77bcf86cd799439056',
+                operator_account_id: null,
+                fulfillment_account_id: '507f1f77bcf86cd799439055',
+                current_status: 'created',
+                current_holder: {
+                    holder_type: 'account',
+                    account_id: '507f1f77bcf86cd799439056',
+                    location_id: null,
+                    user_id: null,
+                    acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                },
+                active_assignment: null,
+                status_reason_code: null,
+                last_transfer_at: null,
+                created_by: '507f1f77bcf86cd799439011',
+                created_at: new Date('2026-01-01T00:00:00.000Z'),
+                updated_at: new Date('2026-01-01T00:00:00.000Z'),
+            },
+            packages: [{ package_tracking_id: '123456789012-01', package_index: 1 }],
+        });
+    });
+
+    it('logistics admin can create a network shipment with owner_account_id = active logistics account and receives 201', async () => {
+        const response = await request(logisticsApp)
+            .post('/shipments')
+            .send(buildPayload({
+                fulfillment_type: 'network',
+                owner_account_id: '507f1f77bcf86cd799439055',
+                fulfillment_account_id: '507f1f77bcf86cd799439055',
+            }));
+
+        expect(response.status).toBe(201);
+        expect(response.body.message_key).toBe('success.shipment_created');
+        expect(response.body.data).toMatchObject({
+            fulfillment_type: 'network',
+            owner_account_id: '507f1f77bcf86cd799439056',
+            fulfillment_account_id: '507f1f77bcf86cd799439055',
+            current_status: 'created',
+        });
+        expect(shipmentsService.createShipment).toHaveBeenCalledWith(
+            expect.objectContaining({
+                fulfillment_type: 'network',
+                owner_account_id: '507f1f77bcf86cd799439055',
+                fulfillment_account_id: '507f1f77bcf86cd799439055',
+            }),
+            expect.objectContaining({
+                account: expect.objectContaining({
+                    _id: '507f1f77bcf86cd799439055',
+                    account_type: 'logistics',
+                }),
+            })
+        );
+    });
+
+    it('logistics admin can create a network shipment without sender.account_id and the request sender carries only name + phone', async () => {
+        const response = await request(logisticsApp)
+            .post('/shipments')
+            .send(buildPayload({
+                fulfillment_type: 'network',
+                owner_account_id: '507f1f77bcf86cd799439055',
+                fulfillment_account_id: '507f1f77bcf86cd799439055',
+                sender: {
+                    name: 'External Walkin Sender',
+                    phone: '0931234567',
+                },
+            }));
+
+        expect(response.status).toBe(201);
+        expect(response.body.message_key).toBe('success.shipment_created');
+
+        const calledPayload = shipmentsService.createShipment.mock.calls[0][0];
+        expect(calledPayload.sender.name).toBe('External Walkin Sender');
+        expect(calledPayload.sender.phone).toBeTruthy();
+        expect(calledPayload.sender.account_id).toBeUndefined();
+        expect(calledPayload.sender.location_id).toBeUndefined();
+        expect(response.body.data.sender.account_id).toBeFalsy();
+    });
+
+    afterEach(() => {
+        mockLogisticsContext = false;
     });
 });

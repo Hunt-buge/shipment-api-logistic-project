@@ -85,11 +85,37 @@ async function validateCity(cityId, prefix) {
 }
 
 function resolveCreateShipmentContext(payload, { account }) {
-    if (!account || String(account.account_type) !== 'customer') {
+    if (!account) {
         throw new Error('shipment_legacy_lifecycle_unsupported');
     }
 
     const activeAccountId = String(account._id);
+
+    if (String(account.account_type) === 'logistics') {
+        if (payload.fulfillment_type !== 'network') {
+            throw new Error('shipment_logistics_fulfillment_type_must_be_network');
+        }
+
+        if (String(payload.fulfillment_account_id) !== activeAccountId) {
+            throw new Error('shipment_logistics_fulfillment_account_mismatch');
+        }
+
+        if (!payload.owner_account_id) {
+            throw new Error('shipment_logistics_owner_account_required');
+        }
+
+        return {
+            owner_account_id: String(payload.owner_account_id),
+            fulfillment_account_id: activeAccountId,
+            operator_account_id: payload.operator_account_id ? String(payload.operator_account_id) : null,
+            from_city_id: String(payload.from_city_id),
+            _is_logistics_context: true,
+        };
+    }
+
+    if (String(account.account_type) !== 'customer') {
+        throw new Error('shipment_legacy_lifecycle_unsupported');
+    }
 
     if (String(payload.owner_account_id) !== activeAccountId) {
         throw new Error('shipment_owner_account_context_mismatch');
@@ -104,10 +130,19 @@ function resolveCreateShipmentContext(payload, { account }) {
         fulfillment_account_id: String(payload.fulfillment_account_id),
         operator_account_id: payload.operator_account_id ? String(payload.operator_account_id) : null,
         from_city_id: String(payload.from_city_id),
+        _is_logistics_context: false,
     };
 }
 
 async function validateCreateAccounts(payload, context) {
+    if (context._is_logistics_context) {
+        const ownerAccount = await accountsService.getAccountById(context.owner_account_id);
+
+        if (!ownerAccount) {
+            throw new Error('shipment_logistics_owner_account_not_found');
+        }
+    }
+
     if (payload.fulfillment_type === 'network') {
         const fulfillmentAccount = await accountsService.getAccountById(context.fulfillment_account_id);
 
