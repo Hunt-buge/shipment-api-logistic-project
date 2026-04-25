@@ -72,6 +72,12 @@ The shipment model includes these logical fields.
 - `package_count`
 - `reference_number`
 
+`sender` may represent either an account-linked sender or a contact-only sender.
+
+- An account-linked sender carries `sender.account_id` and may also carry `sender.location_id`.
+- A contact-only sender carries only identifying contact details such as name and phone.
+- Logistics-created external-sender shipments may omit `sender.account_id` and `sender.location_id`. In that case the sender is treated as contact-only and initial custody defaults to `owner_account_id`.
+
 ### Commercial and account context
 
 - `owner_account_id`
@@ -283,6 +289,7 @@ type ActiveAssignment = {
 - Reassignment is allowed as long as custody has not changed.
 - Once a driver physically has the shipment, reassignment requires a real custody transfer.
 - Responsibility is derived from `current_holder` together with `active_assignment`.
+- When assigning a driver or moving custody to a `driver` holder, the target driver must be an active driver member of the controlling account. The controlling account is normally `current_holder.account_id`. For the first network request-pickup transfer, the controlling account is `fulfillment_account_id` (see Section 8).
 
 ## 8. Invariants and Rules
 
@@ -302,6 +309,16 @@ type ActiveAssignment = {
 - `owner_account_id` identifies the customer account.
 - `operator_account_id` identifies the operator account when relevant.
 - `fulfillment_account_id` identifies the account responsible for fulfillment internally.
+
+For customer-created network shipments, the customer chooses Shanoo Network. The customer does not select a logistics partner.
+
+When `handover_method = request_pickup` on a customer-created network shipment:
+- The customer does not provide `fulfillment_account_id`.
+- The operator/Shanoo account becomes the default `fulfillment_account_id`.
+- `operator_account_id` and `fulfillment_account_id` refer to the same operator account by default.
+- The customer remains the initial `current_holder` until first pickup is confirmed.
+
+Customer-side selection of a logistics partner is not part of the customer create contract.
 
 ### Handover and confirmation rules
 
@@ -328,6 +345,24 @@ type ActiveAssignment = {
 - Transfers must be validated against the live `current_holder`.
 - A transfer is valid only when it results in a custody change that is consistent with the live current_holder.
 - Non-custody actions do not change `current_holder`.
+- By default, custody-changing operations require the active account context to match `current_holder.account_id`. The only exception is the first pickup for customer-created network request-pickup shipments described below.
+
+### Network request-pickup first custody
+
+For customer-created network shipments with `handover_method = request_pickup`, initial custody remains with the customer owner account.
+
+The operator/Shanoo fulfillment account owns the pickup promise by default.
+
+The first pickup transfer may be executed by the current `fulfillment_account_id` even though the live `current_holder.account_id` is still `owner_account_id`, but only when all of the following are true:
+
+- `fulfillment_type = network`
+- `handover_method = request_pickup`
+- `current_status = created`
+- `current_holder.holder_type = account`
+- `current_holder.account_id = owner_account_id`
+- active account context equals `fulfillment_account_id`
+
+After the first pickup, normal holder rules apply and custody-changing operations again require the active account to match the live `current_holder.account_id`.
 
 ### State transition intent
 
@@ -365,3 +400,5 @@ These actions describe allowed operational movement through the state model:
 - Implicit custody changes without receiver confirmation
 - Collapsing operational planning state into lifecycle state
 - Removing explicit holder identity from delivered shipments
+- Customer-side selection of a logistics partner for network shipments
+- Operator-initiated reassignment of `fulfillment_account_id` from the operator account to a logistics partner is a future-compatible capability and is not part of this lifecycle version
