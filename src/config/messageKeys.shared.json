@@ -137,7 +137,10 @@
         "shipmentLogisticsFulfillmentAccountMismatch": "validation.shipment_logistics_fulfillment_account_mismatch",
         "shipmentLogisticsOwnerAccountRequired": "validation.shipment_logistics_owner_account_required",
         "shipmentLogisticsOwnerAccountNotFound": "validation.shipment_logistics_owner_account_not_found",
-        "shipmentLogisticsOwnerAccountNotCustomer": "validation.shipment_logistics_owner_account_not_customer"
+        "shipmentLogisticsOwnerAccountNotCustomer": "validation.shipment_logistics_owner_account_not_customer",
+        "shipmentFulfillmentAccountRequired": "validation.shipment_fulfillment_account_required",
+        "shipmentOperatorAccountNotConfigured": "validation.shipment_operator_account_not_configured",
+        "shipmentCustomerFulfillmentAccountNotAllowed": "validation.shipment_customer_fulfillment_account_not_allowed"
     },
     "success": {
         "accountCreated": "success.account_created",

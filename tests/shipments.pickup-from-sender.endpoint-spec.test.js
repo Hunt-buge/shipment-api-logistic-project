@@ -30,11 +30,19 @@ jest.mock('../src/middleware/requireAccountContext', () => (req, res, next) => {
     next();
 });
 
-jest.mock('../src/middleware/requireAccountRoles', () => () => (req, res, next) => {
-    if (mockDenyRole) {
-        return res.status(403).json({ message: 'Forbidden' });
-    }
-    next();
+jest.mock('../src/middleware/requireAccountRoles', () => {
+    const captured = [];
+    const factory = (...args) => {
+        captured.push(args);
+        return (req, res, next) => {
+            if (mockDenyRole) {
+                return res.status(403).json({ message: 'Forbidden' });
+            }
+            next();
+        };
+    };
+    factory.__capturedCalls = captured;
+    return factory;
 });
 
 jest.mock('../src/modules/shipments/shipments.service', () => ({
@@ -588,6 +596,20 @@ describe('shipment pickupFromSender endpoint Phase 5', () => {
 
             expect(response.status).toBe(403);
             expect(shipmentsService.pickupFromSender).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('route role configuration', () => {
+        it('allows fulfillment-side admin, operations and driver roles', () => {
+            const requireAccountRoles = require('../src/middleware/requireAccountRoles');
+            const callsWithDriver = requireAccountRoles.__capturedCalls.filter(
+                (call) => Array.isArray(call[0]) && call[0].includes('driver')
+            );
+
+            expect(callsWithDriver.length).toBeGreaterThan(0);
+            expect(callsWithDriver[0][0]).toEqual(
+                expect.arrayContaining(['admin', 'operations', 'driver'])
+            );
         });
     });
 });
