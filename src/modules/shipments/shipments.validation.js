@@ -16,6 +16,7 @@ const ASSIGNMENT_FIELDS = ['driver_user_id', 'assignment_type'];
 const PICKUP_FROM_SENDER_FIELDS = ['to_holder_type', 'to_location_id', 'to_user_id', 'confirmation_method', 'override_reason'];
 const RECEIVE_AT_LOCATION_FIELDS = ['to_location_id', 'confirmation_method', 'override_reason'];
 const HANDOVER_TO_ACCOUNT_FIELDS = ['to_account_id', 'confirmation_method', 'override_reason'];
+const DISPATCH_TO_DRIVER_FIELDS = ['to_user_id', 'confirmation_method', 'override_reason'];
 
 function normalizeAndValidatePhone(value) {
     const normalized = normalizePhoneNumber(value);
@@ -303,6 +304,39 @@ const handoverToAccountValidation = [
         .withMessage(messageKeys.validation.shipmentHandoverToAccountOverrideReasonRequired),
 ];
 
+const dispatchToDriverValidation = [
+    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
+    body().custom((value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+            throw new Error(messageKeys.validation.shipmentDispatchToDriverPayloadInvalid);
+        }
+
+        const extraFields = Object.keys(value).filter((field) => !DISPATCH_TO_DRIVER_FIELDS.includes(field));
+
+        if (extraFields.length > 0) {
+            throw new Error(messageKeys.validation.shipmentDispatchToDriverFieldNotAllowed);
+        }
+
+        return true;
+    }),
+    body('to_user_id')
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentDispatchToDriverToUserIdRequired)
+        .bail()
+        .isMongoId()
+        .withMessage(messageKeys.validation.shipmentDispatchToDriverToUserIdInvalid),
+    body('confirmation_method')
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentDispatchToDriverConfirmationMethodRequired)
+        .bail()
+        .isIn(CONFIRMATION_METHODS)
+        .withMessage(messageKeys.validation.shipmentDispatchToDriverConfirmationMethodInvalid),
+    body('override_reason')
+        .if(body('confirmation_method').equals('manual_override'))
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentDispatchToDriverOverrideReasonRequired),
+];
+
 module.exports = {
     createShipmentValidation,
     getShipmentByIdValidation,
@@ -314,4 +348,5 @@ module.exports = {
     pickupFromSenderValidation,
     receiveAtLocationValidation,
     handoverToAccountValidation,
+    dispatchToDriverValidation,
 };
