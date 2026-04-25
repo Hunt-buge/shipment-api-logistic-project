@@ -102,10 +102,15 @@ async function findByIdWithMembersCount(id) {
   return results[0] || null;
 }
 
+async function findOperatorAccount() {
+  return AccountsModel.findOne({ account_type: 'operator', is_active: true });
+}
+
 module.exports = {
   createAccount,
   findById,
   updateById,
   listAccounts,
   findByIdWithMembersCount,
+  findOperatorAccount,
 };

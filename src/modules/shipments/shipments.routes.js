@@ -75,7 +75,7 @@ router.post(
     '/:id/pickup-from-sender',
     authMiddleware,
     requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
+    requireAccountRoles(['admin', 'operations', 'driver']),
     pickupFromSenderValidation,
     validateRequest,
     shipmentsController.pickupFromSender

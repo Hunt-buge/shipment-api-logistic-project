@@ -73,7 +73,7 @@ const createShipmentValidation = [
     body('handover_method').isIn(HANDOVER_METHODS).withMessage(messageKeys.validation.shipmentHandoverMethodInvalid),
     body('fulfillment_type').isIn(FULFILLMENT_TYPES).withMessage(messageKeys.validation.shipmentFulfillmentTypeInvalid),
     body('owner_account_id').isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
-    body('fulfillment_account_id').isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
+    body('fulfillment_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
     body('operator_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
 
     body('pickup_location_id')
