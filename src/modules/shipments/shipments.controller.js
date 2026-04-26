@@ -75,6 +75,7 @@ function mapCreateErrors(error) {
         shipment_legacy_lifecycle_unsupported: messageKeys.validation.shipmentLegacyLifecycleUnsupported,
         shipment_logistics_fulfillment_type_must_be_network: messageKeys.validation.shipmentLogisticsFulfillmentTypeMustBeNetwork,
         shipment_logistics_fulfillment_account_mismatch: messageKeys.validation.shipmentLogisticsFulfillmentAccountMismatch,
+        shipment_logistics_owner_account_mismatch: messageKeys.validation.shipmentLogisticsOwnerAccountMismatch,
         shipment_logistics_owner_account_required: messageKeys.validation.shipmentLogisticsOwnerAccountRequired,
         shipment_logistics_owner_account_not_found: messageKeys.validation.shipmentLogisticsOwnerAccountNotFound,
         shipment_logistics_owner_account_not_customer: messageKeys.validation.shipmentLogisticsOwnerAccountNotCustomer,

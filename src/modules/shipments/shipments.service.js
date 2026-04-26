@@ -92,21 +92,38 @@ function resolveCreateShipmentContext(payload, { account }) {
     const activeAccountId = String(account._id);
 
     if (String(account.account_type) === 'logistics') {
-        if (payload.fulfillment_type !== 'network') {
+        const derivedFulfillmentType = 'network';
+        const derivedOwnerAccountId = activeAccountId;
+        const derivedFulfillmentAccountId = activeAccountId;
+
+        if (
+            payload.fulfillment_type !== undefined
+            && payload.fulfillment_type !== null
+            && payload.fulfillment_type !== derivedFulfillmentType
+        ) {
             throw new Error('shipment_logistics_fulfillment_type_must_be_network');
         }
 
-        if (String(payload.fulfillment_account_id) !== activeAccountId) {
+        if (
+            payload.owner_account_id !== undefined
+            && payload.owner_account_id !== null
+            && String(payload.owner_account_id) !== derivedOwnerAccountId
+        ) {
+            throw new Error('shipment_logistics_owner_account_mismatch');
+        }
+
+        if (
+            payload.fulfillment_account_id !== undefined
+            && payload.fulfillment_account_id !== null
+            && String(payload.fulfillment_account_id) !== derivedFulfillmentAccountId
+        ) {
             throw new Error('shipment_logistics_fulfillment_account_mismatch');
         }
 
-        if (!payload.owner_account_id) {
-            throw new Error('shipment_logistics_owner_account_required');
-        }
-
         return {
-            owner_account_id: String(payload.owner_account_id),
-            fulfillment_account_id: activeAccountId,
+            owner_account_id: derivedOwnerAccountId,
+            fulfillment_account_id: derivedFulfillmentAccountId,
+            fulfillment_type: derivedFulfillmentType,
             operator_account_id: payload.operator_account_id ? String(payload.operator_account_id) : null,
             from_city_id: String(payload.from_city_id),
             _is_logistics_context: true,
@@ -199,7 +216,9 @@ async function validateCreateAccounts(payload, context) {
         }
     }
 
-    if (payload.fulfillment_type === 'network') {
+    const effectiveFulfillmentType = context.fulfillment_type ?? payload.fulfillment_type;
+
+    if (effectiveFulfillmentType === 'network') {
         const fulfillmentAccount = await accountsService.getAccountById(context.fulfillment_account_id);
 
         if (!fulfillmentAccount) {
@@ -341,7 +360,7 @@ async function createShipment(payload, { created_by, account }) {
                             cod_amount: payload.is_cod ? Number(payload.cod_amount) : 0,
                             unit_price: payload.unit_price,
                             total_amount: payload.total_amount,
-                            fulfillment_type: payload.fulfillment_type,
+                            fulfillment_type: context.fulfillment_type ?? payload.fulfillment_type,
                             owner_account_id: context.owner_account_id,
                             operator_account_id: context.operator_account_id,
                             fulfillment_account_id: context.fulfillment_account_id,
