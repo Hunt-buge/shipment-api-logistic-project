@@ -106,11 +106,6 @@ async function addUserToAccount({ account_id, phone_number, first_name, last_nam
     throw new Error('account_not_found');
   }
 
-  // Operator account membership is restricted to admin until non-admin operator roles are defined.
-  if (account.account_type === 'operator' && role !== 'admin') {
-    throw new Error('validation.role_invalid');
-  }
-
   const normalizedPhoneNumber = normalizePhoneNumber(phone_number);
 
   if (!isValidPhoneNumber(normalizedPhoneNumber)) {
