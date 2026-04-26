@@ -152,6 +152,7 @@
         "shipmentDeliverToRecipientDeliveryTypeNotToAddress": "validation.shipment_deliver_to_recipient_delivery_type_not_to_address",
         "shipmentLogisticsFulfillmentTypeMustBeNetwork": "validation.shipment_logistics_fulfillment_type_must_be_network",
         "shipmentLogisticsFulfillmentAccountMismatch": "validation.shipment_logistics_fulfillment_account_mismatch",
+        "shipmentLogisticsOwnerAccountMismatch": "validation.shipment_logistics_owner_account_mismatch",
         "shipmentLogisticsOwnerAccountRequired": "validation.shipment_logistics_owner_account_required",
         "shipmentLogisticsOwnerAccountNotFound": "validation.shipment_logistics_owner_account_not_found",
         "shipmentLogisticsOwnerAccountNotCustomer": "validation.shipment_logistics_owner_account_not_customer",

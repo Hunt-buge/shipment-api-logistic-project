@@ -77,6 +77,7 @@ function mapReadableMessage(key) {
         'validation.shipment_legacy_lifecycle_unsupported': 'Legacy shipment lifecycle is not supported for this operation',
         'validation.shipment_logistics_fulfillment_type_must_be_network': 'Logistics accounts can only create network fulfillment shipments',
         'validation.shipment_logistics_fulfillment_account_mismatch': 'fulfillment_account_id must match the active logistics account',
+        'validation.shipment_logistics_owner_account_mismatch': 'owner_account_id must match the active logistics account',
         'validation.shipment_logistics_owner_account_required': 'owner_account_id is required for logistics account shipment creation',
         'validation.shipment_logistics_owner_account_not_found': 'Owner account was not found',
         'validation.shipment_logistics_owner_account_not_customer': 'Owner account must be a customer account',
