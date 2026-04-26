@@ -122,12 +122,8 @@ function resolveCreateShipmentContext(payload, { account }) {
     }
 
     if (payload.fulfillment_type === 'private') {
-        if (!payload.fulfillment_account_id) {
-            throw new Error('shipment_fulfillment_account_required');
-        }
-
-        if (String(payload.fulfillment_account_id) !== activeAccountId) {
-            throw new Error('shipment_fulfillment_private_mismatch');
+        if (payload.fulfillment_account_id !== undefined && payload.fulfillment_account_id !== null) {
+            throw new Error('shipment_customer_fulfillment_account_not_allowed');
         }
 
         return {

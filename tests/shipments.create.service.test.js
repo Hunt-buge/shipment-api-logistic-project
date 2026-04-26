@@ -65,7 +65,6 @@ function buildBasePayload(overrides = {}) {
         handover_method: 'drop_off',
         fulfillment_type: 'private',
         owner_account_id: ACTIVE_ACCOUNT_ID,
-        fulfillment_account_id: ACTIVE_ACCOUNT_ID,
         package_type_id: PACKAGE_TYPE_ID,
         package_count: 2,
         is_cod: false,
@@ -213,7 +212,7 @@ describe('shipments.service.createShipment Phase 2 create refactor', () => {
         expect(transferLog.occurred_at).toBeInstanceOf(Date);
     });
 
-    it('fails private create when owner_account_id and fulfillment_account_id differ', async () => {
+    it('rejects private create when client supplies fulfillment_account_id', async () => {
         await expect(
             shipmentsService.createShipment(
                 buildBasePayload({
@@ -221,7 +220,27 @@ describe('shipments.service.createShipment Phase 2 create refactor', () => {
                 }),
                 buildContext()
             )
-        ).rejects.toThrow('shipment_fulfillment_private_mismatch');
+        ).rejects.toThrow('shipment_customer_fulfillment_account_not_allowed');
+    });
+
+    it('rejects private create even when client supplies fulfillment_account_id matching owner', async () => {
+        await expect(
+            shipmentsService.createShipment(
+                buildBasePayload({
+                    fulfillment_account_id: ACTIVE_ACCOUNT_ID,
+                }),
+                buildContext()
+            )
+        ).rejects.toThrow('shipment_customer_fulfillment_account_not_allowed');
+    });
+
+    it('defaults fulfillment_account_id to owner_account_id for private shipments when omitted', async () => {
+        await shipmentsService.createShipment(buildBasePayload(), buildContext());
+        const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
+
+        expect(persistedShipment.fulfillment_type).toBe('private');
+        expect(persistedShipment.owner_account_id).toBe(ACTIVE_ACCOUNT_ID);
+        expect(persistedShipment.fulfillment_account_id).toBe(ACTIVE_ACCOUNT_ID);
     });
 
     it('fails create when owner_account_id does not match the active customer account', async () => {
