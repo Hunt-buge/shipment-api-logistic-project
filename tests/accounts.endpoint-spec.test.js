@@ -274,6 +274,13 @@ describe('Accounts endpoint requirements (spec suite)', () => {
                 is_active: true,
             },
         });
+        expect(response.body.data.capabilities).toEqual({
+            'shipments.create': false,
+            'shipments.scan': true,
+            'shipments.track': true,
+            'account.manage': true,
+            'account.members.manage': true,
+        });
     });
 
     it('POST /accounts/users rejects invalid role', async () => {

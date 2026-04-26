@@ -1,4 +1,5 @@
 const accountsService = require('./accounts.service');
+const { resolveCapabilities } = require('../capabilities/capabilities.service');
 const { messageKeys } = require('../../config/messageKeys');
 const { mapReadableMessage } = require('../../utils/responseMessages');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
@@ -357,6 +358,10 @@ async function getCurrentAccountMembers(req, res) {
 async function getAccountContext(req, res) {
     const membership = req.activeMembership;
     const defaultShipFromCity = membership?.default_ship_from_city_id || null;
+    const capabilities = resolveCapabilities({
+        account: req.account,
+        membership,
+    });
 
     return res.status(200).json({
         message_key: messageKeys.success.accountContextLoaded,
@@ -382,6 +387,7 @@ async function getAccountContext(req, res) {
                     }
                     : null,
             },
+            capabilities,
         },
     });
 }
