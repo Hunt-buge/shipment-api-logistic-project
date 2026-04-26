@@ -73,8 +73,8 @@ const createShipmentValidation = [
 
     body('delivery_type').isIn(DELIVERY_TYPES).withMessage('validation.delivery_type_invalid'),
     body('handover_method').isIn(HANDOVER_METHODS).withMessage(messageKeys.validation.shipmentHandoverMethodInvalid),
-    body('fulfillment_type').isIn(FULFILLMENT_TYPES).withMessage(messageKeys.validation.shipmentFulfillmentTypeInvalid),
-    body('owner_account_id').isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
+    body('fulfillment_type').optional().isIn(FULFILLMENT_TYPES).withMessage(messageKeys.validation.shipmentFulfillmentTypeInvalid),
+    body('owner_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
     body('fulfillment_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
     body('fulfillment_account_id')
         .if(body('fulfillment_type').equals('private'))
