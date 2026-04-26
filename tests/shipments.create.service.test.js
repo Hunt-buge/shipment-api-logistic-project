@@ -536,9 +536,6 @@ function buildLogisticsPayload(overrides = {}) {
         to_city_id: TO_CITY_ID,
         delivery_type: 'to_address',
         handover_method: 'drop_off',
-        fulfillment_type: 'network',
-        owner_account_id: CUSTOMER_OWNER_ACCOUNT_ID,
-        fulfillment_account_id: LOGISTICS_ACCOUNT_ID,
         package_type_id: PACKAGE_TYPE_ID,
         package_count: 1,
         is_cod: false,
@@ -595,7 +592,7 @@ describe('shipments.service.createShipment logistics context', () => {
         jest.restoreAllMocks();
     });
 
-    it('creates a network shipment for a logistics account with a valid customer owner', async () => {
+    it('creates a network shipment for a logistics account when ownership/fulfillment fields are omitted', async () => {
         const result = await shipmentsService.createShipment(
             buildLogisticsPayload(),
             buildLogisticsContext()
@@ -604,7 +601,7 @@ describe('shipments.service.createShipment logistics context', () => {
         expect(result.shipment).toBeTruthy();
 
         const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
-        expect(persistedShipment.owner_account_id).toBe(CUSTOMER_OWNER_ACCOUNT_ID);
+        expect(persistedShipment.owner_account_id).toBe(LOGISTICS_ACCOUNT_ID);
         expect(persistedShipment.fulfillment_account_id).toBe(LOGISTICS_ACCOUNT_ID);
         expect(persistedShipment.fulfillment_type).toBe('network');
         expect(persistedShipment.current_status).toBe('created');
@@ -631,29 +628,22 @@ describe('shipments.service.createShipment logistics context', () => {
         ).rejects.toThrow('shipment_logistics_fulfillment_account_mismatch');
     });
 
-    it('rejects when owner_account_id is missing', async () => {
+    it('rejects when owner_account_id does not match active logistics account', async () => {
         await expect(
             shipmentsService.createShipment(
-                buildLogisticsPayload({ owner_account_id: undefined }),
+                buildLogisticsPayload({ owner_account_id: CUSTOMER_OWNER_ACCOUNT_ID }),
                 buildLogisticsContext()
             )
-        ).rejects.toThrow('shipment_logistics_owner_account_required');
+        ).rejects.toThrow('shipment_logistics_owner_account_mismatch');
     });
 
-    it('rejects when owner account is not found', async () => {
-        const unknownOwnerId = '507f1f77bcf86cd799439099';
-
-        await expect(
-            shipmentsService.createShipment(
-                buildLogisticsPayload({ owner_account_id: unknownOwnerId }),
-                buildLogisticsContext()
-            )
-        ).rejects.toThrow('shipment_logistics_owner_account_not_found');
-    });
-
-    it('creates a network shipment for a logistics account when owner_account_id equals the active logistics account', async () => {
+    it('accepts client-supplied ownership/fulfillment fields when they exactly match derived values', async () => {
         const result = await shipmentsService.createShipment(
-            buildLogisticsPayload({ owner_account_id: LOGISTICS_ACCOUNT_ID }),
+            buildLogisticsPayload({
+                fulfillment_type: 'network',
+                owner_account_id: LOGISTICS_ACCOUNT_ID,
+                fulfillment_account_id: LOGISTICS_ACCOUNT_ID,
+            }),
             buildLogisticsContext()
         );
 
@@ -663,16 +653,11 @@ describe('shipments.service.createShipment logistics context', () => {
         expect(persistedShipment.owner_account_id).toBe(LOGISTICS_ACCOUNT_ID);
         expect(persistedShipment.fulfillment_account_id).toBe(LOGISTICS_ACCOUNT_ID);
         expect(persistedShipment.fulfillment_type).toBe('network');
-        expect(persistedShipment.current_status).toBe('created');
-        expect(persistedShipment.active_assignment).toBeNull();
-        expect(persistedShipment.status_reason_code).toBeNull();
-        expect(persistedShipment.last_transfer_at).toBeNull();
     });
 
     it('persists sender as name + phone only when sender.account_id is not provided in logistics context', async () => {
         const result = await shipmentsService.createShipment(
             buildLogisticsPayload({
-                owner_account_id: LOGISTICS_ACCOUNT_ID,
                 sender: {
                     name: 'External Walkin Sender',
                     phone: '0931234567',

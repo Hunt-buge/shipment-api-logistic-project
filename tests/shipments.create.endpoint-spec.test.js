@@ -260,13 +260,13 @@ describe('POST /shipments create logistics context', () => {
                 is_cod: false,
                 cod_amount: 0,
                 fulfillment_type: 'network',
-                owner_account_id: '507f1f77bcf86cd799439056',
+                owner_account_id: '507f1f77bcf86cd799439055',
                 operator_account_id: null,
                 fulfillment_account_id: '507f1f77bcf86cd799439055',
                 current_status: 'created',
                 current_holder: {
                     holder_type: 'account',
-                    account_id: '507f1f77bcf86cd799439056',
+                    account_id: '507f1f77bcf86cd799439055',
                     location_id: null,
                     user_id: null,
                     acquired_at: new Date('2026-01-01T00:00:00.000Z'),
@@ -295,7 +295,7 @@ describe('POST /shipments create logistics context', () => {
         expect(response.body.message_key).toBe('success.shipment_created');
         expect(response.body.data).toMatchObject({
             fulfillment_type: 'network',
-            owner_account_id: '507f1f77bcf86cd799439056',
+            owner_account_id: '507f1f77bcf86cd799439055',
             fulfillment_account_id: '507f1f77bcf86cd799439055',
             current_status: 'created',
         });
@@ -312,6 +312,29 @@ describe('POST /shipments create logistics context', () => {
                 }),
             })
         );
+    });
+
+    it('logistics admin can create a network shipment WITHOUT ownership/fulfillment fields and receives 201', async () => {
+        const payload = buildPayload();
+        delete payload.fulfillment_type;
+        delete payload.owner_account_id;
+        delete payload.fulfillment_account_id;
+
+        const response = await request(logisticsApp)
+            .post('/shipments')
+            .send(payload);
+
+        expect(response.status).toBe(201);
+        expect(response.body.message_key).toBe('success.shipment_created');
+        const calledPayload = shipmentsService.createShipment.mock.calls[0][0];
+        expect(calledPayload.fulfillment_type).toBeUndefined();
+        expect(calledPayload.owner_account_id).toBeUndefined();
+        expect(calledPayload.fulfillment_account_id).toBeUndefined();
+        expect(response.body.data).toMatchObject({
+            fulfillment_type: 'network',
+            owner_account_id: '507f1f77bcf86cd799439055',
+            fulfillment_account_id: '507f1f77bcf86cd799439055',
+        });
     });
 
     it('logistics admin can create a network shipment without sender.account_id and the request sender carries only name + phone', async () => {
@@ -336,6 +359,38 @@ describe('POST /shipments create logistics context', () => {
         expect(calledPayload.sender.account_id).toBeUndefined();
         expect(calledPayload.sender.location_id).toBeUndefined();
         expect(response.body.data.sender.account_id).toBeFalsy();
+    });
+
+    it('rejects logistics create when client-supplied owner_account_id mismatches active logistics account', async () => {
+        shipmentsService.createShipment.mockRejectedValueOnce(new Error('shipment_logistics_owner_account_mismatch'));
+
+        const response = await request(logisticsApp)
+            .post('/shipments')
+            .send(buildPayload({
+                fulfillment_type: 'network',
+                owner_account_id: '507f1f77bcf86cd799439099',
+                fulfillment_account_id: '507f1f77bcf86cd799439055',
+            }));
+
+        expect(response.status).toBe(400);
+        expect(response.body.message_key).toBe('validation.shipment_logistics_owner_account_mismatch');
+    });
+
+    it('rejects legacy forbidden fields (logistics_account_id, branch_location_id, status) for logistics create', async () => {
+        const response = await request(logisticsApp)
+            .post('/shipments')
+            .send(buildPayload({
+                logistics_account_id: '507f1f77bcf86cd799439099',
+                branch_location_id: '507f1f77bcf86cd799439098',
+                status: 'picked_up',
+            }));
+
+        expect(response.status).toBe(400);
+        expect(response.body.message).toBe('validation_failed');
+        expect(
+            response.body.errors.some((error) => error.message_key === 'validation.shipment_legacy_lifecycle_unsupported')
+        ).toBe(true);
+        expect(shipmentsService.createShipment).not.toHaveBeenCalled();
     });
 
     afterEach(() => {
