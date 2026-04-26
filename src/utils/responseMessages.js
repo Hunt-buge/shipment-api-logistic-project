@@ -82,7 +82,7 @@ function mapReadableMessage(key) {
         'validation.shipment_logistics_owner_account_not_customer': 'Owner account must be a customer account',
         'validation.shipment_fulfillment_account_required': 'fulfillment_account_id is required for this shipment type',
         'validation.shipment_operator_account_not_configured': 'No active operator account is configured to fulfill network request_pickup shipments',
-        'validation.shipment_customer_fulfillment_account_not_allowed': 'Customers cannot select a logistics partner for network request_pickup shipments',
+        'validation.shipment_customer_fulfillment_account_not_allowed': 'fulfillment_account_id is not allowed for this shipment type',
         'validation.shipment_current_status_invalid': 'Invalid current_status value',
         'validation.shipment_current_holder_invalid': 'Invalid current_holder value',
         'validation.shipment_lifecycle_field_missing': 'Shipment lifecycle fields are missing for assignment planning',

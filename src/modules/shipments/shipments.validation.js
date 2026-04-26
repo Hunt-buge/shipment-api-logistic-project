@@ -76,6 +76,11 @@ const createShipmentValidation = [
     body('fulfillment_type').isIn(FULFILLMENT_TYPES).withMessage(messageKeys.validation.shipmentFulfillmentTypeInvalid),
     body('owner_account_id').isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
     body('fulfillment_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
+    body('fulfillment_account_id')
+        .if(body('fulfillment_type').equals('private'))
+        .not()
+        .exists()
+        .withMessage(messageKeys.validation.shipmentCustomerFulfillmentAccountNotAllowed),
     body('operator_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
 
     body('pickup_location_id')

@@ -76,7 +76,6 @@ function buildPayload(overrides = {}) {
         area: 'Mazzeh',
         fulfillment_type: 'private',
         owner_account_id: '507f1f77bcf86cd799439012',
-        fulfillment_account_id: '507f1f77bcf86cd799439012',
         package_type_id: '507f1f77bcf86cd799439022',
         package_count: 1,
         is_cod: false,
@@ -207,6 +206,35 @@ describe('POST /shipments create Phase 2 contract', () => {
         expect(calledPayload.fulfillment_type).toBe('network');
         expect(calledPayload.handover_method).toBe('request_pickup');
         expect(calledPayload.fulfillment_account_id).toBeUndefined();
+    });
+
+    it('accepts private create without fulfillment_account_id (backend defaults to owner)', async () => {
+        const payload = buildPayload();
+
+        expect(payload.fulfillment_account_id).toBeUndefined();
+
+        const response = await request(app).post('/shipments').send(payload);
+
+        expect(response.status).toBe(201);
+        expect(shipmentsService.createShipment).toHaveBeenCalledTimes(1);
+        const calledPayload = shipmentsService.createShipment.mock.calls[0][0];
+        expect(calledPayload.fulfillment_type).toBe('private');
+        expect(calledPayload.fulfillment_account_id).toBeUndefined();
+    });
+
+    it('rejects private create that supplies fulfillment_account_id', async () => {
+        const response = await request(app)
+            .post('/shipments')
+            .send(buildPayload({ fulfillment_account_id: '507f1f77bcf86cd799439012' }));
+
+        expect(response.status).toBe(400);
+        expect(response.body.message).toBe('validation_failed');
+        expect(
+            response.body.errors.some(
+                (error) => error.message_key === 'validation.shipment_customer_fulfillment_account_not_allowed'
+            )
+        ).toBe(true);
+        expect(shipmentsService.createShipment).not.toHaveBeenCalled();
     });
 });
 describe('POST /shipments create logistics context', () => {
