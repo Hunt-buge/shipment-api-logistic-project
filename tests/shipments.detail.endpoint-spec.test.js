@@ -2,6 +2,9 @@ const express = require('express');
 const request = require('supertest');
 
 let mockDenyOperatorAdmin = false;
+let mockActiveAccountId = '507f1f77bcf86cd799439099';
+let mockAccountContextStatus = 'ok'; // 'ok' | 'missing' | 'forbidden'
+let mockAccountRoleStatus = 'ok'; // 'ok' | 'forbidden'
 
 jest.mock('../src/middleware/auth.middleware', () => (req, res, next) => {
     req.user = { user_id: '507f1f77bcf86cd799439011' };
@@ -11,6 +14,38 @@ jest.mock('../src/middleware/auth.middleware', () => (req, res, next) => {
 jest.mock('../src/middleware/requireOperatorAdmin', () => (req, res, next) => {
     if (mockDenyOperatorAdmin) {
         return res.status(403).json({ message: 'forbidden' });
+    }
+
+    next();
+});
+
+jest.mock('../src/middleware/requireAccountContext', () => (req, res, next) => {
+    if (mockAccountContextStatus === 'missing') {
+        return res.status(400).json({
+            message_key: 'account_context.missing_account_id',
+            message: 'Missing account context',
+        });
+    }
+
+    if (mockAccountContextStatus === 'forbidden') {
+        return res.status(403).json({
+            message_key: 'account_context.forbidden_account',
+            message: 'Forbidden',
+        });
+    }
+
+    req.account = { _id: mockActiveAccountId, is_active: true };
+    req.activeMembership = { account_id: { _id: mockActiveAccountId }, role: 'driver' };
+    req.userRoles = [req.activeMembership];
+    next();
+});
+
+jest.mock('../src/middleware/requireAccountRoles', () => () => (req, res, next) => {
+    if (mockAccountRoleStatus === 'forbidden') {
+        return res.status(403).json({
+            message_key: 'auth.forbidden',
+            message: 'Forbidden',
+        });
     }
 
     next();
@@ -87,6 +122,9 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
 
     beforeEach(() => {
         mockDenyOperatorAdmin = false;
+        mockActiveAccountId = '507f1f77bcf86cd799439099';
+        mockAccountContextStatus = 'ok';
+        mockAccountRoleStatus = 'ok';
         jest.clearAllMocks();
     });
 
@@ -184,5 +222,149 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
 
         expect(response.status).toBe(403);
         expect(shipmentsService.getShipmentById).not.toHaveBeenCalled();
+    });
+
+    describe('GET /shipments/by-tracking/:tracking_id account-scoped visibility', () => {
+        const trackingId = '111111111111';
+
+        function setupShipment(overrides = {}) {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildShipment({ tracking_id: trackingId, ...overrides }),
+                packages: [{ package_tracking_id: `${trackingId}-01`, package_index: 1 }],
+            });
+        }
+
+        it('allows operator driver when active account matches fulfillment_account_id', async () => {
+            setupShipment({
+                owner_account_id: '507f1f77bcf86cd799439012',
+                operator_account_id: '507f1f77bcf86cd799439088',
+                fulfillment_account_id: '507f1f77bcf86cd799439099',
+                current_holder: {
+                    holder_type: 'account',
+                    account_id: '507f1f77bcf86cd799439012',
+                    location_id: null,
+                    user_id: null,
+                    acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                },
+            });
+            mockActiveAccountId = '507f1f77bcf86cd799439099';
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.tracking_id).toBe(trackingId);
+        });
+
+        it('allows operator driver when active account matches operator_account_id', async () => {
+            setupShipment({
+                owner_account_id: '507f1f77bcf86cd799439012',
+                operator_account_id: '507f1f77bcf86cd799439088',
+                fulfillment_account_id: '507f1f77bcf86cd799439077',
+                current_holder: {
+                    holder_type: 'account',
+                    account_id: '507f1f77bcf86cd799439012',
+                    location_id: null,
+                    user_id: null,
+                    acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                },
+            });
+            mockActiveAccountId = '507f1f77bcf86cd799439088';
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.operator_account_id).toBe('507f1f77bcf86cd799439088');
+        });
+
+        it('allows customer admin/operations when active account matches owner_account_id', async () => {
+            setupShipment({
+                owner_account_id: '507f1f77bcf86cd799439012',
+                operator_account_id: '507f1f77bcf86cd799439088',
+                fulfillment_account_id: '507f1f77bcf86cd799439099',
+                current_holder: {
+                    holder_type: 'location',
+                    account_id: '507f1f77bcf86cd799439099',
+                    location_id: '507f1f77bcf86cd799439024',
+                    user_id: null,
+                    acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                },
+            });
+            mockActiveAccountId = '507f1f77bcf86cd799439012';
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.owner_account_id).toBe('507f1f77bcf86cd799439012');
+        });
+
+        it('allows account when it matches current_holder.account_id only', async () => {
+            setupShipment({
+                owner_account_id: '507f1f77bcf86cd799439012',
+                operator_account_id: '507f1f77bcf86cd799439088',
+                fulfillment_account_id: '507f1f77bcf86cd799439077',
+                current_holder: {
+                    holder_type: 'account',
+                    account_id: '507f1f77bcf86cd799439066',
+                    location_id: null,
+                    user_id: null,
+                    acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                },
+            });
+            mockActiveAccountId = '507f1f77bcf86cd799439066';
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(200);
+        });
+
+        it('returns 404 when active account is unrelated to the shipment', async () => {
+            setupShipment({
+                owner_account_id: '507f1f77bcf86cd799439012',
+                operator_account_id: '507f1f77bcf86cd799439088',
+                fulfillment_account_id: '507f1f77bcf86cd799439099',
+                current_holder: {
+                    holder_type: 'location',
+                    account_id: '507f1f77bcf86cd799439099',
+                    location_id: '507f1f77bcf86cd799439024',
+                    user_id: null,
+                    acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                },
+            });
+            mockActiveAccountId = '507f1f77bcf86cd799439055';
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(404);
+            expect(response.body.message_key).toBe('validation.shipment_not_found');
+        });
+
+        it('rejects when account context is missing', async () => {
+            mockAccountContextStatus = 'missing';
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(400);
+            expect(response.body.message_key).toBe('account_context.missing_account_id');
+            expect(shipmentsService.getShipmentByTrackingId).not.toHaveBeenCalled();
+        });
+
+        it('rejects when role is outside admin/operations/driver', async () => {
+            mockAccountRoleStatus = 'forbidden';
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(403);
+            expect(response.body.message_key).toBe('auth.forbidden');
+            expect(shipmentsService.getShipmentByTrackingId).not.toHaveBeenCalled();
+        });
+
+        it('returns 404 when shipment does not exist', async () => {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue(null);
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(404);
+            expect(response.body.message_key).toBe('validation.shipment_not_found');
+        });
     });
 });

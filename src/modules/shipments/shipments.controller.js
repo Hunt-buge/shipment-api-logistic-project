@@ -598,6 +598,14 @@ async function getShipmentByTrackingId(req, res) {
             });
         }
 
+        if (!isShipmentVisibleToActiveAccount(result.shipment, req.account)) {
+            // Return 404 to avoid tracking-id enumeration by unrelated accounts.
+            return res.status(404).json({
+                message_key: messageKeys.validation.shipmentNotFound,
+                message: mapReadableMessage(messageKeys.validation.shipmentNotFound),
+            });
+        }
+
         return res.status(200).json({
             message_key: messageKeys.success.shipmentFetched,
             message: mapReadableMessage(messageKeys.success.shipmentFetched),
@@ -609,6 +617,28 @@ async function getShipmentByTrackingId(req, res) {
     } catch (error) {
         return handleShipmentError(res, error, 400);
     }
+}
+
+function isShipmentVisibleToActiveAccount(shipment, account) {
+    if (!shipment || !account || !account._id) {
+        return false;
+    }
+
+    const activeAccountId = String(account._id);
+    const candidates = [
+        shipment.owner_account_id,
+        shipment.fulfillment_account_id,
+        shipment.operator_account_id,
+        shipment.current_holder && shipment.current_holder.account_id,
+    ];
+
+    return candidates.some((value) => {
+        if (value === null || value === undefined) {
+            return false;
+        }
+
+        return String(value) === activeAccountId;
+    });
 }
 
 async function listShipments(req, res) {
