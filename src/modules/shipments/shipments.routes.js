@@ -128,6 +128,7 @@ router.post(
  * /shipments/by-tracking/{tracking_id}:
  *   get:
  *     summary: Get shipment by tracking ID with packages
+ *     description: Account-scoped scanner lookup. Requires authenticated user with active account context whose role is admin, operations, or driver. Visibility is enforced post-load against owner / fulfillment / operator / current_holder account ids.
  *     tags: [Shipments]
  *     security:
  *       - bearerAuth: []
@@ -135,7 +136,8 @@ router.post(
 router.get(
     '/by-tracking/:tracking_id',
     authMiddleware,
-    require('../../middleware/requireOperatorAdmin'),
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations', 'driver']),
     getShipmentByTrackingValidation,
     validateRequest,
     shipmentsController.getShipmentByTrackingId
