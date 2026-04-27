@@ -1037,6 +1037,20 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by, pa
     }
 }
 
+async function attachCityNames(shipment) {
+    const [fromCity, toCity] = await Promise.all([
+        destinationsRepository.findById(shipment.from_city_id),
+        destinationsRepository.findById(shipment.to_city_id),
+    ]);
+
+    shipment.from_city_name = fromCity?.name ?? null;
+    shipment.from_city_name_ar = fromCity?.name_ar ?? null;
+    shipment.to_city_name = toCity?.name ?? null;
+    shipment.to_city_name_ar = toCity?.name_ar ?? null;
+
+    return shipment;
+}
+
 async function getShipmentById(id) {
     const shipment = await shipmentsRepository.findById(id);
 
@@ -1044,7 +1058,10 @@ async function getShipmentById(id) {
         return null;
     }
 
-    const packages = await shipmentPackagesRepository.findByShipmentId(shipment._id);
+    const [packages] = await Promise.all([
+        shipmentPackagesRepository.findByShipmentId(shipment._id),
+        attachCityNames(shipment),
+    ]);
 
     return { shipment, packages };
 }
@@ -1056,7 +1073,10 @@ async function getShipmentByTrackingId(tracking_id) {
         return null;
     }
 
-    const packages = await shipmentPackagesRepository.findByShipmentId(shipment._id);
+    const [packages] = await Promise.all([
+        shipmentPackagesRepository.findByShipmentId(shipment._id),
+        attachCityNames(shipment),
+    ]);
 
     return { shipment, packages };
 }

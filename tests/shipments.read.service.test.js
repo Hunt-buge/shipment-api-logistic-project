@@ -58,10 +58,12 @@ jest.mock('../src/modules/shipments/label/locks/shipment_label_lock.repository',
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
 const shipmentPackagesRepository = require('../src/modules/shipment_packages/shipment_packages.repository');
+const destinationsRepository = require('../src/modules/destinations/destinations.repository');
 
 describe('shipments.service read APIs Phase 3', () => {
     beforeEach(() => {
         jest.clearAllMocks();
+        destinationsRepository.findById.mockReset();
     });
 
     it('getShipmentById returns null when shipment does not exist', async () => {
@@ -74,16 +76,59 @@ describe('shipments.service read APIs Phase 3', () => {
     });
 
     it('getShipmentById returns shipment and packages when found', async () => {
-        shipmentsRepository.findById.mockResolvedValue({ _id: '507f1f77bcf86cd799439030', tracking_id: '123456789012' });
+        shipmentsRepository.findById.mockResolvedValue({
+            _id: '507f1f77bcf86cd799439030',
+            tracking_id: '123456789012',
+            from_city_id: '507f1f77bcf86cd799439020',
+            to_city_id: '507f1f77bcf86cd799439021',
+        });
         shipmentPackagesRepository.findByShipmentId.mockResolvedValue([{ package_tracking_id: '123456789012-01', package_index: 1 }]);
+        destinationsRepository.findById.mockImplementation(async (id) => {
+            if (String(id) === '507f1f77bcf86cd799439020') {
+                return { _id: id, name: 'Hama', name_ar: 'حماة' };
+            }
+            if (String(id) === '507f1f77bcf86cd799439021') {
+                return { _id: id, name: 'Damascus', name_ar: 'دمشق' };
+            }
+            return null;
+        });
 
         const result = await shipmentsService.getShipmentById('507f1f77bcf86cd799439030');
 
-        expect(result).toEqual({
-            shipment: { _id: '507f1f77bcf86cd799439030', tracking_id: '123456789012' },
-            packages: [{ package_tracking_id: '123456789012-01', package_index: 1 }],
-        });
+        expect(result.shipment).toEqual(expect.objectContaining({
+            _id: '507f1f77bcf86cd799439030',
+            tracking_id: '123456789012',
+            from_city_id: '507f1f77bcf86cd799439020',
+            to_city_id: '507f1f77bcf86cd799439021',
+            from_city_name: 'Hama',
+            from_city_name_ar: 'حماة',
+            to_city_name: 'Damascus',
+            to_city_name_ar: 'دمشق',
+        }));
+        expect(result.packages).toEqual([{ package_tracking_id: '123456789012-01', package_index: 1 }]);
         expect(shipmentPackagesRepository.findByShipmentId).toHaveBeenCalledWith('507f1f77bcf86cd799439030');
+        expect(destinationsRepository.findById).toHaveBeenCalledTimes(2);
+        expect(destinationsRepository.findById).toHaveBeenNthCalledWith(1, '507f1f77bcf86cd799439020');
+        expect(destinationsRepository.findById).toHaveBeenNthCalledWith(2, '507f1f77bcf86cd799439021');
+    });
+
+    it('getShipmentById sets city names to null when destinations are not found', async () => {
+        shipmentsRepository.findById.mockResolvedValue({
+            _id: '507f1f77bcf86cd799439030',
+            tracking_id: '123456789012',
+            from_city_id: '507f1f77bcf86cd799439020',
+            to_city_id: '507f1f77bcf86cd799439021',
+        });
+        shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
+        destinationsRepository.findById.mockResolvedValue(null);
+
+        const result = await shipmentsService.getShipmentById('507f1f77bcf86cd799439030');
+
+        expect(result.shipment.from_city_name).toBeNull();
+        expect(result.shipment.from_city_name_ar).toBeNull();
+        expect(result.shipment.to_city_name).toBeNull();
+        expect(result.shipment.to_city_name_ar).toBeNull();
+        expect(destinationsRepository.findById).toHaveBeenCalledTimes(2);
     });
 
     it('getShipmentByTrackingId returns null when shipment does not exist', async () => {
@@ -96,16 +141,57 @@ describe('shipments.service read APIs Phase 3', () => {
     });
 
     it('getShipmentByTrackingId returns shipment and packages when found', async () => {
-        shipmentsRepository.findByTrackingId.mockResolvedValue({ _id: '507f1f77bcf86cd799439030', tracking_id: '123456789012' });
+        shipmentsRepository.findByTrackingId.mockResolvedValue({
+            _id: '507f1f77bcf86cd799439030',
+            tracking_id: '123456789012',
+            from_city_id: '507f1f77bcf86cd799439020',
+            to_city_id: '507f1f77bcf86cd799439021',
+        });
         shipmentPackagesRepository.findByShipmentId.mockResolvedValue([{ package_tracking_id: '123456789012-01', package_index: 1 }]);
+        destinationsRepository.findById.mockImplementation(async (id) => {
+            if (String(id) === '507f1f77bcf86cd799439020') {
+                return { _id: id, name: 'Hama', name_ar: 'حماة' };
+            }
+            if (String(id) === '507f1f77bcf86cd799439021') {
+                return { _id: id, name: 'Damascus', name_ar: 'دمشق' };
+            }
+            return null;
+        });
 
         const result = await shipmentsService.getShipmentByTrackingId('123456789012');
 
-        expect(result).toEqual({
-            shipment: { _id: '507f1f77bcf86cd799439030', tracking_id: '123456789012' },
-            packages: [{ package_tracking_id: '123456789012-01', package_index: 1 }],
-        });
+        expect(result.shipment).toEqual(expect.objectContaining({
+            _id: '507f1f77bcf86cd799439030',
+            tracking_id: '123456789012',
+            from_city_name: 'Hama',
+            from_city_name_ar: 'حماة',
+            to_city_name: 'Damascus',
+            to_city_name_ar: 'دمشق',
+        }));
+        expect(result.packages).toEqual([{ package_tracking_id: '123456789012-01', package_index: 1 }]);
         expect(shipmentPackagesRepository.findByShipmentId).toHaveBeenCalledWith('507f1f77bcf86cd799439030');
+        expect(destinationsRepository.findById).toHaveBeenCalledTimes(2);
+        expect(destinationsRepository.findById).toHaveBeenNthCalledWith(1, '507f1f77bcf86cd799439020');
+        expect(destinationsRepository.findById).toHaveBeenNthCalledWith(2, '507f1f77bcf86cd799439021');
+    });
+
+    it('getShipmentByTrackingId sets city names to null when destinations are not found', async () => {
+        shipmentsRepository.findByTrackingId.mockResolvedValue({
+            _id: '507f1f77bcf86cd799439030',
+            tracking_id: '123456789012',
+            from_city_id: '507f1f77bcf86cd799439020',
+            to_city_id: '507f1f77bcf86cd799439021',
+        });
+        shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
+        destinationsRepository.findById.mockResolvedValue(null);
+
+        const result = await shipmentsService.getShipmentByTrackingId('123456789012');
+
+        expect(result.shipment.from_city_name).toBeNull();
+        expect(result.shipment.from_city_name_ar).toBeNull();
+        expect(result.shipment.to_city_name).toBeNull();
+        expect(result.shipment.to_city_name_ar).toBeNull();
+        expect(destinationsRepository.findById).toHaveBeenCalledTimes(2);
     });
 
     it('listShipments forwards lifecycle-aware filters and pagination to repository', async () => {
@@ -196,5 +282,23 @@ describe('shipments.service read APIs Phase 3', () => {
             total: 0,
             total_pages: 1,
         });
+    });
+
+    it('listShipments does NOT call destinationsRepository (no city-name lookup on list)', async () => {
+        shipmentsRepository.listShipments.mockResolvedValue({
+            items: [
+                {
+                    _id: '507f1f77bcf86cd799439030',
+                    tracking_id: '123456789012',
+                    from_city_id: '507f1f77bcf86cd799439020',
+                    to_city_id: '507f1f77bcf86cd799439021',
+                },
+            ],
+            total: 1,
+        });
+
+        await shipmentsService.listShipments({});
+
+        expect(destinationsRepository.findById).not.toHaveBeenCalled();
     });
 });
