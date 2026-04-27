@@ -154,17 +154,21 @@ function resolveCreateShipmentContext(payload, { account }) {
 
     // Customer + network fulfillment.
     // Network request_pickup is fulfilled by the operator/Shanoo network by default.
-    // Customers cannot select a logistics partner; that is reserved for future operator reassignment.
+    // Any client-provided fulfillment_account_id is intentionally ignored for this scenario;
+    // the operator account is derived downstream and persisted as both fulfillment_account_id
+    // and operator_account_id. Strip the field from the effective payload so no downstream
+    // code path can read, validate, or persist a customer-provided value.
     if (payload.handover_method === 'request_pickup') {
+        if (Object.prototype.hasOwnProperty.call(payload, 'fulfillment_account_id')) {
+            delete payload.fulfillment_account_id;
+        }
+
         return {
             owner_account_id: activeAccountId,
             fulfillment_account_id: null,
             operator_account_id: null,
             from_city_id: String(payload.from_city_id),
             _is_logistics_context: false,
-            _customer_provided_fulfillment_account_id: payload.fulfillment_account_id
-                ? String(payload.fulfillment_account_id)
-                : null,
             _is_network_request_pickup: true,
         };
     }
@@ -194,13 +198,6 @@ async function resolveOperatorAccountForNetworkRequestPickup(context) {
     }
 
     const operatorAccountId = String(operatorAccount._id);
-
-    if (
-        context._customer_provided_fulfillment_account_id
-        && context._customer_provided_fulfillment_account_id !== operatorAccountId
-    ) {
-        throw new Error('shipment_customer_fulfillment_account_not_allowed');
-    }
 
     context.operator_account_id = operatorAccountId;
     context.fulfillment_account_id = operatorAccountId;
