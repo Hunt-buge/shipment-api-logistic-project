@@ -208,6 +208,27 @@ describe('POST /shipments create Phase 2 contract', () => {
         expect(calledPayload.fulfillment_account_id).toBeUndefined();
     });
 
+    it('accepts customer network request_pickup create matching the manual lifecycle payload (no owner_account_id, no fulfillment_account_id)', async () => {
+        const payload = buildPayload({
+            fulfillment_type: 'network',
+            handover_method: 'request_pickup',
+        });
+        delete payload.fulfillment_account_id;
+        delete payload.owner_account_id;
+
+        const response = await request(app)
+            .post('/shipments')
+            .send(payload);
+
+        expect(response.status).toBe(201);
+        expect(shipmentsService.createShipment).toHaveBeenCalledTimes(1);
+        const calledPayload = shipmentsService.createShipment.mock.calls[0][0];
+        expect(calledPayload.owner_account_id).toBeUndefined();
+        expect(calledPayload.fulfillment_account_id).toBeUndefined();
+        expect(calledPayload.fulfillment_type).toBe('network');
+        expect(calledPayload.handover_method).toBe('request_pickup');
+    });
+
     it('accepts private create without fulfillment_account_id (backend defaults to owner)', async () => {
         const payload = buildPayload();
 

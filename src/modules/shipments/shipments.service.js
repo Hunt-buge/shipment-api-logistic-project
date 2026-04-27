@@ -134,7 +134,11 @@ function resolveCreateShipmentContext(payload, { account }) {
         throw new Error('shipment_legacy_lifecycle_unsupported');
     }
 
-    if (String(payload.owner_account_id) !== activeAccountId) {
+    if (
+        payload.owner_account_id !== undefined
+        && payload.owner_account_id !== null
+        && String(payload.owner_account_id) !== activeAccountId
+    ) {
         throw new Error('shipment_owner_account_context_mismatch');
     }
 

@@ -433,6 +433,23 @@ describe('shipments.service.createShipment Phase 2 create refactor', () => {
     });
 
     describe('customer network request_pickup fulfillment defaulting', () => {
+        it('matches the manual lifecycle payload (no owner_account_id, no fulfillment_account_id) and derives both from operator account', async () => {
+            const payload = buildBasePayload({
+                fulfillment_type: 'network',
+                handover_method: 'request_pickup',
+            });
+            delete payload.owner_account_id;
+            delete payload.fulfillment_account_id;
+
+            const result = await shipmentsService.createShipment(payload, buildContext());
+
+            expect(result.shipment).toBeTruthy();
+            const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
+            expect(persistedShipment.owner_account_id).toBe(ACTIVE_ACCOUNT_ID);
+            expect(persistedShipment.fulfillment_account_id).toBe(OPERATOR_ACCOUNT_ID);
+            expect(persistedShipment.operator_account_id).toBe(OPERATOR_ACCOUNT_ID);
+        });
+
         it('creates a network request_pickup shipment without customer-supplied fulfillment_account_id', async () => {
             const result = await shipmentsService.createShipment(
                 buildBasePayload({
