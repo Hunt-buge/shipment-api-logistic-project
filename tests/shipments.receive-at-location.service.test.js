@@ -590,5 +590,256 @@ describe('shipments.service receiveAtLocation Phase 6', () => {
                 expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledTimes(1);
             });
         });
+
+        describe('network request_pickup claim exception', () => {
+            const ACTIVE_ID = '507f1f77bcf86cd799439aaa';
+            const OTHER_ACCOUNT_ID = '507f1f77bcf86cd799439bbb';
+            const OPERATOR_ACCOUNT = { _id: ACTIVE_ID, account_type: 'operator' };
+            const LOGISTICS_ACCOUNT = { _id: ACTIVE_ID, account_type: 'logistics' };
+            const CUSTOMER_ACCOUNT = { _id: ACTIVE_ID, account_type: 'customer' };
+
+            function buildClaimableShipment(overrides = {}) {
+                return {
+                    _id: shipmentId,
+                    fulfillment_type: 'network',
+                    handover_method: 'request_pickup',
+                    current_status: 'in_transit',
+                    current_holder: {
+                        holder_type: 'driver',
+                        account_id: OTHER_ACCOUNT_ID,
+                        location_id: null,
+                        user_id: driverId,
+                        acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                    },
+                    owner_account_id: OTHER_ACCOUNT_ID,
+                    fulfillment_account_id: '507f1f77bcf86cd799439ccc',
+                    operator_account_id: '507f1f77bcf86cd799439ddd',
+                    active_assignment: null,
+                    ...overrides,
+                };
+            }
+
+            function mockClaimSuccess(activeAccountId) {
+                locationsService.getLocationById.mockResolvedValue({
+                    _id: locationId,
+                    account_id: activeAccountId,
+                    is_active: true,
+                });
+                shipmentsRepository.updateShipmentCustodyTransfer.mockImplementation(
+                    async (_id, update) => ({ _id: shipmentId, active_assignment: null, ...update })
+                );
+                shipmentPackagesRepository.findByShipmentId.mockResolvedValue([
+                    { package_tracking_id: 'PKG001', package_index: 1 },
+                ]);
+                shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(1);
+            }
+
+            it('allows logistics account to receive a network request_pickup shipment not previously linked', async () => {
+                shipmentsRepository.findById.mockResolvedValue(buildClaimableShipment());
+                mockClaimSuccess(ACTIVE_ID);
+
+                const result = await shipmentsService.receiveAtLocation(shipmentId, {
+                    to_location_id: locationId,
+                    confirmation_method: 'scan',
+                    override_reason: null,
+                    account: LOGISTICS_ACCOUNT,
+                    initiated_by_user_id: initiatedByUserId,
+                });
+
+                expect(result.shipment.current_status).toBe('in_transit');
+                expect(result.shipment.current_holder).toEqual(
+                    expect.objectContaining({
+                        holder_type: 'location',
+                        account_id: ACTIVE_ID,
+                        location_id: locationId,
+                        user_id: null,
+                    })
+                );
+            });
+
+            it('allows operator account to receive a network request_pickup shipment not previously linked', async () => {
+                shipmentsRepository.findById.mockResolvedValue(buildClaimableShipment());
+                mockClaimSuccess(ACTIVE_ID);
+
+                const result = await shipmentsService.receiveAtLocation(shipmentId, {
+                    to_location_id: locationId,
+                    confirmation_method: 'scan',
+                    override_reason: null,
+                    account: OPERATOR_ACCOUNT,
+                    initiated_by_user_id: initiatedByUserId,
+                });
+
+                expect(result.shipment.current_holder.account_id).toBe(ACTIVE_ID);
+            });
+
+            it('updates current_holder with active receiving account, requested location, and null user_id', async () => {
+                shipmentsRepository.findById.mockResolvedValue(buildClaimableShipment());
+                mockClaimSuccess(ACTIVE_ID);
+
+                await shipmentsService.receiveAtLocation(shipmentId, {
+                    to_location_id: locationId,
+                    confirmation_method: 'scan',
+                    override_reason: null,
+                    account: LOGISTICS_ACCOUNT,
+                    initiated_by_user_id: initiatedByUserId,
+                });
+
+                expect(shipmentsRepository.updateShipmentCustodyTransfer).toHaveBeenCalledWith(
+                    shipmentId,
+                    expect.objectContaining({
+                        current_status: 'in_transit',
+                        current_holder: expect.objectContaining({
+                            holder_type: 'location',
+                            account_id: ACTIVE_ID,
+                            location_id: locationId,
+                            user_id: null,
+                        }),
+                        last_transfer_at: expect.any(Date),
+                    })
+                );
+            });
+
+            it('writes exactly one receive_at_location transfer log with from=driver, to=new location, and timestamps', async () => {
+                const claimable = buildClaimableShipment();
+                shipmentsRepository.findById.mockResolvedValue(claimable);
+                mockClaimSuccess(ACTIVE_ID);
+
+                await shipmentsService.receiveAtLocation(shipmentId, {
+                    to_location_id: locationId,
+                    confirmation_method: 'scan',
+                    override_reason: null,
+                    account: LOGISTICS_ACCOUNT,
+                    initiated_by_user_id: initiatedByUserId,
+                });
+
+                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledTimes(1);
+                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledWith(
+                    expect.objectContaining({
+                        shipment_id: shipmentId,
+                        action: 'receive_at_location',
+                        from_holder: claimable.current_holder,
+                        to_holder: expect.objectContaining({
+                            holder_type: 'location',
+                            account_id: ACTIVE_ID,
+                            location_id: locationId,
+                        }),
+                        status_before: 'in_transit',
+                        status_after: 'in_transit',
+                        initiated_by_user_id: initiatedByUserId,
+                        confirmation_method: 'scan',
+                        override_reason: null,
+                        occurred_at: expect.any(Date),
+                        confirmed_at: expect.any(Date),
+                    })
+                );
+            });
+
+            it.each(['created', 'delivered', 'returned', 'cancelled'])(
+                'still blocks claim when current_status is %s',
+                async (status) => {
+                    shipmentsRepository.findById.mockResolvedValue(
+                        buildClaimableShipment({ current_status: status })
+                    );
+
+                    await expect(
+                        shipmentsService.receiveAtLocation(shipmentId, {
+                            to_location_id: locationId,
+                            confirmation_method: 'scan',
+                            override_reason: null,
+                            account: LOGISTICS_ACCOUNT,
+                            initiated_by_user_id: initiatedByUserId,
+                        })
+                    ).rejects.toThrow('shipment_receive_at_location_not_in_transit');
+                }
+            );
+
+            it('still blocks claim when current_holder is not driver', async () => {
+                shipmentsRepository.findById.mockResolvedValue(
+                    buildClaimableShipment({
+                        current_holder: {
+                            holder_type: 'account',
+                            account_id: OTHER_ACCOUNT_ID,
+                            location_id: null,
+                            user_id: null,
+                        },
+                    })
+                );
+
+                await expect(
+                    shipmentsService.receiveAtLocation(shipmentId, {
+                        to_location_id: locationId,
+                        confirmation_method: 'scan',
+                        override_reason: null,
+                        account: LOGISTICS_ACCOUNT,
+                        initiated_by_user_id: initiatedByUserId,
+                    })
+                ).rejects.toThrow('shipment_receive_at_location_holder_not_driver');
+            });
+
+            it('does not allow customer account to use the claim exception', async () => {
+                shipmentsRepository.findById.mockResolvedValue(buildClaimableShipment());
+
+                await expect(
+                    shipmentsService.receiveAtLocation(shipmentId, {
+                        to_location_id: locationId,
+                        confirmation_method: 'scan',
+                        override_reason: null,
+                        account: CUSTOMER_ACCOUNT,
+                        initiated_by_user_id: initiatedByUserId,
+                    })
+                ).rejects.toThrow('shipment_holder_account_mismatch');
+            });
+
+            it('does not allow claim exception on non-network shipments', async () => {
+                shipmentsRepository.findById.mockResolvedValue(
+                    buildClaimableShipment({ fulfillment_type: 'private' })
+                );
+
+                await expect(
+                    shipmentsService.receiveAtLocation(shipmentId, {
+                        to_location_id: locationId,
+                        confirmation_method: 'scan',
+                        override_reason: null,
+                        account: LOGISTICS_ACCOUNT,
+                        initiated_by_user_id: initiatedByUserId,
+                    })
+                ).rejects.toThrow('shipment_holder_account_mismatch');
+            });
+
+            it('does not allow claim exception on network drop_off shipments', async () => {
+                shipmentsRepository.findById.mockResolvedValue(
+                    buildClaimableShipment({ handover_method: 'drop_off' })
+                );
+
+                await expect(
+                    shipmentsService.receiveAtLocation(shipmentId, {
+                        to_location_id: locationId,
+                        confirmation_method: 'scan',
+                        override_reason: null,
+                        account: LOGISTICS_ACCOUNT,
+                        initiated_by_user_id: initiatedByUserId,
+                    })
+                ).rejects.toThrow('shipment_holder_account_mismatch');
+            });
+
+            it('still requires the location to belong to the active receiving account', async () => {
+                shipmentsRepository.findById.mockResolvedValue(buildClaimableShipment());
+                locationsService.getLocationById.mockResolvedValue({
+                    _id: locationId,
+                    account_id: '507f1f77bcf86cd799439eee',
+                    is_active: true,
+                });
+
+                await expect(
+                    shipmentsService.receiveAtLocation(shipmentId, {
+                        to_location_id: locationId,
+                        confirmation_method: 'scan',
+                        override_reason: null,
+                        account: LOGISTICS_ACCOUNT,
+                        initiated_by_user_id: initiatedByUserId,
+                    })
+                ).rejects.toThrow('shipment_receive_at_location_location_account_mismatch');
+            });
+        });
     });
 });
