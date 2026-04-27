@@ -130,7 +130,12 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
 
     it('GET /shipments/:id returns detail with lifecycle and custody fields', async () => {
         shipmentsService.getShipmentById.mockResolvedValue({
-            shipment: buildShipment(),
+            shipment: buildShipment({
+                from_city_name: 'Hama',
+                from_city_name_ar: '\u062d\u0645\u0627\u0629',
+                to_city_name: 'Damascus',
+                to_city_name_ar: '\u062f\u0645\u0634\u0642',
+            }),
             packages: [{ package_tracking_id: '123456789012-01', package_index: 1 }],
         });
 
@@ -157,6 +162,12 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             operator_account_id: '507f1f77bcf86cd799439088',
             pickup_location_id: '507f1f77bcf86cd799439024',
             status_reason_code: 'handover_confirmed',
+            from_city_id: '507f1f77bcf86cd799439020',
+            to_city_id: '507f1f77bcf86cd799439021',
+            from_city_name: 'Hama',
+            from_city_name_ar: '\u062d\u0645\u0627\u0629',
+            to_city_name: 'Damascus',
+            to_city_name_ar: '\u062f\u0645\u0634\u0642',
         });
         expect(response.body.data.last_transfer_at).toBeTruthy();
         expect(response.body.data.packages).toEqual([
@@ -165,9 +176,30 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
         expect(shipmentsService.getShipmentById).toHaveBeenCalledWith('507f1f77bcf86cd799439030');
     });
 
+    it('GET /shipments/:id returns null city names when service did not resolve them', async () => {
+        shipmentsService.getShipmentById.mockResolvedValue({
+            shipment: buildShipment(),
+            packages: [],
+        });
+
+        const response = await request(app).get('/shipments/507f1f77bcf86cd799439030');
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.from_city_name).toBeNull();
+        expect(response.body.data.from_city_name_ar).toBeNull();
+        expect(response.body.data.to_city_name).toBeNull();
+        expect(response.body.data.to_city_name_ar).toBeNull();
+    });
+
     it('GET /shipments/by-tracking/:tracking_id returns detail with lifecycle and custody fields', async () => {
         shipmentsService.getShipmentByTrackingId.mockResolvedValue({
-            shipment: buildShipment({ tracking_id: '999999999999' }),
+            shipment: buildShipment({
+                tracking_id: '999999999999',
+                from_city_name: 'Hama',
+                from_city_name_ar: '\u062d\u0645\u0627\u0629',
+                to_city_name: 'Damascus',
+                to_city_name_ar: '\u062f\u0645\u0634\u0642',
+            }),
             packages: [{ package_tracking_id: '999999999999-01', package_index: 1 }],
         });
 
@@ -185,9 +217,30 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             operator_account_id: '507f1f77bcf86cd799439088',
             pickup_location_id: '507f1f77bcf86cd799439024',
             status_reason_code: 'handover_confirmed',
+            from_city_id: '507f1f77bcf86cd799439020',
+            to_city_id: '507f1f77bcf86cd799439021',
+            from_city_name: 'Hama',
+            from_city_name_ar: '\u062d\u0645\u0627\u0629',
+            to_city_name: 'Damascus',
+            to_city_name_ar: '\u062f\u0645\u0634\u0642',
         });
         expect(response.body.data.last_transfer_at).toBeTruthy();
         expect(shipmentsService.getShipmentByTrackingId).toHaveBeenCalledWith('999999999999');
+    });
+
+    it('GET /shipments/by-tracking/:tracking_id returns null city names when service did not resolve them', async () => {
+        shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+            shipment: buildShipment({ tracking_id: '999999999999' }),
+            packages: [],
+        });
+
+        const response = await request(app).get('/shipments/by-tracking/999999999999');
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.from_city_name).toBeNull();
+        expect(response.body.data.from_city_name_ar).toBeNull();
+        expect(response.body.data.to_city_name).toBeNull();
+        expect(response.body.data.to_city_name_ar).toBeNull();
     });
 
     it('returns 404 when shipment is not found by id', async () => {
