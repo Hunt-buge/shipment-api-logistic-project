@@ -208,6 +208,56 @@ describe('POST /shipments create Phase 2 contract', () => {
         expect(calledPayload.fulfillment_account_id).toBeUndefined();
     });
 
+    it('accepts customer network request_pickup create matching the manual lifecycle payload (no owner_account_id, no fulfillment_account_id)', async () => {
+        const payload = buildPayload({
+            fulfillment_type: 'network',
+            handover_method: 'request_pickup',
+        });
+        delete payload.fulfillment_account_id;
+        delete payload.owner_account_id;
+
+        const response = await request(app)
+            .post('/shipments')
+            .send(payload);
+
+        expect(response.status).toBe(201);
+        expect(shipmentsService.createShipment).toHaveBeenCalledTimes(1);
+        const calledPayload = shipmentsService.createShipment.mock.calls[0][0];
+        expect(calledPayload.owner_account_id).toBeUndefined();
+        expect(calledPayload.fulfillment_account_id).toBeUndefined();
+        expect(calledPayload.fulfillment_type).toBe('network');
+        expect(calledPayload.handover_method).toBe('request_pickup');
+    });
+
+    it.each([
+        ['arbitrary valid Mongo ID', '507f1f77bcf86cd799439099'],
+        ['non-Mongo string', 'not-a-mongo-id'],
+        ['numeric value', 12345],
+    ])('accepts customer network request_pickup create when fulfillment_account_id is %s (validation does not block; service ignores)', async (_label, fulfillmentAccountId) => {
+        const payload = buildPayload({
+            fulfillment_type: 'network',
+            handover_method: 'request_pickup',
+            fulfillment_account_id: fulfillmentAccountId,
+        });
+
+        const response = await request(app)
+            .post('/shipments')
+            .send(payload);
+
+        expect(response.status).toBe(201);
+        expect(response.body.message).not.toBe('validation_failed');
+        expect(response.body.errors).toBeUndefined();
+        expect(shipmentsService.createShipment).toHaveBeenCalledTimes(1);
+
+        const calledPayload = shipmentsService.createShipment.mock.calls[0][0];
+        expect(calledPayload.fulfillment_type).toBe('network');
+        expect(calledPayload.handover_method).toBe('request_pickup');
+        // The validator must not have stripped or rejected the field; the value
+        // reaches the service exactly as sent (the service is responsible for
+        // ignoring it and deriving the operator account).
+        expect(calledPayload.fulfillment_account_id).toEqual(fulfillmentAccountId);
+    });
+
     it('accepts private create without fulfillment_account_id (backend defaults to owner)', async () => {
         const payload = buildPayload();
 
