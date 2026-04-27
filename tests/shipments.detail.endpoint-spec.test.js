@@ -3,6 +3,7 @@ const request = require('supertest');
 
 let mockDenyOperatorAdmin = false;
 let mockActiveAccountId = '507f1f77bcf86cd799439099';
+let mockActiveAccountType = 'logistics';
 let mockAccountContextStatus = 'ok'; // 'ok' | 'missing' | 'forbidden'
 let mockAccountRoleStatus = 'ok'; // 'ok' | 'forbidden'
 
@@ -34,7 +35,7 @@ jest.mock('../src/middleware/requireAccountContext', () => (req, res, next) => {
         });
     }
 
-    req.account = { _id: mockActiveAccountId, is_active: true };
+    req.account = { _id: mockActiveAccountId, account_type: mockActiveAccountType, is_active: true };
     req.activeMembership = { account_id: { _id: mockActiveAccountId }, role: 'driver' };
     req.userRoles = [req.activeMembership];
     next();
@@ -123,6 +124,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
     beforeEach(() => {
         mockDenyOperatorAdmin = false;
         mockActiveAccountId = '507f1f77bcf86cd799439099';
+        mockActiveAccountType = 'logistics';
         mockAccountContextStatus = 'ok';
         mockAccountRoleStatus = 'ok';
         jest.clearAllMocks();
@@ -418,6 +420,152 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
 
             expect(response.status).toBe(404);
             expect(response.body.message_key).toBe('validation.shipment_not_found');
+        });
+
+        describe('network request_pickup broad-read exception', () => {
+            const UNLINKED_OPERATOR_ID = '507f1f77bcf86cd799439aa1';
+            const UNLINKED_LOGISTICS_ID = '507f1f77bcf86cd799439aa2';
+            const UNLINKED_CUSTOMER_ID = '507f1f77bcf86cd799439aa3';
+
+            it('allows unrelated operator account to read a network request_pickup shipment', async () => {
+                setupShipment({
+                    fulfillment_type: 'network',
+                    handover_method: 'request_pickup',
+                    owner_account_id: '507f1f77bcf86cd799439012',
+                    operator_account_id: '507f1f77bcf86cd799439088',
+                    fulfillment_account_id: '507f1f77bcf86cd799439088',
+                    current_holder: {
+                        holder_type: 'driver',
+                        account_id: '507f1f77bcf86cd799439012',
+                        location_id: null,
+                        user_id: '507f1f77bcf86cd799439055',
+                        acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                    },
+                });
+                mockActiveAccountId = UNLINKED_OPERATOR_ID;
+                mockActiveAccountType = 'operator';
+
+                const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+                expect(response.status).toBe(200);
+                expect(response.body.data.tracking_id).toBe(trackingId);
+            });
+
+            it('allows unrelated logistics account to read a network request_pickup shipment', async () => {
+                setupShipment({
+                    fulfillment_type: 'network',
+                    handover_method: 'request_pickup',
+                    owner_account_id: '507f1f77bcf86cd799439012',
+                    operator_account_id: '507f1f77bcf86cd799439088',
+                    fulfillment_account_id: '507f1f77bcf86cd799439088',
+                    current_holder: {
+                        holder_type: 'driver',
+                        account_id: '507f1f77bcf86cd799439012',
+                        location_id: null,
+                        user_id: '507f1f77bcf86cd799439055',
+                        acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                    },
+                });
+                mockActiveAccountId = UNLINKED_LOGISTICS_ID;
+                mockActiveAccountType = 'logistics';
+
+                const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+                expect(response.status).toBe(200);
+            });
+
+            it('returns 404 for unrelated customer account on a network request_pickup shipment', async () => {
+                setupShipment({
+                    fulfillment_type: 'network',
+                    handover_method: 'request_pickup',
+                    owner_account_id: '507f1f77bcf86cd799439012',
+                    operator_account_id: '507f1f77bcf86cd799439088',
+                    fulfillment_account_id: '507f1f77bcf86cd799439088',
+                    current_holder: {
+                        holder_type: 'driver',
+                        account_id: '507f1f77bcf86cd799439012',
+                        location_id: null,
+                        user_id: '507f1f77bcf86cd799439055',
+                        acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                    },
+                });
+                mockActiveAccountId = UNLINKED_CUSTOMER_ID;
+                mockActiveAccountType = 'customer';
+
+                const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+                expect(response.status).toBe(404);
+                expect(response.body.message_key).toBe('validation.shipment_not_found');
+            });
+
+            it('returns 404 for unrelated operator/logistics on a non-network shipment', async () => {
+                setupShipment({
+                    fulfillment_type: 'private',
+                    handover_method: 'request_pickup',
+                    owner_account_id: '507f1f77bcf86cd799439012',
+                    operator_account_id: null,
+                    fulfillment_account_id: '507f1f77bcf86cd799439012',
+                    current_holder: {
+                        holder_type: 'account',
+                        account_id: '507f1f77bcf86cd799439012',
+                        location_id: null,
+                        user_id: null,
+                        acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                    },
+                });
+                mockActiveAccountId = UNLINKED_OPERATOR_ID;
+                mockActiveAccountType = 'operator';
+
+                const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+                expect(response.status).toBe(404);
+            });
+
+            it('returns 404 for unrelated operator/logistics on a network drop_off shipment', async () => {
+                setupShipment({
+                    fulfillment_type: 'network',
+                    handover_method: 'drop_off',
+                    owner_account_id: '507f1f77bcf86cd799439012',
+                    operator_account_id: '507f1f77bcf86cd799439088',
+                    fulfillment_account_id: '507f1f77bcf86cd799439088',
+                    current_holder: {
+                        holder_type: 'account',
+                        account_id: '507f1f77bcf86cd799439012',
+                        location_id: null,
+                        user_id: null,
+                        acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                    },
+                });
+                mockActiveAccountId = UNLINKED_LOGISTICS_ID;
+                mockActiveAccountType = 'logistics';
+
+                const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+                expect(response.status).toBe(404);
+            });
+
+            it('still allows existing linked-account visibility for network request_pickup shipment', async () => {
+                setupShipment({
+                    fulfillment_type: 'network',
+                    handover_method: 'request_pickup',
+                    owner_account_id: '507f1f77bcf86cd799439012',
+                    operator_account_id: '507f1f77bcf86cd799439088',
+                    fulfillment_account_id: '507f1f77bcf86cd799439088',
+                    current_holder: {
+                        holder_type: 'driver',
+                        account_id: '507f1f77bcf86cd799439012',
+                        location_id: null,
+                        user_id: '507f1f77bcf86cd799439055',
+                        acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                    },
+                });
+                mockActiveAccountId = '507f1f77bcf86cd799439012';
+                mockActiveAccountType = 'customer';
+
+                const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+                expect(response.status).toBe(200);
+            });
         });
     });
 });

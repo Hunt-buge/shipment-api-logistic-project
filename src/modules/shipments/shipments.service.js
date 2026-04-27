@@ -1101,6 +1101,38 @@ function requireControllingAccountMatch(shipment, account) {
     return holderAccountId;
 }
 
+// Receive-at-location (Phase 6) controlling-account resolution.
+//
+// Default rule: current holder driver's account must equal active account.
+//
+// Narrow claim exception: an unrelated active operator/logistics account may
+// take first ownership of a network + request_pickup shipment when the package
+// is currently with a driver. This supports the real-world flow where a
+// customer-side driver delivers the package to a logistics/operator facility
+// that was not previously linked to the shipment.
+function resolveReceiveAtLocationControllingAccount(shipment, account) {
+    const activeAccountId = account?._id ? String(account._id) : null;
+    const holderAccountId = shipment.current_holder?.account_id ? String(shipment.current_holder.account_id) : null;
+
+    if (activeAccountId && holderAccountId && holderAccountId === activeAccountId) {
+        return holderAccountId;
+    }
+
+    const accountType = account?.account_type ? String(account.account_type) : '';
+    const isClaimEligibleAccount = accountType === 'operator' || accountType === 'logistics';
+    const isClaimEligibleShipment =
+        String(shipment.fulfillment_type) === 'network'
+        && String(shipment.handover_method) === 'request_pickup'
+        && shipment.current_status === 'in_transit'
+        && shipment.current_holder?.holder_type === 'driver';
+
+    if (activeAccountId && isClaimEligibleAccount && isClaimEligibleShipment) {
+        return activeAccountId;
+    }
+
+    throw new Error('shipment_holder_account_mismatch');
+}
+
 // Pickup-from-sender (Phase 5) controlling-account resolution.
 //
 // Default rule: active account must equal current holder's account.
@@ -1367,7 +1399,7 @@ async function receiveAtLocation(shipmentId, { to_location_id, confirmation_meth
         throw new Error('shipment_receive_at_location_holder_not_driver');
     }
 
-    const controllingAccountId = requireControllingAccountMatch(shipment, account);
+    const controllingAccountId = resolveReceiveAtLocationControllingAccount(shipment, account);
 
     if (!confirmation_method) {
         throw new Error('shipment_receive_at_location_confirmation_method_required');

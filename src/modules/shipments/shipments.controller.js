@@ -623,6 +623,21 @@ async function getShipmentByTrackingId(req, res) {
     }
 }
 
+function isNetworkRequestPickupShipment(shipment) {
+    return Boolean(shipment)
+        && String(shipment.fulfillment_type) === 'network'
+        && String(shipment.handover_method) === 'request_pickup';
+}
+
+function isOperatorOrLogisticsAccount(account) {
+    if (!account || !account._id) {
+        return false;
+    }
+
+    const accountType = String(account.account_type || '');
+    return accountType === 'operator' || accountType === 'logistics';
+}
+
 function isShipmentVisibleToActiveAccount(shipment, account) {
     if (!shipment || !account || !account._id) {
         return false;
@@ -636,13 +651,27 @@ function isShipmentVisibleToActiveAccount(shipment, account) {
         shipment.current_holder && shipment.current_holder.account_id,
     ];
 
-    return candidates.some((value) => {
+    const linked = candidates.some((value) => {
         if (value === null || value === undefined) {
             return false;
         }
 
         return String(value) === activeAccountId;
     });
+
+    if (linked) {
+        return true;
+    }
+
+    // Narrow read exception: any active operator/logistics account can look up
+    // a network + request_pickup shipment so a logistics/operator facility can
+    // identify a package brought in by a customer driver. Read-only — does not
+    // grant any lifecycle action authorization.
+    if (isNetworkRequestPickupShipment(shipment) && isOperatorOrLogisticsAccount(account)) {
+        return true;
+    }
+
+    return false;
 }
 
 async function listShipments(req, res) {
