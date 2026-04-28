@@ -208,6 +208,14 @@ function mapReadableMessage(key) {
         'validation.shipment_deliver_to_recipient_delivery_type_not_to_address': 'Shipment delivery type must be to_address to deliver to recipient',
         'success.shipment_delivered_to_recipient': 'Shipment delivered to recipient successfully',
 
+        'shipment.view.restriction_message': 'Some details are limited based on your access.',
+        'shipment.read_only.completed': 'This shipment is completed.',
+        'shipment.read_only.not_involved': 'You can view tracking details, but this shipment is handled by another account.',
+        'shipment.read_only.not_your_turn': 'No action is needed from your account right now.',
+        'shipment.read_only.wrong_location': 'This shipment is linked to your account, but not this location.',
+        'shipment.status.unavailable': 'Shipment status unavailable',
+        'shipment.delivery_requirement.cod_required': 'COD required',
+
     };
 
     return messages[key] || key;

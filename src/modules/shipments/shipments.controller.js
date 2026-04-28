@@ -602,21 +602,12 @@ async function getShipmentByTrackingId(req, res) {
             });
         }
 
-        if (!isShipmentVisibleToActiveAccount(result.shipment, req.account)) {
-            // Return 404 to avoid tracking-id enumeration by unrelated accounts.
-            return res.status(404).json({
-                message_key: messageKeys.validation.shipmentNotFound,
-                message: mapReadableMessage(messageKeys.validation.shipmentNotFound),
-            });
-        }
+        const data = formatShipmentView(result, req.account);
 
         return res.status(200).json({
             message_key: messageKeys.success.shipmentFetched,
             message: mapReadableMessage(messageKeys.success.shipmentFetched),
-            data: {
-                ...formatShipment(result.shipment),
-                packages: formatPackages(result.packages),
-            },
+            data,
         });
     } catch (error) {
         return handleShipmentError(res, error, 400);
@@ -638,7 +629,7 @@ function isOperatorOrLogisticsAccount(account) {
     return accountType === 'operator' || accountType === 'logistics';
 }
 
-function isShipmentVisibleToActiveAccount(shipment, account) {
+function isShipmentContextVisibleToActiveAccount(shipment, account) {
     if (!shipment || !account || !account._id) {
         return false;
     }
@@ -672,6 +663,250 @@ function isShipmentVisibleToActiveAccount(shipment, account) {
     }
 
     return false;
+}
+
+const SHIPMENT_STATUS_LABELS = {
+    created: 'Shipment Created',
+    ready_for_pickup: 'Ready for Pickup',
+    in_transit: 'In Transit',
+    out_for_delivery: 'Out for Delivery',
+    delivery_failed: 'Delivery Failed',
+    delivered: 'Delivered',
+    returning: 'Returning',
+    returned: 'Returned',
+    cancelled: 'Cancelled',
+};
+
+const COMPLETED_STATUSES = new Set(['delivered', 'returned', 'cancelled']);
+
+function formatShipmentStatus(status) {
+    const key = status ? String(status) : '';
+    if (Object.prototype.hasOwnProperty.call(SHIPMENT_STATUS_LABELS, key)) {
+        return SHIPMENT_STATUS_LABELS[key];
+    }
+    return mapReadableMessage(messageKeys.shipmentView.statusUnavailable);
+}
+
+const TIMELINE_MILESTONES = [
+    { key: 'created', label: 'Shipment created' },
+    { key: 'picked_up_or_received', label: 'Picked up / received' },
+    { key: 'in_transit', label: 'In transit' },
+    { key: 'out_for_delivery', label: 'Out for delivery' },
+    { key: 'delivered', label: 'Delivered' },
+];
+
+const STATUS_TO_TIMELINE_INDEX = {
+    created: 0,
+    ready_for_pickup: 1,
+    in_transit: 2,
+    out_for_delivery: 3,
+    delivery_failed: 3,
+    returning: 2,
+    delivered: 4,
+    returned: 4,
+    cancelled: -1,
+};
+
+function buildShipmentTimeline(shipment) {
+    const status = String(shipment.current_status || '');
+    const currentIdx = Object.prototype.hasOwnProperty.call(STATUS_TO_TIMELINE_INDEX, status)
+        ? STATUS_TO_TIMELINE_INDEX[status]
+        : -1;
+
+    const createdAt = shipment.created_at ? new Date(shipment.created_at).toISOString() : undefined;
+    const lastTransferAt = shipment.last_transfer_at
+        ? new Date(shipment.last_transfer_at).toISOString()
+        : undefined;
+
+    return TIMELINE_MILESTONES.map((milestone, index) => {
+        let entryStatus;
+        if (status === 'cancelled') {
+            // Cancelled: only the creation milestone is truthful; do not mark
+            // a current step. Remaining milestones are pending.
+            entryStatus = index === 0 ? 'completed' : 'pending';
+        } else if (currentIdx === -1) {
+            entryStatus = 'pending';
+        } else if (index < currentIdx) {
+            entryStatus = 'completed';
+        } else if (index === currentIdx) {
+            entryStatus = 'current';
+        } else {
+            entryStatus = 'pending';
+        }
+
+        const entry = {
+            key: milestone.key,
+            label: milestone.label,
+            status: entryStatus,
+        };
+
+        if (milestone.key === 'created' && createdAt) {
+            entry.timestamp = createdAt;
+        } else if (entryStatus === 'current' && lastTransferAt) {
+            entry.timestamp = lastTransferAt;
+        }
+
+        return entry;
+    });
+}
+
+function buildDeliveryRequirements(shipment) {
+    const requirements = [];
+    if (shipment && shipment.is_cod) {
+        requirements.push(mapReadableMessage(messageKeys.shipmentView.deliveryRequirementCodRequired));
+    }
+    return requirements;
+}
+
+function formatCurrentHolder(holder) {
+    if (!holder) {
+        return undefined;
+    }
+
+    const allowedTypes = new Set(['driver', 'branch', 'operations', 'account', 'location']);
+    const rawType = String(holder.holder_type || '');
+    const type = allowedTypes.has(rawType) ? rawType : 'account';
+
+    // Names require joins/lookups not available here. Omit until a future read
+    // path resolves driver/location display names from the backend.
+    return { type };
+}
+
+function resolveReadOnlyReasonCode(shipment, account, visibility) {
+    const status = String(shipment.current_status || '');
+
+    if (COMPLETED_STATUSES.has(status)) {
+        return 'shipment_completed';
+    }
+
+    if (visibility === 'context') {
+        const holderAccountId = shipment.current_holder && shipment.current_holder.account_id;
+        if (holderAccountId && account && account._id) {
+            if (String(holderAccountId) !== String(account._id)) {
+                return 'not_your_turn';
+            }
+        }
+        return null;
+    }
+
+    return 'not_involved';
+}
+
+function resolveReadOnlyReasonMessageKey(code) {
+    switch (code) {
+        case 'shipment_completed':
+            return messageKeys.shipmentView.readOnlyShipmentCompleted;
+        case 'not_involved':
+            return messageKeys.shipmentView.readOnlyNotInvolved;
+        case 'not_your_turn':
+            return messageKeys.shipmentView.readOnlyNotYourTurn;
+        case 'wrong_location':
+            return messageKeys.shipmentView.readOnlyWrongLocation;
+        default:
+            return null;
+    }
+}
+
+function formatReadOnlyReason(code) {
+    const messageKey = resolveReadOnlyReasonMessageKey(code);
+    if (!messageKey) {
+        return undefined;
+    }
+    return {
+        code,
+        message_key: messageKey,
+        message: mapReadableMessage(messageKey),
+    };
+}
+
+function buildBaseShipmentView(shipment) {
+    return {
+        tracking_id: shipment.tracking_id,
+        current_status: formatShipmentStatus(shipment.current_status),
+        from_city: shipment.from_city_name ?? null,
+        to_city: shipment.to_city_name ?? null,
+        package_count: shipment.package_count,
+        timeline: buildShipmentTimeline(shipment),
+    };
+}
+
+function buildContextSection(shipment, packages) {
+    const context = {};
+
+    if (shipment.recipient && shipment.recipient.name) {
+        context.recipient_name = shipment.recipient.name;
+    }
+    if (shipment.recipient && shipment.recipient.phone) {
+        context.recipient_phone = shipment.recipient.phone;
+    }
+
+    const addressParts = [];
+    if (shipment.area) addressParts.push(shipment.area);
+    if (shipment.address) addressParts.push(shipment.address);
+    if (addressParts.length > 0) {
+        context.delivery_address = addressParts.join(', ');
+    }
+
+    if (Array.isArray(packages) && packages.length > 0) {
+        context.packages = packages.map((pkg) => {
+            const entry = { tracking_id: pkg.package_tracking_id };
+            if (pkg.package_index !== undefined && pkg.package_index !== null) {
+                entry.package_index = pkg.package_index;
+            }
+            if (pkg.status) {
+                entry.status = pkg.status;
+            }
+            return entry;
+        });
+    }
+
+    const holder = formatCurrentHolder(shipment.current_holder);
+    if (holder) {
+        context.current_holder = holder;
+    }
+
+    const requirements = buildDeliveryRequirements(shipment);
+    if (requirements.length > 0) {
+        context.delivery_requirements = requirements;
+    }
+
+    if (shipment.is_cod) {
+        context.cod_amount = shipment.cod_amount;
+    }
+
+    return context;
+}
+
+function formatShipmentView(result, account) {
+    const { shipment, packages } = result;
+    const visibility = isShipmentContextVisibleToActiveAccount(shipment, account)
+        ? 'context'
+        : 'base';
+
+    const base = buildBaseShipmentView(shipment);
+    const reasonCode = resolveReadOnlyReasonCode(shipment, account, visibility);
+
+    const response = {
+        visibility,
+        ...base,
+    };
+
+    if (visibility === 'base') {
+        response.restriction_message = mapReadableMessage(
+            messageKeys.shipmentView.restrictionMessage
+        );
+    }
+
+    const reason = formatReadOnlyReason(reasonCode);
+    if (reason) {
+        response.read_only_reason = reason;
+    }
+
+    if (visibility === 'context') {
+        response.context = buildContextSection(shipment, packages);
+    }
+
+    return response;
 }
 
 async function listShipments(req, res) {

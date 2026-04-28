@@ -216,5 +216,14 @@
         "invalidOtpCode": "auth.invalid_otp_code",
         "userNotFound": "auth.user_not_found",
         "noAccountAccess": "auth.no_account_access"
+    },
+    "shipmentView": {
+        "restrictionMessage": "shipment.view.restriction_message",
+        "readOnlyShipmentCompleted": "shipment.read_only.completed",
+        "readOnlyNotInvolved": "shipment.read_only.not_involved",
+        "readOnlyNotYourTurn": "shipment.read_only.not_your_turn",
+        "readOnlyWrongLocation": "shipment.read_only.wrong_location",
+        "statusUnavailable": "shipment.status.unavailable",
+        "deliveryRequirementCodRequired": "shipment.delivery_requirement.cod_required"
     }
 }

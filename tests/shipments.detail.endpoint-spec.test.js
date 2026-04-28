@@ -193,7 +193,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
         expect(response.body.data.to_city_name_ar).toBeNull();
     });
 
-    it('GET /shipments/by-tracking/:tracking_id returns detail with lifecycle and custody fields', async () => {
+    it('GET /shipments/by-tracking/:tracking_id returns Context View for involved account', async () => {
         shipmentsService.getShipmentByTrackingId.mockResolvedValue({
             shipment: buildShipment({
                 tracking_id: '999999999999',
@@ -210,27 +210,33 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
         expect(response.status).toBe(200);
         expect(response.body.message_key).toBe('success.shipment_fetched');
         expect(response.body.data).toMatchObject({
+            visibility: 'context',
             tracking_id: '999999999999',
-            current_status: 'in_transit',
-            current_holder: expect.any(Object),
-            active_assignment: expect.any(Object),
-            fulfillment_account_id: '507f1f77bcf86cd799439099',
-            owner_account_id: '507f1f77bcf86cd799439012',
-            operator_account_id: '507f1f77bcf86cd799439088',
-            pickup_location_id: '507f1f77bcf86cd799439024',
-            status_reason_code: 'handover_confirmed',
-            from_city_id: '507f1f77bcf86cd799439020',
-            to_city_id: '507f1f77bcf86cd799439021',
-            from_city_name: 'Hama',
-            from_city_name_ar: '\u062d\u0645\u0627\u0629',
-            to_city_name: 'Damascus',
-            to_city_name_ar: '\u062f\u0645\u0634\u0642',
+            current_status: 'In Transit',
+            from_city: 'Hama',
+            to_city: 'Damascus',
+            package_count: 1,
         });
-        expect(response.body.data.last_transfer_at).toBeTruthy();
+        expect(Array.isArray(response.body.data.timeline)).toBe(true);
+        expect(response.body.data.context).toBeDefined();
+        expect(response.body.data.context.recipient_name).toBe('Recipient');
+        expect(response.body.data.context.current_holder).toEqual({ type: 'location' });
+        expect(response.body.data.context.packages).toEqual([
+            { tracking_id: '999999999999-01', package_index: 1 },
+        ]);
+        // Forbidden top-level internal fields must not leak.
+        expect(response.body.data.owner_account_id).toBeUndefined();
+        expect(response.body.data.fulfillment_account_id).toBeUndefined();
+        expect(response.body.data.operator_account_id).toBeUndefined();
+        expect(response.body.data.current_holder).toBeUndefined();
+        expect(response.body.data.active_assignment).toBeUndefined();
+        expect(response.body.data.unit_price).toBeUndefined();
+        expect(response.body.data.total_amount).toBeUndefined();
+        expect(response.body.data.restriction_message).toBeUndefined();
         expect(shipmentsService.getShipmentByTrackingId).toHaveBeenCalledWith('999999999999');
     });
 
-    it('GET /shipments/by-tracking/:tracking_id returns null city names when service did not resolve them', async () => {
+    it('GET /shipments/by-tracking/:tracking_id returns null from_city/to_city when service did not resolve them', async () => {
         shipmentsService.getShipmentByTrackingId.mockResolvedValue({
             shipment: buildShipment({ tracking_id: '999999999999' }),
             packages: [],
@@ -239,10 +245,8 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
         const response = await request(app).get('/shipments/by-tracking/999999999999');
 
         expect(response.status).toBe(200);
-        expect(response.body.data.from_city_name).toBeNull();
-        expect(response.body.data.from_city_name_ar).toBeNull();
-        expect(response.body.data.to_city_name).toBeNull();
-        expect(response.body.data.to_city_name_ar).toBeNull();
+        expect(response.body.data.from_city).toBeNull();
+        expect(response.body.data.to_city).toBeNull();
     });
 
     it('returns 404 when shipment is not found by id', async () => {
@@ -308,6 +312,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
 
             expect(response.status).toBe(200);
             expect(response.body.data.tracking_id).toBe(trackingId);
+            expect(response.body.data.visibility).toBe('context');
         });
 
         it('allows operator driver when active account matches operator_account_id', async () => {
@@ -328,7 +333,8 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
 
             expect(response.status).toBe(200);
-            expect(response.body.data.operator_account_id).toBe('507f1f77bcf86cd799439088');
+            expect(response.body.data.visibility).toBe('context');
+            expect(response.body.data.context).toBeDefined();
         });
 
         it('allows customer admin/operations when active account matches owner_account_id', async () => {
@@ -349,7 +355,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
 
             expect(response.status).toBe(200);
-            expect(response.body.data.owner_account_id).toBe('507f1f77bcf86cd799439012');
+            expect(response.body.data.visibility).toBe('context');
         });
 
         it('allows account when it matches current_holder.account_id only', async () => {
@@ -370,9 +376,10 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
 
             expect(response.status).toBe(200);
+            expect(response.body.data.visibility).toBe('context');
         });
 
-        it('returns 404 when active account is unrelated to the shipment', async () => {
+        it('returns Base View 200 when active account is unrelated to the shipment', async () => {
             setupShipment({
                 owner_account_id: '507f1f77bcf86cd799439012',
                 operator_account_id: '507f1f77bcf86cd799439088',
@@ -389,8 +396,23 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
 
             const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
 
-            expect(response.status).toBe(404);
-            expect(response.body.message_key).toBe('validation.shipment_not_found');
+            expect(response.status).toBe(200);
+            expect(response.body.message_key).toBe('success.shipment_fetched');
+            expect(response.body.data.visibility).toBe('base');
+            expect(response.body.data.tracking_id).toBe(trackingId);
+            expect(response.body.data.context).toBeUndefined();
+            expect(response.body.data.restriction_message).toBe(
+                'Some details are limited based on your access.'
+            );
+            expect(response.body.data.read_only_reason).toEqual({
+                code: 'not_involved',
+                message_key: 'shipment.read_only.not_involved',
+                message: 'You can view tracking details, but this shipment is handled by another account.',
+            });
+            // Sensitive fields must not leak in Base View.
+            expect(response.body.data.recipient_name).toBeUndefined();
+            expect(response.body.data.delivery_address).toBeUndefined();
+            expect(response.body.data.cod_amount).toBeUndefined();
         });
 
         it('rejects when account context is missing', async () => {
@@ -449,6 +471,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
 
                 expect(response.status).toBe(200);
                 expect(response.body.data.tracking_id).toBe(trackingId);
+                expect(response.body.data.visibility).toBe('context');
             });
 
             it('allows unrelated logistics account to read a network request_pickup shipment', async () => {
@@ -472,9 +495,10 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                 const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
 
                 expect(response.status).toBe(200);
+                expect(response.body.data.visibility).toBe('context');
             });
 
-            it('returns 404 for unrelated customer account on a network request_pickup shipment', async () => {
+            it('returns Base View 200 for unrelated customer account on a network request_pickup shipment', async () => {
                 setupShipment({
                     fulfillment_type: 'network',
                     handover_method: 'request_pickup',
@@ -494,11 +518,12 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
 
                 const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
 
-                expect(response.status).toBe(404);
-                expect(response.body.message_key).toBe('validation.shipment_not_found');
+                expect(response.status).toBe(200);
+                expect(response.body.data.visibility).toBe('base');
+                expect(response.body.data.read_only_reason.code).toBe('not_involved');
             });
 
-            it('returns 404 for unrelated operator/logistics on a non-network shipment', async () => {
+            it('returns Base View 200 for unrelated operator/logistics on a non-network shipment', async () => {
                 setupShipment({
                     fulfillment_type: 'private',
                     handover_method: 'request_pickup',
@@ -518,10 +543,11 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
 
                 const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
 
-                expect(response.status).toBe(404);
+                expect(response.status).toBe(200);
+                expect(response.body.data.visibility).toBe('base');
             });
 
-            it('returns 404 for unrelated operator/logistics on a network drop_off shipment', async () => {
+            it('returns Base View 200 for unrelated operator/logistics on a network drop_off shipment', async () => {
                 setupShipment({
                     fulfillment_type: 'network',
                     handover_method: 'drop_off',
@@ -541,7 +567,8 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
 
                 const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
 
-                expect(response.status).toBe(404);
+                expect(response.status).toBe(200);
+                expect(response.body.data.visibility).toBe('base');
             });
 
             it('still allows existing linked-account visibility for network request_pickup shipment', async () => {
@@ -565,7 +592,200 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                 const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
 
                 expect(response.status).toBe(200);
+                expect(response.body.data.visibility).toBe('context');
             });
+        });
+    });
+
+    describe('GET /shipments/by-tracking/:tracking_id Shipment View shape', () => {
+        const trackingId = '222222222222';
+        const INVOLVED_ACCOUNT_ID = '507f1f77bcf86cd799439099';
+        const UNRELATED_ACCOUNT_ID = '507f1f77bcf86cd799439aaa';
+
+        function setupShipment(overrides = {}) {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildShipment({
+                    tracking_id: trackingId,
+                    from_city_name: 'Hama',
+                    to_city_name: 'Damascus',
+                    ...overrides,
+                }),
+                packages: [{ package_tracking_id: `${trackingId}-01`, package_index: 1 }],
+            });
+        }
+
+        it('Base View excludes sensitive fields and pricing internals', async () => {
+            setupShipment({ is_cod: true, cod_amount: 1500 });
+            mockActiveAccountId = UNRELATED_ACCOUNT_ID;
+            mockActiveAccountType = 'customer';
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(200);
+            const data = response.body.data;
+            expect(data.visibility).toBe('base');
+            expect(data.context).toBeUndefined();
+            // Forbidden fields:
+            expect(data.sender).toBeUndefined();
+            expect(data.recipient).toBeUndefined();
+            expect(data.recipient_name).toBeUndefined();
+            expect(data.recipient_phone).toBeUndefined();
+            expect(data.delivery_address).toBeUndefined();
+            expect(data.address).toBeUndefined();
+            expect(data.cod_amount).toBeUndefined();
+            expect(data.current_holder).toBeUndefined();
+            expect(data.active_assignment).toBeUndefined();
+            expect(data.owner_account_id).toBeUndefined();
+            expect(data.fulfillment_account_id).toBeUndefined();
+            expect(data.operator_account_id).toBeUndefined();
+            expect(data.unit_price).toBeUndefined();
+            expect(data.total_amount).toBeUndefined();
+            expect(data.status_reason_code).toBeUndefined();
+        });
+
+        it('Context View includes context fields and excludes pricing/relationship internals', async () => {
+            setupShipment({ is_cod: true, cod_amount: 2500 });
+            mockActiveAccountId = INVOLVED_ACCOUNT_ID;
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(200);
+            const data = response.body.data;
+            expect(data.visibility).toBe('context');
+            expect(data.context.recipient_name).toBe('Recipient');
+            expect(data.context.recipient_phone).toBe('0937654321');
+            expect(data.context.delivery_address).toBe('Mazzeh, Street 1');
+            expect(data.context.cod_amount).toBe(2500);
+            expect(data.context.delivery_requirements).toContain('COD required');
+            expect(data.context.current_holder).toEqual({ type: 'location' });
+            // No pricing/relationship internals at top level or inside context.
+            expect(data.unit_price).toBeUndefined();
+            expect(data.total_amount).toBeUndefined();
+            expect(data.owner_account_id).toBeUndefined();
+            expect(data.fulfillment_account_id).toBeUndefined();
+            expect(data.context.owner_account_id).toBeUndefined();
+            expect(data.context.unit_price).toBeUndefined();
+        });
+
+        it('current_status is normalized to a user-facing display value', async () => {
+            setupShipment({ current_status: 'out_for_delivery' });
+            mockActiveAccountId = INVOLVED_ACCOUNT_ID;
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.body.data.current_status).toBe('Out for Delivery');
+        });
+
+        it('unknown current_status falls back to "Shipment status unavailable"', async () => {
+            setupShipment({ current_status: 'mystery_status' });
+            mockActiveAccountId = INVOLVED_ACCOUNT_ID;
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.body.data.current_status).toBe('Shipment status unavailable');
+        });
+
+        it('timeline uses stable non-sensitive keys and human-readable labels', async () => {
+            setupShipment({ current_status: 'in_transit' });
+            mockActiveAccountId = INVOLVED_ACCOUNT_ID;
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            const timeline = response.body.data.timeline;
+            expect(timeline.map((t) => t.key)).toEqual([
+                'created',
+                'picked_up_or_received',
+                'in_transit',
+                'out_for_delivery',
+                'delivered',
+            ]);
+            expect(timeline.map((t) => t.label)).toEqual([
+                'Shipment created',
+                'Picked up / received',
+                'In transit',
+                'Out for delivery',
+                'Delivered',
+            ]);
+            expect(timeline[0].status).toBe('completed');
+            expect(timeline[1].status).toBe('completed');
+            expect(timeline[2].status).toBe('current');
+            expect(timeline[3].status).toBe('pending');
+            expect(timeline[4].status).toBe('pending');
+        });
+
+        it('delivery_requirements contains "COD required" when is_cod is true', async () => {
+            setupShipment({ is_cod: true, cod_amount: 1000 });
+            mockActiveAccountId = INVOLVED_ACCOUNT_ID;
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.body.data.context.delivery_requirements).toEqual(['COD required']);
+        });
+
+        it('cod_amount is exposed only in Context View', async () => {
+            setupShipment({ is_cod: true, cod_amount: 1750 });
+            mockActiveAccountId = UNRELATED_ACCOUNT_ID;
+            mockActiveAccountType = 'customer';
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.body.data.cod_amount).toBeUndefined();
+            expect(response.body.data.context).toBeUndefined();
+        });
+
+        it('read_only_reason exposes code, message_key, and message', async () => {
+            setupShipment({ current_status: 'delivered' });
+            mockActiveAccountId = INVOLVED_ACCOUNT_ID;
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.body.data.read_only_reason).toEqual({
+                code: 'shipment_completed',
+                message_key: 'shipment.read_only.completed',
+                message: 'This shipment is completed.',
+            });
+        });
+
+        it('shipment_completed takes precedence over not_involved', async () => {
+            setupShipment({ current_status: 'delivered' });
+            mockActiveAccountId = UNRELATED_ACCOUNT_ID;
+            mockActiveAccountType = 'customer';
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.body.data.visibility).toBe('base');
+            expect(response.body.data.read_only_reason.code).toBe('shipment_completed');
+        });
+
+        it('not_your_turn applies when involved viewer is not the current holder', async () => {
+            setupShipment({
+                current_status: 'in_transit',
+                owner_account_id: INVOLVED_ACCOUNT_ID,
+                current_holder: {
+                    holder_type: 'account',
+                    account_id: '507f1f77bcf86cd799439bbb',
+                    location_id: null,
+                    user_id: null,
+                    acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                },
+            });
+            mockActiveAccountId = INVOLVED_ACCOUNT_ID;
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.body.data.visibility).toBe('context');
+            expect(response.body.data.read_only_reason.code).toBe('not_your_turn');
+        });
+
+        it('not_involved applies for Base View on an active shipment', async () => {
+            setupShipment({ current_status: 'in_transit' });
+            mockActiveAccountId = UNRELATED_ACCOUNT_ID;
+            mockActiveAccountType = 'customer';
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.body.data.visibility).toBe('base');
+            expect(response.body.data.read_only_reason.code).toBe('not_involved');
         });
     });
 });
