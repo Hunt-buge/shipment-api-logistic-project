@@ -2,49 +2,36 @@
 
 ## 1. Overview
 
-Shanoo uses a capability-based access model to control UI visibility and feature access across account types and user roles.
+Shanoo uses backend-resolved capabilities to let clients decide which workflow surfaces to show for the authenticated user and active account context.
 
-The model exists to support one mobile app for multiple user contexts:
+The model exists to support one operational product across multiple account contexts:
 
 - Logistics accounts
 - Customer accounts
 - Operator platform accounts
 - Membership roles: `admin`, `operations`, `driver`
 
-Capabilities are resolved by the backend and consumed by clients. Mobile must not hardcode role behavior, account-type behavior, or navigation rules beyond checking named capabilities returned by the API.
+Capabilities are intentionally narrow: they answer whether a user can enter or see a workflow surface. They do not authorize a specific shipment lifecycle transition.
 
-This keeps permission decisions centralized, prevents scattered UI logic, and allows new product rules to be added without redesigning mobile navigation.
-
-## 2. Core Concept
+## 2. Core Rules
 
 Capabilities are resolved from the active account context.
 
 ```text
-capabilities = resolve(
-  platform rules
-  + account settings
-  + membership role
-  + resource context (optional)
-)
+capabilities = resolve(active account + active membership + platform rules)
 ```
 
-The backend is the source of truth for capability resolution.
+Core invariants:
 
-The mobile app receives capabilities for the authenticated user and active account context. It uses those capabilities to decide what to show and which actions to enable.
+- The backend is the source of truth for capability resolution.
+- Clients consume named capabilities returned by the backend.
+- Clients must not infer permission from `account_type`, `role`, account profile, user properties, or hardcoded role matrices.
+- Missing capability values are denied.
+- Capabilities do not replace backend authorization.
+- Capabilities must never encode lifecycle transitions or custody-changing actions.
+- Capabilities may only represent access to a workflow surface.
 
-Capabilities grant access to attempt a workflow. They do not guarantee that a specific action on a specific resource will succeed.
-
-The mobile app does not infer capabilities from:
-
-- `account_type`
-- `role`
-- account profile
-- user properties
-- hardcoded role matrices
-
-Those values may be displayed or cached as context, but they are not permission logic in the client.
-
-Clients must not infer capabilities from other fields, even if those fields appear redundant with the capability map.
+Backend shipment/action authorization still depends on active account context, role, shipment state, current holder, ownership/fulfillment/operator linkage, and service-level lifecycle rules.
 
 ## 3. Capability Naming
 
@@ -57,31 +44,28 @@ Pattern:
 <domain>.<resource>.<action>
 ```
 
-Examples:
+Live v1 examples:
 
 - `shipments.create`
 - `shipments.track`
 - `shipments.scan`
-- `shipments.pickup_from_sender`
-- `shipments.receive_at_location`
-- `shipments.dispatch_to_driver`
-- `shipments.deliver_to_recipient`
 - `account.manage`
 - `account.members.manage`
 
 Rules:
 
 - Use namespaces for product domains.
-- Use action names, not vague booleans.
+- Use action names for workflow surfaces, not lifecycle transfers.
 - Prefer stable product language over implementation details.
 - Do not encode roles in capability names.
-- Do not encode UI elements in capability names.
+- Do not encode UI component names in capability names.
+- Do not encode custody-changing actions in capability names.
 - Use snake_case for multi-word actions.
 
 Good:
 
 ```text
-shipments.dispatch_to_driver
+shipments.scan
 account.members.manage
 ```
 
@@ -90,15 +74,15 @@ Bad:
 ```text
 isDriver
 showShipTab
-canDoStuff
-adminMode
+canReceiveShipment
+shipmentCanBeDelivered
 ```
 
-Capabilities should describe what the user can do, not how a client renders it.
+Capabilities should describe access to a workflow surface, not prove that a concrete resource action is allowed.
 
 ## 4. v1 Scope
 
-The first implementation uses a hardcoded backend resolver. It does not introduce database-managed account settings, permission editor UI, or dynamic policy rules.
+The first implementation uses a hardcoded backend resolver. It does not introduce database-managed account settings, permission editor UI, dynamic policy rules, or resource-specific capabilities.
 
 Inputs:
 
@@ -109,49 +93,57 @@ Output:
 
 - a stable capability map for the active account context
 
-Initial capability matrix:
+Live v1 keys:
 
-| account_type | role | capabilities |
-| --- | --- | --- |
-| `logistics` | `admin` | `shipments.create`, `shipments.track`, `shipments.scan`, `shipments.pickup_from_sender`, `shipments.receive_at_location`, `shipments.dispatch_to_driver`, `shipments.deliver_to_recipient`, `account.manage`, `account.members.manage` |
-| `logistics` | `operations` | `shipments.create`, `shipments.track`, `shipments.scan`, `shipments.pickup_from_sender`, `shipments.receive_at_location`, `shipments.dispatch_to_driver`, `shipments.deliver_to_recipient` |
-| `logistics` | `driver` | `shipments.track`, `shipments.scan`, `shipments.pickup_from_sender`, `shipments.receive_at_location`, `shipments.deliver_to_recipient` |
-| `customer` | `admin` | `shipments.create`, `shipments.track`, `account.manage`, `account.members.manage` |
-| `customer` | `operations` | `shipments.create`, `shipments.track` |
-| `customer` | `driver` | `shipments.track` |
-| `operator` | `admin` | `shipments.track`, `shipments.scan`, `account.manage`, `account.members.manage` |
-| `operator` | `operations` | `shipments.track`, `shipments.scan` |
-| `operator` | `driver` | `shipments.track`, `shipments.scan` |
+- `shipments.create`
+- `shipments.scan`
+- `shipments.track`
+- `account.manage`
+- `account.members.manage`
 
-v1 intentionally keeps the matrix small and explicit. If a capability is not listed for a context, it is denied.
+v1 capability matrix:
 
-Default behavior: missing capability means `false`.
+| account_type | role | shipments.create | shipments.scan | shipments.track | account.manage | account.members.manage |
+| --- | --- | --- | --- | --- | --- | --- |
+| `logistics` | `admin` | true | true | true | true | true |
+| `logistics` | `operations` | true | true | true | false | false |
+| `logistics` | `driver` | false | true | true | false | false |
+| `customer` | `admin` | true | false | true | true | true |
+| `customer` | `operations` | true | false | true | false | false |
+| `customer` | `driver` | false | false | true | false | false |
+| `operator` | `admin` | false | true | true | true | true |
+| `operator` | `operations` | false | true | true | false | false |
+| `operator` | `driver` | false | true | true | false | false |
+
+Default behavior: unknown account type, unknown role, missing account, missing membership, or missing capability key means denied.
 
 ## 5. Backend Design
 
-Capability resolution lives in one backend resolver function or service.
+Capability resolution lives in one backend resolver service.
 
-Recommended location:
+Current location:
 
 ```text
 src/modules/capabilities/capabilities.service.js
 ```
 
-Recommended public function:
+Current public function:
 
 ```js
-function resolveCapabilities({ account, membership, platformContext }) {
+function resolveCapabilities({ account, membership }) {
   return {
     "shipments.create": false,
+    "shipments.scan": true,
     "shipments.track": true,
-    "shipments.scan": true
+    "account.manage": false,
+    "account.members.manage": false
   };
 }
 ```
 
-The resolver receives the active account and active membership. In v1, it uses only `account.account_type` and `membership.role`. Later versions may include account settings, operator overrides, feature flags, subscription tiers, geography, or shipment-level state.
+The resolver receives the active account and active membership. In v1, it uses only `account.account_type` and `membership.role`. Later versions may include account settings, operator overrides, feature flags, subscription tiers, geography, or other workflow-entry rules.
 
-All permission capability decisions must go through this resolver. New code must not bypass the resolver with direct checks such as `role === "driver"` or `account_type === "logistics"` for UI access.
+All capability decisions must go through this resolver. New client code must not bypass the resolver with direct checks such as `role === "driver"` or `account_type === "logistics"` for UI access.
 
 Capabilities are exposed through the account context API:
 
@@ -180,18 +172,14 @@ Example response:
       "default_ship_from_city": {
         "id": "city-id",
         "name": "Damascus",
-        "name_ar": "دمشق",
+        "name_ar": "Damascus",
         "is_active": true
       }
     },
     "capabilities": {
       "shipments.create": false,
-      "shipments.track": true,
       "shipments.scan": true,
-      "shipments.pickup_from_sender": true,
-      "shipments.receive_at_location": true,
-      "shipments.dispatch_to_driver": false,
-      "shipments.deliver_to_recipient": true,
+      "shipments.track": true,
       "account.manage": false,
       "account.members.manage": false
     }
@@ -199,13 +187,35 @@ Example response:
 }
 ```
 
-The backend should return explicit `true` or `false` values for known capabilities in the current version. Unknown capabilities are treated as denied by clients.
+The backend should return explicit `true` or `false` values for known v1 capabilities. Unknown capabilities are treated as denied by clients.
 
 Backend authorization remains enforced at route and service boundaries through middleware and domain checks. The capability resolver does not replace authorization.
 
-Capabilities expose whether a user can attempt a workflow. Backend authorization decides whether the attempted action is allowed for the exact request, shipment, account, status, holder, confirmation requirement, and other resource-specific rules.
+## 6. Workflow Permission, Not Lifecycle Authorization
 
-## 6. Mobile Integration
+Capabilities allow workflow entry. They do not authorize a specific shipment lifecycle transition.
+
+Bad pattern:
+
+```text
+capabilities["shipments.scan"] === true
+therefore this shipment can be received at this location
+```
+
+Good pattern:
+
+```text
+capabilities["shipments.scan"] === true
+therefore show the scanner workflow
+
+POST /shipments/:id/receive-at-location
+therefore backend checks account context, role, shipment status, current holder,
+location ownership, linkage, confirmation rules, and lifecycle service rules
+```
+
+The same rule applies to Track and Ship. A capability may show the surface, but the backend decides whether the exact request is valid.
+
+## 7. Mobile Integration
 
 Mobile consumes capabilities from the account context response.
 
@@ -213,9 +223,9 @@ Mobile responsibilities:
 
 - Store the active account context.
 - Read named capabilities.
-- Show or hide tabs.
-- Enable or disable actions.
-- Avoid role-based permission calculations.
+- Show or hide workflow surfaces.
+- Avoid role-based, account-type-based, or profile-based permission calculations.
+- Hide unauthorized UI instead of rendering unauthorized rows or buttons disabled.
 
 Examples:
 
@@ -223,14 +233,37 @@ Examples:
 shipments.create = true  -> show Ship tab
 shipments.create = false -> hide Ship tab
 
+shipments.track = true   -> show Track tab
+shipments.track = false  -> hide Track tab
+
 shipments.scan = true    -> show Scan tab
 shipments.scan = false   -> hide Scan tab
 
-account.manage = true    -> show account management actions
-account.manage = false   -> hide account management actions
+account.members.manage = true  -> show member management row
+account.members.manage = false -> hide member management row
 ```
 
-Track and account pages may still be visible when appropriate, but their available actions must come from capabilities.
+Mobile v1 keeps capability types and normalization in the account context API module. Capability interpretation belongs in selector helpers, not inside screen rendering logic.
+
+Current v1 mobile structure:
+
+```text
+accountContext.ts
+  owns CapabilityKey, Capabilities, CAPABILITY_KEYS, normalizeCapabilities()
+
+capabilitySelectors.ts
+  owns canAccessTrack(), canAccessScan(), canCreateShipment(),
+  canManageAccount(), canManageAccountMembers(), getVisibleTabs(),
+  getAccountPageVisibility()
+```
+
+Current v1 prop flow is intentionally simple:
+
+```text
+AppNavigation -> AppTabs -> AccountScreen
+```
+
+Do not add a provider, hook, context, global state library, or persistent permission cache unless capability consumption later spreads deeply enough to justify it.
 
 Mobile must not implement logic such as:
 
@@ -239,18 +272,17 @@ if role === "driver" hide Ship
 if account_type === "logistics" show Scan
 ```
 
-Instead, mobile checks:
+Instead, mobile checks selectors derived from the capability map:
 
 ```text
-if capabilities["shipments.create"] show Ship
-if capabilities["shipments.scan"] show Scan
+getVisibleTabs(capabilities).ship
+getVisibleTabs(capabilities).scan
+getAccountPageVisibility(capabilities).showMembers
 ```
-
-This keeps navigation stable when account rules change.
 
 Missing capabilities must be treated as `false`. Mobile must not fall back to role, account type, or account profile checks when a capability is absent.
 
-## 7. Scalability Strategy
+## 8. Future Extension Rules
 
 The resolver is the extension point.
 
@@ -263,64 +295,38 @@ Future inputs can include:
 - Feature flags
 - Subscription tiers
 - Geography rules
-- Shipment-specific conditions
 - Payment or COD settings
 - Proof requirements
 - Account profile restrictions
 
-Example future resolver shape:
+Future shipment or scanner UI may need more workflow-entry capabilities. Those capabilities must still represent access to a workflow surface only.
+
+Lifecycle or custody-changing action names must not become live capabilities:
 
 ```text
-capabilities = resolve({
-  platformRules,
-  account,
-  accountSettings,
-  membership,
-  featureFlags,
-  subscription,
-  geography,
-  resourceContext
-})
-```
-
-The API contract remains stable:
-
-```json
-{
-  "capabilities": {
-    "shipments.create": true,
-    "shipments.scan": false
-  }
-}
-```
-
-This means:
-
-- Adding a new rule does not require mobile navigation rewrites.
-- Adding a new role does not require mobile role checks.
-- Adding account settings does not change the mobile permission model.
-- Adding operator overrides does not change the mobile permission model.
-- Adding new capabilities is additive.
-
-For resource-specific permissions, the same naming pattern applies, but the resolver may be called with resource context.
-
-Example:
-
-```text
+shipments.pickup_from_sender
+shipments.receive_at_location
+shipments.dispatch_to_driver
 shipments.deliver_to_recipient
 ```
 
-At account-context level, this means the user can generally access the delivery flow. At shipment-action level, backend authorization must still verify the specific shipment status, current holder, account ownership, and confirmation requirements.
+If a future product decision needs capability checks near these workflows, use names and documentation that make the workflow-entry boundary explicit. Do not document or implement a capability as proof that a shipment may transition state or change holder.
+
+Example future-safe framing:
+
+```text
+Capability: user can enter a scanner workflow.
+Backend: decides whether this scan can receive, dispatch, deliver, or reject this shipment.
+```
 
 Capabilities should be version-tolerant:
 
 - Clients treat missing capabilities as `false`.
 - New capabilities are additive.
-- Capabilities are append-only by default.
 - Existing capability names must not be renamed or removed without a migration.
 - Deprecated capabilities stay in the response until clients are migrated.
 
-## 8. Non-Goals
+## 9. Non-Goals
 
 This document does not define:
 
@@ -332,5 +338,6 @@ This document does not define:
 - Policy engine integration
 - Database-managed permissions
 - Shipment lifecycle authorization internals
+- Portal capability convergence
 
-This model defines the architecture for backend-resolved capabilities and client consumption. It does not replace backend authorization, lifecycle validation, or account boundary enforcement.
+This model defines the architecture for backend-resolved workflow-entry capabilities and client consumption. It does not replace backend authorization, lifecycle validation, custody rules, or account boundary enforcement.
