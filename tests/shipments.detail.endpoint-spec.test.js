@@ -865,7 +865,6 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                 screen: 'confirm',
                 method: 'POST',
                 endpoint: '/shipments/507f1f77bcf86cd799439030/pickup-from-sender',
-                confirmation: { type: 'hold', label: 'Hold to confirm pickup' },
             });
 
             expect(data.shipment).toBeDefined();

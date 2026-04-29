@@ -218,7 +218,6 @@ function mapReadableMessage(key) {
         'shipment.city.origin_unavailable': 'Origin unavailable',
         'shipment.city.destination_unavailable': 'Destination unavailable',
         'shipment.action.pickup_from_sender.label': 'Pick up shipment',
-        'shipment.action.pickup_from_sender.confirm_label': 'Hold to confirm pickup',
 
     };
 

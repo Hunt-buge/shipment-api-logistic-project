@@ -229,7 +229,6 @@
         "destinationUnavailable": "shipment.city.destination_unavailable"
     },
     "scannerAction": {
-        "pickupFromSenderLabel": "shipment.action.pickup_from_sender.label",
-        "pickupFromSenderConfirmLabel": "shipment.action.pickup_from_sender.confirm_label"
+        "pickupFromSenderLabel": "shipment.action.pickup_from_sender.label"
     }
 }

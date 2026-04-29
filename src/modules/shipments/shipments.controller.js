@@ -650,29 +650,19 @@ async function getShipmentScannerResultByTrackingId(req, res) {
 const SCANNER_ACTION_LABEL_KEYS = {
     'shipment.pickup_from_sender': {
         labelKey: messageKeys.scannerAction.pickupFromSenderLabel,
-        confirmLabelKey: messageKeys.scannerAction.pickupFromSenderConfirmLabel,
     },
 };
 
 function buildScannerActionEnvelope(action) {
     const labels = SCANNER_ACTION_LABEL_KEYS[action.key] || {};
 
-    const envelope = {
+    return {
         key: action.key,
         label: labels.labelKey ? mapReadableMessage(labels.labelKey) : '',
         screen: action.screen,
         method: action.method,
         endpoint: action.endpoint,
     };
-
-    if (action.confirmation_type) {
-        envelope.confirmation = {
-            type: action.confirmation_type,
-            label: labels.confirmLabelKey ? mapReadableMessage(labels.confirmLabelKey) : '',
-        };
-    }
-
-    return envelope;
 }
 
 function buildScannerActionShipment(result) {
