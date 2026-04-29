@@ -1017,4 +1017,373 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             expect(shipmentsService.resolveScannerAction).not.toHaveBeenCalled();
         });
     });
+
+    describe('Backend localization (Accept-Language)', () => {
+        const trackingId = '333333333333';
+        const ACTOR_ACCOUNT_ID = '507f1f77bcf86cd799439777';
+
+        function setupContextShipment(overrides = {}) {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildShipment({
+                    tracking_id: trackingId,
+                    current_status: 'in_transit',
+                    is_cod: true,
+                    cod_amount: 1500,
+                    from_city_name: 'Hama',
+                    to_city_name: 'Damascus',
+                    current_holder: {
+                        holder_type: 'location',
+                        account_id: '507f1f77bcf86cd799439099',
+                        location_id: '507f1f77bcf86cd799439024',
+                        user_id: null,
+                        acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                    },
+                    ...overrides,
+                }),
+                packages: [{ package_tracking_id: `${trackingId}-01`, package_index: 1 }],
+            });
+        }
+
+        function setupActionShipment(overrides = {}) {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildShipment({
+                    tracking_id: trackingId,
+                    current_status: 'created',
+                    current_holder: {
+                        holder_type: 'account',
+                        account_id: ACTOR_ACCOUNT_ID,
+                        location_id: null,
+                        user_id: null,
+                        acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                    },
+                    is_cod: true,
+                    cod_amount: 1500,
+                    from_city_name: 'Hama',
+                    to_city_name: 'Damascus',
+                    ...overrides,
+                }),
+                packages: [{ package_tracking_id: `${trackingId}-01`, package_index: 1 }],
+            });
+            shipmentsService.resolveScannerAction.mockReturnValue({
+                key: 'shipment.pickup_from_sender',
+                screen: 'confirm',
+                method: 'POST',
+                endpoint: `/shipments/507f1f77bcf86cd799439030/pickup-from-sender`,
+            });
+            mockActiveAccountId = ACTOR_ACCOUNT_ID;
+        }
+
+        it('returns English labels for direct by-tracking when no Accept-Language is sent', async () => {
+            setupContextShipment();
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.message).toBe('Shipment fetched successfully');
+            expect(response.body.data.current_status).toEqual({
+                key: 'shipment.status.in_transit',
+                label: 'In Transit',
+            });
+            expect(response.body.data.context.current_holder).toEqual({
+                type: { key: 'holder.location', label: 'Location' },
+            });
+            expect(response.body.data.context.delivery_requirements).toEqual([
+                { key: 'shipment.requirement.cod_required', label: 'COD required' },
+            ]);
+            const inTransitMilestone = response.body.data.timeline.find((t) => t.key === 'in_transit');
+            expect(inTransitMilestone.label).toBe('In transit');
+        });
+
+        it('returns Arabic labels for direct by-tracking when Accept-Language=ar', async () => {
+            setupContextShipment();
+
+            const response = await request(app)
+                .get(`/shipments/by-tracking/${trackingId}`)
+                .set('Accept-Language', 'ar');
+
+            expect(response.status).toBe(200);
+            expect(response.body.message).toBe('تم جلب الشحنة بنجاح');
+            // Stable backend-owned keys are preserved exactly.
+            expect(response.body.data.current_status.key).toBe('shipment.status.in_transit');
+            expect(response.body.data.current_status.label).toBe('قيد النقل');
+            expect(response.body.data.context.current_holder.type.key).toBe('holder.location');
+            expect(response.body.data.context.current_holder.type.label).toBe('موقع');
+            expect(response.body.data.context.handover_method).toEqual({
+                key: 'shipment.handover_method.drop_off',
+                label: 'تسليم في الموقع',
+            });
+            expect(response.body.data.context.delivery_requirements[0]).toEqual({
+                key: 'shipment.requirement.cod_required',
+                label: 'الدفع عند الاستلام مطلوب',
+            });
+            const created = response.body.data.timeline.find((t) => t.key === 'created');
+            expect(created.label).toBe('تم إنشاء الشحنة');
+        });
+
+        it('falls back to English when Accept-Language is unsupported', async () => {
+            setupContextShipment();
+
+            const response = await request(app)
+                .get(`/shipments/by-tracking/${trackingId}`)
+                .set('Accept-Language', 'fr-FR,fr;q=0.9');
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.current_status.label).toBe('In Transit');
+        });
+
+        it('parses primary subtag from a multi-locale Accept-Language header', async () => {
+            setupContextShipment();
+
+            const response = await request(app)
+                .get(`/shipments/by-tracking/${trackingId}`)
+                .set('Accept-Language', 'ar-SA,ar;q=0.9,en;q=0.8');
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.current_status.label).toBe('قيد النقل');
+        });
+
+        it('returns Base View read_only_reason and restriction_message in Arabic', async () => {
+            setupContextShipment({
+                owner_account_id: '507f1f77bcf86cd799439012',
+                operator_account_id: '507f1f77bcf86cd799439088',
+                fulfillment_account_id: '507f1f77bcf86cd799439099',
+                current_holder: {
+                    holder_type: 'location',
+                    account_id: '507f1f77bcf86cd799439099',
+                    location_id: '507f1f77bcf86cd799439024',
+                    user_id: null,
+                    acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                },
+            });
+            mockActiveAccountId = '507f1f77bcf86cd799439aaa';
+            mockActiveAccountType = 'customer';
+
+            const response = await request(app)
+                .get(`/shipments/by-tracking/${trackingId}`)
+                .set('Accept-Language', 'ar');
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.visibility).toBe('base');
+            expect(response.body.data.restriction_message).toBe(
+                'بعض التفاصيل محدودة بناءً على صلاحياتك.'
+            );
+            expect(response.body.data.read_only_reason).toEqual({
+                code: 'not_involved',
+                message_key: 'shipment.read_only.not_involved',
+                message: 'يمكنك عرض تفاصيل التتبع، لكن هذه الشحنة تتم إدارتها من قبل حساب آخر.',
+            });
+        });
+
+        it('localizes scanner-result action.label and shipment DisplayValues', async () => {
+            setupActionShipment();
+
+            const response = await request(app)
+                .get(`/shipments/by-tracking/${trackingId}/scanner-result`)
+                .set('Accept-Language', 'ar');
+
+            expect(response.status).toBe(200);
+            const { data } = response.body;
+            expect(data.result_type).toBe('action');
+            // Key is stable; label is localized.
+            expect(data.action.key).toBe('shipment.pickup_from_sender');
+            expect(data.action.label).toBe('استلام الشحنة');
+            // Shape unchanged.
+            expect(Object.keys(data.action).sort()).toEqual(
+                ['endpoint', 'key', 'label', 'method', 'screen'].sort()
+            );
+            expect(data.action.type).toBeUndefined();
+            expect(data.action.confirmation).toBeUndefined();
+            expect(data.action.confirmation_type).toBeUndefined();
+
+            expect(data.shipment.current_status).toEqual({
+                key: 'shipment.status.created',
+                label: 'تم إنشاء الشحنة',
+            });
+            expect(data.shipment.current_holder).toEqual({
+                type: { key: 'holder.account', label: 'حساب' },
+            });
+            expect(data.shipment.handover_method).toEqual({
+                key: 'shipment.handover_method.drop_off',
+                label: 'تسليم في الموقع',
+            });
+            expect(data.shipment.delivery_type).toEqual({
+                key: 'shipment.delivery_type.to_address',
+                label: 'إلى العنوان',
+            });
+            expect(data.shipment.delivery_requirements).toEqual([
+                { key: 'shipment.requirement.cod_required', label: 'الدفع عند الاستلام مطلوب' },
+            ]);
+        });
+
+        it('localizes scanner-result shipment_view branch', async () => {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildShipment({
+                    tracking_id: trackingId,
+                    current_status: 'delivered',
+                }),
+                packages: [],
+            });
+            shipmentsService.resolveScannerAction.mockReturnValue(null);
+            mockActiveAccountId = ACTOR_ACCOUNT_ID;
+            mockActiveAccountType = 'customer';
+
+            const response = await request(app)
+                .get(`/shipments/by-tracking/${trackingId}/scanner-result`)
+                .set('Accept-Language', 'ar');
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.result_type).toBe('shipment_view');
+            expect(response.body.data.shipment_view.current_status).toEqual({
+                key: 'shipment.status.delivered',
+                label: 'تم التسليم',
+            });
+            expect(response.body.data.shipment_view.read_only_reason).toEqual({
+                code: 'shipment_completed',
+                message_key: 'shipment.read_only.completed',
+                message: 'هذه الشحنة مكتملة.',
+            });
+        });
+
+        it('localizes 404 not-found message for direct by-tracking', async () => {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue(null);
+
+            const response = await request(app)
+                .get(`/shipments/by-tracking/${trackingId}`)
+                .set('Accept-Language', 'ar');
+
+            expect(response.status).toBe(404);
+            expect(response.body.message_key).toBe('validation.shipment_not_found');
+            expect(response.body.message).toBe('لم يتم العثور على الشحنة');
+        });
+    });
+
+    describe('Package status formatting', () => {
+        const trackingId = '444444444444';
+        const ACTOR_ACCOUNT_ID = '507f1f77bcf86cd799439777';
+
+        beforeEach(() => {
+            shipmentsService.resolveScannerAction.mockReturnValue({
+                key: 'shipment.pickup_from_sender',
+                screen: 'confirm',
+                method: 'POST',
+                endpoint: '/shipments/507f1f77bcf86cd799439030/pickup-from-sender',
+            });
+            mockActiveAccountId = ACTOR_ACCOUNT_ID;
+        });
+
+        it('returns localized DisplayValue for known package statuses (English)', async () => {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildShipment({
+                    tracking_id: trackingId,
+                    current_status: 'created',
+                    current_holder: {
+                        holder_type: 'account',
+                        account_id: ACTOR_ACCOUNT_ID,
+                        location_id: null,
+                        user_id: null,
+                        acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                    },
+                }),
+                packages: [
+                    { package_tracking_id: `${trackingId}-01`, package_index: 1, status: 'in_transit' },
+                ],
+            });
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}/scanner-result`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.shipment.packages[0].status).toEqual({
+                key: 'shipment.package.status.in_transit',
+                label: 'In Transit',
+            });
+            // Never leak the raw enum string as a label.
+            expect(response.body.data.shipment.packages[0].status.label).not.toBe('in_transit');
+        });
+
+        it('returns localized DisplayValue for known package statuses (Arabic)', async () => {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildShipment({
+                    tracking_id: trackingId,
+                    current_status: 'created',
+                    current_holder: {
+                        holder_type: 'account',
+                        account_id: ACTOR_ACCOUNT_ID,
+                        location_id: null,
+                        user_id: null,
+                        acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                    },
+                }),
+                packages: [
+                    { package_tracking_id: `${trackingId}-01`, package_index: 1, status: 'delivered' },
+                ],
+            });
+
+            const response = await request(app)
+                .get(`/shipments/by-tracking/${trackingId}/scanner-result`)
+                .set('Accept-Language', 'ar');
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.shipment.packages[0].status).toEqual({
+                key: 'shipment.package.status.delivered',
+                label: 'تم التسليم',
+            });
+        });
+
+        it('omits status for unknown package statuses (does not leak raw label)', async () => {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildShipment({
+                    tracking_id: trackingId,
+                    current_status: 'created',
+                    current_holder: {
+                        holder_type: 'account',
+                        account_id: ACTOR_ACCOUNT_ID,
+                        location_id: null,
+                        user_id: null,
+                        acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                    },
+                }),
+                packages: [
+                    {
+                        package_tracking_id: `${trackingId}-01`,
+                        package_index: 1,
+                        status: 'totally_unknown_status',
+                    },
+                ],
+            });
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}/scanner-result`);
+
+            expect(response.status).toBe(200);
+            const pkg = response.body.data.shipment.packages[0];
+            expect(pkg.status).toBeUndefined();
+            // Sanity: the raw value must not appear anywhere in the package entry.
+            expect(JSON.stringify(pkg)).not.toContain('totally_unknown_status');
+        });
+
+        it('localizes context.packages status in Shipment View', async () => {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildShipment({
+                    tracking_id: trackingId,
+                    current_status: 'in_transit',
+                }),
+                packages: [
+                    { package_tracking_id: `${trackingId}-01`, package_index: 1, status: 'out_for_delivery' },
+                ],
+            });
+            // Active account matches fulfillment_account_id from buildShipment so
+            // visibility is `context` and context.packages is included.
+            mockActiveAccountId = '507f1f77bcf86cd799439099';
+
+            const response = await request(app)
+                .get(`/shipments/by-tracking/${trackingId}`)
+                .set('Accept-Language', 'ar');
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.visibility).toBe('context');
+            expect(response.body.data.context.packages[0].status).toEqual({
+                key: 'shipment.package.status.out_for_delivery',
+                label: 'في طريقه للتسليم',
+            });
+        });
+    });
 });
