@@ -683,8 +683,18 @@ function buildScannerActionShipment(result) {
         package_count: shipment.package_count,
     };
 
-    if (shipment.delivery_type) {
-        payload.delivery_type = shipment.delivery_type;
+    if (shipment.current_status) {
+        payload.current_status = formatShipmentStatus(shipment.current_status);
+    }
+
+    const deliveryType = formatDeliveryType(shipment.delivery_type);
+    if (deliveryType) {
+        payload.delivery_type = deliveryType;
+    }
+
+    const handoverMethod = formatHandoverMethod(shipment.handover_method);
+    if (handoverMethod) {
+        payload.handover_method = handoverMethod;
     }
 
     if (shipment.recipient && (shipment.recipient.name || shipment.recipient.phone)) {
@@ -704,22 +714,23 @@ function buildScannerActionShipment(result) {
         payload.delivery_address = addressParts.join(', ');
     }
 
+    const holder = formatCurrentHolder(shipment.current_holder);
+    if (holder) {
+        payload.current_holder = holder;
+    }
+
+    const requirements = buildDeliveryRequirements(shipment);
+    if (requirements.length > 0) {
+        payload.delivery_requirements = requirements;
+    }
+
     payload.is_cod = Boolean(shipment.is_cod);
     if (shipment.is_cod) {
         payload.cod_amount = shipment.cod_amount;
     }
 
     if (Array.isArray(packages) && packages.length > 0) {
-        payload.packages = packages.map((pkg) => {
-            const entry = { tracking_id: pkg.package_tracking_id };
-            if (pkg.package_index !== undefined && pkg.package_index !== null) {
-                entry.package_index = pkg.package_index;
-            }
-            if (pkg.status) {
-                entry.status = pkg.status;
-            }
-            return entry;
-        });
+        payload.packages = packages.map(buildPackageEntry);
     }
 
     return payload;
@@ -776,34 +787,80 @@ function isShipmentContextVisibleToActiveAccount(shipment, account) {
     return false;
 }
 
-const SHIPMENT_STATUS_LABELS = {
-    created: 'Shipment Created',
-    ready_for_pickup: 'Ready for Pickup',
-    in_transit: 'In Transit',
-    out_for_delivery: 'Out for Delivery',
-    delivery_failed: 'Delivery Failed',
-    delivered: 'Delivered',
-    returning: 'Returning',
-    returned: 'Returned',
-    cancelled: 'Cancelled',
+const SHIPMENT_STATUS_KEYS = {
+    created: { key: 'shipment.status.created', messageKey: messageKeys.shipmentView.statusCreated },
+    ready_for_pickup: { key: 'shipment.status.ready_for_pickup', messageKey: messageKeys.shipmentView.statusReadyForPickup },
+    in_transit: { key: 'shipment.status.in_transit', messageKey: messageKeys.shipmentView.statusInTransit },
+    out_for_delivery: { key: 'shipment.status.out_for_delivery', messageKey: messageKeys.shipmentView.statusOutForDelivery },
+    delivery_failed: { key: 'shipment.status.delivery_failed', messageKey: messageKeys.shipmentView.statusDeliveryFailed },
+    delivered: { key: 'shipment.status.delivered', messageKey: messageKeys.shipmentView.statusDelivered },
+    returning: { key: 'shipment.status.returning', messageKey: messageKeys.shipmentView.statusReturning },
+    returned: { key: 'shipment.status.returned', messageKey: messageKeys.shipmentView.statusReturned },
+    cancelled: { key: 'shipment.status.cancelled', messageKey: messageKeys.shipmentView.statusCancelled },
 };
 
 const COMPLETED_STATUSES = new Set(['delivered', 'returned', 'cancelled']);
 
 function formatShipmentStatus(status) {
-    const key = status ? String(status) : '';
-    if (Object.prototype.hasOwnProperty.call(SHIPMENT_STATUS_LABELS, key)) {
-        return SHIPMENT_STATUS_LABELS[key];
+    const raw = status ? String(status) : '';
+    const entry = SHIPMENT_STATUS_KEYS[raw];
+    if (entry) {
+        return { key: entry.key, label: mapReadableMessage(entry.messageKey) };
     }
-    return mapReadableMessage(messageKeys.shipmentView.statusUnavailable);
+    return {
+        key: 'shipment.status.unavailable',
+        label: mapReadableMessage(messageKeys.shipmentView.statusUnavailable),
+    };
+}
+
+const HOLDER_TYPE_KEYS = {
+    account: { key: 'holder.account', messageKey: messageKeys.shipmentView.holderAccount },
+    location: { key: 'holder.location', messageKey: messageKeys.shipmentView.holderLocation },
+    driver: { key: 'holder.driver', messageKey: messageKeys.shipmentView.holderDriver },
+    branch: { key: 'holder.branch', messageKey: messageKeys.shipmentView.holderBranch },
+    operations: { key: 'holder.operations', messageKey: messageKeys.shipmentView.holderOperations },
+    recipient: { key: 'holder.recipient', messageKey: messageKeys.shipmentView.holderRecipient },
+};
+
+function formatHolderTypeDisplayValue(rawType) {
+    const value = HOLDER_TYPE_KEYS[rawType] || HOLDER_TYPE_KEYS.account;
+    return { key: value.key, label: mapReadableMessage(value.messageKey) };
+}
+
+const HANDOVER_METHOD_KEYS = {
+    request_pickup: { key: 'shipment.handover_method.request_pickup', messageKey: messageKeys.shipmentView.handoverMethodRequestPickup },
+    drop_off: { key: 'shipment.handover_method.drop_off', messageKey: messageKeys.shipmentView.handoverMethodDropOff },
+};
+
+function formatHandoverMethod(value) {
+    const raw = value ? String(value) : '';
+    const entry = HANDOVER_METHOD_KEYS[raw];
+    if (!entry) {
+        return undefined;
+    }
+    return { key: entry.key, label: mapReadableMessage(entry.messageKey) };
+}
+
+const DELIVERY_TYPE_KEYS = {
+    to_address: { key: 'shipment.delivery_type.to_address', messageKey: messageKeys.shipmentView.deliveryTypeToAddress },
+    pickup_location: { key: 'shipment.delivery_type.pickup_location', messageKey: messageKeys.shipmentView.deliveryTypePickupLocation },
+};
+
+function formatDeliveryType(value) {
+    const raw = value ? String(value) : '';
+    const entry = DELIVERY_TYPE_KEYS[raw];
+    if (!entry) {
+        return undefined;
+    }
+    return { key: entry.key, label: mapReadableMessage(entry.messageKey) };
 }
 
 const TIMELINE_MILESTONES = [
-    { key: 'created', label: 'Shipment created' },
-    { key: 'picked_up_or_received', label: 'Picked up / received' },
-    { key: 'in_transit', label: 'In transit' },
-    { key: 'out_for_delivery', label: 'Out for delivery' },
-    { key: 'delivered', label: 'Delivered' },
+    { key: 'created', messageKey: messageKeys.shipmentView.timelineCreated },
+    { key: 'picked_up_or_received', messageKey: messageKeys.shipmentView.timelinePickedUpOrReceived },
+    { key: 'in_transit', messageKey: messageKeys.shipmentView.timelineInTransit },
+    { key: 'out_for_delivery', messageKey: messageKeys.shipmentView.timelineOutForDelivery },
+    { key: 'delivered', messageKey: messageKeys.shipmentView.timelineDelivered },
 ];
 
 const STATUS_TO_TIMELINE_INDEX = {
@@ -847,7 +904,7 @@ function buildShipmentTimeline(shipment) {
 
         const entry = {
             key: milestone.key,
-            label: milestone.label,
+            label: mapReadableMessage(milestone.messageKey),
             status: entryStatus,
         };
 
@@ -864,7 +921,10 @@ function buildShipmentTimeline(shipment) {
 function buildDeliveryRequirements(shipment) {
     const requirements = [];
     if (shipment && shipment.is_cod) {
-        requirements.push(mapReadableMessage(messageKeys.shipmentView.deliveryRequirementCodRequired));
+        requirements.push({
+            key: 'shipment.requirement.cod_required',
+            label: mapReadableMessage(messageKeys.shipmentView.deliveryRequirementCodRequired),
+        });
     }
     return requirements;
 }
@@ -874,13 +934,13 @@ function formatCurrentHolder(holder) {
         return undefined;
     }
 
-    const allowedTypes = new Set(['driver', 'branch', 'operations', 'account', 'location']);
+    const allowedTypes = new Set(['driver', 'branch', 'operations', 'account', 'location', 'recipient']);
     const rawType = String(holder.holder_type || '');
-    const type = allowedTypes.has(rawType) ? rawType : 'account';
+    const normalized = allowedTypes.has(rawType) ? rawType : 'account';
 
-    // Names require joins/lookups not available here. Omit until a future read
-    // path resolves driver/location display names from the backend.
-    return { type };
+    // display_name requires joins/lookups not available here. Omit until a
+    // future read path resolves driver/location/recipient display names.
+    return { type: formatHolderTypeDisplayValue(normalized) };
 }
 
 function resolveReadOnlyReasonCode(shipment, account, visibility) {
@@ -943,6 +1003,28 @@ function buildBaseShipmentView(shipment) {
     };
 }
 
+function formatPackageStatusValue(status) {
+    if (!status) {
+        return undefined;
+    }
+    const raw = String(status);
+    return { key: `shipment.package.status.${raw}`, label: raw };
+}
+
+function buildPackageEntry(pkg) {
+    const entry = { tracking_id: pkg.package_tracking_id };
+    if (pkg.package_index !== undefined && pkg.package_index !== null) {
+        entry.package_index = pkg.package_index;
+    }
+    if (pkg.status) {
+        const status = formatPackageStatusValue(pkg.status);
+        if (status) {
+            entry.status = status;
+        }
+    }
+    return entry;
+}
+
 function buildContextSection(shipment, packages) {
     const context = {};
 
@@ -961,21 +1043,17 @@ function buildContextSection(shipment, packages) {
     }
 
     if (Array.isArray(packages) && packages.length > 0) {
-        context.packages = packages.map((pkg) => {
-            const entry = { tracking_id: pkg.package_tracking_id };
-            if (pkg.package_index !== undefined && pkg.package_index !== null) {
-                entry.package_index = pkg.package_index;
-            }
-            if (pkg.status) {
-                entry.status = pkg.status;
-            }
-            return entry;
-        });
+        context.packages = packages.map(buildPackageEntry);
     }
 
     const holder = formatCurrentHolder(shipment.current_holder);
     if (holder) {
         context.current_holder = holder;
+    }
+
+    const handoverMethod = formatHandoverMethod(shipment.handover_method);
+    if (handoverMethod) {
+        context.handover_method = handoverMethod;
     }
 
     const requirements = buildDeliveryRequirements(shipment);
