@@ -241,7 +241,10 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
         expect(response.body.data.shipment_view).toBeUndefined();
         expect(response.body.data.action).toBeUndefined();
         expect(response.body.data.shipment).toBeUndefined();
-        expect(shipmentsService.getShipmentByTrackingId).toHaveBeenCalledWith('999999999999');
+        expect(shipmentsService.getShipmentByTrackingId).toHaveBeenCalledWith(
+            '999999999999',
+            expect.objectContaining({ locale: expect.any(String) })
+        );
     });
 
     it('GET /shipments/by-tracking/:tracking_id returns city fallback strings when service did not resolve them', async () => {
@@ -1384,6 +1387,244 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                 key: 'shipment.package.status.out_for_delivery',
                 label: 'في طريقه للتسليم',
             });
+        });
+    });
+
+    describe('current_holder.display_name (Context View + scanner-result)', () => {
+        const trackingId = '555555555555';
+        const ACTOR_ACCOUNT_ID = '507f1f77bcf86cd799439777';
+        const HOLDER_ACCOUNT_ID = '507f1f77bcf86cd799439099';
+
+        function buildHolderShipment(holder) {
+            return buildShipment({
+                tracking_id: trackingId,
+                current_status: 'in_transit',
+                current_holder: {
+                    holder_type: holder.holder_type,
+                    account_id: holder.account_id || null,
+                    location_id: holder.location_id || null,
+                    user_id: holder.user_id || null,
+                    acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                },
+                fulfillment_account_id: HOLDER_ACCOUNT_ID,
+            });
+        }
+
+        beforeEach(() => {
+            // Active account matches fulfillment_account_id from buildHolderShipment so
+            // visibility is `context`.
+            mockActiveAccountId = HOLDER_ACCOUNT_ID;
+        });
+
+        it('returns account holder display_name when service resolved the account name', async () => {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildHolderShipment({
+                    holder_type: 'account',
+                    account_id: HOLDER_ACCOUNT_ID,
+                }),
+                packages: [],
+                holder_display_name: 'High Speed Logistics',
+            });
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.visibility).toBe('context');
+            expect(response.body.data.context.current_holder).toEqual({
+                type: { key: 'holder.account', label: 'Account' },
+                display_name: 'High Speed Logistics',
+            });
+            // Raw holder fields and IDs must never leak.
+            expect(response.body.data.context.current_holder.account_id).toBeUndefined();
+            expect(response.body.data.context.current_holder.location_id).toBeUndefined();
+            expect(response.body.data.context.current_holder.user_id).toBeUndefined();
+            expect(response.body.data.context.current_holder.holder_type).toBeUndefined();
+            expect(response.body.data.current_holder).toBeUndefined();
+        });
+
+        it('returns location holder display_name as the location/branch name', async () => {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildHolderShipment({
+                    holder_type: 'location',
+                    account_id: HOLDER_ACCOUNT_ID,
+                    location_id: '507f1f77bcf86cd799439024',
+                }),
+                packages: [],
+                holder_display_name: 'Damascus Hub',
+            });
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.context.current_holder).toEqual({
+                type: { key: 'holder.location', label: 'Location' },
+                display_name: 'Damascus Hub',
+            });
+            expect(response.body.data.context.current_holder.location_id).toBeUndefined();
+        });
+
+        it('returns driver holder display_name as the user name', async () => {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildHolderShipment({
+                    holder_type: 'driver',
+                    account_id: HOLDER_ACCOUNT_ID,
+                    user_id: '507f1f77bcf86cd799439055',
+                }),
+                packages: [],
+                holder_display_name: 'Ahmad Khalil',
+            });
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.context.current_holder).toEqual({
+                type: { key: 'holder.driver', label: 'Driver' },
+                display_name: 'Ahmad Khalil',
+            });
+            expect(response.body.data.context.current_holder.user_id).toBeUndefined();
+        });
+
+        it('omits display_name when the holder name cannot be resolved', async () => {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildHolderShipment({
+                    holder_type: 'account',
+                    account_id: HOLDER_ACCOUNT_ID,
+                }),
+                packages: [],
+                holder_display_name: undefined,
+            });
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.context.current_holder).toEqual({
+                type: { key: 'holder.account', label: 'Account' },
+            });
+            expect(response.body.data.context.current_holder.display_name).toBeUndefined();
+        });
+
+        it('omits display_name when service returns an empty/whitespace value', async () => {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildHolderShipment({
+                    holder_type: 'account',
+                    account_id: HOLDER_ACCOUNT_ID,
+                }),
+                packages: [],
+                holder_display_name: '   ',
+            });
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.context.current_holder.display_name).toBeUndefined();
+        });
+
+        it('forwards locale to the service so name lookups can localize (Arabic)', async () => {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildHolderShipment({
+                    holder_type: 'location',
+                    account_id: HOLDER_ACCOUNT_ID,
+                    location_id: '507f1f77bcf86cd799439024',
+                }),
+                packages: [],
+                holder_display_name: 'مركز دمشق',
+            });
+
+            const response = await request(app)
+                .get(`/shipments/by-tracking/${trackingId}`)
+                .set('Accept-Language', 'ar');
+
+            expect(response.status).toBe(200);
+            expect(shipmentsService.getShipmentByTrackingId).toHaveBeenCalledWith(
+                trackingId,
+                { locale: 'ar' }
+            );
+            expect(response.body.data.context.current_holder).toEqual({
+                type: { key: 'holder.location', label: 'موقع' },
+                display_name: 'مركز دمشق',
+            });
+        });
+
+        it('direct by-tracking response is the Shipment View, not a scanner-result envelope', async () => {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildHolderShipment({
+                    holder_type: 'account',
+                    account_id: HOLDER_ACCOUNT_ID,
+                }),
+                packages: [],
+                holder_display_name: 'High Speed Logistics',
+            });
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.result_type).toBeUndefined();
+            expect(response.body.data.shipment_view).toBeUndefined();
+            expect(response.body.data.action).toBeUndefined();
+            expect(response.body.data.shipment).toBeUndefined();
+            // Direct view exposes the holder display contract under `context`.
+            expect(response.body.data.context.current_holder.display_name).toBe('High Speed Logistics');
+        });
+
+        it('scanner-result shipment_view branch carries the same safe holder display contract', async () => {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildHolderShipment({
+                    holder_type: 'account',
+                    account_id: HOLDER_ACCOUNT_ID,
+                }),
+                packages: [],
+                holder_display_name: 'High Speed Logistics',
+            });
+            shipmentsService.resolveScannerAction.mockReturnValue(null);
+
+            const response = await request(app).get(
+                `/shipments/by-tracking/${trackingId}/scanner-result`
+            );
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.result_type).toBe('shipment_view');
+            const view = response.body.data.shipment_view;
+            expect(view.context.current_holder).toEqual({
+                type: { key: 'holder.account', label: 'Account' },
+                display_name: 'High Speed Logistics',
+            });
+            expect(view.context.current_holder.account_id).toBeUndefined();
+            expect(view.context.current_holder.location_id).toBeUndefined();
+            expect(view.context.current_holder.user_id).toBeUndefined();
+        });
+
+        it('scanner-result action.shipment.current_holder uses the same safe holder display contract', async () => {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildHolderShipment({
+                    holder_type: 'account',
+                    account_id: ACTOR_ACCOUNT_ID,
+                }),
+                packages: [],
+                holder_display_name: 'Sender Co.',
+            });
+            shipmentsService.resolveScannerAction.mockReturnValue({
+                key: 'shipment.pickup_from_sender',
+                screen: 'confirm',
+                method: 'POST',
+                endpoint: '/shipments/507f1f77bcf86cd799439030/pickup-from-sender',
+            });
+            mockActiveAccountId = ACTOR_ACCOUNT_ID;
+
+            const response = await request(app).get(
+                `/shipments/by-tracking/${trackingId}/scanner-result`
+            );
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.result_type).toBe('action');
+            const holder = response.body.data.shipment.current_holder;
+            expect(holder).toEqual({
+                type: { key: 'holder.account', label: 'Account' },
+                display_name: 'Sender Co.',
+            });
+            expect(holder.account_id).toBeUndefined();
+            expect(holder.location_id).toBeUndefined();
+            expect(holder.user_id).toBeUndefined();
+            expect(holder.holder_type).toBeUndefined();
         });
     });
 });

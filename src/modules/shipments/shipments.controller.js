@@ -595,7 +595,7 @@ async function getShipmentByTrackingId(req, res) {
     try {
         const { tracking_id } = req.params;
         const locale = resolveLocale(req);
-        const result = await shipmentsService.getShipmentByTrackingId(tracking_id);
+        const result = await shipmentsService.getShipmentByTrackingId(tracking_id, { locale });
 
         if (!result) {
             return res.status(404).json({
@@ -618,7 +618,7 @@ async function getShipmentScannerResultByTrackingId(req, res) {
     try {
         const { tracking_id } = req.params;
         const locale = resolveLocale(req);
-        const result = await shipmentsService.getShipmentByTrackingId(tracking_id);
+        const result = await shipmentsService.getShipmentByTrackingId(tracking_id, { locale });
 
         if (!result) {
             return res.status(404).json({
@@ -674,7 +674,7 @@ function buildScannerActionEnvelope(action, locale) {
 }
 
 function buildScannerActionShipment(result, locale) {
-    const { shipment, packages } = result;
+    const { shipment, packages, holder_display_name } = result;
 
     const payload = {
         id: String(shipment._id),
@@ -717,7 +717,7 @@ function buildScannerActionShipment(result, locale) {
         payload.delivery_address = addressParts.join(', ');
     }
 
-    const holder = formatCurrentHolder(shipment.current_holder, locale);
+    const holder = formatCurrentHolder(shipment.current_holder, locale, holder_display_name);
     if (holder) {
         payload.current_holder = holder;
     }
@@ -932,7 +932,7 @@ function buildDeliveryRequirements(shipment, locale) {
     return requirements;
 }
 
-function formatCurrentHolder(holder, locale) {
+function formatCurrentHolder(holder, locale, displayName) {
     if (!holder) {
         return undefined;
     }
@@ -941,9 +941,11 @@ function formatCurrentHolder(holder, locale) {
     const rawType = String(holder.holder_type || '');
     const normalized = allowedTypes.has(rawType) ? rawType : 'account';
 
-    // display_name requires joins/lookups not available here. Omit until a
-    // future read path resolves driver/location/recipient display names.
-    return { type: formatHolderTypeDisplayValue(normalized, locale) };
+    const result = { type: formatHolderTypeDisplayValue(normalized, locale) };
+    if (typeof displayName === 'string' && displayName.trim()) {
+        result.display_name = displayName.trim();
+    }
+    return result;
 }
 
 function resolveReadOnlyReasonCode(shipment, account, visibility) {
@@ -1051,7 +1053,7 @@ function buildPackageEntry(pkg, locale) {
     return entry;
 }
 
-function buildContextSection(shipment, packages, locale) {
+function buildContextSection(shipment, packages, locale, holderDisplayName) {
     const context = {};
 
     if (shipment.recipient && shipment.recipient.name) {
@@ -1072,7 +1074,7 @@ function buildContextSection(shipment, packages, locale) {
         context.packages = packages.map((pkg) => buildPackageEntry(pkg, locale));
     }
 
-    const holder = formatCurrentHolder(shipment.current_holder, locale);
+    const holder = formatCurrentHolder(shipment.current_holder, locale, holderDisplayName);
     if (holder) {
         context.current_holder = holder;
     }
@@ -1095,7 +1097,7 @@ function buildContextSection(shipment, packages, locale) {
 }
 
 function formatShipmentView(result, account, locale) {
-    const { shipment, packages } = result;
+    const { shipment, packages, holder_display_name } = result;
     const visibility = isShipmentContextVisibleToActiveAccount(shipment, account)
         ? 'context'
         : 'base';
@@ -1121,7 +1123,7 @@ function formatShipmentView(result, account, locale) {
     }
 
     if (visibility === 'context') {
-        response.context = buildContextSection(shipment, packages, locale);
+        response.context = buildContextSection(shipment, packages, locale, holder_display_name);
     }
 
     return response;
