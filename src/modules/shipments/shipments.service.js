@@ -1700,6 +1700,49 @@ async function deliverToRecipient(shipmentId, { confirmation_method, proof_ref, 
     return { shipment: updatedShipment, packages };
 }
 
+// Scanner action resolver. Decides whether the by-tracking endpoint should
+// return an action result instead of a Shipment View. Eligibility reuses the
+// existing service-level authority (resolvePickupFromSenderControllingAccount)
+// so scanner preflight cannot drift from the confirm endpoint. Failures here
+// mean "no scanner action"; the confirm endpoint remains the final authority
+// and revalidates lifecycle, custody, account context, and payload on submit.
+function resolvePickupFromSenderActionEligibility(shipment, account) {
+    if (!shipment || !account || !account._id) {
+        return false;
+    }
+
+    if (shipment.current_status !== 'created') {
+        return false;
+    }
+
+    try {
+        resolvePickupFromSenderControllingAccount(shipment, account);
+        return true;
+    } catch (error) {
+        return false;
+    }
+}
+
+function resolveScannerAction(result, account) {
+    if (!result || !result.shipment) {
+        return null;
+    }
+
+    const { shipment } = result;
+
+    if (resolvePickupFromSenderActionEligibility(shipment, account)) {
+        return {
+            key: 'shipment.pickup_from_sender',
+            screen: 'confirm',
+            method: 'POST',
+            endpoint: `/shipments/${shipment._id}/pickup-from-sender`,
+            confirmation_type: 'hold',
+        };
+    }
+
+    return null;
+}
+
 module.exports = {
     createShipment,
     generateLabels,
@@ -1713,4 +1756,5 @@ module.exports = {
     handoverToAccount,
     dispatchToDriver,
     deliverToRecipient,
+    resolveScannerAction,
 };
