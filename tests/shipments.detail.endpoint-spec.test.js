@@ -693,6 +693,10 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                 key: 'shipment.handover_method.drop_off',
                 label: 'Drop off',
             });
+            expect(data.context.delivery_type).toEqual({
+                key: 'shipment.delivery_type.to_address',
+                label: 'To address',
+            });
             // No pricing/relationship internals at top level or inside context.
             expect(data.unit_price).toBeUndefined();
             expect(data.total_amount).toBeUndefined();
@@ -700,6 +704,43 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             expect(data.fulfillment_account_id).toBeUndefined();
             expect(data.context.owner_account_id).toBeUndefined();
             expect(data.context.unit_price).toBeUndefined();
+        });
+
+        it('Base View does not include delivery_type and never returns it as a raw string', async () => {
+            // delivery_type belongs to Context View only. On Base View it must
+            // be omitted entirely, and the raw schema string ('to_address')
+            // must never appear anywhere on the response surface.
+            setupShipment();
+            mockActiveAccountId = UNRELATED_ACCOUNT_ID;
+            mockActiveAccountType = 'customer';
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(200);
+            const data = response.body.data;
+            expect(data.visibility).toBe('base');
+            expect(data.context).toBeUndefined();
+            expect(data.delivery_type).toBeUndefined();
+            // Raw schema string must not leak anywhere on the wire.
+            expect(JSON.stringify(response.body)).not.toMatch(/"delivery_type"\s*:\s*"to_address"/);
+        });
+
+        it('Context View delivery_type localizes pickup_location key', async () => {
+            // Confirms the second known schema value also resolves to a
+            // DisplayValue and that the raw schema string never leaks.
+            setupShipment({ delivery_type: 'pickup_location' });
+            mockActiveAccountId = INVOLVED_ACCOUNT_ID;
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.context.delivery_type).toEqual({
+                key: 'shipment.delivery_type.pickup_location',
+                label: 'Pickup location',
+            });
+            expect(JSON.stringify(response.body)).not.toMatch(
+                /"delivery_type"\s*:\s*"pickup_location"/
+            );
         });
 
         it('current_status is normalized to a DisplayValue', async () => {
@@ -1114,6 +1155,10 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             expect(response.body.data.context.handover_method).toEqual({
                 key: 'shipment.handover_method.drop_off',
                 label: 'تسليم في الموقع',
+            });
+            expect(response.body.data.context.delivery_type).toEqual({
+                key: 'shipment.delivery_type.to_address',
+                label: 'إلى العنوان',
             });
             expect(response.body.data.context.delivery_requirements[0]).toEqual({
                 key: 'shipment.requirement.cod_required',

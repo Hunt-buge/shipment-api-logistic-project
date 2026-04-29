@@ -1084,6 +1084,11 @@ function buildContextSection(shipment, packages, locale, holderDisplayName) {
         context.handover_method = handoverMethod;
     }
 
+    const deliveryType = formatDeliveryType(shipment.delivery_type, locale);
+    if (deliveryType) {
+        context.delivery_type = deliveryType;
+    }
+
     const requirements = buildDeliveryRequirements(shipment, locale);
     if (requirements.length > 0) {
         context.delivery_requirements = requirements;
