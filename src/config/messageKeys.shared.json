@@ -227,5 +227,8 @@
         "deliveryRequirementCodRequired": "shipment.delivery_requirement.cod_required",
         "originUnavailable": "shipment.city.origin_unavailable",
         "destinationUnavailable": "shipment.city.destination_unavailable"
+    },
+    "scannerAction": {
+        "pickupFromSenderLabel": "shipment.action.pickup_from_sender.label"
     }
 }

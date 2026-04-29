@@ -217,6 +217,7 @@ function mapReadableMessage(key) {
         'shipment.delivery_requirement.cod_required': 'COD required',
         'shipment.city.origin_unavailable': 'Origin unavailable',
         'shipment.city.destination_unavailable': 'Destination unavailable',
+        'shipment.action.pickup_from_sender.label': 'Pick up shipment',
 
     };
 

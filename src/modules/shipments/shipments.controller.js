@@ -602,7 +602,40 @@ async function getShipmentByTrackingId(req, res) {
             });
         }
 
-        const data = formatShipmentView(result, req.account);
+        return res.status(200).json({
+            message_key: messageKeys.success.shipmentFetched,
+            message: mapReadableMessage(messageKeys.success.shipmentFetched),
+            data: formatShipmentView(result, req.account),
+        });
+    } catch (error) {
+        return handleShipmentError(res, error, 400);
+    }
+}
+
+async function getShipmentScannerResultByTrackingId(req, res) {
+    try {
+        const { tracking_id } = req.params;
+        const result = await shipmentsService.getShipmentByTrackingId(tracking_id);
+
+        if (!result) {
+            return res.status(404).json({
+                message_key: messageKeys.validation.shipmentNotFound,
+                message: mapReadableMessage(messageKeys.validation.shipmentNotFound),
+            });
+        }
+
+        const action = shipmentsService.resolveScannerAction(result, req.account);
+
+        const data = action
+            ? {
+                result_type: 'action',
+                action: buildScannerActionEnvelope(action),
+                shipment: buildScannerActionShipment(result),
+            }
+            : {
+                result_type: 'shipment_view',
+                shipment_view: formatShipmentView(result, req.account),
+            };
 
         return res.status(200).json({
             message_key: messageKeys.success.shipmentFetched,
@@ -612,6 +645,79 @@ async function getShipmentByTrackingId(req, res) {
     } catch (error) {
         return handleShipmentError(res, error, 400);
     }
+}
+
+const SCANNER_ACTION_LABEL_KEYS = {
+    'shipment.pickup_from_sender': {
+        labelKey: messageKeys.scannerAction.pickupFromSenderLabel,
+    },
+};
+
+function buildScannerActionEnvelope(action) {
+    const labels = SCANNER_ACTION_LABEL_KEYS[action.key] || {};
+
+    return {
+        key: action.key,
+        label: labels.labelKey ? mapReadableMessage(labels.labelKey) : '',
+        screen: action.screen,
+        method: action.method,
+        endpoint: action.endpoint,
+    };
+}
+
+function buildScannerActionShipment(result) {
+    const { shipment, packages } = result;
+
+    const payload = {
+        id: String(shipment._id),
+        tracking_id: shipment.tracking_id,
+        from_city: shipment.from_city_name
+            || mapReadableMessage(messageKeys.shipmentView.originUnavailable),
+        to_city: shipment.to_city_name
+            || mapReadableMessage(messageKeys.shipmentView.destinationUnavailable),
+        package_count: shipment.package_count,
+    };
+
+    if (shipment.delivery_type) {
+        payload.delivery_type = shipment.delivery_type;
+    }
+
+    if (shipment.recipient && (shipment.recipient.name || shipment.recipient.phone)) {
+        payload.recipient = {};
+        if (shipment.recipient.name) {
+            payload.recipient.name = shipment.recipient.name;
+        }
+        if (shipment.recipient.phone) {
+            payload.recipient.phone = shipment.recipient.phone;
+        }
+    }
+
+    const addressParts = [];
+    if (shipment.area) addressParts.push(shipment.area);
+    if (shipment.address) addressParts.push(shipment.address);
+    if (addressParts.length > 0) {
+        payload.delivery_address = addressParts.join(', ');
+    }
+
+    payload.is_cod = Boolean(shipment.is_cod);
+    if (shipment.is_cod) {
+        payload.cod_amount = shipment.cod_amount;
+    }
+
+    if (Array.isArray(packages) && packages.length > 0) {
+        payload.packages = packages.map((pkg) => {
+            const entry = { tracking_id: pkg.package_tracking_id };
+            if (pkg.package_index !== undefined && pkg.package_index !== null) {
+                entry.package_index = pkg.package_index;
+            }
+            if (pkg.status) {
+                entry.status = pkg.status;
+            }
+            return entry;
+        });
+    }
+
+    return payload;
 }
 
 function isNetworkRequestPickupShipment(shipment) {
@@ -955,5 +1061,6 @@ module.exports = {
     generateLabels,
     getShipmentById,
     getShipmentByTrackingId,
+    getShipmentScannerResultByTrackingId,
     listShipments,
 };
