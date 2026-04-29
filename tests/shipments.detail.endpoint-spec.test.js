@@ -1638,6 +1638,39 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             expect(view.context.current_holder.user_id).toBeUndefined();
         });
 
+        it('scanner-result shipment_view branch exposes localized delivery_type DisplayValue under context', async () => {
+            // When scanner-result falls back to the shipment_view envelope and
+            // visibility resolves to `context`, delivery_type must be present
+            // on shipment_view.context as a DisplayValue { key, label } — same
+            // contract as the direct by-tracking Context View.
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildHolderShipment({
+                    holder_type: 'account',
+                    account_id: HOLDER_ACCOUNT_ID,
+                }),
+                packages: [],
+                holder_display_name: 'High Speed Logistics',
+            });
+            shipmentsService.resolveScannerAction.mockReturnValue(null);
+
+            const response = await request(app).get(
+                `/shipments/by-tracking/${trackingId}/scanner-result`
+            );
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.result_type).toBe('shipment_view');
+            const view = response.body.data.shipment_view;
+            expect(view.visibility).toBe('context');
+            expect(view.context.delivery_type).toEqual({
+                key: 'shipment.delivery_type.to_address',
+                label: 'To address',
+            });
+            // Raw schema string must not leak anywhere on the wire.
+            expect(JSON.stringify(response.body)).not.toMatch(
+                /"delivery_type"\s*:\s*"to_address"/
+            );
+        });
+
         it('scanner-result action.shipment.current_holder uses the same safe holder display contract', async () => {
             shipmentsService.getShipmentByTrackingId.mockResolvedValue({
                 shipment: buildHolderShipment({
