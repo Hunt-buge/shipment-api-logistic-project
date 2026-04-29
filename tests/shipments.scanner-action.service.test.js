@@ -4,6 +4,7 @@ describe('shipments.service resolveScannerAction', () => {
     const shipmentId = '507f1f77bcf86cd799439030';
     const accountId = '507f1f77bcf86cd799439099';
     const otherAccountId = '507f1f77bcf86cd799439aaa';
+    const driverUserId = '507f1f77bcf86cd799439111';
 
     function buildResult(overrides = {}) {
         return {
@@ -28,10 +29,42 @@ describe('shipments.service resolveScannerAction', () => {
         };
     }
 
-    it('returns the pickup action when active account holds a created shipment', () => {
+    function buildDriverContext(controllingAccountId = accountId) {
+        return {
+            account: { _id: controllingAccountId },
+            user: { user_id: driverUserId },
+            userRoles: [
+                {
+                    user_id: driverUserId,
+                    account_id: controllingAccountId,
+                    role: 'driver',
+                    is_active: true,
+                    is_deleted: false,
+                },
+            ],
+        };
+    }
+
+    function buildAdminContext(activeAccountId = accountId) {
+        return {
+            account: { _id: activeAccountId },
+            user: { user_id: '507f1f77bcf86cd799439222' },
+            userRoles: [
+                {
+                    user_id: '507f1f77bcf86cd799439222',
+                    account_id: activeAccountId,
+                    role: 'admin',
+                    is_active: true,
+                    is_deleted: false,
+                },
+            ],
+        };
+    }
+
+    it('returns the pickup action when active driver scans a held created shipment', () => {
         const action = shipmentsService.resolveScannerAction(
             buildResult(),
-            { _id: accountId }
+            buildDriverContext()
         );
 
         expect(action).toEqual({
@@ -43,10 +76,19 @@ describe('shipments.service resolveScannerAction', () => {
         });
     });
 
+    it('returns null when the scanner actor has admin/operations role only (no driver role)', () => {
+        const action = shipmentsService.resolveScannerAction(
+            buildResult(),
+            buildAdminContext()
+        );
+
+        expect(action).toBeNull();
+    });
+
     it('returns null when the shipment is not in created status', () => {
         const action = shipmentsService.resolveScannerAction(
             buildResult({ current_status: 'in_transit' }),
-            { _id: accountId }
+            buildDriverContext()
         );
 
         expect(action).toBeNull();
@@ -62,13 +104,13 @@ describe('shipments.service resolveScannerAction', () => {
                     user_id: null,
                 },
             }),
-            { _id: accountId }
+            buildDriverContext()
         );
 
         expect(action).toBeNull();
     });
 
-    it('allows the configured fulfillment account on a network request_pickup created shipment', () => {
+    it('returns the action for a driver in the configured fulfillment account on a network request_pickup created shipment', () => {
         const fulfillmentAccountId = '507f1f77bcf86cd799439ccc';
         const action = shipmentsService.resolveScannerAction(
             buildResult({
@@ -83,7 +125,7 @@ describe('shipments.service resolveScannerAction', () => {
                     user_id: null,
                 },
             }),
-            { _id: fulfillmentAccountId }
+            buildDriverContext(fulfillmentAccountId)
         );
 
         expect(action).not.toBeNull();
@@ -91,13 +133,117 @@ describe('shipments.service resolveScannerAction', () => {
         expect(action.endpoint.endsWith('/pickup-from-sender')).toBe(true);
     });
 
-    it('returns null when account is missing', () => {
+    it('returns null when an admin in the fulfillment account scans a network request_pickup shipment', () => {
+        const fulfillmentAccountId = '507f1f77bcf86cd799439ccc';
+        const action = shipmentsService.resolveScannerAction(
+            buildResult({
+                fulfillment_type: 'network',
+                handover_method: 'request_pickup',
+                owner_account_id: accountId,
+                fulfillment_account_id: fulfillmentAccountId,
+                current_holder: {
+                    holder_type: 'account',
+                    account_id: accountId,
+                    location_id: null,
+                    user_id: null,
+                },
+            }),
+            buildAdminContext(fulfillmentAccountId)
+        );
+
+        expect(action).toBeNull();
+    });
+
+    it('returns null when the driver role belongs to a different account than the controlling account', () => {
+        const fulfillmentAccountId = '507f1f77bcf86cd799439ccc';
+        const action = shipmentsService.resolveScannerAction(
+            buildResult({
+                fulfillment_type: 'network',
+                handover_method: 'request_pickup',
+                owner_account_id: accountId,
+                fulfillment_account_id: fulfillmentAccountId,
+                current_holder: {
+                    holder_type: 'account',
+                    account_id: accountId,
+                    location_id: null,
+                    user_id: null,
+                },
+            }),
+            // active account is the fulfillment account, but driver role is for a different account
+            {
+                account: { _id: fulfillmentAccountId },
+                user: { user_id: driverUserId },
+                userRoles: [
+                    {
+                        user_id: driverUserId,
+                        account_id: otherAccountId,
+                        role: 'driver',
+                        is_active: true,
+                        is_deleted: false,
+                    },
+                ],
+            }
+        );
+
+        expect(action).toBeNull();
+    });
+
+    it('returns null when the driver role is inactive', () => {
+        const action = shipmentsService.resolveScannerAction(
+            buildResult(),
+            {
+                account: { _id: accountId },
+                user: { user_id: driverUserId },
+                userRoles: [
+                    {
+                        user_id: driverUserId,
+                        account_id: accountId,
+                        role: 'driver',
+                        is_active: false,
+                        is_deleted: false,
+                    },
+                ],
+            }
+        );
+
+        expect(action).toBeNull();
+    });
+
+    it('returns null when the context is missing pieces', () => {
+        // null context
         expect(shipmentsService.resolveScannerAction(buildResult(), null)).toBeNull();
+        // empty context
         expect(shipmentsService.resolveScannerAction(buildResult(), {})).toBeNull();
+        // missing account
+        expect(
+            shipmentsService.resolveScannerAction(buildResult(), {
+                user: { user_id: driverUserId },
+                userRoles: [
+                    { user_id: driverUserId, account_id: accountId, role: 'driver', is_active: true },
+                ],
+            })
+        ).toBeNull();
+        // missing user
+        expect(
+            shipmentsService.resolveScannerAction(buildResult(), {
+                account: { _id: accountId },
+                userRoles: [
+                    { user_id: driverUserId, account_id: accountId, role: 'driver', is_active: true },
+                ],
+            })
+        ).toBeNull();
+        // missing userRoles
+        expect(
+            shipmentsService.resolveScannerAction(buildResult(), {
+                account: { _id: accountId },
+                user: { user_id: driverUserId },
+            })
+        ).toBeNull();
     });
 
     it('returns null when result is missing', () => {
-        expect(shipmentsService.resolveScannerAction(null, { _id: accountId })).toBeNull();
-        expect(shipmentsService.resolveScannerAction({}, { _id: accountId })).toBeNull();
+        expect(shipmentsService.resolveScannerAction(null, buildDriverContext())).toBeNull();
+        expect(shipmentsService.resolveScannerAction({}, buildDriverContext())).toBeNull();
     });
 });
+

@@ -1702,12 +1702,57 @@ async function deliverToRecipient(shipmentId, { confirmation_method, proof_ref, 
 
 // Scanner action resolver. Decides whether the scanner-result endpoint
 // (GET /shipments/by-tracking/:tracking_id/scanner-result) should return an
-// action result instead of a Shipment View. Eligibility reuses the existing service-level authority (resolvePickupFromSenderControllingAccount)
-// so scanner preflight cannot drift from the confirm endpoint. Failures here
-// mean "no scanner action"; the confirm endpoint remains the final authority
-// and revalidates lifecycle, custody, account context, and payload on submit.
-function resolvePickupFromSenderActionEligibility(shipment, account) {
-    if (!shipment || !account || !account._id) {
+// action result instead of a Shipment View. Eligibility reuses the existing
+// service-level authority (resolvePickupFromSenderControllingAccount) so
+// scanner preflight cannot drift from the confirm endpoint. Preflight is
+// also actor-aware: an action is only returned when the current scanner
+// actor (req.user + req.userRoles) can actually execute it. Failures here
+// mean "no scanner action"; the confirm endpoint remains the final
+// authority and revalidates lifecycle, custody, account context, driver
+// membership, and payload on submit.
+function hasActiveDriverRoleInAccount(userRoles, userId, accountId) {
+    if (!Array.isArray(userRoles) || !userId || !accountId) {
+        return false;
+    }
+
+    const userIdStr = String(userId);
+    const accountIdStr = String(accountId);
+
+    return userRoles.some((ur) => {
+        if (!ur || ur.role !== 'driver') {
+            return false;
+        }
+        if (ur.is_active !== true) {
+            return false;
+        }
+        if (ur.is_deleted === true) {
+            return false;
+        }
+        const ownerId = ur.user_id?._id ? String(ur.user_id._id) : (ur.user_id ? String(ur.user_id) : null);
+        if (ownerId && ownerId !== userIdStr) {
+            return false;
+        }
+        const ownerAccountId = ur.account_id?._id
+            ? String(ur.account_id._id)
+            : (ur.account_id ? String(ur.account_id) : null);
+        return ownerAccountId === accountIdStr;
+    });
+}
+
+function resolvePickupFromSenderActionEligibility(shipment, context) {
+    if (!shipment) {
+        return false;
+    }
+
+    const account = context?.account;
+    const user = context?.user;
+    const userRoles = context?.userRoles;
+
+    if (!account || !account._id) {
+        return false;
+    }
+
+    if (!user || !user.user_id) {
         return false;
     }
 
@@ -1715,22 +1760,24 @@ function resolvePickupFromSenderActionEligibility(shipment, account) {
         return false;
     }
 
+    let controllingAccountId;
     try {
-        resolvePickupFromSenderControllingAccount(shipment, account);
-        return true;
+        controllingAccountId = resolvePickupFromSenderControllingAccount(shipment, account);
     } catch (error) {
         return false;
     }
+
+    return hasActiveDriverRoleInAccount(userRoles, user.user_id, controllingAccountId);
 }
 
-function resolveScannerAction(result, account) {
+function resolveScannerAction(result, context) {
     if (!result || !result.shipment) {
         return null;
     }
 
     const { shipment } = result;
 
-    if (resolvePickupFromSenderActionEligibility(shipment, account)) {
+    if (resolvePickupFromSenderActionEligibility(shipment, context)) {
         return {
             key: 'shipment.pickup_from_sender',
             screen: 'confirm',

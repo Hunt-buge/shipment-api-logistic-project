@@ -624,7 +624,12 @@ async function getShipmentScannerResultByTrackingId(req, res) {
             });
         }
 
-        const action = shipmentsService.resolveScannerAction(result, req.account);
+        const action = shipmentsService.resolveScannerAction(result, {
+            account: req.account,
+            user: req.user,
+            userRoles: req.userRoles,
+            activeMembership: req.activeMembership,
+        });
 
         const data = action
             ? {
