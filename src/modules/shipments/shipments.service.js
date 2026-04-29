@@ -1700,9 +1700,9 @@ async function deliverToRecipient(shipmentId, { confirmation_method, proof_ref, 
     return { shipment: updatedShipment, packages };
 }
 
-// Scanner action resolver. Decides whether the by-tracking endpoint should
-// return an action result instead of a Shipment View. Eligibility reuses the
-// existing service-level authority (resolvePickupFromSenderControllingAccount)
+// Scanner action resolver. Decides whether the scanner-result endpoint
+// (GET /shipments/by-tracking/:tracking_id/scanner-result) should return an
+// action result instead of a Shipment View. Eligibility reuses the existing service-level authority (resolvePickupFromSenderControllingAccount)
 // so scanner preflight cannot drift from the confirm endpoint. Failures here
 // mean "no scanner action"; the confirm endpoint remains the final authority
 // and revalidates lifecycle, custody, account context, and payload on submit.

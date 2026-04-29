@@ -602,6 +602,28 @@ async function getShipmentByTrackingId(req, res) {
             });
         }
 
+        return res.status(200).json({
+            message_key: messageKeys.success.shipmentFetched,
+            message: mapReadableMessage(messageKeys.success.shipmentFetched),
+            data: formatShipmentView(result, req.account),
+        });
+    } catch (error) {
+        return handleShipmentError(res, error, 400);
+    }
+}
+
+async function getShipmentScannerResultByTrackingId(req, res) {
+    try {
+        const { tracking_id } = req.params;
+        const result = await shipmentsService.getShipmentByTrackingId(tracking_id);
+
+        if (!result) {
+            return res.status(404).json({
+                message_key: messageKeys.validation.shipmentNotFound,
+                message: mapReadableMessage(messageKeys.validation.shipmentNotFound),
+            });
+        }
+
         const action = shipmentsService.resolveScannerAction(result, req.account);
 
         const data = action
@@ -1049,5 +1071,6 @@ module.exports = {
     generateLabels,
     getShipmentById,
     getShipmentByTrackingId,
+    getShipmentScannerResultByTrackingId,
     listShipments,
 };
