@@ -1,4 +1,58 @@
-function mapReadableMessage(key) {
+// Arabic localization for the user-facing labels used by Shipment View and
+// scanner-result responses. Only contains keys that surface as `label` values
+// in those payloads plus the top-level success/validation messages those
+// endpoints emit; any unmapped key safely falls back to the English string.
+const arMessages = {
+    'success.shipment_fetched': 'تم جلب الشحنة بنجاح',
+    'validation.shipment_not_found': 'لم يتم العثور على الشحنة',
+
+    'shipment.view.restriction_message': 'بعض التفاصيل محدودة بناءً على صلاحياتك.',
+    'shipment.read_only.completed': 'هذه الشحنة مكتملة.',
+    'shipment.read_only.not_involved': 'يمكنك عرض تفاصيل التتبع، لكن هذه الشحنة تتم إدارتها من قبل حساب آخر.',
+    'shipment.read_only.not_your_turn': 'لا يلزم أي إجراء من حسابك حالياً.',
+    'shipment.read_only.wrong_location': 'هذه الشحنة مرتبطة بحسابك، لكن ليس بهذا الموقع.',
+
+    'shipment.status.unavailable': 'حالة الشحنة غير متاحة',
+    'shipment.status.created': 'تم إنشاء الشحنة',
+    'shipment.status.ready_for_pickup': 'جاهز للاستلام',
+    'shipment.status.in_transit': 'قيد النقل',
+    'shipment.status.out_for_delivery': 'في طريقه للتسليم',
+    'shipment.status.delivery_failed': 'فشل التسليم',
+    'shipment.status.delivered': 'تم التسليم',
+    'shipment.status.returning': 'قيد الإرجاع',
+    'shipment.status.returned': 'تم الإرجاع',
+    'shipment.status.cancelled': 'ملغاة',
+
+    'shipment.holder.account': 'حساب',
+    'shipment.holder.location': 'موقع',
+    'shipment.holder.driver': 'سائق',
+    'shipment.holder.branch': 'فرع',
+    'shipment.holder.operations': 'العمليات',
+    'shipment.holder.recipient': 'المستلم',
+
+    'shipment.handover_method.request_pickup': 'طلب استلام',
+    'shipment.handover_method.drop_off': 'تسليم في الموقع',
+
+    'shipment.delivery_type.to_address': 'إلى العنوان',
+    'shipment.delivery_type.pickup_location': 'موقع الاستلام',
+
+    'shipment.timeline.created': 'تم إنشاء الشحنة',
+    'shipment.timeline.picked_up_or_received': 'تم الاستلام',
+    'shipment.timeline.in_transit': 'قيد النقل',
+    'shipment.timeline.out_for_delivery': 'في طريقه للتسليم',
+    'shipment.timeline.delivered': 'تم التسليم',
+
+    'shipment.delivery_requirement.cod_required': 'الدفع عند الاستلام مطلوب',
+    'shipment.city.origin_unavailable': 'المدينة الأصلية غير متاحة',
+    'shipment.city.destination_unavailable': 'مدينة الوجهة غير متاحة',
+
+    'shipment.action.pickup_from_sender.label': 'استلام الشحنة',
+};
+
+function mapReadableMessage(key, locale) {
+    if (locale === 'ar' && Object.prototype.hasOwnProperty.call(arMessages, key)) {
+        return arMessages[key];
+    }
     const messages = {
         'validation.name_required': 'Name is required',
         'validation.account_type_invalid': 'Invalid account type',

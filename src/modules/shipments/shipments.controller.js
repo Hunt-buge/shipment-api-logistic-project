@@ -1,6 +1,7 @@
 const shipmentsService = require('./shipments.service');
 const { messageKeys } = require('../../config/messageKeys');
 const { mapReadableMessage } = require('../../utils/responseMessages');
+const { resolveLocale } = require('../../utils/locale');
 
 function formatShipment(shipment) {
     return {
@@ -593,19 +594,20 @@ async function getShipmentById(req, res) {
 async function getShipmentByTrackingId(req, res) {
     try {
         const { tracking_id } = req.params;
+        const locale = resolveLocale(req);
         const result = await shipmentsService.getShipmentByTrackingId(tracking_id);
 
         if (!result) {
             return res.status(404).json({
                 message_key: messageKeys.validation.shipmentNotFound,
-                message: mapReadableMessage(messageKeys.validation.shipmentNotFound),
+                message: mapReadableMessage(messageKeys.validation.shipmentNotFound, locale),
             });
         }
 
         return res.status(200).json({
             message_key: messageKeys.success.shipmentFetched,
-            message: mapReadableMessage(messageKeys.success.shipmentFetched),
-            data: formatShipmentView(result, req.account),
+            message: mapReadableMessage(messageKeys.success.shipmentFetched, locale),
+            data: formatShipmentView(result, req.account, locale),
         });
     } catch (error) {
         return handleShipmentError(res, error, 400);
@@ -615,12 +617,13 @@ async function getShipmentByTrackingId(req, res) {
 async function getShipmentScannerResultByTrackingId(req, res) {
     try {
         const { tracking_id } = req.params;
+        const locale = resolveLocale(req);
         const result = await shipmentsService.getShipmentByTrackingId(tracking_id);
 
         if (!result) {
             return res.status(404).json({
                 message_key: messageKeys.validation.shipmentNotFound,
-                message: mapReadableMessage(messageKeys.validation.shipmentNotFound),
+                message: mapReadableMessage(messageKeys.validation.shipmentNotFound, locale),
             });
         }
 
@@ -634,17 +637,17 @@ async function getShipmentScannerResultByTrackingId(req, res) {
         const data = action
             ? {
                 result_type: 'action',
-                action: buildScannerActionEnvelope(action),
-                shipment: buildScannerActionShipment(result),
+                action: buildScannerActionEnvelope(action, locale),
+                shipment: buildScannerActionShipment(result, locale),
             }
             : {
                 result_type: 'shipment_view',
-                shipment_view: formatShipmentView(result, req.account),
+                shipment_view: formatShipmentView(result, req.account, locale),
             };
 
         return res.status(200).json({
             message_key: messageKeys.success.shipmentFetched,
-            message: mapReadableMessage(messageKeys.success.shipmentFetched),
+            message: mapReadableMessage(messageKeys.success.shipmentFetched, locale),
             data,
         });
     } catch (error) {
@@ -658,41 +661,41 @@ const SCANNER_ACTION_LABEL_KEYS = {
     },
 };
 
-function buildScannerActionEnvelope(action) {
+function buildScannerActionEnvelope(action, locale) {
     const labels = SCANNER_ACTION_LABEL_KEYS[action.key] || {};
 
     return {
         key: action.key,
-        label: labels.labelKey ? mapReadableMessage(labels.labelKey) : '',
+        label: labels.labelKey ? mapReadableMessage(labels.labelKey, locale) : '',
         screen: action.screen,
         method: action.method,
         endpoint: action.endpoint,
     };
 }
 
-function buildScannerActionShipment(result) {
+function buildScannerActionShipment(result, locale) {
     const { shipment, packages } = result;
 
     const payload = {
         id: String(shipment._id),
         tracking_id: shipment.tracking_id,
         from_city: shipment.from_city_name
-            || mapReadableMessage(messageKeys.shipmentView.originUnavailable),
+            || mapReadableMessage(messageKeys.shipmentView.originUnavailable, locale),
         to_city: shipment.to_city_name
-            || mapReadableMessage(messageKeys.shipmentView.destinationUnavailable),
+            || mapReadableMessage(messageKeys.shipmentView.destinationUnavailable, locale),
         package_count: shipment.package_count,
     };
 
     if (shipment.current_status) {
-        payload.current_status = formatShipmentStatus(shipment.current_status);
+        payload.current_status = formatShipmentStatus(shipment.current_status, locale);
     }
 
-    const deliveryType = formatDeliveryType(shipment.delivery_type);
+    const deliveryType = formatDeliveryType(shipment.delivery_type, locale);
     if (deliveryType) {
         payload.delivery_type = deliveryType;
     }
 
-    const handoverMethod = formatHandoverMethod(shipment.handover_method);
+    const handoverMethod = formatHandoverMethod(shipment.handover_method, locale);
     if (handoverMethod) {
         payload.handover_method = handoverMethod;
     }
@@ -714,12 +717,12 @@ function buildScannerActionShipment(result) {
         payload.delivery_address = addressParts.join(', ');
     }
 
-    const holder = formatCurrentHolder(shipment.current_holder);
+    const holder = formatCurrentHolder(shipment.current_holder, locale);
     if (holder) {
         payload.current_holder = holder;
     }
 
-    const requirements = buildDeliveryRequirements(shipment);
+    const requirements = buildDeliveryRequirements(shipment, locale);
     if (requirements.length > 0) {
         payload.delivery_requirements = requirements;
     }
@@ -730,7 +733,7 @@ function buildScannerActionShipment(result) {
     }
 
     if (Array.isArray(packages) && packages.length > 0) {
-        payload.packages = packages.map(buildPackageEntry);
+        payload.packages = packages.map((pkg) => buildPackageEntry(pkg, locale));
     }
 
     return payload;
@@ -801,15 +804,15 @@ const SHIPMENT_STATUS_KEYS = {
 
 const COMPLETED_STATUSES = new Set(['delivered', 'returned', 'cancelled']);
 
-function formatShipmentStatus(status) {
+function formatShipmentStatus(status, locale) {
     const raw = status ? String(status) : '';
     const entry = SHIPMENT_STATUS_KEYS[raw];
     if (entry) {
-        return { key: entry.key, label: mapReadableMessage(entry.messageKey) };
+        return { key: entry.key, label: mapReadableMessage(entry.messageKey, locale) };
     }
     return {
         key: 'shipment.status.unavailable',
-        label: mapReadableMessage(messageKeys.shipmentView.statusUnavailable),
+        label: mapReadableMessage(messageKeys.shipmentView.statusUnavailable, locale),
     };
 }
 
@@ -822,9 +825,9 @@ const HOLDER_TYPE_KEYS = {
     recipient: { key: 'holder.recipient', messageKey: messageKeys.shipmentView.holderRecipient },
 };
 
-function formatHolderTypeDisplayValue(rawType) {
+function formatHolderTypeDisplayValue(rawType, locale) {
     const value = HOLDER_TYPE_KEYS[rawType] || HOLDER_TYPE_KEYS.account;
-    return { key: value.key, label: mapReadableMessage(value.messageKey) };
+    return { key: value.key, label: mapReadableMessage(value.messageKey, locale) };
 }
 
 const HANDOVER_METHOD_KEYS = {
@@ -832,13 +835,13 @@ const HANDOVER_METHOD_KEYS = {
     drop_off: { key: 'shipment.handover_method.drop_off', messageKey: messageKeys.shipmentView.handoverMethodDropOff },
 };
 
-function formatHandoverMethod(value) {
+function formatHandoverMethod(value, locale) {
     const raw = value ? String(value) : '';
     const entry = HANDOVER_METHOD_KEYS[raw];
     if (!entry) {
         return undefined;
     }
-    return { key: entry.key, label: mapReadableMessage(entry.messageKey) };
+    return { key: entry.key, label: mapReadableMessage(entry.messageKey, locale) };
 }
 
 const DELIVERY_TYPE_KEYS = {
@@ -846,13 +849,13 @@ const DELIVERY_TYPE_KEYS = {
     pickup_location: { key: 'shipment.delivery_type.pickup_location', messageKey: messageKeys.shipmentView.deliveryTypePickupLocation },
 };
 
-function formatDeliveryType(value) {
+function formatDeliveryType(value, locale) {
     const raw = value ? String(value) : '';
     const entry = DELIVERY_TYPE_KEYS[raw];
     if (!entry) {
         return undefined;
     }
-    return { key: entry.key, label: mapReadableMessage(entry.messageKey) };
+    return { key: entry.key, label: mapReadableMessage(entry.messageKey, locale) };
 }
 
 const TIMELINE_MILESTONES = [
@@ -875,7 +878,7 @@ const STATUS_TO_TIMELINE_INDEX = {
     cancelled: -1,
 };
 
-function buildShipmentTimeline(shipment) {
+function buildShipmentTimeline(shipment, locale) {
     const status = String(shipment.current_status || '');
     const currentIdx = Object.prototype.hasOwnProperty.call(STATUS_TO_TIMELINE_INDEX, status)
         ? STATUS_TO_TIMELINE_INDEX[status]
@@ -904,7 +907,7 @@ function buildShipmentTimeline(shipment) {
 
         const entry = {
             key: milestone.key,
-            label: mapReadableMessage(milestone.messageKey),
+            label: mapReadableMessage(milestone.messageKey, locale),
             status: entryStatus,
         };
 
@@ -918,18 +921,18 @@ function buildShipmentTimeline(shipment) {
     });
 }
 
-function buildDeliveryRequirements(shipment) {
+function buildDeliveryRequirements(shipment, locale) {
     const requirements = [];
     if (shipment && shipment.is_cod) {
         requirements.push({
             key: 'shipment.requirement.cod_required',
-            label: mapReadableMessage(messageKeys.shipmentView.deliveryRequirementCodRequired),
+            label: mapReadableMessage(messageKeys.shipmentView.deliveryRequirementCodRequired, locale),
         });
     }
     return requirements;
 }
 
-function formatCurrentHolder(holder) {
+function formatCurrentHolder(holder, locale) {
     if (!holder) {
         return undefined;
     }
@@ -940,7 +943,7 @@ function formatCurrentHolder(holder) {
 
     // display_name requires joins/lookups not available here. Omit until a
     // future read path resolves driver/location/recipient display names.
-    return { type: formatHolderTypeDisplayValue(normalized) };
+    return { type: formatHolderTypeDisplayValue(normalized, locale) };
 }
 
 function resolveReadOnlyReasonCode(shipment, account, visibility) {
@@ -978,7 +981,7 @@ function resolveReadOnlyReasonMessageKey(code) {
     }
 }
 
-function formatReadOnlyReason(code) {
+function formatReadOnlyReason(code, locale) {
     const messageKey = resolveReadOnlyReasonMessageKey(code);
     if (!messageKey) {
         return undefined;
@@ -986,38 +989,61 @@ function formatReadOnlyReason(code) {
     return {
         code,
         message_key: messageKey,
-        message: mapReadableMessage(messageKey),
+        message: mapReadableMessage(messageKey, locale),
     };
 }
 
-function buildBaseShipmentView(shipment) {
+function buildBaseShipmentView(shipment, locale) {
     return {
         tracking_id: shipment.tracking_id,
-        current_status: formatShipmentStatus(shipment.current_status),
+        current_status: formatShipmentStatus(shipment.current_status, locale),
         from_city: shipment.from_city_name
-            || mapReadableMessage(messageKeys.shipmentView.originUnavailable),
+            || mapReadableMessage(messageKeys.shipmentView.originUnavailable, locale),
         to_city: shipment.to_city_name
-            || mapReadableMessage(messageKeys.shipmentView.destinationUnavailable),
+            || mapReadableMessage(messageKeys.shipmentView.destinationUnavailable, locale),
         package_count: shipment.package_count,
-        timeline: buildShipmentTimeline(shipment),
+        timeline: buildShipmentTimeline(shipment, locale),
     };
 }
 
-function formatPackageStatusValue(status) {
+// Package statuses are mirrored from shipment custody states. Anything
+// outside this allowlist is omitted to avoid leaking raw system text as a
+// user-facing label.
+const PACKAGE_STATUS_KEYS = {
+    created: messageKeys.shipmentView.statusCreated,
+    ready_for_pickup: messageKeys.shipmentView.statusReadyForPickup,
+    in_transit: messageKeys.shipmentView.statusInTransit,
+    out_for_delivery: messageKeys.shipmentView.statusOutForDelivery,
+    delivery_failed: messageKeys.shipmentView.statusDeliveryFailed,
+    delivered: messageKeys.shipmentView.statusDelivered,
+    returning: messageKeys.shipmentView.statusReturning,
+    returned: messageKeys.shipmentView.statusReturned,
+    cancelled: messageKeys.shipmentView.statusCancelled,
+};
+
+function formatPackageStatusValue(status, locale) {
     if (!status) {
         return undefined;
     }
     const raw = String(status);
-    return { key: `shipment.package.status.${raw}`, label: raw };
+    const messageKey = PACKAGE_STATUS_KEYS[raw];
+    if (!messageKey) {
+        // Unknown package status: omit rather than leak the raw value.
+        return undefined;
+    }
+    return {
+        key: `shipment.package.status.${raw}`,
+        label: mapReadableMessage(messageKey, locale),
+    };
 }
 
-function buildPackageEntry(pkg) {
+function buildPackageEntry(pkg, locale) {
     const entry = { tracking_id: pkg.package_tracking_id };
     if (pkg.package_index !== undefined && pkg.package_index !== null) {
         entry.package_index = pkg.package_index;
     }
     if (pkg.status) {
-        const status = formatPackageStatusValue(pkg.status);
+        const status = formatPackageStatusValue(pkg.status, locale);
         if (status) {
             entry.status = status;
         }
@@ -1025,7 +1051,7 @@ function buildPackageEntry(pkg) {
     return entry;
 }
 
-function buildContextSection(shipment, packages) {
+function buildContextSection(shipment, packages, locale) {
     const context = {};
 
     if (shipment.recipient && shipment.recipient.name) {
@@ -1043,20 +1069,20 @@ function buildContextSection(shipment, packages) {
     }
 
     if (Array.isArray(packages) && packages.length > 0) {
-        context.packages = packages.map(buildPackageEntry);
+        context.packages = packages.map((pkg) => buildPackageEntry(pkg, locale));
     }
 
-    const holder = formatCurrentHolder(shipment.current_holder);
+    const holder = formatCurrentHolder(shipment.current_holder, locale);
     if (holder) {
         context.current_holder = holder;
     }
 
-    const handoverMethod = formatHandoverMethod(shipment.handover_method);
+    const handoverMethod = formatHandoverMethod(shipment.handover_method, locale);
     if (handoverMethod) {
         context.handover_method = handoverMethod;
     }
 
-    const requirements = buildDeliveryRequirements(shipment);
+    const requirements = buildDeliveryRequirements(shipment, locale);
     if (requirements.length > 0) {
         context.delivery_requirements = requirements;
     }
@@ -1068,13 +1094,13 @@ function buildContextSection(shipment, packages) {
     return context;
 }
 
-function formatShipmentView(result, account) {
+function formatShipmentView(result, account, locale) {
     const { shipment, packages } = result;
     const visibility = isShipmentContextVisibleToActiveAccount(shipment, account)
         ? 'context'
         : 'base';
 
-    const base = buildBaseShipmentView(shipment);
+    const base = buildBaseShipmentView(shipment, locale);
     const reasonCode = resolveReadOnlyReasonCode(shipment, account, visibility);
 
     const response = {
@@ -1084,17 +1110,18 @@ function formatShipmentView(result, account) {
 
     if (visibility === 'base') {
         response.restriction_message = mapReadableMessage(
-            messageKeys.shipmentView.restrictionMessage
+            messageKeys.shipmentView.restrictionMessage,
+            locale
         );
     }
 
-    const reason = formatReadOnlyReason(reasonCode);
+    const reason = formatReadOnlyReason(reasonCode, locale);
     if (reason) {
         response.read_only_reason = reason;
     }
 
     if (visibility === 'context') {
-        response.context = buildContextSection(shipment, packages);
+        response.context = buildContextSection(shipment, packages, locale);
     }
 
     return response;
