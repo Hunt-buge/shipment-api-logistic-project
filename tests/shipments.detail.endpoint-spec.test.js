@@ -868,6 +868,18 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             expect(data.result_type).toBe('action');
             expect(data.shipment_view).toBeUndefined();
 
+            // Controller MUST forward scanner actor context (account, user,
+            // userRoles, activeMembership) to the service so executability
+            // can be checked. It must NOT pass req.account alone.
+            expect(shipmentsService.resolveScannerAction).toHaveBeenCalledTimes(1);
+            const [, contextArg] = shipmentsService.resolveScannerAction.mock.calls[0];
+            expect(contextArg).toEqual(expect.objectContaining({
+                account: expect.objectContaining({ _id: ACTOR_ACCOUNT_ID }),
+                user: expect.objectContaining({ user_id: expect.any(String) }),
+                userRoles: expect.any(Array),
+                activeMembership: expect.objectContaining({ role: expect.any(String) }),
+            }));
+
             expect(data.action).toEqual({
                 key: 'shipment.pickup_from_sender',
                 label: 'Pick up shipment',
