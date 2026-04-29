@@ -213,7 +213,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
         expect(response.body.data).toMatchObject({
             visibility: 'context',
             tracking_id: '999999999999',
-            current_status: 'In Transit',
+            current_status: { key: 'shipment.status.in_transit', label: 'In Transit' },
             from_city: 'Hama',
             to_city: 'Damascus',
             package_count: 1,
@@ -221,7 +221,9 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
         expect(Array.isArray(response.body.data.timeline)).toBe(true);
         expect(response.body.data.context).toBeDefined();
         expect(response.body.data.context.recipient_name).toBe('Recipient');
-        expect(response.body.data.context.current_holder).toEqual({ type: 'location' });
+        expect(response.body.data.context.current_holder).toEqual({
+            type: { key: 'holder.location', label: 'Location' },
+        });
         expect(response.body.data.context.packages).toEqual([
             { tracking_id: '999999999999-01', package_index: 1 },
         ]);
@@ -678,8 +680,16 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             expect(data.context.recipient_phone).toBe('0937654321');
             expect(data.context.delivery_address).toBe('Mazzeh, Street 1');
             expect(data.context.cod_amount).toBe(2500);
-            expect(data.context.delivery_requirements).toContain('COD required');
-            expect(data.context.current_holder).toEqual({ type: 'location' });
+            expect(data.context.delivery_requirements).toEqual([
+                { key: 'shipment.requirement.cod_required', label: 'COD required' },
+            ]);
+            expect(data.context.current_holder).toEqual({
+                type: { key: 'holder.location', label: 'Location' },
+            });
+            expect(data.context.handover_method).toEqual({
+                key: 'shipment.handover_method.drop_off',
+                label: 'Drop off',
+            });
             // No pricing/relationship internals at top level or inside context.
             expect(data.unit_price).toBeUndefined();
             expect(data.total_amount).toBeUndefined();
@@ -689,35 +699,41 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             expect(data.context.unit_price).toBeUndefined();
         });
 
-        it('current_status is normalized to a user-facing display value', async () => {
+        it('current_status is normalized to a DisplayValue', async () => {
             setupShipment({ current_status: 'out_for_delivery' });
             mockActiveAccountId = INVOLVED_ACCOUNT_ID;
 
             const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
 
-            expect(response.body.data.current_status).toBe('Out for Delivery');
+            expect(response.body.data.current_status).toEqual({
+                key: 'shipment.status.out_for_delivery',
+                label: 'Out for Delivery',
+            });
         });
 
-        it('unknown current_status falls back to "Shipment status unavailable"', async () => {
+        it('unknown current_status falls back to a stable unavailable DisplayValue', async () => {
             setupShipment({ current_status: 'mystery_status' });
             mockActiveAccountId = INVOLVED_ACCOUNT_ID;
 
             const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
 
-            expect(response.body.data.current_status).toBe('Shipment status unavailable');
+            expect(response.body.data.current_status).toEqual({
+                key: 'shipment.status.unavailable',
+                label: 'Shipment status unavailable',
+            });
         });
 
-        it('missing/null current_status falls back to "Shipment status unavailable"', async () => {
+        it('missing/null current_status falls back to a stable unavailable DisplayValue', async () => {
             setupShipment({ current_status: null });
             mockActiveAccountId = INVOLVED_ACCOUNT_ID;
 
             const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
 
             expect(response.status).toBe(200);
-            expect(response.body.data.current_status).toBe('Shipment status unavailable');
-            // Raw null/empty must not leak through.
-            expect(response.body.data.current_status).not.toBeNull();
-            expect(response.body.data.current_status).not.toBe('');
+            expect(response.body.data.current_status).toEqual({
+                key: 'shipment.status.unavailable',
+                label: 'Shipment status unavailable',
+            });
         });
 
         it('timeline uses stable non-sensitive keys and human-readable labels', async () => {
@@ -748,13 +764,15 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             expect(timeline[4].status).toBe('pending');
         });
 
-        it('delivery_requirements contains "COD required" when is_cod is true', async () => {
+        it('delivery_requirements is a DisplayValue[] containing the COD required entry when is_cod is true', async () => {
             setupShipment({ is_cod: true, cod_amount: 1000 });
             mockActiveAccountId = INVOLVED_ACCOUNT_ID;
 
             const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
 
-            expect(response.body.data.context.delivery_requirements).toEqual(['COD required']);
+            expect(response.body.data.context.delivery_requirements).toEqual([
+                { key: 'shipment.requirement.cod_required', label: 'COD required' },
+            ]);
         });
 
         it('cod_amount is exposed only in Context View', async () => {
@@ -902,6 +920,26 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                 { tracking_id: `${trackingId}-01`, package_index: 1 },
             ]);
 
+            // Display-safe operational context.
+            expect(data.shipment.current_status).toEqual({
+                key: 'shipment.status.created',
+                label: 'Shipment Created',
+            });
+            expect(data.shipment.current_holder).toEqual({
+                type: { key: 'holder.account', label: 'Account' },
+            });
+            expect(data.shipment.handover_method).toEqual({
+                key: 'shipment.handover_method.drop_off',
+                label: 'Drop off',
+            });
+            expect(data.shipment.delivery_type).toEqual({
+                key: 'shipment.delivery_type.to_address',
+                label: 'To address',
+            });
+            expect(data.shipment.delivery_requirements).toEqual([
+                { key: 'shipment.requirement.cod_required', label: 'COD required' },
+            ]);
+
             // Action endpoint must end with the confirm path.
             expect(data.action.endpoint.endsWith('/pickup-from-sender')).toBe(true);
 
@@ -909,11 +947,23 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             expect(data.shipment.owner_account_id).toBeUndefined();
             expect(data.shipment.operator_account_id).toBeUndefined();
             expect(data.shipment.fulfillment_account_id).toBeUndefined();
-            expect(data.shipment.current_holder).toBeUndefined();
+            // current_holder must be the safe ShipmentHolderDisplay only — no raw fields.
+            expect(data.shipment.current_holder.account_id).toBeUndefined();
+            expect(data.shipment.current_holder.location_id).toBeUndefined();
+            expect(data.shipment.current_holder.user_id).toBeUndefined();
+            expect(data.shipment.current_holder.holder_type).toBeUndefined();
             expect(data.shipment.active_assignment).toBeUndefined();
             expect(data.shipment.status_reason_code).toBeUndefined();
             expect(data.shipment.read_only_reason).toBeUndefined();
             expect(data.read_only_reason).toBeUndefined();
+
+            // Action object shape MUST be exactly { key, label, screen, method, endpoint }.
+            expect(Object.keys(data.action).sort()).toEqual(
+                ['endpoint', 'key', 'label', 'method', 'screen'].sort()
+            );
+            expect(data.action.type).toBeUndefined();
+            expect(data.action.confirmation).toBeUndefined();
+            expect(data.action.confirmation_type).toBeUndefined();
         });
 
         it('falls back to shipment_view envelope when no action applies', async () => {
