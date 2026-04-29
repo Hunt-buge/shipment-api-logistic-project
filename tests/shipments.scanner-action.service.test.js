@@ -209,6 +209,55 @@ describe('shipments.service resolveScannerAction', () => {
         expect(action).toBeNull();
     });
 
+    it('returns null when the driver role is soft-deleted (is_deleted=true)', () => {
+        // Soft-deleted driver memberships must NEVER yield a scanner action,
+        // even when is_active is still true on the row. This guards against
+        // resurrected access for a user whose driver role was removed.
+        const action = shipmentsService.resolveScannerAction(
+            buildResult(),
+            {
+                account: { _id: accountId },
+                user: { user_id: driverUserId },
+                userRoles: [
+                    {
+                        user_id: driverUserId,
+                        account_id: accountId,
+                        role: 'driver',
+                        is_active: true,
+                        is_deleted: true,
+                    },
+                ],
+            }
+        );
+
+        expect(action).toBeNull();
+    });
+
+    it('returns null when the scanner actor only has an operations role (no driver role)', () => {
+        // Operations is an account-side role; it must not unlock the
+        // driver-only pickup_from_sender scanner action. The confirm endpoint
+        // is still the ultimate authority, but preflight must already refuse
+        // here so the operations user does not see a driver action in the UI.
+        const action = shipmentsService.resolveScannerAction(
+            buildResult(),
+            {
+                account: { _id: accountId },
+                user: { user_id: '507f1f77bcf86cd799439333' },
+                userRoles: [
+                    {
+                        user_id: '507f1f77bcf86cd799439333',
+                        account_id: accountId,
+                        role: 'operations',
+                        is_active: true,
+                        is_deleted: false,
+                    },
+                ],
+            }
+        );
+
+        expect(action).toBeNull();
+    });
+
     it('returns null when the context is missing pieces', () => {
         // null context
         expect(shipmentsService.resolveScannerAction(buildResult(), null)).toBeNull();
