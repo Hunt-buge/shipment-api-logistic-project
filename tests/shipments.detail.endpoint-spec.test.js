@@ -287,6 +287,15 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
         expect(shipmentsService.getShipmentByTrackingId).not.toHaveBeenCalled();
     });
 
+    it('returns validation_failed for invalid tracking id on scanner-result route', async () => {
+        const response = await request(app).get('/shipments/by-tracking/TRK-001/scanner-result');
+
+        expect(response.status).toBe(400);
+        expect(response.body.message).toBe('validation_failed');
+        expect(shipmentsService.getShipmentByTrackingId).not.toHaveBeenCalled();
+        expect(shipmentsService.resolveScannerAction).not.toHaveBeenCalled();
+    });
+
     it('blocks non-operator admin access to detail endpoints', async () => {
         mockDenyOperatorAdmin = true;
 
