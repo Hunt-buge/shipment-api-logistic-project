@@ -5,9 +5,12 @@ const shipmentLabelsRepository = require('../shipment_labels/shipment_labels.rep
 const shipmentTransferLogsRepository = require('./shipment_transfer_logs.repository');
 const userRolesRepository = require('../user_roles/user_roles.repository');
 const accountsService = require('../accounts/accounts.service');
+const accountsRepository = require('../accounts/accounts.repository');
 const destinationsRepository = require('../destinations/destinations.repository');
 const packageTypesService = require('../package_types/package_types.service');
 const locationsService = require('../locations/locations.service');
+const locationsRepository = require('../locations/locations.repository');
+const usersRepository = require('../users/users.repository');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
 const labelLockRepository = require('./label/locks/shipment_label_lock.repository');
 const { buildShipmentLabelTemplateData } = require('./label/helpers/labelTemplateData');
@@ -1066,19 +1069,59 @@ async function getShipmentById(id) {
     return { shipment, packages };
 }
 
-async function getShipmentByTrackingId(tracking_id) {
+async function getShipmentByTrackingId(tracking_id, options = {}) {
     const shipment = await shipmentsRepository.findByTrackingId(tracking_id);
 
     if (!shipment) {
         return null;
     }
 
-    const [packages] = await Promise.all([
+    const [packages, , holder_display_name] = await Promise.all([
         shipmentPackagesRepository.findByShipmentId(shipment._id),
         attachCityNames(shipment),
+        resolveHolderDisplayName(shipment.current_holder, options.locale),
     ]);
 
-    return { shipment, packages };
+    return { shipment, packages, holder_display_name };
+}
+
+// Resolve a safe, user-facing display name for the shipment's current holder
+// without leaking any internal identifiers. Returns undefined when the
+// underlying record is missing or has no usable name; callers should omit
+// `display_name` from the response in that case.
+async function resolveHolderDisplayName(holder, locale) {
+    if (!holder) return undefined;
+
+    const type = String(holder.holder_type || '');
+    try {
+        if (type === 'account' && holder.account_id) {
+            const account = await accountsRepository.findById(holder.account_id);
+            return account?.name || undefined;
+        }
+        if ((type === 'location' || type === 'branch') && holder.location_id) {
+            const location = await locationsRepository.findById(holder.location_id);
+            if (!location) return undefined;
+            if (locale === 'ar' && location.name_ar) {
+                return location.name_ar;
+            }
+            return location.name || undefined;
+        }
+        if ((type === 'driver' || type === 'user') && holder.user_id) {
+            const user = await usersRepository.findById(holder.user_id);
+            if (!user) return undefined;
+            const fullName = [user.first_name, user.last_name]
+                .filter(Boolean)
+                .map((part) => String(part).trim())
+                .filter(Boolean)
+                .join(' ');
+            return fullName || undefined;
+        }
+    } catch (_) {
+        // Holder lookups must never break the read path. Fall through to omit.
+        return undefined;
+    }
+
+    return undefined;
 }
 
 function requireAssignableShipment(shipment) {
