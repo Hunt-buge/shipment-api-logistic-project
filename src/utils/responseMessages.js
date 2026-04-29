@@ -215,6 +215,8 @@ function mapReadableMessage(key) {
         'shipment.read_only.wrong_location': 'This shipment is linked to your account, but not this location.',
         'shipment.status.unavailable': 'Shipment status unavailable',
         'shipment.delivery_requirement.cod_required': 'COD required',
+        'shipment.city.origin_unavailable': 'Origin unavailable',
+        'shipment.city.destination_unavailable': 'Destination unavailable',
 
     };
 

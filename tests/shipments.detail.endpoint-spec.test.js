@@ -236,7 +236,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
         expect(shipmentsService.getShipmentByTrackingId).toHaveBeenCalledWith('999999999999');
     });
 
-    it('GET /shipments/by-tracking/:tracking_id returns null from_city/to_city when service did not resolve them', async () => {
+    it('GET /shipments/by-tracking/:tracking_id returns city fallback strings when service did not resolve them', async () => {
         shipmentsService.getShipmentByTrackingId.mockResolvedValue({
             shipment: buildShipment({ tracking_id: '999999999999' }),
             packages: [],
@@ -245,8 +245,15 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
         const response = await request(app).get('/shipments/by-tracking/999999999999');
 
         expect(response.status).toBe(200);
-        expect(response.body.data.from_city).toBeNull();
-        expect(response.body.data.to_city).toBeNull();
+        expect(response.body.data.from_city).toBe('Origin unavailable');
+        expect(response.body.data.to_city).toBe('Destination unavailable');
+        expect(typeof response.body.data.from_city).toBe('string');
+        expect(typeof response.body.data.to_city).toBe('string');
+        // Legacy raw city name fields must not be reintroduced.
+        expect(response.body.data.from_city_name).toBeUndefined();
+        expect(response.body.data.from_city_name_ar).toBeUndefined();
+        expect(response.body.data.to_city_name).toBeUndefined();
+        expect(response.body.data.to_city_name_ar).toBeUndefined();
     });
 
     it('returns 404 when shipment is not found by id', async () => {
@@ -683,6 +690,19 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
 
             expect(response.body.data.current_status).toBe('Shipment status unavailable');
+        });
+
+        it('missing/null current_status falls back to "Shipment status unavailable"', async () => {
+            setupShipment({ current_status: null });
+            mockActiveAccountId = INVOLVED_ACCOUNT_ID;
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.current_status).toBe('Shipment status unavailable');
+            // Raw null/empty must not leak through.
+            expect(response.body.data.current_status).not.toBeNull();
+            expect(response.body.data.current_status).not.toBe('');
         });
 
         it('timeline uses stable non-sensitive keys and human-readable labels', async () => {

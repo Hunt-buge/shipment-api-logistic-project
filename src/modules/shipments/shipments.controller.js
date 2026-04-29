@@ -823,8 +823,10 @@ function buildBaseShipmentView(shipment) {
     return {
         tracking_id: shipment.tracking_id,
         current_status: formatShipmentStatus(shipment.current_status),
-        from_city: shipment.from_city_name ?? null,
-        to_city: shipment.to_city_name ?? null,
+        from_city: shipment.from_city_name
+            || mapReadableMessage(messageKeys.shipmentView.originUnavailable),
+        to_city: shipment.to_city_name
+            || mapReadableMessage(messageKeys.shipmentView.destinationUnavailable),
         package_count: shipment.package_count,
         timeline: buildShipmentTimeline(shipment),
     };
