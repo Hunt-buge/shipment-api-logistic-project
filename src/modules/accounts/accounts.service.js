@@ -5,11 +5,10 @@ const destinationsRepository = require('../destinations/destinations.repository'
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
 const mongoose = require('mongoose');
 
-async function createAccount({ name, account_type, account_profile }) {
+async function createAccount({ name, account_type }) {
   return accountsRepository.createAccount({
     name,
     account_type,
-    account_profile,
   });
 }
 
@@ -76,20 +75,6 @@ async function updateAccount(id, payload) {
 
   if (typeof payload.is_active === 'boolean') {
     updates.is_active = payload.is_active;
-  }
-
-  if (typeof payload.account_profile === 'string') {
-    const nextProfile = payload.account_profile;
-
-    if (!['business', 'individual'].includes(nextProfile)) {
-      throw new Error('invalid_account_profile');
-    }
-
-    if ((existing.account_type === 'operator' || existing.account_type === 'logistics') && nextProfile !== 'business') {
-      throw new Error('validation.account_profile_not_allowed_for_account_type');
-    }
-
-    updates.account_profile = nextProfile;
   }
 
   if (Object.keys(updates).length === 0) {

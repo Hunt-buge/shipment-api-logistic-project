@@ -53,7 +53,6 @@ describe('Accounts endpoint requirements (spec suite)', () => {
                 _id: '69e3fe91f104639da44ca2af',
                 name: 'Operator Account',
                 account_type: 'operator',
-                account_profile: 'business',
                 is_active: true,
             },
             activeMembership: {
@@ -71,7 +70,6 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             _id: '69e3fe91f104639da44ca2af',
             name: 'Test Account',
             account_type: 'customer',
-            account_profile: 'business',
             is_active: true,
             members_count: 2,
             created_at: new Date('2026-01-01T00:00:00.000Z'),
@@ -82,7 +80,6 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             _id: '69e3fe91f104639da44ca2af',
             name: 'Test Customer Business',
             account_type: 'customer',
-            account_profile: 'business',
             is_active: true,
         });
 
@@ -90,7 +87,6 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             _id: '69e3fe91f104639da44ca2af',
             name: 'Updated Name',
             account_type: 'customer',
-            account_profile: 'individual',
             is_active: false,
             members_count: 2,
             created_at: new Date('2026-01-01T00:00:00.000Z'),
@@ -141,7 +137,6 @@ describe('Accounts endpoint requirements (spec suite)', () => {
                 _id: '69e3fe91f104639da44ca2af',
                 name: 'Customer A',
                 account_type: 'customer',
-                account_profile: 'business',
                 is_active: true,
                 members_count: 1,
             },
@@ -157,6 +152,7 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             name: 'Customer A',
             account_type: 'customer',
         });
+        expect(response.body.data.accounts[0]).not.toHaveProperty('account_profile');
     });
 
     it('POST /accounts rejects invalid account type', async () => {
@@ -165,30 +161,11 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             .send({
                 name: 'Bad Account',
                 account_type: 'wrong',
-                account_profile: 'business',
             });
 
         expect(response.status).toBe(400);
         expect(response.body.message).toBe('validation_failed');
         expect(response.body.errors.some((err) => err.message_key === 'validation.account_type_invalid')).toBe(true);
-    });
-
-    it('POST /accounts rejects invalid profile for logistics account', async () => {
-        const response = await request(app)
-            .post('/accounts')
-            .send({
-                name: 'Bad Logistics',
-                account_type: 'logistics',
-                account_profile: 'individual',
-            });
-
-        expect(response.status).toBe(400);
-        expect(response.body.message).toBe('validation_failed');
-        expect(
-            response.body.errors.some(
-                (err) => err.message_key === 'validation.account_profile_not_allowed_for_account_type'
-            )
-        ).toBe(true);
     });
 
     it('POST /accounts creates account and returns success contract', async () => {
@@ -197,7 +174,6 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             .send({
                 name: 'Test Customer Business',
                 account_type: 'customer',
-                account_profile: 'business',
             });
 
         expect(response.status).toBe(201);
@@ -206,8 +182,8 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             id: '69e3fe91f104639da44ca2af',
             name: 'Test Customer Business',
             account_type: 'customer',
-            account_profile: 'business',
         });
+        expect(response.body.data).not.toHaveProperty('account_profile');
     });
 
     it('GET /accounts/:accountId rejects invalid id', async () => {
@@ -245,7 +221,6 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             .patch('/accounts/69e3fe91f104639da44ca2af')
             .send({
                 name: 'Updated Name',
-                account_profile: 'individual',
                 is_active: false,
             });
 
@@ -254,9 +229,9 @@ describe('Accounts endpoint requirements (spec suite)', () => {
         expect(response.body.data.account).toMatchObject({
             id: '69e3fe91f104639da44ca2af',
             name: 'Updated Name',
-            account_profile: 'individual',
             is_active: false,
         });
+        expect(response.body.data.account).not.toHaveProperty('account_profile');
     });
 
     it('GET /accounts/context/current returns context contract', async () => {
@@ -267,8 +242,8 @@ describe('Accounts endpoint requirements (spec suite)', () => {
         expect(response.body.data.account).toMatchObject({
             id: '69e3fe91f104639da44ca2af',
             account_type: 'operator',
-            account_profile: 'business',
         });
+        expect(response.body.data.account).not.toHaveProperty('account_profile');
         expect(response.body.data.membership).toMatchObject({
             membership_id: '69e3fe91f104639da44ca300',
             role: 'admin',
@@ -295,7 +270,6 @@ describe('Accounts endpoint requirements (spec suite)', () => {
                 _id: '69e3fe91f104639da44ca2bf',
                 name: 'Customer Account',
                 account_type: 'customer',
-                account_profile: 'business',
                 is_active: true,
             },
             activeMembership: {

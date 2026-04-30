@@ -43,7 +43,6 @@ router.get(
  *             required:
  *               - name
  *               - account_type
- *               - account_profile
  *             properties:
  *               name:
  *                 type: string
@@ -52,10 +51,6 @@ router.get(
  *                 type: string
  *                 enum: [operator, logistics, customer]
  *                 example: "logistics"
- *               account_profile:
- *                 type: string
- *                 enum: [business, individual]
- *                 example: "business"
  *     responses:
  *       201:
  *         description: Account created

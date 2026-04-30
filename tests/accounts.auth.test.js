@@ -15,7 +15,6 @@ describe('Accounts auth protections', () => {
             .send({
                 name: 'Test Customer',
                 account_type: 'customer',
-                account_profile: 'business',
             });
 
         expect(response.status).toBe(401);
