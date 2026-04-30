@@ -6,7 +6,6 @@ let mockRoleStatus = 'ok';
 let mockAccount = {
     _id: '507f1f77bcf86cd799439088',
     account_type: 'operator',
-    account_profile: 'business',
     is_active: true,
 };
 
@@ -73,8 +72,7 @@ describe('operator settings endpoints', () => {
         mockAccount = {
             _id: OPERATOR_ACCOUNT_ID,
             account_type: 'operator',
-            account_profile: 'business',
-            is_active: true,
+                    is_active: true,
         };
 
         operatorSettingsService.getActiveSettingsForOperator.mockResolvedValue({

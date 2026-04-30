@@ -112,7 +112,6 @@ describe('shipments.service.createShipment operator settings integration', () =>
         accountsService.getOperatorAccount.mockResolvedValue({
             _id: OPERATOR_ACCOUNT_ID,
             account_type: 'operator',
-            account_profile: 'business',
             is_active: true,
         });
         accountsService.getAccountById.mockImplementation(async (id) => {
@@ -122,7 +121,6 @@ describe('shipments.service.createShipment operator settings integration', () =>
                 return {
                     _id: PREFERRED_LOGISTICS_PARTNER_ACCOUNT_ID,
                     account_type: 'logistics',
-                    account_profile: 'business',
                     is_active: true,
                 };
             }
@@ -131,7 +129,6 @@ describe('shipments.service.createShipment operator settings integration', () =>
                 return {
                     _id: CUSTOMER_ACCOUNT_ID,
                     account_type: 'customer',
-                    account_profile: 'business',
                     is_active: true,
                 };
             }
@@ -145,7 +142,6 @@ describe('shipments.service.createShipment operator settings integration', () =>
                 return {
                     _id: OPERATOR_ACCOUNT_ID,
                     account_type: 'operator',
-                    account_profile: 'business',
                     is_active: true,
                 };
             }
@@ -154,7 +150,6 @@ describe('shipments.service.createShipment operator settings integration', () =>
                 return {
                     _id: PREFERRED_LOGISTICS_PARTNER_ACCOUNT_ID,
                     account_type: 'logistics',
-                    account_profile: 'business',
                     is_active: true,
                 };
             }

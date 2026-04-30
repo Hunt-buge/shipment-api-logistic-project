@@ -53,10 +53,10 @@ async function createLocation(req, res) {
             });
         }
 
-        if (error.message === 'business_account_location_limit_reached') {
+        if (error.message === 'customer_account_location_limit_reached') {
             return res.status(400).json({
-                message_key: messageKeys.validation.businessAccountLocationLimitReached,
-                message: mapReadableMessage(messageKeys.validation.businessAccountLocationLimitReached),
+                message_key: messageKeys.validation.customerAccountLocationLimitReached,
+                message: mapReadableMessage(messageKeys.validation.customerAccountLocationLimitReached),
             });
         }
 

@@ -23,7 +23,7 @@ async function createLocation({
         const existingLocationsCount = await locationsRepository.countActiveByAccountId(account_id);
 
         if (existingLocationsCount >= 1) {
-            throw new Error('business_account_location_limit_reached');
+            throw new Error('customer_account_location_limit_reached');
         }
     }
 

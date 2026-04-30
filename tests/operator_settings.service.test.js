@@ -28,7 +28,6 @@ function mockAccountLookup(overrides = {}) {
             return {
                 _id: OPERATOR_ACCOUNT_ID,
                 account_type: 'operator',
-                account_profile: 'business',
                 is_active: true,
             };
         }
@@ -37,7 +36,6 @@ function mockAccountLookup(overrides = {}) {
             return {
                 _id: LOGISTICS_ACCOUNT_ID,
                 account_type: 'logistics',
-                account_profile: 'business',
                 is_active: true,
             };
         }
@@ -46,7 +44,6 @@ function mockAccountLookup(overrides = {}) {
             return {
                 _id: CUSTOMER_ACCOUNT_ID,
                 account_type: 'customer',
-                account_profile: 'business',
                 is_active: true,
             };
         }
@@ -108,7 +105,6 @@ describe('operator_settings.service', () => {
             [LOGISTICS_ACCOUNT_ID]: {
                 _id: LOGISTICS_ACCOUNT_ID,
                 account_type: 'logistics',
-                account_profile: 'business',
                 is_active: false,
             },
         });
@@ -147,9 +143,19 @@ describe('operator_settings.service', () => {
         expect(partner).toEqual(expect.objectContaining({
             _id: LOGISTICS_ACCOUNT_ID,
             account_type: 'logistics',
-            account_profile: 'business',
             is_active: true,
         }));
+    });
+
+    it('accepts an active logistics account with no account_profile as a valid preferred partner', async () => {
+        const partner = await operatorSettingsService.validatePreferredLogisticsPartner(LOGISTICS_ACCOUNT_ID);
+
+        expect(partner).toEqual({
+            _id: LOGISTICS_ACCOUNT_ID,
+            account_type: 'logistics',
+            is_active: true,
+        });
+        expect(partner).not.toHaveProperty('account_profile');
     });
 
     it('upserts preferred logistics partner settings for future CMS use', async () => {

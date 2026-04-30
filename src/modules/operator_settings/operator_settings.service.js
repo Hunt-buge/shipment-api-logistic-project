@@ -22,7 +22,7 @@ async function validatePreferredLogisticsPartner(accountId) {
         throw new Error('operator_settings_preferred_logistics_partner_inactive');
     }
 
-    if (account.account_type !== 'logistics' || account.account_profile !== 'business') {
+    if (account.account_type !== 'logistics') {
         throw new Error('operator_settings_preferred_logistics_partner_invalid');
     }
 

@@ -14,7 +14,7 @@
         "accountNotFound": "validation.account_not_found",
         "locationIdInvalid": "validation.location_id_invalid",
         "locationAlreadyExists": "validation.location_already_exists",
-        "businessAccountLocationLimitReached": "validation.business_account_location_limit_reached",
+        "customerAccountLocationLimitReached": "validation.customer_account_location_limit_reached",
         "isActiveInvalid": "validation.is_active_invalid",
         "locationUpdatePayloadInvalid": "validation.location_update_payload_invalid",
         "locationUpdateFieldNotAllowed": "validation.location_update_field_not_allowed",

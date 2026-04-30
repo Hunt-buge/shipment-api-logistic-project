@@ -94,13 +94,13 @@ describe('Locations endpoint requirements (spec suite)', () => {
             expect(res.body.message_key).toBe('validation.account_not_found');
         });
 
-        it('REQ: returns 400 with message_key when customer business account already has a location', async () => {
-            locationsService.createLocation.mockRejectedValue(new Error('business_account_location_limit_reached'));
+        it('REQ: returns 400 with message_key when customer account already has a location', async () => {
+            locationsService.createLocation.mockRejectedValue(new Error('customer_account_location_limit_reached'));
 
             const res = await request(app).post('/locations').send(validPayload);
 
             expect(res.status).toBe(400);
-            expect(res.body.message_key).toBe('validation.business_account_location_limit_reached');
+            expect(res.body.message_key).toBe('validation.customer_account_location_limit_reached');
         });
 
         it('REQ: returns 400 with message_key when destination not found', async () => {
