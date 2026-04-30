@@ -13,6 +13,8 @@ The authentication system must align with the current identity model:
 - `user_roles` = user's role within an account (contextual, not global)
 - `contacts` = local relationships owned by an account (not part of auth directly)
 
+> Canonical specification: see [identity.md](identity.md). This section is a summary; identity.md is the source of truth.
+
 Key rules:
 
 1. A `user` is created/identified by phone number via OTP.
