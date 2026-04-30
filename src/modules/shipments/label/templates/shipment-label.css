@@ -508,6 +508,15 @@ body {
     line-height: 16px;
 }
 
+.handover-method-text {
+    color: #000;
+    text-align: center;
+    font-family: 'Cairo', Arial, sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 16px;
+}
+
 .date-badge {
     display: flex;
     padding: 5px 12px;

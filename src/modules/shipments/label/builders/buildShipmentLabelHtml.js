@@ -36,6 +36,7 @@ async function buildShipmentLabelHtml({ templateData, barcodeSvg, qrSvg }) {
         destination_badge_text: templateData.destination_badge_text,
         tracking_id: templateData.shipment_tracking_display,
         shipment_date_text: templateData.shipment_date_text,
+        handover_method_text: templateData.handover_method_text,
         sender_name: templateData.sender.name,
         sender_phone: templateData.sender.phone,
         recipient_name: templateData.recipient.name,
@@ -118,4 +119,3 @@ function replaceTokens(html, tokenMap) {
 module.exports = {
     buildShipmentLabelHtml,
 };
-

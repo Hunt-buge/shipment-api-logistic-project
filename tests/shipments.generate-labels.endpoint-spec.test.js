@@ -35,6 +35,52 @@ function buildApp() {
     return app;
 }
 
+describe('POST /shipments/:id/generate-labels response shape', () => {
+    const app = buildApp();
+    const SHIPMENT_ID = '507f1f77bcf86cd799439100';
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
+    it('does not expose label-only handover template fields in the API response', async () => {
+        shipmentsService.generateLabels.mockResolvedValue({
+            shipment: {
+                _id: SHIPMENT_ID,
+                tracking_id: '123456789012',
+                handover_method: 'request_pickup',
+                handover_method_text: 'طلب مندوب',
+            },
+            version: 2,
+            shipment_label_url: '/tmp/labels/123456789012.pdf',
+            shipment_label_preview_url: 'https://example.test/labels/123456789012-preview.png',
+            labels: [
+                {
+                    package_index: 1,
+                    package_tracking_id: '123456789012-01',
+                    label_url: '/tmp/labels/123456789012-01.pdf',
+                },
+            ],
+        });
+
+        const res = await request(app)
+            .post(`/shipments/${SHIPMENT_ID}/generate-labels`)
+            .send({ regenerate: true });
+
+        expect(res.status).toBe(200);
+        expect(Object.keys(res.body.data).sort()).toEqual([
+            'labels',
+            'shipment_id',
+            'shipment_label_preview_url',
+            'shipment_label_url',
+            'tracking_id',
+            'version',
+        ]);
+        expect(res.body.data).not.toHaveProperty('handover_method');
+        expect(res.body.data).not.toHaveProperty('handover_method_text');
+    });
+});
+
 describe.skip('POST /shipments/:id/generate-labels (Phase 7 label flow alignment)', () => {
     const app = buildApp();
     const SHIPMENT_ID = '507f1f77bcf86cd799439100';

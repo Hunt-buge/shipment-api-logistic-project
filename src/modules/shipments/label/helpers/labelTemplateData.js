@@ -22,6 +22,15 @@ function formatDateForLabel(dateValue) {
     return `${day}-${month}-${year}`;
 }
 
+function formatHandoverMethodForLabel(handoverMethod) {
+    const handoverMethodMap = {
+        request_pickup: 'طلب مندوب',
+        drop_off: 'إيداع في الفرع',
+    };
+
+    return handoverMethodMap[String(handoverMethod || '')] || '';
+}
+
 function buildShipmentLabelTemplateData({ shipment, shipmentPackage, resolvedNames }) {
     const codAmountValue = shipment.is_cod ? Number(shipment.cod_amount || 0) : 0;
 
@@ -30,6 +39,7 @@ function buildShipmentLabelTemplateData({ shipment, shipmentPackage, resolvedNam
         shipment_tracking_id: shipment.tracking_id,
         shipment_tracking_display: formatTrackingForLabel(shipment.tracking_id),
         shipment_date_text: `DATE: ${formatDateForLabel(shipment.created_at)}`,
+        handover_method_text: formatHandoverMethodForLabel(shipment.handover_method),
         destination_badge_text: (resolvedNames.to_city_name || '').toUpperCase() || '-',
         package_index: shipmentPackage.package_index,
         package_tracking_id: shipmentPackage.package_tracking_id,
