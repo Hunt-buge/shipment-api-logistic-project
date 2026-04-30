@@ -8,24 +8,11 @@ jest.mock('../src/middleware/auth.middleware', () => (req, res, next) => {
 
 jest.mock('../src/middleware/requireOperatorAdmin', () => (req, res, next) => next());
 
+let mockAccountContext;
+
 jest.mock('../src/middleware/requireAccountContext', () => (req, res, next) => {
-    req.account = {
-        _id: '69e3fe91f104639da44ca2af',
-        name: 'Operator Account',
-        account_type: 'operator',
-        account_profile: 'business',
-        is_active: true,
-    };
-    req.activeMembership = {
-        _id: '69e3fe91f104639da44ca300',
-        role: 'admin',
-        default_ship_from_city_id: {
-            _id: '69e3fe91f104639da44ca301',
-            name: 'Damascus',
-            name_ar: 'دمشق',
-            is_active: true,
-        },
-    };
+    req.account = mockAccountContext.account;
+    req.activeMembership = mockAccountContext.activeMembership;
     next();
 });
 
@@ -61,6 +48,25 @@ describe('Accounts endpoint requirements (spec suite)', () => {
         jest.clearAllMocks();
 
         accountsService.listAccounts.mockResolvedValue([]);
+        mockAccountContext = {
+            account: {
+                _id: '69e3fe91f104639da44ca2af',
+                name: 'Operator Account',
+                account_type: 'operator',
+                account_profile: 'business',
+                is_active: true,
+            },
+            activeMembership: {
+                _id: '69e3fe91f104639da44ca300',
+                role: 'admin',
+                default_ship_from_city_id: {
+                    _id: '69e3fe91f104639da44ca301',
+                    name: 'Damascus',
+                    name_ar: 'دمشق',
+                    is_active: true,
+                },
+            },
+        };
         accountsService.getAccountDetails.mockResolvedValue({
             _id: '69e3fe91f104639da44ca2af',
             name: 'Test Account',
@@ -280,6 +286,40 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             'shipments.track': true,
             'account.manage': true,
             'account.members.manage': true,
+        });
+    });
+
+    it('GET /accounts/context/current returns scan capability for customer account context', async () => {
+        mockAccountContext = {
+            account: {
+                _id: '69e3fe91f104639da44ca2bf',
+                name: 'Customer Account',
+                account_type: 'customer',
+                account_profile: 'business',
+                is_active: true,
+            },
+            activeMembership: {
+                _id: '69e3fe91f104639da44ca310',
+                role: 'operations',
+                default_ship_from_city_id: null,
+            },
+        };
+
+        const response = await request(app).get('/accounts/context/current');
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.account).toMatchObject({
+            id: '69e3fe91f104639da44ca2bf',
+            account_type: 'customer',
+        });
+        expect(response.body.data.membership).toMatchObject({
+            membership_id: '69e3fe91f104639da44ca310',
+            role: 'operations',
+        });
+        expect(response.body.data.capabilities).toMatchObject({
+            'shipments.create': true,
+            'shipments.scan': true,
+            'shipments.track': true,
         });
     });
 

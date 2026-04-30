@@ -108,9 +108,9 @@ v1 capability matrix:
 | `logistics` | `admin` | true | true | true | true | true |
 | `logistics` | `operations` | true | true | true | false | false |
 | `logistics` | `driver` | false | true | true | false | false |
-| `customer` | `admin` | true | false | true | true | true |
-| `customer` | `operations` | true | false | true | false | false |
-| `customer` | `driver` | false | false | true | false | false |
+| `customer` | `admin` | true | true | true | true | true |
+| `customer` | `operations` | true | true | true | false | false |
+| `customer` | `driver` | false | true | true | false | false |
 | `operator` | `admin` | false | true | true | true | true |
 | `operator` | `operations` | false | true | true | false | false |
 | `operator` | `driver` | false | true | true | false | false |
@@ -194,6 +194,8 @@ Backend authorization remains enforced at route and service boundaries through m
 ## 6. Workflow Permission, Not Lifecycle Authorization
 
 Capabilities allow workflow entry. They do not authorize a specific shipment lifecycle transition.
+
+`shipments.scan` only allows entry to the scanner workflow. It does not authorize pickup, receive, dispatch, delivery, rejection, or any custody-changing action.
 
 Bad pattern:
 

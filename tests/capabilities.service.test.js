@@ -31,7 +31,7 @@ describe('capabilities.service', () => {
         });
     });
 
-    it('returns create and track but not scan for customer admin', () => {
+    it('returns create, scan, track, and account management for customer admin', () => {
         expect(
             resolveCapabilities({
                 account: { account_type: 'customer' },
@@ -39,10 +39,40 @@ describe('capabilities.service', () => {
             })
         ).toEqual({
             'shipments.create': true,
-            'shipments.scan': false,
+            'shipments.scan': true,
             'shipments.track': true,
             'account.manage': true,
             'account.members.manage': true,
+        });
+    });
+
+    it('returns create, scan, and track for customer operations', () => {
+        expect(
+            resolveCapabilities({
+                account: { account_type: 'customer' },
+                membership: { role: 'operations' },
+            })
+        ).toEqual({
+            'shipments.create': true,
+            'shipments.scan': true,
+            'shipments.track': true,
+            'account.manage': false,
+            'account.members.manage': false,
+        });
+    });
+
+    it('returns scan and track only for customer driver', () => {
+        expect(
+            resolveCapabilities({
+                account: { account_type: 'customer' },
+                membership: { role: 'driver' },
+            })
+        ).toEqual({
+            'shipments.create': false,
+            'shipments.scan': true,
+            'shipments.track': true,
+            'account.manage': false,
+            'account.members.manage': false,
         });
     });
 
@@ -51,6 +81,19 @@ describe('capabilities.service', () => {
             resolveCapabilities({
                 account: { account_type: 'logistics' },
                 membership: { role: 'unknown' },
+            })
+        ).toEqual({
+            'shipments.create': false,
+            'shipments.scan': false,
+            'shipments.track': false,
+            'account.manage': false,
+            'account.members.manage': false,
+        });
+
+        expect(
+            resolveCapabilities({
+                account: { account_type: 'unknown' },
+                membership: { role: 'admin' },
             })
         ).toEqual({
             'shipments.create': false,

@@ -28,15 +28,18 @@ const CAPABILITY_MATRIX = {
     customer: {
         admin: {
             'shipments.create': true,
+            'shipments.scan': true,
             'shipments.track': true,
             'account.manage': true,
             'account.members.manage': true,
         },
         operations: {
             'shipments.create': true,
+            'shipments.scan': true,
             'shipments.track': true,
         },
         driver: {
+            'shipments.scan': true,
             'shipments.track': true,
         },
     },
