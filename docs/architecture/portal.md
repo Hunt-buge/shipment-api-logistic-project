@@ -30,7 +30,7 @@
 
 ### Architecture principles in force
 - Backend is source of truth for auth, account membership, and roles.
-- Frontend derives visible capabilities from active account type plus roles.
+- Capabilities are resolved by the backend from active account context (account type plus roles); the frontend consumes the named capability map and must not derive permissions from `account_type`, role, or profile.
 - Account context is mandatory for all protected portal behavior.
 - Inactive accounts are ignored during auth bootstrap and account selection.
 - API client sends x-account-id on every account-scoped request.
