@@ -12,11 +12,6 @@ const accountsSchema = new mongoose.Schema(
       required: true,
       enum: ['operator', 'logistics', 'customer'],
     },
-    account_profile: {
-      type: String,
-      required: true,
-      enum: ['business', 'individual'],
-    },
     is_active: {
       type: Boolean,
       default: true,

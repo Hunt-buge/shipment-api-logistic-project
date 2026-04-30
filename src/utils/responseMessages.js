@@ -56,9 +56,6 @@ function mapReadableMessage(key, locale) {
     const messages = {
         'validation.name_required': 'Name is required',
         'validation.account_type_invalid': 'Invalid account type',
-        'validation.account_profile_invalid': 'Invalid account profile',
-        'validation.account_profile_not_allowed_for_account_type':
-            'This account profile is not allowed for the selected account type',
         'validation.account_id_invalid': 'Invalid account ID',
         'validation.phone_number_required': 'Phone number is required',
         'validation.role_invalid': 'Invalid role',

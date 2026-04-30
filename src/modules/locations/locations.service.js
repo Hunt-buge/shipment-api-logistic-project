@@ -19,7 +19,7 @@ async function createLocation({
         throw new Error('account_not_found');
     }
 
-    if (account.account_type === 'customer' && account.account_profile === 'business') {
+    if (account.account_type === 'customer') {
         const existingLocationsCount = await locationsRepository.countActiveByAccountId(account_id);
 
         if (existingLocationsCount >= 1) {

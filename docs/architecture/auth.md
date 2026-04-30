@@ -4,6 +4,35 @@ Scope: phone + OTP authentication as implemented in `src/modules/auth`, `src/mod
 
 ## Current implemented state
 
+## Identity Model Alignment (Important)
+
+The authentication system must align with the current identity model:
+
+- `users` = individual people (global, phone-based identity)
+- `accounts` = organizations (logistics companies, operators, business customers)
+- `user_roles` = user's role within an account (contextual, not global)
+- `contacts` = local relationships owned by an account (not part of auth directly)
+
+Key rules:
+
+1. A `user` is created/identified by phone number via OTP.
+2. A `user` does NOT automatically belong to any `account`.
+3. Access to protected org routes requires `user_roles` linking the user to an `account`.
+4. A user may exist with **no account access** (future: personal mode).
+5. Auth should not assume that every verified user has an account.
+
+Future requirement (do not implement yet, but do not block):
+
+- Support a **personal mode** where a verified user can:
+  - log in
+  - access shipments linked to their `user_id`
+  - without belonging to any `account`
+
+Current limitation:
+
+- `/auth/verify-code` rejects users with no account access (`auth.no_account_access`).
+- This is acceptable for now (operator-first system), but must be revisited later.
+
 ### Active endpoints
 - `POST /auth/request-code` — create OTP request
 - `POST /auth/verify-code` — verify OTP, return tokens
@@ -34,7 +63,14 @@ Scope: phone + OTP authentication as implemented in `src/modules/auth`, `src/mod
    - If `attempt_count >= OTP_MAX_ATTEMPTS`, the record is marked used and `otp_max_attempts_reached` is thrown.
    - On hash mismatch, `attempt_count` is incremented; if it hits the cap, the record is marked used and `otp_max_attempts_reached` is thrown, otherwise `invalid_otp_code`.
    - On match, the record is marked used.
-3. Fetch user's `(account, role)` pairs and filter to active accounts; fail `no_account_access` (403) if none.
+3. Fetch user's (account, role) pairs and filter to active accounts.
+
+   Current behavior:
+   - If no active accounts are found, request fails with `auth.no_account_access` (403).
+
+   Note:
+   - This enforces organization-based access only.
+   - This will need to change when personal (non-org) user access is introduced.
 4. Re-check `verifiedOtpRequest.channel ∈ SUPPORTED_OTP_CHANNELS`; otherwise throw `validation.channel_invalid`.
 5. Mark `is_phone_verified = true` (idempotent).
 6. Create session: generate refresh token, store `sha256(refresh_token)` as `refresh_token_hash`, set `expires_at = now + 30d`, `login_method = ${channel}_otp`.
@@ -61,7 +97,7 @@ Scope: phone + OTP authentication as implemented in `src/modules/auth`, `src/mod
 ### `GET /auth/me`
 - Requires `Authorization: Bearer <access_token>`.
 - Response (200): `{ message: "me", data: { user, accounts, active_account, roles } }`.
-  - `accounts`: all `(account, role)` pairs collapsed to accounts (`id, name, account_type, account_profile, is_active`), including inactive ones.
+  - `accounts`: all `(account, role)` pairs collapsed to accounts (`id, name, account_type, is_active`), including inactive ones.
   - `active_account`: set only when `accounts.length === 1`; otherwise `null`. Multi-account users resolve an active account through the portal's `/select-account` + `x-account-id`, not through `/auth/me`.
   - `roles`: roles for `active_account` only; empty when `active_account` is null.
 
@@ -101,6 +137,12 @@ Stored fields: `user_id`, `refresh_token_hash`, `login_method` (`whatsapp_otp|sm
 5. Expose `POST /auth/refresh` with refresh-token rotation against `refresh_token_hash`.
 6. Expose `POST /auth/logout` and `POST /auth/logout-all` backed by `revoked_at`.
 7. Email + password login is out of scope until explicitly approved; `email_password` exists in the session enum only as a forward-compatible placeholder.
+8. Introduce "personal auth mode":
+   - Allow OTP-verified users to access the system without requiring account membership.
+   - `/auth/me` should support returning user-only context when no accounts exist.
+   - Authorization middleware and downstream services must support both:
+     - org-context (current)
+     - user-only context (future)
 
 ## Deprecated / legacy
 

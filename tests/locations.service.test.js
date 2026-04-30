@@ -33,7 +33,6 @@ describe('locations.service', () => {
         accountsService.getAccountById.mockResolvedValue({
             _id: ACCOUNT_ID,
             account_type: 'customer',
-            account_profile: 'business',
         });
         destinationsService.getDestinationById.mockResolvedValue({ _id: DEST_ID, type: 'city', is_active: true });
     });

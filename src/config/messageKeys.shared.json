@@ -2,8 +2,6 @@
     "validation": {
         "nameRequired": "validation.name_required",
         "accountTypeInvalid": "validation.account_type_invalid",
-        "accountProfileInvalid": "validation.account_profile_invalid",
-        "accountProfileNotAllowedForAccountType": "validation.account_profile_not_allowed_for_account_type",
         "phoneNumberRequired": "validation.phone_number_required",
         "roleInvalid": "validation.role_invalid",
         "phoneNumberInvalid": "validation.phone_number_invalid",

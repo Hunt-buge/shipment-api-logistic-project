@@ -162,7 +162,6 @@ Example response:
       "id": "account-id",
       "name": "Fast Logistics",
       "account_type": "logistics",
-      "account_profile": "standard",
       "is_active": true
     },
     "membership": {

@@ -9,7 +9,6 @@ function toAccountResponse(account) {
         id: account._id,
         name: account.name,
         account_type: account.account_type,
-        account_profile: account.account_profile,
         is_active: account.is_active,
         created_at: account.created_at,
         updated_at: account.updated_at,
@@ -69,12 +68,11 @@ async function getAccountById(req, res) {
 
 async function createAccount(req, res) {
     try {
-        const { name, account_type, account_profile } = req.body;
+        const { name, account_type } = req.body;
 
         const account = await accountsService.createAccount({
             name,
             account_type,
-            account_profile,
         });
 
         return res.status(201).json({
@@ -84,7 +82,6 @@ async function createAccount(req, res) {
                 id: account._id,
                 name: account.name,
                 account_type: account.account_type,
-                account_profile: account.account_profile,
                 is_active: account.is_active,
             },
         });
@@ -111,20 +108,6 @@ async function updateAccount(req, res) {
             return res.status(400).json({
                 message_key: messageKeys.validation.accountIdInvalid,
                 message: mapReadableMessage(messageKeys.validation.accountIdInvalid),
-            });
-        }
-
-        if (error.message === 'invalid_account_profile') {
-            return res.status(400).json({
-                message_key: messageKeys.validation.accountProfileInvalid,
-                message: mapReadableMessage(messageKeys.validation.accountProfileInvalid),
-            });
-        }
-
-        if (error.message === 'validation.account_profile_not_allowed_for_account_type') {
-            return res.status(400).json({
-                message_key: messageKeys.validation.accountProfileNotAllowedForAccountType,
-                message: mapReadableMessage(messageKeys.validation.accountProfileNotAllowedForAccountType),
             });
         }
 
@@ -371,7 +354,6 @@ async function getAccountContext(req, res) {
                 id: req.account._id,
                 name: req.account.name,
                 account_type: req.account.account_type,
-                account_profile: req.account.account_profile,
                 is_active: req.account.is_active,
             },
             membership: {

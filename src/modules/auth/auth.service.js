@@ -88,7 +88,6 @@ async function getMe({ user_id }) {
         id: item.account._id,
         name: item.account.name,
         account_type: item.account.account_type,
-        account_profile: item.account.account_profile,
         is_active: item.account.is_active,
     }));
 
