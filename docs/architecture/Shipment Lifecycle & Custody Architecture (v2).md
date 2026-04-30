@@ -314,8 +314,8 @@ For customer-created network shipments, the customer chooses Shanoo Network. The
 
 When `handover_method = request_pickup` on a customer-created network shipment:
 - The customer does not provide `fulfillment_account_id`.
-- The operator/Shanoo account becomes the default `fulfillment_account_id`.
-- `operator_account_id` and `fulfillment_account_id` refer to the same operator account by default.
+- The operator/Shanoo account becomes `operator_account_id` as the network manager.
+- `fulfillment_account_id` is resolved from the operator's active `operator_settings.preferred_logistics_partner_account_id`.
 - The customer remains the initial `current_holder` until first pickup is confirmed.
 
 Customer-side selection of a logistics partner is not part of the customer create contract.
@@ -353,7 +353,7 @@ Customer-side selection of a logistics partner is not part of the customer creat
 
 For customer-created network shipments with `handover_method = request_pickup`, initial custody remains with the customer owner account.
 
-The operator/Shanoo fulfillment account owns the pickup promise by default.
+The preferred logistics partner resolved from operator settings owns the pickup promise by default.
 
 The first pickup transfer may be executed by the current `fulfillment_account_id` even though the live `current_holder.account_id` is still `owner_account_id`, but only when all of the following are true:
 
@@ -427,4 +427,4 @@ These actions describe allowed operational movement through the state model:
 - Collapsing operational planning state into lifecycle state
 - Removing explicit holder identity from delivered shipments
 - Customer-side selection of a logistics partner for network shipments
-- Operator-initiated reassignment of `fulfillment_account_id` from the operator account to a logistics partner is a future-compatible capability and is not part of this lifecycle version
+- Coverage, pricing, or SLA-based logistics partner routing beyond the operator preferred logistics partner setting

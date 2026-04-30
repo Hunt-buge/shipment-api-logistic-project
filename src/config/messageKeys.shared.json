@@ -156,7 +156,12 @@
         "shipmentLogisticsOwnerAccountNotCustomer": "validation.shipment_logistics_owner_account_not_customer",
         "shipmentFulfillmentAccountRequired": "validation.shipment_fulfillment_account_required",
         "shipmentOperatorAccountNotConfigured": "validation.shipment_operator_account_not_configured",
-        "shipmentCustomerFulfillmentAccountNotAllowed": "validation.shipment_customer_fulfillment_account_not_allowed"
+        "shipmentCustomerFulfillmentAccountNotAllowed": "validation.shipment_customer_fulfillment_account_not_allowed",
+        "operatorSettingsNotConfigured": "validation.operator_settings_not_configured",
+        "operatorSettingsInactive": "validation.operator_settings_inactive",
+        "operatorSettingsOperatorAccountInvalid": "validation.operator_settings_operator_account_invalid",
+        "operatorSettingsPreferredLogisticsPartnerInvalid": "validation.operator_settings_preferred_logistics_partner_invalid",
+        "operatorSettingsPreferredLogisticsPartnerInactive": "validation.operator_settings_preferred_logistics_partner_inactive"
     },
     "success": {
         "accountCreated": "success.account_created",
@@ -186,6 +191,8 @@
         "locationDeactivated": "success.location_deactivated",
         "accountCoverageFetched": "success.account_coverage_fetched",
         "accountCoverageSynced": "success.account_coverage_synced",
+        "operatorSettingsFetched": "success.operator_settings_fetched",
+        "operatorSettingsUpdated": "success.operator_settings_updated",
         "shipmentCreated": "success.shipment_created",
         "shipmentFetched": "success.shipment_fetched",
         "shipmentsFetched": "success.shipments_fetched",

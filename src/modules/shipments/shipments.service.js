@@ -19,6 +19,7 @@ const { generateQrCodeSvg } = require('./label/helpers/qrcode');
 const { buildShipmentLabelHtml } = require('./label/builders/buildShipmentLabelHtml');
 const { renderShipmentLabel } = require('./label/renderers/renderShipmentLabel');
 const labelStorageAdapter = require('./label/storage/labelStorageAdapter');
+const { resolveNetworkFulfillmentProvider } = require('./networkFulfillmentProviderResolver');
 
 const MAX_TRACKING_RETRIES = 12;
 const MAX_CREATE_RETRIES = 5;
@@ -160,21 +161,19 @@ function resolveCreateShipmentContext(payload, { account }) {
     }
 
     // Customer + network fulfillment.
-    // Network request_pickup is fulfilled by the operator/Shanoo network by default.
+    // Network request_pickup is managed by the operator/Shanoo network by default.
     // Any client-provided fulfillment_account_id is intentionally ignored for this scenario;
-    // the operator account is derived downstream and persisted as both fulfillment_account_id
-    // and operator_account_id. Strip the field from the effective payload so no downstream
-    // code path can read, validate, or persist a customer-provided value.
+    // operator settings resolve the concrete fulfillment provider downstream.
     if (payload.handover_method === 'request_pickup') {
-        if (Object.prototype.hasOwnProperty.call(payload, 'fulfillment_account_id')) {
-            delete payload.fulfillment_account_id;
-        }
-
         return {
             owner_account_id: activeAccountId,
             fulfillment_account_id: null,
             operator_account_id: null,
             from_city_id: String(payload.from_city_id),
+            to_city_id: String(payload.to_city_id),
+            delivery_type: payload.delivery_type,
+            handover_method: payload.handover_method,
+            fulfillment_type: payload.fulfillment_type,
             _is_logistics_context: false,
             _is_network_request_pickup: true,
         };
@@ -205,9 +204,18 @@ async function resolveOperatorAccountForNetworkRequestPickup(context) {
     }
 
     const operatorAccountId = String(operatorAccount._id);
+    const resolvedProvider = await resolveNetworkFulfillmentProvider({
+        operatorAccount,
+        ownerAccount: null,
+        from_city_id: context.from_city_id,
+        to_city_id: context.to_city_id,
+        delivery_type: context.delivery_type,
+        handover_method: context.handover_method,
+        fulfillment_type: context.fulfillment_type,
+    });
 
     context.operator_account_id = operatorAccountId;
-    context.fulfillment_account_id = operatorAccountId;
+    context.fulfillment_account_id = resolvedProvider.fulfillment_account_id;
     return context;
 }
 
@@ -251,37 +259,53 @@ function buildInitialCurrentHolder({ sender, owner_account_id, acquired_at }) {
     };
 }
 
+function buildEffectiveCreatePayload(payload, { account }) {
+    const effectivePayload = { ...payload };
+
+    if (
+        String(account?.account_type || '') === 'customer'
+        && effectivePayload.fulfillment_type === 'network'
+        && effectivePayload.handover_method === 'request_pickup'
+        && Object.prototype.hasOwnProperty.call(effectivePayload, 'fulfillment_account_id')
+    ) {
+        delete effectivePayload.fulfillment_account_id;
+    }
+
+    return effectivePayload;
+}
+
 async function createShipment(payload, { created_by, account }) {
     if (!mongoose.isValidObjectId(created_by)) {
         throw new Error('shipment_created_by_invalid');
     }
 
-    const context = resolveCreateShipmentContext(payload, { account });
+    const effectivePayload = buildEffectiveCreatePayload(payload, { account });
+    const context = resolveCreateShipmentContext(effectivePayload, { account });
     await resolveOperatorAccountForNetworkRequestPickup(context);
 
-    const senderPhone = ensureValidPhone(payload.sender.phone, 'shipment_sender_phone_invalid');
-    const recipientPhone = ensureValidPhone(payload.recipient.phone, 'shipment_recipient_phone_invalid');
+    const senderPhone = ensureValidPhone(effectivePayload.sender.phone, 'shipment_sender_phone_invalid');
+    const recipientPhone = ensureValidPhone(effectivePayload.recipient.phone, 'shipment_recipient_phone_invalid');
 
-    if (payload.is_cod === true && Number(payload.cod_amount) <= 0) {
+    if (effectivePayload.is_cod === true && Number(effectivePayload.cod_amount) <= 0) {
         throw new Error('shipment_cod_amount_invalid');
     }
 
-    if (payload.is_cod === false) {
-        const codAmount = payload.cod_amount;
+    if (effectivePayload.is_cod === false) {
+        const codAmount = effectivePayload.cod_amount;
         if (!(codAmount === undefined || codAmount === null || Number(codAmount) === 0)) {
             throw new Error('shipment_cod_amount_invalid');
         }
     }
 
-    if (payload.delivery_type === 'pickup_location' && !payload.pickup_location_id) {
+    if (effectivePayload.delivery_type === 'pickup_location' && !effectivePayload.pickup_location_id) {
         throw new Error('shipment_pickup_location_required');
     }
 
     await validateCity(context.from_city_id, 'shipment_from_city');
-    await validateCity(payload.to_city_id, 'shipment_to_city');
-    await validateCreateAccounts(payload, context);
+    await validateCity(effectivePayload.to_city_id, 'shipment_to_city');
+    await validateCreateAccounts(effectivePayload, context);
 
-    const packageType = await packageTypesService.getPackageTypeById(payload.package_type_id);
+    const packageType = await packageTypesService.getPackageTypeById(effectivePayload.package_type_id);
 
     if (!packageType) {
         throw new Error('shipment_package_type_not_found');
@@ -291,20 +315,20 @@ async function createShipment(payload, { created_by, account }) {
         throw new Error('shipment_package_type_inactive');
     }
 
-    if (payload.sender.account_id) {
-        const senderAccount = await accountsService.getAccountById(payload.sender.account_id);
+    if (effectivePayload.sender.account_id) {
+        const senderAccount = await accountsService.getAccountById(effectivePayload.sender.account_id);
 
         if (!senderAccount) {
             throw new Error('shipment_sender_account_not_found');
         }
     }
 
-    if (payload.sender.location_id) {
-        if (!payload.sender.account_id) {
+    if (effectivePayload.sender.location_id) {
+        if (!effectivePayload.sender.account_id) {
             throw new Error('shipment_sender_account_required_for_location');
         }
 
-        const senderLocation = await locationsService.getLocationById(payload.sender.location_id);
+        const senderLocation = await locationsService.getLocationById(effectivePayload.sender.location_id);
 
         if (!senderLocation) {
             throw new Error('shipment_sender_location_not_found');
@@ -314,7 +338,7 @@ async function createShipment(payload, { created_by, account }) {
             throw new Error('shipment_sender_location_inactive');
         }
 
-        if (String(senderLocation.account_id) !== String(payload.sender.account_id)) {
+        if (String(senderLocation.account_id) !== String(effectivePayload.sender.account_id)) {
             throw new Error('shipment_sender_location_account_mismatch');
         }
     }
@@ -333,7 +357,7 @@ async function createShipment(payload, { created_by, account }) {
                     const tracking_id = await generateUniqueTrackingId(session);
                     const createdAt = new Date();
                     const currentHolder = buildInitialCurrentHolder({
-                        sender: payload.sender,
+                        sender: effectivePayload.sender,
                         owner_account_id: context.owner_account_id,
                         acquired_at: createdAt,
                     });
@@ -342,33 +366,33 @@ async function createShipment(payload, { created_by, account }) {
                         {
                             tracking_id,
                             sender: {
-                                name: payload.sender.name.trim(),
+                                name: effectivePayload.sender.name.trim(),
                                 phone: senderPhone,
-                                account_id: payload.sender.account_id,
-                                location_id: payload.sender.location_id,
+                                account_id: effectivePayload.sender.account_id,
+                                location_id: effectivePayload.sender.location_id,
                             },
                             recipient: {
-                                name: payload.recipient.name.trim(),
+                                name: effectivePayload.recipient.name.trim(),
                                 phone: recipientPhone,
                             },
                             from_city_id: context.from_city_id,
-                            to_city_id: payload.to_city_id,
-                            delivery_type: payload.delivery_type,
-                            handover_method: payload.handover_method,
-                            pickup_location_id: payload.delivery_type === 'pickup_location' ? payload.pickup_location_id : null,
-                            area: payload.area,
-                            address: payload.address,
-                            package_type_id: payload.package_type_id,
-                            package_count: Number(payload.package_count),
-                            is_cod: payload.is_cod,
-                            cod_amount: payload.is_cod ? Number(payload.cod_amount) : 0,
-                            unit_price: payload.unit_price,
-                            total_amount: payload.total_amount,
-                            fulfillment_type: context.fulfillment_type ?? payload.fulfillment_type,
+                            to_city_id: effectivePayload.to_city_id,
+                            delivery_type: effectivePayload.delivery_type,
+                            handover_method: effectivePayload.handover_method,
+                            pickup_location_id: effectivePayload.delivery_type === 'pickup_location' ? effectivePayload.pickup_location_id : null,
+                            area: effectivePayload.area,
+                            address: effectivePayload.address,
+                            package_type_id: effectivePayload.package_type_id,
+                            package_count: Number(effectivePayload.package_count),
+                            is_cod: effectivePayload.is_cod,
+                            cod_amount: effectivePayload.is_cod ? Number(effectivePayload.cod_amount) : 0,
+                            unit_price: effectivePayload.unit_price,
+                            total_amount: effectivePayload.total_amount,
+                            fulfillment_type: context.fulfillment_type ?? effectivePayload.fulfillment_type,
                             owner_account_id: context.owner_account_id,
                             operator_account_id: context.operator_account_id,
                             fulfillment_account_id: context.fulfillment_account_id,
-                            reference_number: payload.reference_number,
+                            reference_number: effectivePayload.reference_number,
                             current_status: 'created',
                             current_holder: currentHolder,
                             active_assignment: null,
@@ -379,7 +403,7 @@ async function createShipment(payload, { created_by, account }) {
                         { session }
                     );
 
-                    const packageRows = Array.from({ length: Number(payload.package_count) }, (_, idx) => {
+                    const packageRows = Array.from({ length: Number(effectivePayload.package_count) }, (_, idx) => {
                         const package_index = idx + 1;
                         return {
                             shipment_id: shipment._id,

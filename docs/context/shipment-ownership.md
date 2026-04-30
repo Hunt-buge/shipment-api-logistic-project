@@ -14,12 +14,12 @@ Purpose: Clarify the meaning of owner, fulfillment, and operator fields so shipm
 
 - Logistics-created shipments are forced into network fulfillment for the active logistics account.
 - Customer private-fulfillment shipments keep fulfillment with the customer account.
-- Customer network plus `request_pickup` ignores any client-provided `fulfillment_account_id`; the backend derives the operator/fulfillment account.
+- Customer network plus `request_pickup` ignores any client-provided `fulfillment_account_id`; the backend derives the operator account as network manager and resolves `fulfillment_account_id` from active operator settings.
 - Sender context can be account-linked or contact-only. If sender location is present, it must belong to the sender account.
 
 ## Allowed variations
 
-- The concrete operator account used for network request-pickup may evolve with backend configuration.
+- The concrete logistics partner used for customer network request-pickup may evolve with backend routing configuration.
 - Sender details can be sparse when the sender is not a registered account.
 
 ## Non-goals
