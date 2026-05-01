@@ -23,15 +23,25 @@
 #      manually.
 # ============================================================
 
+@logisticsAccountId = 69e436733ddc30bd642704f0
+@logisticsAdminToken = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoiNjllNDM3MjEzZGRjMzBiZDY0MjcwNGYxIiwiaWF0IjoxNzc3NjY1NTI3LCJleHAiOjE3NzgyNzAzMjd9.NRLj9RFdqCqkzhcIMeOg7zJxgoa2fUpzeSBZHDGAy_4
+
+@logisticsAccountId2 = 69e567271900b7a05b9057c1
+@logisticsAdminToken2 = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoiNjlmNTA0NDY0NWZmMzUxNmYzYzVjM2FiIiwiaWF0IjoxNzc3NjY1MTYwLCJleHAiOjE3NzgyNjk5NjB9.FqA9YnRlC0pEHn-_sYm-IkaBMgTglxHzZ2sfStf_S68
+@driverToken = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoiNjllNDM4MjQzZGRjMzBiZDY0MjcwNGY1IiwiaWF0IjoxNzc2NTY0MjkzLCJleHAiOjE3NzcxNjkwOTN9.NWOvyBCPfQapZjPVpmR-EOjJ-CRaGnyxPTYSJfvKpjA
+
+@damascusId = 69e45b8ca67bcf9dd55a7a39
+@packageTypeId = 69e45eb3a80bf5a16d937eff
+@hamaId = 69e4cc528d805ea2811fb38c
 
 # ============================================================
 # REQUIRED VARIABLES
 # ============================================================
 # Token of an admin/operations user in {{accountId}}.
-@authToken = PASTE_ADMIN_OR_OPERATIONS_TOKEN
+@authToken = {{logisticsAdminToken}}
 
 # The active account context for all partner requests below.
-@accountId = PASTE_ACCOUNT_ID
+@accountId = {{logisticsAccountId}}
 
 # Phones used in the create / search cases.
 # All values are normalized server-side; raw local format works.
@@ -41,24 +51,24 @@
 # Optional: a city_id (Mongo ObjectId) and another active account id to
 # exercise PATCH linked_account_id. The service does NOT verify city_id
 # existence (per plan §5), but it DOES verify linked_account_id exists.
-@cityId           = PASTE_CITY_ID
-@linkedAccountId  = PASTE_LINKED_ACCOUNT_ID
+@cityId           = {{damascusId}}
+@linkedAccountId  = {{packageTypeId}}
 
 # A second account whose token has admin/operations to test cross-account
 # isolation. Optional — only needed for the cross-account 404 step.
-@otherAccountId   = PASTE_DIFFERENT_ACCOUNT_ID
-@otherAuthToken   = PASTE_OTHER_ACCOUNT_TOKEN
+@otherAccountId   = {{logisticsAccountId2}}
+@otherAuthToken   = {{logisticsAdminToken2}}
 
 # Driver token (no admin/operations) for the role-rejection test.
-@driverToken      = PASTE_DRIVER_TOKEN
+@driverToken      = {{driverToken}}
 
 
 # ============================================================
 # AUTO-CAPTURED FROM PREVIOUS RESPONSES
 # ============================================================
-@partnerWithPhoneId    = {{createPartnerWithPhone.response.body.$.data.id}}
-@partnerWithPhoneAltId = {{createPartnerWithPhoneAlt.response.body.$.data.id}}
-@restoredPartnerId     = {{recreateAfterDelete.response.body.$.data.id}}
+@partnerNoPhoneId   = {{createPartnerNoPhone.response.body.$.data.id}}
+@partnerWithPhoneId = {{createPartnerWithPhone.response.body.$.data.id}}
+@restoredPartnerId  = {{recreateAfterDelete.response.body.$.data.id}}
 
 
 ### =========================================================
@@ -72,29 +82,33 @@ Authorization: Bearer {{authToken}}
 x-account-id: {{accountId}}
 
 
+
 # ============================================================
 # CREATE
 # ============================================================
 
 ### =========================================================
-### 1 — CREATE PARTNER WITHOUT PHONE → 400 (phone is required)
+### 1 — CREATE PARTNER (NAME ONLY, NO PHONE)
 ### =========================================================
-# phone_number is the required identity anchor for a partner within an
-# account. Submitting a body without phone_number is rejected at the
-# validation layer.
+# @name createPartnerNoPhone
+# Phone is optional. Without phone_number the partner is created and the
+# (account_id, phone_number) partial unique index does NOT include the
+# row.
 #
 # Verify:
-# - 400
-# - body.message === "validation_failed"
-# - body.errors[0].field === "phone_number"
-# - body.errors[0].message_key === "validation.partner_phone_invalid"
+# - 201
+# - data.phone_number === null
+# - data.is_active === true
+# - data.is_deleted === false
+# - data.created_by matches the token's user_id
+# - response does NOT contain `normalized_phone_number`
 POST {{baseUrl}}/partners
 Authorization: Bearer {{authToken}}
 x-account-id: {{accountId}}
 Content-Type: application/json
 
 {
-  "name": "Acme No Phone"
+  "name": "Acme No Phone3"
 }
 
 
@@ -120,27 +134,6 @@ Content-Type: application/json
   "name": "Acme With Phone",
   "phone_number": "{{partnerPhone}}",
   "city_id": "{{cityId}}"
-}
-
-
-### =========================================================
-### 2b — CREATE A SECOND PARTNER (DIFFERENT PHONE) FOR LATER STEPS
-### =========================================================
-# @name createPartnerWithPhoneAlt
-# Used by step 29 to test cross-partner phone collision within the same
-# account.
-#
-# Verify:
-# - 201
-# - data.phone_number is the normalized form of {{partnerPhoneAlt}}
-POST {{baseUrl}}/partners
-Authorization: Bearer {{authToken}}
-x-account-id: {{accountId}}
-Content-Type: application/json
-
-{
-  "name": "Acme Alt",
-  "phone_number": "{{partnerPhoneAlt}}"
 }
 
 
@@ -182,15 +175,14 @@ Content-Type: application/json
 
 
 ### =========================================================
-### 5 — CREATE WITH WHITESPACE-ONLY PHONE → 400 (validation rejects)
+### 5 — CREATE WITH WHITESPACE-ONLY PHONE → 400 (service rejects)
 ### =========================================================
-# Whitespace-only is treated as missing phone — rejected at the validation
-# layer.
+# The validation layer forwards whitespace-only strings, but the service
+# layer always normalizes any non-null/non-undefined phone_number. A
+# whitespace string normalizes to null and is rejected as invalid.
 # Verify:
 # - 400
-# - body.message === "validation_failed"
-# - body.errors[0].field === "phone_number"
-# - body.errors[0].message_key === "validation.partner_phone_invalid"
+# - body.message_key === "validation.partner_phone_invalid"
 POST {{baseUrl}}/partners
 Authorization: Bearer {{authToken}}
 x-account-id: {{accountId}}
@@ -199,24 +191,6 @@ Content-Type: application/json
 {
   "name": "Whitespace Phone",
   "phone_number": "   "
-}
-
-
-### =========================================================
-### 5b — CREATE WITH phone_number: null → 400
-### =========================================================
-# Verify:
-# - 400
-# - body.errors[0].field === "phone_number"
-# - body.errors[0].message_key === "validation.partner_phone_invalid"
-POST {{baseUrl}}/partners
-Authorization: Bearer {{authToken}}
-x-account-id: {{accountId}}
-Content-Type: application/json
-
-{
-  "name": "Null Phone",
-  "phone_number": null
 }
 
 
@@ -234,7 +208,6 @@ Content-Type: application/json
 
 {
   "name": "Spoofed Account",
-  "phone_number": "{{partnerPhone}}",
   "account_id": "507f1f77bcf86cd799439999"
 }
 
@@ -252,7 +225,6 @@ Content-Type: application/json
 
 {
   "name": "Linked At Create",
-  "phone_number": "{{partnerPhone}}",
   "linked_account_id": "{{linkedAccountId}}"
 }
 
@@ -270,7 +242,6 @@ Content-Type: application/json
 
 {
   "name": "Spoofed Server Fields",
-  "phone_number": "{{partnerPhone}}",
   "is_active": false,
   "created_by": "507f1f77bcf86cd799439999"
 }
@@ -483,12 +454,13 @@ Content-Type: application/json
 
 
 ### =========================================================
-### 24 — PATCH phone_number TO null → 400 (cannot clear identity anchor)
+### 24 — PATCH phone_number TO null (clears phone)
 ### =========================================================
-# phone_number is required and cannot be cleared via PATCH.
+# After this, the partner has no phone and falls out of the
+# (account_id, phone_number) partial unique index.
 # Verify:
-# - 400
-# - body.message_key === "validation.partner_phone_invalid"
+# - 200
+# - data.phone_number === null
 PATCH {{baseUrl}}/partners/{{partnerWithPhoneId}}
 Authorization: Bearer {{authToken}}
 x-account-id: {{accountId}}
@@ -572,15 +544,15 @@ Content-Type: application/json
 ### =========================================================
 ### 29 — PATCH PHONE COLLIDES WITH ANOTHER ACTIVE PARTNER → 409
 ### =========================================================
-# Pre-condition: Step 2 created a partner with @partnerPhone, Step 2b
-# created one with @partnerPhoneAlt. Setting the alt partner's phone to
+# Pre-condition: Step 1 created a partner with no phone, Step 2 created
+# one with @partnerPhone. Setting the no-phone partner's phone to
 # @partnerPhone collides with Step 2's row → partner_duplicate_phone.
-# (If Step 18 changed Step 2's phone away from @partnerPhone, set it back
-# via PATCH {{partnerWithPhoneId}} first.)
+# (If Step 18 changed the phone away from @partnerPhone, set it back via
+# PATCH {{partnerWithPhoneId}} first.)
 # Verify:
 # - 409
 # - body.message_key === "validation.partner_duplicate_phone"
-PATCH {{baseUrl}}/partners/{{partnerWithPhoneAltId}}
+PATCH {{baseUrl}}/partners/{{partnerNoPhoneId}}
 Authorization: Bearer {{authToken}}
 x-account-id: {{accountId}}
 Content-Type: application/json
