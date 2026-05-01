@@ -15,11 +15,11 @@ const partnersSchema = new mongoose.Schema(
         },
         // Stored already-normalized. Callers must normalize input via
         // src/utils/phone before saving / querying. There is intentionally
-        // only one phone field — phone_number IS the normalized value, and
-        // is omitted (not stored as null) when not provided so the partial
-        // unique index below only applies to rows that actually carry a phone.
+        // only one phone field — phone_number IS the normalized value and
+        // is the required identity anchor for a partner within an account.
         phone_number: {
             type: String,
+            required: true,
             trim: true,
         },
         city_id: {
@@ -58,14 +58,11 @@ const partnersSchema = new mongoose.Schema(
 
 // Account-scoped uniqueness on the (already-normalized) phone, including
 // soft-deleted rows so recreate-by-phone restores the existing record instead
-// of inserting a duplicate. Partial: only rows that carry a phone_number
-// participate in this unique index.
+// of inserting a duplicate. phone_number is required, so no partial filter is
+// needed — every row participates in this unique index.
 partnersSchema.index(
     { account_id: 1, phone_number: 1 },
-    {
-        unique: true,
-        partialFilterExpression: { phone_number: { $type: 'string' } },
-    }
+    { unique: true }
 );
 
 partnersSchema.index({ account_id: 1, is_deleted: 1, is_active: 1, name: 1 });

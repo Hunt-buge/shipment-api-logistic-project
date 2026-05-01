@@ -44,12 +44,14 @@ const createPartnerValidation = [
         .withMessage(messageKeys.validation.partnerNameRequired),
 
     body('phone_number')
-        .optional({ nullable: true })
+        .exists({ checkNull: true })
+        .withMessage(messageKeys.validation.partnerPhoneInvalid)
+        .bail()
         .isString()
+        .withMessage(messageKeys.validation.partnerPhoneInvalid)
         .bail()
         .custom((value) => {
-            if (value === null) return true;
-            if (typeof value === 'string' && value.trim() === '') return true;
+            if (value.trim() === '') return false;
             return Boolean(normalizeAndValidatePhone(value));
         })
         .withMessage(messageKeys.validation.partnerPhoneInvalid),
@@ -111,9 +113,11 @@ const updatePartnerValidation = [
         .withMessage(messageKeys.validation.partnerNameRequired),
 
     body('phone_number')
-        .optional({ nullable: true })
+        .optional()
+        .isString()
+        .bail()
         .custom((value) => {
-            if (value === null) return true;
+            if (value.trim() === '') return false;
             return Boolean(normalizeAndValidatePhone(value));
         })
         .withMessage(messageKeys.validation.partnerPhoneInvalid),

@@ -44,25 +44,6 @@ describe('partners.service', () => {
     });
 
     describe('createPartner', () => {
-        it('creates a partner without phone_number when none is provided', async () => {
-            await partnersService.createPartner({
-                account_id: ACCOUNT_A,
-                name: 'Acme',
-                created_by: USER_ID,
-            });
-
-            expect(partnersRepository.createPartner).toHaveBeenCalledTimes(1);
-            const data = partnersRepository.createPartner.mock.calls[0][0];
-            expect(Object.prototype.hasOwnProperty.call(data, 'phone_number')).toBe(false);
-            expect(data).toEqual(expect.objectContaining({
-                account_id: ACCOUNT_A,
-                name: 'Acme',
-                created_by: USER_ID,
-                is_active: true,
-                is_deleted: false,
-            }));
-        });
-
         it('normalizes phone_number and persists only the normalized value', async () => {
             await partnersService.createPartner({
                 account_id: ACCOUNT_A,
@@ -76,6 +57,40 @@ describe('partners.service', () => {
             // never persists the raw value, never persists a normalized_phone_number companion
             expect(data.normalized_phone_number).toBeUndefined();
             expect(Object.values(data)).not.toContain(RAW_PHONE_LOCAL);
+            expect(data).toEqual(expect.objectContaining({
+                account_id: ACCOUNT_A,
+                name: 'Acme',
+                created_by: USER_ID,
+                is_active: true,
+                is_deleted: false,
+            }));
+        });
+
+        it('rejects when phone_number is missing', async () => {
+            await expect(
+                partnersService.createPartner({
+                    account_id: ACCOUNT_A,
+                    name: 'Acme',
+                    created_by: USER_ID,
+                })
+            ).rejects.toThrow('partner_phone_invalid');
+
+            expect(partnersRepository.createPartner).not.toHaveBeenCalled();
+            expect(partnersRepository.findByAccountAndPhone).not.toHaveBeenCalled();
+        });
+
+        it('rejects when phone_number is null', async () => {
+            await expect(
+                partnersService.createPartner({
+                    account_id: ACCOUNT_A,
+                    name: 'Acme',
+                    phone_number: null,
+                    created_by: USER_ID,
+                })
+            ).rejects.toThrow('partner_phone_invalid');
+
+            expect(partnersRepository.createPartner).not.toHaveBeenCalled();
+            expect(partnersRepository.findByAccountAndPhone).not.toHaveBeenCalled();
         });
 
         it('rejects invalid phone_number', async () => {
@@ -89,7 +104,7 @@ describe('partners.service', () => {
             ).rejects.toThrow('partner_phone_invalid');
         });
 
-        it('rejects whitespace-only phone_number with partner_phone_invalid (service does not silently treat as no phone)', async () => {
+        it('rejects whitespace-only phone_number with partner_phone_invalid', async () => {
             await expect(
                 partnersService.createPartner({
                     account_id: ACCOUNT_A,
@@ -103,18 +118,17 @@ describe('partners.service', () => {
             expect(partnersRepository.findByAccountAndPhone).not.toHaveBeenCalled();
         });
 
-        it('creates a partner without phone_number when phone_number is explicitly null', async () => {
-            await partnersService.createPartner({
-                account_id: ACCOUNT_A,
-                name: 'Acme',
-                phone_number: null,
-                created_by: USER_ID,
-            });
+        it('rejects empty phone_number with partner_phone_invalid', async () => {
+            await expect(
+                partnersService.createPartner({
+                    account_id: ACCOUNT_A,
+                    name: 'Acme',
+                    phone_number: '',
+                    created_by: USER_ID,
+                })
+            ).rejects.toThrow('partner_phone_invalid');
 
-            expect(partnersRepository.createPartner).toHaveBeenCalledTimes(1);
-            const data = partnersRepository.createPartner.mock.calls[0][0];
-            expect(Object.prototype.hasOwnProperty.call(data, 'phone_number')).toBe(false);
-            // Pre-create lookup must be skipped when there is no phone to check.
+            expect(partnersRepository.createPartner).not.toHaveBeenCalled();
             expect(partnersRepository.findByAccountAndPhone).not.toHaveBeenCalled();
         });
 
@@ -171,21 +185,6 @@ describe('partners.service', () => {
             expect(Object.prototype.hasOwnProperty.call(restoreUpdate.$set, 'account_id')).toBe(false);
         });
 
-        it('does not restore by name (only by account_id + normalized phone)', async () => {
-            // Even if a soft-deleted partner exists with matching name but no phone match,
-            // service must NOT restore it — phone is the only restoration anchor.
-            partnersRepository.findByAccountAndPhone.mockResolvedValue(null);
-
-            await partnersService.createPartner({
-                account_id: ACCOUNT_A,
-                name: 'Existing Name',
-                created_by: USER_ID,
-            });
-
-            expect(partnersRepository.createPartner).toHaveBeenCalledTimes(1);
-            expect(partnersRepository.updateById).not.toHaveBeenCalled();
-        });
-
         it('maps a duplicate-key E11000 on phone_number index to partner_duplicate_phone', async () => {
             partnersRepository.createPartner.mockRejectedValueOnce(
                 Object.assign(new Error('dup'), {
@@ -208,6 +207,7 @@ describe('partners.service', () => {
             await expect(
                 partnersService.createPartner({
                     account_id: ACCOUNT_A,
+                    phone_number: RAW_PHONE_LOCAL,
                     created_by: USER_ID,
                 })
             ).rejects.toThrow('partner_name_required');
@@ -345,18 +345,16 @@ describe('partners.service', () => {
             expect(JSON.stringify(update)).not.toContain('0991111111');
         });
 
-        it('clears phone_number when null', async () => {
-            await partnersService.updatePartner({
-                id: PARTNER_ID,
-                account_id: ACCOUNT_A,
-                update: { phone_number: null },
-            });
+        it('rejects clearing phone_number with null on update', async () => {
+            await expect(
+                partnersService.updatePartner({
+                    id: PARTNER_ID,
+                    account_id: ACCOUNT_A,
+                    update: { phone_number: null },
+                })
+            ).rejects.toThrow('partner_phone_invalid');
 
-            expect(partnersRepository.updateById).toHaveBeenCalledWith(
-                PARTNER_ID,
-                expect.objectContaining({ $unset: { phone_number: '' } }),
-                expect.any(Object)
-            );
+            expect(partnersRepository.updateById).not.toHaveBeenCalled();
         });
 
         it('rejects duplicate phone_number in same account', async () => {

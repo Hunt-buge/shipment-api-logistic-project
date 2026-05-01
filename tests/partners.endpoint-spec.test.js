@@ -100,7 +100,9 @@ describe('Partners endpoint requirements (spec suite)', () => {
 
     describe('POST /partners', () => {
         it('REQ: returns 201 with partner data', async () => {
-            const res = await request(app).post('/partners').send({ name: 'Acme' });
+            const res = await request(app)
+                .post('/partners')
+                .send({ name: 'Acme', phone_number: '0991234567' });
 
             expect(res.status).toBe(201);
             expect(res.body.message_key).toBe('success.partner_created');
@@ -108,7 +110,9 @@ describe('Partners endpoint requirements (spec suite)', () => {
         });
 
         it('REQ: forwards account_id from req.account._id', async () => {
-            await request(app).post('/partners').send({ name: 'Acme' });
+            await request(app)
+                .post('/partners')
+                .send({ name: 'Acme', phone_number: '0991234567' });
 
             expect(partnersService.createPartner).toHaveBeenCalledWith(
                 expect.objectContaining({ account_id: ACTIVE_ACCOUNT_ID })
@@ -116,7 +120,9 @@ describe('Partners endpoint requirements (spec suite)', () => {
         });
 
         it('REQ: forwards created_by from req.user.user_id', async () => {
-            await request(app).post('/partners').send({ name: 'Acme' });
+            await request(app)
+                .post('/partners')
+                .send({ name: 'Acme', phone_number: '0991234567' });
 
             expect(partnersService.createPartner).toHaveBeenCalledWith(
                 expect.objectContaining({ created_by: ACTIVE_USER_ID })
@@ -130,21 +136,56 @@ describe('Partners endpoint requirements (spec suite)', () => {
 
             expect(res.status).toBe(400);
             expect(res.body.message).toBe('validation_failed');
+            expect(res.body.errors[0].message_key).toBe('validation.partner_phone_invalid');
+            expect(partnersService.createPartner).not.toHaveBeenCalled();
         });
 
-        it('REQ: returns 400 with partner phone invalid message key when phone_number is whitespace-only', async () => {
-            // Validation layer currently forwards whitespace through; the
-            // service layer is the one that throws partner_phone_invalid (it
-            // refuses to silently treat whitespace as "no phone"). The
-            // controller maps that to 400 with the partner phone invalid key.
-            partnersService.createPartner.mockRejectedValue(new Error('partner_phone_invalid'));
+        it('REQ: rejects request without phone_number', async () => {
+            const res = await request(app)
+                .post('/partners')
+                .send({ name: 'Acme' });
 
+            expect(res.status).toBe(400);
+            expect(res.body.message).toBe('validation_failed');
+            expect(res.body.errors[0].field).toBe('phone_number');
+            expect(res.body.errors[0].message_key).toBe('validation.partner_phone_invalid');
+            expect(partnersService.createPartner).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects phone_number: null', async () => {
+            const res = await request(app)
+                .post('/partners')
+                .send({ name: 'Acme', phone_number: null });
+
+            expect(res.status).toBe(400);
+            expect(res.body.message).toBe('validation_failed');
+            expect(res.body.errors[0].field).toBe('phone_number');
+            expect(res.body.errors[0].message_key).toBe('validation.partner_phone_invalid');
+            expect(partnersService.createPartner).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects empty phone_number string', async () => {
+            const res = await request(app)
+                .post('/partners')
+                .send({ name: 'Acme', phone_number: '' });
+
+            expect(res.status).toBe(400);
+            expect(res.body.message).toBe('validation_failed');
+            expect(res.body.errors[0].field).toBe('phone_number');
+            expect(res.body.errors[0].message_key).toBe('validation.partner_phone_invalid');
+            expect(partnersService.createPartner).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects whitespace-only phone_number', async () => {
             const res = await request(app)
                 .post('/partners')
                 .send({ name: 'Acme', phone_number: '   ' });
 
             expect(res.status).toBe(400);
-            expect(res.body.message_key).toBe('validation.partner_phone_invalid');
+            expect(res.body.message).toBe('validation_failed');
+            expect(res.body.errors[0].field).toBe('phone_number');
+            expect(res.body.errors[0].message_key).toBe('validation.partner_phone_invalid');
+            expect(partnersService.createPartner).not.toHaveBeenCalled();
         });
 
         it('REQ: returns 409 for partner_duplicate_phone', async () => {
@@ -161,7 +202,7 @@ describe('Partners endpoint requirements (spec suite)', () => {
         it('REQ: rejects client-supplied account_id', async () => {
             const res = await request(app)
                 .post('/partners')
-                .send({ name: 'Acme', account_id: 'something' });
+                .send({ name: 'Acme', phone_number: '0991234567', account_id: 'something' });
 
             expect(res.status).toBe(400);
         });
@@ -169,7 +210,11 @@ describe('Partners endpoint requirements (spec suite)', () => {
         it('REQ: rejects client-supplied linked_account_id on create', async () => {
             const res = await request(app)
                 .post('/partners')
-                .send({ name: 'Acme', linked_account_id: LINKED_ACCOUNT_ID });
+                .send({
+                    name: 'Acme',
+                    phone_number: '0991234567',
+                    linked_account_id: LINKED_ACCOUNT_ID,
+                });
 
             expect(res.status).toBe(400);
         });
@@ -177,7 +222,7 @@ describe('Partners endpoint requirements (spec suite)', () => {
         it('REQ: rejects client-supplied created_by', async () => {
             const res = await request(app)
                 .post('/partners')
-                .send({ name: 'Acme', created_by: 'other' });
+                .send({ name: 'Acme', phone_number: '0991234567', created_by: 'other' });
 
             expect(res.status).toBe(400);
         });
