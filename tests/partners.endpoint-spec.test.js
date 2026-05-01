@@ -132,6 +132,21 @@ describe('Partners endpoint requirements (spec suite)', () => {
             expect(res.body.message).toBe('validation_failed');
         });
 
+        it('REQ: returns 400 with partner phone invalid message key when phone_number is whitespace-only', async () => {
+            // Validation layer currently forwards whitespace through; the
+            // service layer is the one that throws partner_phone_invalid (it
+            // refuses to silently treat whitespace as "no phone"). The
+            // controller maps that to 400 with the partner phone invalid key.
+            partnersService.createPartner.mockRejectedValue(new Error('partner_phone_invalid'));
+
+            const res = await request(app)
+                .post('/partners')
+                .send({ name: 'Acme', phone_number: '   ' });
+
+            expect(res.status).toBe(400);
+            expect(res.body.message_key).toBe('validation.partner_phone_invalid');
+        });
+
         it('REQ: returns 409 for partner_duplicate_phone', async () => {
             partnersService.createPartner.mockRejectedValue(new Error('partner_duplicate_phone'));
 

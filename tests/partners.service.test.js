@@ -89,6 +89,35 @@ describe('partners.service', () => {
             ).rejects.toThrow('partner_phone_invalid');
         });
 
+        it('rejects whitespace-only phone_number with partner_phone_invalid (service does not silently treat as no phone)', async () => {
+            await expect(
+                partnersService.createPartner({
+                    account_id: ACCOUNT_A,
+                    name: 'Acme',
+                    phone_number: '   ',
+                    created_by: USER_ID,
+                })
+            ).rejects.toThrow('partner_phone_invalid');
+
+            expect(partnersRepository.createPartner).not.toHaveBeenCalled();
+            expect(partnersRepository.findByAccountAndPhone).not.toHaveBeenCalled();
+        });
+
+        it('creates a partner without phone_number when phone_number is explicitly null', async () => {
+            await partnersService.createPartner({
+                account_id: ACCOUNT_A,
+                name: 'Acme',
+                phone_number: null,
+                created_by: USER_ID,
+            });
+
+            expect(partnersRepository.createPartner).toHaveBeenCalledTimes(1);
+            const data = partnersRepository.createPartner.mock.calls[0][0];
+            expect(Object.prototype.hasOwnProperty.call(data, 'phone_number')).toBe(false);
+            // Pre-create lookup must be skipped when there is no phone to check.
+            expect(partnersRepository.findByAccountAndPhone).not.toHaveBeenCalled();
+        });
+
         it('rejects when an active partner already exists for the same account+phone', async () => {
             partnersRepository.findByAccountAndPhone.mockResolvedValue({
                 _id: PARTNER_ID,
