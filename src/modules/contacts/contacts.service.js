@@ -1,0 +1,610 @@
+const contactsRepository = require('./contacts.repository');
+const usersRepository = require('../users/users.repository');
+const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
+
+// Returns the normalized phone (already validated) or throws contact_phone_invalid.
+// All persisted phones (contacts.phone_number and the value compared against
+// users.phone_number) MUST be passed through this helper first.
+function ensureValidPhone(phone) {
+    const normalized = normalizePhoneNumber(phone);
+
+    if (!normalized || !isValidPhoneNumber(normalized)) {
+        throw new Error('contact_phone_invalid');
+    }
+
+    return normalized;
+}
+
+// Normalize external_id input. Returns:
+// - undefined: caller did not specify external_id (no-op for that field)
+// - null:      caller explicitly cleared external_id (will $unset on update,
+//              omitted from create payload)
+// - string:    trimmed, non-empty external_id to apply
+function normalizeExternalIdInput(value) {
+    if (value === undefined) {
+        return undefined;
+    }
+
+    if (value === null) {
+        return null;
+    }
+
+    const trimmed = typeof value === 'string' ? value.trim() : String(value).trim();
+    return trimmed === '' ? null : trimmed;
+}
+
+// Resolves the verified user id (if any) for a (already-normalized) phone.
+// Forwards options.session so the lookup runs on the caller's transaction
+// and stays consistent with the contact write that uses the result.
+async function resolveLinkedUserIdForPhone(normalizedPhone, options = {}) {
+    const user = await usersRepository.findByPhoneNumber(normalizedPhone, options);
+
+    if (!user || !user.is_phone_verified) {
+        return null;
+    }
+
+    return user._id;
+}
+
+function isDuplicateKeyError(error) {
+    return Boolean(error && error.code === 11000);
+}
+
+// Maps an E11000 duplicate-key error from the contacts collection to a typed
+// error using error.keyPattern (NOT a post-error reread, which would be unsafe
+// inside an active transaction — Mongo aborts a transaction on E11000 and any
+// further reads on the same session are rejected).
+//
+// Returns the typed Error to throw, or the original error if the index isn't
+// recognized.
+function buildContactDuplicateKeyError(error) {
+    const keyPattern = (error && error.keyPattern) || {};
+
+    if (Object.prototype.hasOwnProperty.call(keyPattern, 'external_id')) {
+        return new Error('contact_duplicate_external_id');
+    }
+
+    if (Object.prototype.hasOwnProperty.call(keyPattern, 'phone_number')) {
+        return new Error('contact_duplicate_phone');
+    }
+
+    return error;
+}
+
+async function ensureExternalIdAvailableInAccount({ account_id, external_id, excludeId }, options) {
+    if (!external_id) {
+        return null;
+    }
+
+    const conflict = await contactsRepository.findByAccountAndExternalId(
+        { account_id, external_id },
+        options
+    );
+
+    if (conflict && (!excludeId || String(conflict._id) !== String(excludeId))) {
+        throw new Error('contact_duplicate_external_id');
+    }
+
+    return conflict;
+}
+
+async function createContact(payload, options = {}) {
+    if (!payload || typeof payload !== 'object') {
+        throw new Error('contact_payload_invalid');
+    }
+
+    const { account_id, name, phone_number, company_name, external_id } = payload;
+
+    if (!account_id) {
+        throw new Error('contact_account_required');
+    }
+
+    if (typeof name !== 'string' || !name.trim()) {
+        throw new Error('contact_name_required');
+    }
+
+    const normalizedPhone = ensureValidPhone(phone_number);
+    const normalizedExternalId = normalizeExternalIdInput(external_id);
+
+    const existingByPhone = await contactsRepository.findByAccountAndPhone(
+        { account_id, phone_number: normalizedPhone },
+        options
+    );
+
+    let existingByExternalId = null;
+    if (normalizedExternalId) {
+        existingByExternalId = await contactsRepository.findByAccountAndExternalId(
+            { account_id, external_id: normalizedExternalId },
+            options
+        );
+    }
+
+    // Cross-conflict: external_id already used by a different contact than the
+    // one resolved by phone in the same account. Phone is the identity anchor;
+    // we cannot silently move external_id from one row to another.
+    if (
+        existingByExternalId
+        && existingByPhone
+        && String(existingByExternalId._id) !== String(existingByPhone._id)
+    ) {
+        throw new Error('contact_external_id_phone_conflict');
+    }
+
+    if (existingByExternalId && !existingByPhone) {
+        throw new Error('contact_duplicate_external_id');
+    }
+
+    if (existingByPhone && !existingByPhone.is_deleted) {
+        throw new Error('contact_duplicate_phone');
+    }
+
+    const linked_user_id = await resolveLinkedUserIdForPhone(normalizedPhone, options);
+
+    const trimmedName = name.trim();
+    const normalizedCompanyName = company_name === undefined
+        ? undefined
+        : (company_name === null
+            ? null
+            : (typeof company_name === 'string' ? company_name.trim() : company_name));
+
+    if (existingByPhone && existingByPhone.is_deleted) {
+        const set = {
+            name: trimmedName,
+            phone_number: normalizedPhone,
+            linked_user_id,
+            is_deleted: false,
+        };
+
+        if (normalizedCompanyName !== undefined) {
+            set.company_name = normalizedCompanyName;
+        }
+
+        const unset = {};
+
+        if (normalizedExternalId === null) {
+            unset.external_id = '';
+        } else if (normalizedExternalId !== undefined) {
+            set.external_id = normalizedExternalId;
+        }
+
+        const restoreUpdate = { $set: set };
+        if (Object.keys(unset).length > 0) {
+            restoreUpdate.$unset = unset;
+        }
+
+        try {
+            return await contactsRepository.updateById(existingByPhone._id, restoreUpdate, options);
+        } catch (error) {
+            if (isDuplicateKeyError(error)) {
+                throw buildContactDuplicateKeyError(error);
+            }
+            throw error;
+        }
+    }
+
+    const data = {
+        account_id,
+        name: trimmedName,
+        phone_number: normalizedPhone,
+        linked_user_id,
+        is_deleted: false,
+    };
+
+    if (normalizedCompanyName !== undefined) {
+        data.company_name = normalizedCompanyName;
+    }
+
+    if (normalizedExternalId) {
+        data.external_id = normalizedExternalId;
+    }
+
+    try {
+        return await contactsRepository.createContact(data, options);
+    } catch (error) {
+        if (isDuplicateKeyError(error)) {
+            throw buildContactDuplicateKeyError(error);
+        }
+        throw error;
+    }
+}
+
+async function listContacts({ account_id, phone, name, external_id } = {}, options = {}) {
+    if (!account_id) {
+        throw new Error('contact_account_required');
+    }
+
+    let phone_number;
+
+    if (phone !== undefined && phone !== null && String(phone).trim() !== '') {
+        phone_number = ensureValidPhone(phone);
+    }
+
+    const trimmedName = typeof name === 'string' && name.trim() ? name.trim() : undefined;
+    const trimmedExternalId = typeof external_id === 'string' && external_id.trim()
+        ? external_id.trim()
+        : undefined;
+
+    return await contactsRepository.findActiveByAccount(
+        {
+            account_id,
+            phone_number,
+            name: trimmedName,
+            external_id: trimmedExternalId,
+        },
+        options
+    );
+}
+
+async function getContactById({ id, account_id }, options = {}) {
+    if (!id) {
+        throw new Error('contact_not_found');
+    }
+
+    const contact = await contactsRepository.findById(id, options);
+
+    if (!contact || contact.is_deleted) {
+        throw new Error('contact_not_found');
+    }
+
+    if (account_id && String(contact.account_id) !== String(account_id)) {
+        throw new Error('contact_not_found');
+    }
+
+    return contact;
+}
+
+async function updateContact({ id, account_id, update }, options = {}) {
+    if (!update || typeof update !== 'object' || Array.isArray(update)) {
+        throw new Error('contact_payload_invalid');
+    }
+
+    const existing = await contactsRepository.findById(id, options);
+
+    if (!existing || existing.is_deleted) {
+        throw new Error('contact_not_found');
+    }
+
+    if (String(existing.account_id) !== String(account_id)) {
+        throw new Error('contact_not_found');
+    }
+
+    const set = {};
+    const unset = {};
+
+    if (update.name !== undefined) {
+        if (typeof update.name !== 'string' || !update.name.trim()) {
+            throw new Error('contact_name_required');
+        }
+        set.name = update.name.trim();
+    }
+
+    if (update.company_name !== undefined) {
+        set.company_name = update.company_name === null
+            ? null
+            : (typeof update.company_name === 'string' ? update.company_name.trim() : update.company_name);
+    }
+
+    if (update.external_id !== undefined) {
+        const normalizedExternalId = normalizeExternalIdInput(update.external_id);
+
+        if (normalizedExternalId === null) {
+            unset.external_id = '';
+        } else if (normalizedExternalId !== (existing.external_id || null)) {
+            await ensureExternalIdAvailableInAccount(
+                {
+                    account_id,
+                    external_id: normalizedExternalId,
+                    excludeId: existing._id,
+                },
+                options
+            );
+            set.external_id = normalizedExternalId;
+        }
+    }
+
+    if (update.phone_number !== undefined) {
+        const normalizedPhone = ensureValidPhone(update.phone_number);
+
+        if (normalizedPhone !== existing.phone_number) {
+            const conflict = await contactsRepository.findByAccountAndPhone(
+                {
+                    account_id,
+                    phone_number: normalizedPhone,
+                },
+                options
+            );
+
+            if (conflict && String(conflict._id) !== String(existing._id)) {
+                throw new Error('contact_duplicate_phone');
+            }
+
+            set.phone_number = normalizedPhone;
+            set.linked_user_id = await resolveLinkedUserIdForPhone(normalizedPhone, options);
+        }
+    }
+
+    const hasSet = Object.keys(set).length > 0;
+    const hasUnset = Object.keys(unset).length > 0;
+
+    if (!hasSet && !hasUnset) {
+        return existing;
+    }
+
+    const mongoUpdate = {};
+    if (hasSet) mongoUpdate.$set = set;
+    if (hasUnset) mongoUpdate.$unset = unset;
+
+    try {
+        return await contactsRepository.updateById(existing._id, mongoUpdate, options);
+    } catch (error) {
+        if (isDuplicateKeyError(error)) {
+            throw buildContactDuplicateKeyError(error);
+        }
+        throw error;
+    }
+}
+
+async function deleteContact({ id, account_id }, options = {}) {
+    const existing = await contactsRepository.findById(id, options);
+
+    if (!existing || existing.is_deleted) {
+        throw new Error('contact_not_found');
+    }
+
+    if (String(existing.account_id) !== String(account_id)) {
+        throw new Error('contact_not_found');
+    }
+
+    return await contactsRepository.updateById(
+        existing._id,
+        { is_deleted: true },
+        options
+    );
+}
+
+// Resolve a single sender/recipient contact during shipment create. Runs inside
+// the caller's transaction (options.session). Returns { contact_id } so callers
+// can continue to write the immutable shipment snapshot from the
+// (already-normalized) submitted values.
+//
+// Identity rules:
+// - Phone is the identity anchor.
+// - external_id (when provided) must agree with the phone-resolved contact in
+//   the same account; if they resolve to different contacts, fail.
+// - shipment create never silently backfills external_id onto an existing
+//   active contact. If the caller submits external_id and the matched contact
+//   has no stored external_id, fail explicitly with
+//   contact_external_id_not_set_on_contact. (Use the contact API to set
+//   external_id explicitly.)
+// - Restore from soft-deleted unsets any stale external_id when no external_id
+//   is submitted on the shipment.
+// - explicit contact_id (when provided) must match phone and external_id.
+// - Duplicate-key errors observed during write are NEVER recovered via
+//   in-transaction reread; they are translated to a typed error so the caller
+//   (or the transaction) can decide what to do.
+async function resolveShipmentContact(
+    { account_id, contact_id, name, phone_number, external_id },
+    options = {}
+) {
+    if (!account_id) {
+        throw new Error('contact_account_required');
+    }
+
+    const normalizedPhone = ensureValidPhone(phone_number);
+    const submittedName = typeof name === 'string' ? name.trim() : '';
+
+    if (!submittedName) {
+        throw new Error('contact_name_required');
+    }
+
+    const normalizedExternalId = normalizeExternalIdInput(external_id);
+    const submittedExternalId = normalizedExternalId || null;
+
+    if (contact_id) {
+        const existing = await contactsRepository.findById(contact_id, options);
+
+        if (!existing || existing.is_deleted) {
+            throw new Error('contact_not_found');
+        }
+
+        if (String(existing.account_id) !== String(account_id)) {
+            throw new Error('contact_not_found');
+        }
+
+        if (existing.phone_number !== normalizedPhone) {
+            throw new Error('contact_phone_mismatch');
+        }
+
+        const storedExternalId = existing.external_id || null;
+        if (submittedExternalId && submittedExternalId !== storedExternalId) {
+            throw new Error('contact_external_id_mismatch');
+        }
+
+        if (existing.name !== submittedName) {
+            try {
+                await contactsRepository.updateById(
+                    existing._id,
+                    { name: submittedName },
+                    options
+                );
+            } catch (error) {
+                if (isDuplicateKeyError(error)) {
+                    throw buildContactDuplicateKeyError(error);
+                }
+                throw error;
+            }
+        }
+
+        return { contact_id: existing._id };
+    }
+
+    const existingByPhone = await contactsRepository.findByAccountAndPhone(
+        { account_id, phone_number: normalizedPhone },
+        options
+    );
+
+    let existingByExternalId = null;
+    if (submittedExternalId) {
+        existingByExternalId = await contactsRepository.findByAccountAndExternalId(
+            { account_id, external_id: submittedExternalId },
+            options
+        );
+    }
+
+    if (
+        existingByExternalId
+        && existingByPhone
+        && String(existingByExternalId._id) !== String(existingByPhone._id)
+    ) {
+        throw new Error('contact_external_id_phone_conflict');
+    }
+
+    if (existingByExternalId && !existingByPhone) {
+        // external_id is "stuck" on a contact whose phone differs from the
+        // submitted phone. Phone is the identity anchor — fail.
+        throw new Error('contact_external_id_phone_conflict');
+    }
+
+    if (existingByPhone && !existingByPhone.is_deleted) {
+        const storedExternalId = existingByPhone.external_id || null;
+
+        if (submittedExternalId && submittedExternalId !== storedExternalId) {
+            // Two failure modes share the active-reuse path:
+            //   1. contact has a different stored external_id  → mismatch
+            //   2. contact has no stored external_id           → not-on-contact
+            // Shipment create must not silently backfill the contact's
+            // external_id from shipment input, so case (2) is also a
+            // hard fail.
+            if (storedExternalId === null) {
+                throw new Error('contact_external_id_not_set_on_contact');
+            }
+
+            throw new Error('contact_external_id_mismatch');
+        }
+
+        if (existingByPhone.name !== submittedName) {
+            try {
+                await contactsRepository.updateById(
+                    existingByPhone._id,
+                    { name: submittedName },
+                    options
+                );
+            } catch (error) {
+                if (isDuplicateKeyError(error)) {
+                    throw buildContactDuplicateKeyError(error);
+                }
+                throw error;
+            }
+        }
+
+        return { contact_id: existingByPhone._id };
+    }
+
+    const linked_user_id = await resolveLinkedUserIdForPhone(normalizedPhone, options);
+
+    if (existingByPhone && existingByPhone.is_deleted) {
+        const set = {
+            name: submittedName,
+            phone_number: normalizedPhone,
+            linked_user_id,
+            is_deleted: false,
+        };
+        const unset = {};
+
+        if (submittedExternalId) {
+            set.external_id = submittedExternalId;
+        } else {
+            // No external_id submitted on the shipment: any external_id left
+            // on the soft-deleted row is stale metadata from the previous
+            // incarnation. Unset it before restoring so it does not silently
+            // re-attach to the restored contact.
+            unset.external_id = '';
+        }
+
+        const update = { $set: set };
+        if (Object.keys(unset).length > 0) {
+            update.$unset = unset;
+        }
+
+        try {
+            const restored = await contactsRepository.updateById(
+                existingByPhone._id,
+                update,
+                options
+            );
+            return { contact_id: restored._id };
+        } catch (error) {
+            if (isDuplicateKeyError(error)) {
+                throw buildContactDuplicateKeyError(error);
+            }
+            throw error;
+        }
+    }
+
+    const data = {
+        account_id,
+        name: submittedName,
+        phone_number: normalizedPhone,
+        linked_user_id,
+        is_deleted: false,
+    };
+
+    if (submittedExternalId) {
+        data.external_id = submittedExternalId;
+    }
+
+    try {
+        const created = await contactsRepository.createContact(data, options);
+        return { contact_id: created._id };
+    } catch (error) {
+        if (isDuplicateKeyError(error)) {
+            // Critical: do NOT re-read on the same session here. If we are
+            // inside a transaction it is already aborted by the E11000 and any
+            // further read on this session will fail. Translate to a typed
+            // error so the caller (shipments.service.createShipment) can
+            // decide whether to retry the whole transaction or surface the
+            // conflict to the client.
+            throw buildContactDuplicateKeyError(error);
+        }
+        throw error;
+    }
+}
+
+// Called after successful OTP verification. Best-effort: never throws back into
+// the auth flow. Links contacts whose phone_number matches the verified user's
+// phone_number (both stored as normalized) and whose linked_user_id is null.
+// Never overwrites an existing different linked_user_id. Never touches
+// user_roles.
+async function linkVerifiedUserToContactsByPhone(user) {
+    if (!user || !user._id || !user.phone_number) {
+        return { matched_count: 0, modified_count: 0 };
+    }
+
+    // user.phone_number is stored already-normalized in the auth flow, but we
+    // re-normalize defensively so a raw phone never reaches the repo.
+    const normalizedPhone = normalizePhoneNumber(user.phone_number);
+
+    if (!normalizedPhone || !isValidPhoneNumber(normalizedPhone)) {
+        return { matched_count: 0, modified_count: 0 };
+    }
+
+    const result = await contactsRepository.linkUnlinkedContactsByPhone({
+        phone_number: normalizedPhone,
+        user_id: user._id,
+    });
+
+    return {
+        matched_count: result?.matchedCount ?? 0,
+        modified_count: result?.modifiedCount ?? 0,
+    };
+}
+
+module.exports = {
+    createContact,
+    listContacts,
+    getContactById,
+    updateContact,
+    deleteContact,
+    resolveShipmentContact,
+    linkVerifiedUserToContactsByPhone,
+};

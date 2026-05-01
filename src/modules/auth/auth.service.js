@@ -3,6 +3,7 @@ const usersService = require('../users/users.service');
 const sessionsService = require('../sessions/sessions.service');
 const { generateAccessToken } = require('../../utils/jwt');
 const userRolesService = require('../user_roles/user_roles.service');
+const contactsService = require('../contacts/contacts.service');
 const { isDevBypassAttempt } = require('../../config/devBypass');
 
 const { SUPPORTED_OTP_CHANNELS } = otpRequestsService;
@@ -39,20 +40,36 @@ async function verifyCode({ phone_number, purpose, code }) {
         });
     }
 
-    // 3. check user has at least one active account
+    if (!SUPPORTED_OTP_CHANNELS.includes(verifiedOtpRequest.channel)) {
+        throw new Error('validation.channel_invalid');
+    }
+
+    // 3. mark phone as verified — identity-level, runs before any account
+    // access check so a verified user without account access still ends up
+    // with a verified phone (and linked contacts below).
+    const verifiedUser = await usersService.markPhoneAsVerified(user._id);
+
+    // 4. Best-effort: link the verified user to any matching contacts by
+    // phone. Identity-level (see docs/architecture/contacts.md §8/§13) — must
+    // run regardless of whether the user has account access. Failures must
+    // not break the OTP flow, since contact linking is informational and does
+    // not grant account access.
+    try {
+        await contactsService.linkVerifiedUserToContactsByPhone(verifiedUser || user);
+    } catch (linkError) {
+        console.error('contact_link_after_otp_failed', {
+            user_id: String(user._id),
+            error: linkError && linkError.message,
+        });
+    }
+
+    // 5. check user has at least one active account
     const accountRolePairs = await userRolesService.getUserAccountsWithRoles(user._id);
     const activeAccountRolePairs = accountRolePairs.filter((item) => item.account?.is_active);
 
     if (!activeAccountRolePairs.length) {
         throw new Error('no_account_access');
     }
-
-    if (!SUPPORTED_OTP_CHANNELS.includes(verifiedOtpRequest.channel)) {
-        throw new Error('validation.channel_invalid');
-    }
-
-    // 4. mark phone as verified if not already
-    await usersService.markPhoneAsVerified(user._id);
 
     const loginMethod = `${verifiedOtpRequest.channel}_otp`;
 
