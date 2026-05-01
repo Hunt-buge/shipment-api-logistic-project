@@ -92,6 +92,10 @@ Fields:
 Notes:
 - Belongs to one account
 - Belongs to one destination
+- Represents a physical facility or place
+- Does not represent an organization
+- Must not be used to represent partner companies
+- Is independent of partner records
 - Business customer accounts are limited to one location
 - Operator and logistics accounts may have multiple locations
 

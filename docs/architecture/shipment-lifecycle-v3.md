@@ -130,10 +130,20 @@ It answers:
 - account
 - driver
 - location
-- partner company
+- partner
 - contact
 - recipient
 - unknown or unresolved holder
+
+Location and partner references have separate meanings:
+
+- A location is a physical facility or place owned by an account.
+- A partner is an organization or actor reference known by an account.
+- A partner does not require a location.
+- An event must not require both a location and a partner to describe the same holder.
+- Use a location when custody is at a known facility.
+- Use a partner when custody or control is attributed to an organization.
+- Locations and partners are separate concepts and must not be merged.
 
 `current_holder` must not carry confirmation state.
 

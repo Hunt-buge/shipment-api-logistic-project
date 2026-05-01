@@ -35,6 +35,14 @@ A partner is not a contact.
 
 A partner is not a network relationship.
 
+A partner represents an organization, not a physical place.
+
+A partner may have zero, one, or many locations.
+
+A partner is not required to have any associated location.
+
+Locations are modeled separately from partners.
+
 ## 3. Core Entities Boundary
 
 ### users
@@ -191,6 +199,10 @@ Linking improves future coordination. It does not change historical participatio
 ## 10. Interaction With Shipments
 
 Partners may appear in shipment-handling context as account-scoped organization references.
+
+Partner references identify organizations or actors, not physical facilities.
+
+When shipment custody is at a known physical facility, shipment lifecycle rules use the location concept separately from the partner concept.
 
 A partner may be used to represent:
 
