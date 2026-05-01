@@ -1,0 +1,359 @@
+# Shipment Lifecycle & Custody Architecture v3
+
+## 1. Purpose
+
+This document defines the v3 shipment lifecycle and custody model for Shanoo's decentralized logistics coordination model.
+
+The model is designed for real logistics networks where:
+
+- one account may use Shanoo alone
+- drivers may or may not be Shanoo users
+- partner companies may or may not be Shanoo accounts
+- scans and counterparty confirmations may be missing
+- reported events still need to move work forward
+- corrections and disputes must preserve history
+
+This document is conceptual. It does not define schemas, endpoints, migrations, or UI flows.
+
+## 2. Core Rule
+
+Shanoo models shipments as an event-backed operational record.
+
+The core separation is:
+
+- **Events** represent what happened.
+- **Status** represents the current shipment status projection derived from events.
+- **current_holder** represents the current holder projection derived from events.
+- The latest valid event, after applying corrections, determines current status and current_holder.
+- A holder change must always be driven by an event.
+- **confirmation_state** belongs to events, not to status or current_holder.
+- **Corrections and disputes** modify the interpretation of event history without deleting history.
+
+### Engine Rule
+
+> A later valid event always overrides earlier events in determining current status and current_holder, unless that event is corrected or disputed.
+
+This is the core projection rule of the model.
+
+- A "valid" event is one that is not itself in a `corrected` or `disputed` state.
+- Status and current_holder are always recomputed from event history by walking events in order and applying the latest valid event.
+- A `corrected` event is skipped in favor of the correction event that supersedes it.
+- A `disputed` event does not override earlier accepted events; current_holder falls back to the last accepted event, and the shipment projection must indicate that the disputed holder is unverified.
+- No other mechanism — not actor identity, not confirmation strength, not external context — overrides this rule.
+
+## 3. Core Concepts
+
+### Shipment
+
+A shipment is the operational case file.
+
+It carries the current projection of:
+
+- shipment status
+- current holder
+- route and delivery intent
+- account/actor participation
+- latest correction or dispute summary, if any
+- event history
+
+The shipment record should not pretend to contain every truth directly. It is the current projection over event history.
+
+### Event
+
+An event is an operational record of something that happened.
+
+Events may represent:
+
+- shipment creation
+- pickup
+- receipt
+- handover
+- dispatch
+- delivery attempt
+- delivery
+- return movement
+- failure
+- correction
+- dispute
+- confirmation
+
+Events are append-only.
+
+An event defines changes to:
+
+- shipment status
+- current holder
+- confirmation state of another event
+- correction state of another event
+- dispute state of another event
+
+### Shipment Status
+
+Shipment status is the current lifecycle state of the shipment.
+
+Status is a state, not an action.
+
+Valid status concepts include:
+
+- `created`
+- `awaiting_pickup`
+- `in_transit`
+- `ready_for_pickup`
+- `out_for_delivery`
+- `delivery_failed`
+- `delivered`
+- `returning`
+- `returned`
+- `cancelled`
+
+Status must not use event/action language such as:
+
+- handover
+- picked up
+- received
+- dispatched
+- corrected
+- disputed
+
+Those are events or event states, not shipment statuses.
+
+### Current Holder
+
+`current_holder` is the latest accepted holder projection derived from events.
+
+It answers:
+
+> Who currently holds or controls the shipment for operational purposes?
+
+`current_holder` may reference:
+
+- account
+- driver
+- location
+- partner company
+- contact
+- recipient
+- unknown or unresolved holder
+
+`current_holder` must not carry confirmation state.
+
+Do not model separate holder types only to indicate whether an actor is onboarded. A driver is a driver whether or not they are a Shanoo user.
+
+### Confirmation State
+
+`confirmation_state` describes the state of an event.
+
+Use one name only:
+
+```text
+confirmation_state
+```
+
+No alternate confirmation-state naming is allowed.
+
+Allowed conceptual values:
+
+- `reported`
+- `confirmed`
+- `rejected`
+- `disputed`
+- `corrected`
+
+Confirmation state belongs to event history.
+
+It does not belong to:
+
+- shipment status
+- current_holder
+- actor identity
+
+## 4. Operational Truth
+
+Operational truth is the system's current working understanding of the shipment.
+
+It is derived from accepted events and corrections.
+
+Operational truth does not mean:
+
+- every party has agreed
+- every movement was scanned
+- every actor was authenticated
+- every event has legal-grade proof
+
+Operational truth means the shipment can continue to be managed using the current accepted record.
+
+## 5. Creation Rule
+
+Creation is special.
+
+Creation is the only event that can start as `confirmed` without counterparty confirmation when both are true:
+
+- the shipment is created by the account responsible for the shipment record
+- that account physically holds or has already received the shipment
+
+In that case:
+
+```text
+status = created
+current_holder = creating account
+creation_event.confirmation_state = confirmed
+```
+
+Creation should not be classified as a weak reported event in this case.
+
+If the creating account does not physically hold or has not received the shipment, the model must explicitly define the initial holder and confirmation meaning. Do not leave creation holder ambiguous.
+
+## 6. Reported Events
+
+After creation, relevant participants may report shipment events.
+
+A reported event becomes part of the working operational record unless later corrected or disputed.
+
+Reported events may update:
+
+- status
+- current_holder
+- event history
+
+Reported events should not be treated as suspicious by default.
+
+Confirmation strengthens a reported event, but confirmation is not required for every normal movement.
+
+## 7. Confirmation
+
+Confirmation means a relevant party agrees with an event.
+
+Confirmation is useful for:
+
+- proof of delivery
+- settlement
+- liability
+- partner accountability
+- dispute resolution
+- audit quality
+
+Confirmation strengthens the event record.
+
+It is not the only mechanism that allows shipment work to continue.
+
+## 8. Correction
+
+Correction fixes an incorrect event or incorrect projection.
+
+Correction rules:
+
+- correction does not reverse history
+- correction does not delete the original event
+- correction appends a new correction event
+- correction marks the corrected event as `corrected`
+- correction updates the current projection
+- a correction must clearly define the resulting shipment status
+- a correction must clearly define the resulting holder when holder changes
+- the resulting status must be a valid forward state in the lifecycle
+
+Correction is the primary repair mechanism for single-account mistakes.
+
+A correction must result in a valid shipment status and a valid current_holder.
+
+## 9. Dispute
+
+A dispute is structured disagreement between participating parties.
+
+Dispute rules:
+
+- dispute does not erase the original event
+- dispute does not automatically delete the current projection
+- dispute is recorded as event history
+- dispute may require a later correction or confirmation to settle
+- when an event is disputed, current_holder remains based on the last accepted event, but the shipment must clearly indicate that the holder is disputed/unverified
+
+Dispute is a multi-party concept.
+
+If no second participating account exists, there is no system-level dispute. Single-account mistakes are handled as corrections.
+
+A recipient/contact complaint may create an exception for the account to review, but it is not a system-level account dispute unless another participating account is involved.
+
+### Dispute Resolution
+
+When one account reports an event and another account disputes or rejects it, the shipment must appear in the dispute view for both accounts.
+
+The dispute remains unresolved until one of two things happens:
+
+1. The original reporting account corrects the disputed event.
+2. The disputing account withdraws the dispute or confirms the event.
+
+The original reporting account repeating or insisting on the same claim does not resolve the dispute. Only a correction by the reporter or a withdrawal/confirmation by the disputer changes the state.
+
+No Shanoo/operator intervention is required by default. Shanoo may review disputes later as an escalation layer, but escalation is not part of the normal dispute-resolution model.
+
+## 10. Account Perspective
+
+An account is an organizational participant.
+
+An account can control:
+
+- its users
+- its records
+- its reports
+- its corrections
+- its confirmations
+- its disputes
+- actors it represents operationally
+
+An account can report events it has standing to record.
+
+An account can confirm events where it is a relevant party.
+
+An account can correct its own incorrect records.
+
+An account can dispute events from another participating account when those events affect it.
+
+No account can force another account to agree with its event record.
+
+## 11. Actor Semantics
+
+Actors represent real-world participants in shipment movement.
+
+Actors may be:
+
+- account-backed
+- user-backed
+- driver
+- location-backed
+- partner company
+- contact
+- recipient
+- unknown or unresolved
+
+Do not require every actor to be a Shanoo user.
+
+Do not require every partner company to be a Shanoo account.
+
+Do not create separate actor categories only to distinguish onboarded from non-onboarded actors.
+
+## 12. Retired Assumptions
+
+The v3 model retires these assumptions:
+
+- custody must always be confirmed before moving forward
+- receiver confirmation is the only valid custody-changing signal
+- shipment creation is always just a reported event
+- current_holder includes confirmation state
+- driver must be a Shanoo user
+- non-user driver requires a special holder type
+- partner logistics must be a Shanoo account
+- every actor must authenticate before the shipment record is useful
+- dispute is the default way to handle mistakes
+- wrong delivery requires cancellation or lifecycle reversal
+- Shanoo/operator staff must resolve normal disagreements
+- branch/location hierarchy controls lifecycle
+- one global status explains the whole shipment history
+- manual human reporting is suspicious by default
+
+## 13. Canonical Framing
+
+The v3 model is:
+
+> Shanoo is an event-backed shipment coordination record. Authoritative creation establishes the initial record when the creating account physically holds the shipment. Later reported events update the working record. Confirmation strengthens events. Correction fixes incorrect records by appending new events. Dispute records multi-party disagreement. Status and current_holder remain clean projections derived from event history.
+
+The model must stay useful with one participating account and become more accurate as more participants join.
