@@ -31,12 +31,12 @@ const router = express.Router();
  *             type: object
  *             required:
  *               - name
+ *               - phone_number
  *             properties:
  *               name:
  *                 type: string
  *               phone_number:
  *                 type: string
- *                 nullable: true
  *               city_id:
  *                 type: string
  *                 nullable: true

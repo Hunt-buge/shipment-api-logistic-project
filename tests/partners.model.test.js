@@ -19,8 +19,9 @@ describe('partners.model schema', () => {
         expect(paths.created_by).toBeTruthy();
     });
 
-    it('declares phone_number field', () => {
+    it('declares phone_number as required (identity anchor within an account)', () => {
         expect(paths.phone_number).toBeTruthy();
+        expect(paths.phone_number.options.required).toBe(true);
     });
 
     it('does not declare a separate normalized_phone_number field (single phone_number is the source of truth)', () => {
@@ -31,7 +32,7 @@ describe('partners.model schema', () => {
         expect(paths.normalized_name).toBeUndefined();
     });
 
-    it('declares an account-scoped unique partial phone index that only applies when phone_number is a string', () => {
+    it('declares an account-scoped unique phone index (no partial filter — phone is required on every row)', () => {
         const phoneIndex = findIndex(
             indexes,
             (fields) => fields.account_id === 1 && fields.phone_number === 1
@@ -40,9 +41,7 @@ describe('partners.model schema', () => {
         expect(phoneIndex).toBeTruthy();
         const [, options] = phoneIndex;
         expect(options.unique).toBe(true);
-        expect(options.partialFilterExpression).toEqual({
-            phone_number: { $type: 'string' },
-        });
+        expect(options.partialFilterExpression).toBeUndefined();
     });
 
     it('declares the phone index without excluding soft-deleted rows', () => {
@@ -53,10 +52,10 @@ describe('partners.model schema', () => {
 
         expect(phoneIndex).toBeTruthy();
         const [, options] = phoneIndex;
-        // Partial filter must scope to phone_number presence only — never to
-        // is_deleted: false. Same-account same-normalized-phone restores the
-        // soft-deleted partner instead of creating a new row.
-        expect(options.partialFilterExpression).not.toHaveProperty('is_deleted');
+        // The unique index must include soft-deleted rows so same-account
+        // same-normalized-phone restores the soft-deleted partner instead of
+        // creating a new row.
+        expect(options.partialFilterExpression).toBeUndefined();
     });
 
     it('declares created_by as required and immutable', () => {
@@ -107,14 +106,15 @@ describe('partners.model schema', () => {
         });
     });
 
-    it('omits phone_number when not provided rather than storing null', () => {
+    it('fails schema validation when phone_number is missing', async () => {
         const doc = new PartnersModel({
             account_id: '507f1f77bcf86cd799439001',
             name: 'Acme',
             created_by: '507f1f77bcf86cd799439002',
         });
 
-        const obj = doc.toObject();
-        expect(Object.prototype.hasOwnProperty.call(obj, 'phone_number')).toBe(false);
+        const err = doc.validateSync();
+        expect(err).toBeTruthy();
+        expect(err.errors.phone_number).toBeTruthy();
     });
 });

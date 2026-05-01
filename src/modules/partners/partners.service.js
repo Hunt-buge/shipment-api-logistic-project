@@ -62,61 +62,54 @@ async function createPartner(payload, options = {}) {
     }
 
     const trimmedName = name.trim();
-    // Strict normalization: any non-null/non-undefined phone_number is run
-    // through ensureValidPhone (normalize + validate) here in the service.
-    // The validation layer is not trusted to have normalized — phone_number
-    // is persisted only after this step.
-    const hasPhone = phone_number !== undefined && phone_number !== null;
-    const normalizedPhone = hasPhone ? ensureValidPhone(phone_number) : null;
+    // phone_number is the required identity anchor for a partner. Always
+    // normalize + validate here in the service — the validation layer is
+    // not trusted to have normalized the persisted value.
+    const normalizedPhone = ensureValidPhone(phone_number);
 
-    if (hasPhone) {
-        const existingByPhone = await partnersRepository.findByAccountAndPhone(
-            { account_id, phone_number: normalizedPhone },
-            options
-        );
+    const existingByPhone = await partnersRepository.findByAccountAndPhone(
+        { account_id, phone_number: normalizedPhone },
+        options
+    );
 
-        if (existingByPhone && !existingByPhone.is_deleted) {
-            throw new Error('partner_duplicate_phone');
+    if (existingByPhone && !existingByPhone.is_deleted) {
+        throw new Error('partner_duplicate_phone');
+    }
+
+    if (existingByPhone && existingByPhone.is_deleted) {
+        const set = {
+            name: trimmedName,
+            phone_number: normalizedPhone,
+            is_deleted: false,
+            is_active: true,
+        };
+
+        if (city_id !== undefined) {
+            set.city_id = city_id === null ? null : city_id;
         }
 
-        if (existingByPhone && existingByPhone.is_deleted) {
-            const set = {
-                name: trimmedName,
-                phone_number: normalizedPhone,
-                is_deleted: false,
-                is_active: true,
-            };
-
-            if (city_id !== undefined) {
-                set.city_id = city_id === null ? null : city_id;
+        try {
+            return await partnersRepository.updateById(
+                existingByPhone._id,
+                { $set: set },
+                options
+            );
+        } catch (error) {
+            if (isDuplicateKeyError(error)) {
+                throw buildPartnerDuplicateKeyError(error);
             }
-
-            try {
-                return await partnersRepository.updateById(
-                    existingByPhone._id,
-                    { $set: set },
-                    options
-                );
-            } catch (error) {
-                if (isDuplicateKeyError(error)) {
-                    throw buildPartnerDuplicateKeyError(error);
-                }
-                throw error;
-            }
+            throw error;
         }
     }
 
     const data = {
         account_id,
         name: trimmedName,
+        phone_number: normalizedPhone,
         created_by,
         is_active: true,
         is_deleted: false,
     };
-
-    if (hasPhone) {
-        data.phone_number = normalizedPhone;
-    }
 
     if (city_id !== undefined && city_id !== null) {
         data.city_id = city_id;
@@ -196,7 +189,6 @@ async function updatePartner({ id, account_id, update }, options = {}) {
     }
 
     const set = {};
-    const unset = {};
 
     if (update.name !== undefined) {
         if (typeof update.name !== 'string' || !update.name.trim()) {
@@ -209,25 +201,19 @@ async function updatePartner({ id, account_id, update }, options = {}) {
     }
 
     if (update.phone_number !== undefined) {
-        if (update.phone_number === null) {
-            if (existing.phone_number) {
-                unset.phone_number = '';
+        const normalizedPhone = ensureValidPhone(update.phone_number);
+
+        if (normalizedPhone !== existing.phone_number) {
+            const conflict = await partnersRepository.findByAccountAndPhone(
+                { account_id, phone_number: normalizedPhone },
+                options
+            );
+
+            if (conflict && String(conflict._id) !== String(existing._id)) {
+                throw new Error('partner_duplicate_phone');
             }
-        } else {
-            const normalizedPhone = ensureValidPhone(update.phone_number);
 
-            if (normalizedPhone !== existing.phone_number) {
-                const conflict = await partnersRepository.findByAccountAndPhone(
-                    { account_id, phone_number: normalizedPhone },
-                    options
-                );
-
-                if (conflict && String(conflict._id) !== String(existing._id)) {
-                    throw new Error('partner_duplicate_phone');
-                }
-
-                set.phone_number = normalizedPhone;
-            }
+            set.phone_number = normalizedPhone;
         }
     }
 
@@ -260,19 +246,12 @@ async function updatePartner({ id, account_id, update }, options = {}) {
         }
     }
 
-    const hasSet = Object.keys(set).length > 0;
-    const hasUnset = Object.keys(unset).length > 0;
-
-    if (!hasSet && !hasUnset) {
+    if (Object.keys(set).length === 0) {
         return existing;
     }
 
-    const mongoUpdate = {};
-    if (hasSet) mongoUpdate.$set = set;
-    if (hasUnset) mongoUpdate.$unset = unset;
-
     try {
-        return await partnersRepository.updateById(existing._id, mongoUpdate, options);
+        return await partnersRepository.updateById(existing._id, { $set: set }, options);
     } catch (error) {
         if (isDuplicateKeyError(error)) {
             throw buildPartnerDuplicateKeyError(error);
