@@ -30,6 +30,16 @@ The same normalized phone number may exist in different accounts.
 
 All phone comparisons, lookups, and uniqueness constraints must use `normalized_phone_number` exclusively.
 
+`external_id` is optional. If present, it must be unique within the owning account.
+
+Enforce database-level sparse or partial uniqueness on:
+
+```text
+(account_id, external_id)
+```
+
+The same `external_id` may exist in different accounts.
+
 An active contact is a contact where `is_deleted = false`.
 
 Users are globally unique by normalized phone number. Contacts are not global identities.
@@ -50,7 +60,7 @@ Minimal data required to create a contact:
 Optional contact fields:
 
 - `company_name`
-- `external_id`
+- `external_id`, unique within the owning account when present
 - address/location fields
 - `linked_user_id`
 
@@ -75,6 +85,10 @@ There is no name-based matching.
 There is no fuzzy matching.
 
 There is no duplicate handling beyond phone uniqueness.
+
+`external_id` may be used for lookup/search, but it must not silently override phone identity.
+
+If submitted `external_id` matches one contact and submitted `normalized_phone_number` matches another contact in the same account, fail validation.
 
 ## 4. Contact Name Behavior
 
@@ -200,7 +214,18 @@ Relinking rules after phone edit:
 
 Changing a contact phone does not update historical shipment snapshots.
 
-## 10. Contact Deletion
+## 10. Contact External ID Edits
+
+Editing `external_id` is allowed.
+
+On `external_id` edit:
+
+- enforce uniqueness under the same account when the new value is present
+- if another active or soft-deleted contact already has that `external_id`, fail validation
+- do not change `phone_number`, `normalized_phone_number`, or `linked_user_id`
+- do not update historical shipment snapshots
+
+## 11. Contact Deletion
 
 Contacts are soft-deleted.
 
@@ -221,7 +246,7 @@ If a contact is created again with the same account and normalized phone:
 
 Historical shipments remain attached to their stored snapshots regardless of contact deletion or restoration.
 
-## 11. Search Behavior
+## 12. Search Behavior
 
 Contact search is always scoped to the active account.
 
@@ -237,11 +262,17 @@ Name search:
 - active contacts only
 - minimum input length is handled by UX
 
+External ID search:
+
+- exact match against `external_id`
+- active contacts only
+- scoped to the active account
+
 No global contact search exists.
 
 No cross-account contact search exists.
 
-## 12. Minimal API Surface
+## 13. Minimal API Surface
 
 Required contact behavior:
 
@@ -253,6 +284,8 @@ Create contact:
 - creates if no contact exists
 - restores if matching soft-deleted contact exists
 - fails if matching active contact already exists
+- enforces `external_id` uniqueness within the active account when present
+- fails validation if submitted `external_id` matches one contact but submitted phone matches another contact
 - links to verified user by phone if available
 
 List contacts:
@@ -266,6 +299,7 @@ Search contacts:
 - scoped to active account
 - exact normalized phone search
 - partial name search
+- exact external ID search
 
 Edit contact:
 
@@ -273,6 +307,7 @@ Edit contact:
 - allows editing name and optional fields
 - allows editing phone
 - enforces phone uniqueness
+- enforces `external_id` uniqueness within the active account when `external_id` is updated
 - recomputes `linked_user_id` on phone change
 
 Delete contact:
@@ -289,7 +324,7 @@ Shipment contact resolution:
 - updates contact name from submitted shipment name when an existing contact is reused
 - always stores immutable shipment snapshots
 
-## 13. Authorization Boundary
+## 14. Authorization Boundary
 
 Contacts do not control access.
 

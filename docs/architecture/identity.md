@@ -72,7 +72,7 @@ Behavioral rules for contact creation, reuse, uniqueness, shipment snapshots, so
 | `name`           | yes      | display name as the account knows the person |
 | `company_name`   | no       | the account's label for the person's employer; not a normalized entity |
 | `phone_number`   | yes      | phone as stored for the account contact; normalization behavior lives in [contacts.md](contacts.md) |
-| `external_id`    | no       | per-account identifier; meaningless across accounts |
+| `external_id`    | no       | account-scoped identifier; uniqueness behavior lives in [contacts.md](contacts.md); meaningless across accounts |
 | location fields  | no       | city / address / coordinates as the account records them |
 | `linked_user_id` | no       | optional FK to `users._id` when the contact corresponds to a known user |
 
