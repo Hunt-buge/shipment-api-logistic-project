@@ -72,11 +72,11 @@ The shipment model includes these logical fields.
 - `package_count`
 - `reference_number`
 
-`sender` may represent either an account-linked sender or a contact-only sender.
+`sender` may represent either an account-linked sender or an external sender represented through contact data.
 
 - An account-linked sender carries `sender.account_id` and may also carry `sender.location_id`.
-- A contact-only sender carries only identifying contact details such as name and phone.
-- Logistics-created external-sender shipments may omit `sender.account_id` and `sender.location_id`. In that case the sender is treated as contact-only and initial custody defaults to `owner_account_id`.
+- Contact lifecycle, shipment contact references, and sender/receiver snapshot behavior are defined in [contacts.md](contacts.md).
+- Logistics-created external-sender shipments may omit `sender.account_id` and `sender.location_id`. In that case initial custody defaults to `owner_account_id`.
 
 ### Commercial and account context
 
