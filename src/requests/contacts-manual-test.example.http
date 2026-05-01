@@ -1,0 +1,483 @@
+@baseUrl = http://localhost:3000
+
+# ============================================================
+# Contacts manual test (REST Client / VS Code)
+#
+# All contact endpoints are account-scoped. Every request requires:
+#   Authorization: Bearer <token>
+#   x-account-id:  <account_id>
+#
+# The token's user must have admin or operations role in {{accountId}}.
+# ============================================================
+
+
+# ============================================================
+# REQUIRED VARIABLES
+# ============================================================
+# Token of an admin/operations user in {{accountId}}.
+@authToken = PASTE_ADMIN_OR_OPERATIONS_TOKEN
+
+# The active account context for all contact requests below.
+@accountId = PASTE_ACCOUNT_ID
+
+# Phones used in the create / search / shipment cases.
+# All values are normalized server-side; raw local format works.
+@contactPhone     = +963991234567
+@contactPhoneAlt  = 0991111111
+@otherAccountId   = PASTE_DIFFERENT_ACCOUNT_ID
+
+# Driver token (no admin/operations) for the role-rejection test.
+@driverToken = PASTE_DRIVER_TOKEN
+
+# ============================================================
+# AUTO-CAPTURED FROM PREVIOUS RESPONSES
+# ============================================================
+@createdContactId    = {{createContact.response.body.$.data.id}}
+@restoredContactId   = {{recreateAfterDelete.response.body.$.data.id}}
+@createdShipmentId   = {{createShipmentWithContacts.response.body.$.data.id}}
+
+
+### =========================================================
+### 0A — VERIFY ACTIVE ACCOUNT CONTEXT
+### =========================================================
+# Confirm the token can act inside {{accountId}}. Should return the active
+# account; if 403, switch to a token whose user has admin or operations role
+# in this account.
+GET {{baseUrl}}/accounts/context/current
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+
+
+### =========================================================
+### 1 — CREATE CONTACT
+### =========================================================
+# @name createContact
+# Creates a contact in {{accountId}} with the (already-normalized) phone
+# stored in `phone_number`. external_id is optional; when present, it is
+# unique within the account.
+#
+# Verify:
+# - 201
+# - data.phone_number is the normalized form (e.g. +9639...)
+# - data.linked_user_id is null (or set if a verified user exists for this phone)
+# - response does NOT contain `normalized_phone_number`
+POST {{baseUrl}}/contacts
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "name": "Ali Test",
+  "phone_number": "{{contactPhone}}",
+  "company_name": "Acme",
+  "external_id": "ext-001"
+}
+
+
+### =========================================================
+### 2 — CREATE DUPLICATE PHONE → 409
+### =========================================================
+# Same phone in same account → contact_duplicate_phone (409).
+POST {{baseUrl}}/contacts
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "name": "Different Name",
+  "phone_number": "{{contactPhone}}"
+}
+
+
+### =========================================================
+### 3 — CREATE WITH TAKEN external_id → 409
+### =========================================================
+# Different phone but external_id "ext-001" is already taken by the contact
+# created in Step 1 → contact_duplicate_external_id (409).
+POST {{baseUrl}}/contacts
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "name": "Other Person",
+  "phone_number": "{{contactPhoneAlt}}",
+  "external_id": "ext-001"
+}
+
+
+### =========================================================
+### 4 — CREATE WITH INVALID PHONE → 400
+### =========================================================
+# Phone fails normalization → contact_phone_invalid (400, validation_failed).
+POST {{baseUrl}}/contacts
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "name": "Bad Phone",
+  "phone_number": "12345"
+}
+
+
+### =========================================================
+### 5 — LIST ALL ACTIVE CONTACTS
+### =========================================================
+# Always scoped to {{accountId}} and excludes soft-deleted rows.
+GET {{baseUrl}}/contacts
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+
+
+### =========================================================
+### 6 — SEARCH BY PHONE (exact normalized match)
+### =========================================================
+# Returns at most one active contact.
+GET {{baseUrl}}/contacts?phone={{contactPhone}}
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+
+
+### =========================================================
+### 7 — SEARCH BY NAME (case-insensitive partial match)
+### =========================================================
+GET {{baseUrl}}/contacts?name=ali
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+
+
+### =========================================================
+### 8 — SEARCH BY external_id (exact)
+### =========================================================
+GET {{baseUrl}}/contacts?external_id=ext-001
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+
+
+### =========================================================
+### 9 — EDIT NAME / company_name
+### =========================================================
+PATCH {{baseUrl}}/contacts/{{createdContactId}}
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "name": "Ali Updated",
+  "company_name": "Acme Inc."
+}
+
+
+### =========================================================
+### 10 — EDIT PHONE (re-normalizes; recomputes linked_user_id)
+### =========================================================
+# Changing phone enforces uniqueness in {{accountId}} and recomputes
+# linked_user_id. Historical shipment snapshots are unaffected.
+PATCH {{baseUrl}}/contacts/{{createdContactId}}
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "phone_number": "{{contactPhoneAlt}}"
+}
+
+
+### =========================================================
+### 11 — EDIT external_id TO A NEW VALUE
+### =========================================================
+PATCH {{baseUrl}}/contacts/{{createdContactId}}
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "external_id": "ext-002"
+}
+
+
+### =========================================================
+### 12 — CLEAR external_id (sends null → $unset)
+### =========================================================
+# Clears external_id. The partial unique index will not see the field
+# afterwards, so other contacts may take "ext-002" again.
+PATCH {{baseUrl}}/contacts/{{createdContactId}}
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "external_id": null
+}
+
+
+### =========================================================
+### 13 — REJECT UNSUPPORTED UPDATE FIELD
+### =========================================================
+# Only name, phone_number, company_name, external_id are accepted.
+PATCH {{baseUrl}}/contacts/{{createdContactId}}
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "linked_user_id": "any-id"
+}
+
+
+### =========================================================
+### 14 — SOFT DELETE
+### =========================================================
+DELETE {{baseUrl}}/contacts/{{createdContactId}}
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+
+
+### =========================================================
+### 15 — LIST EXCLUDES THE SOFT-DELETED CONTACT
+### =========================================================
+GET {{baseUrl}}/contacts
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+
+
+### =========================================================
+### 16 — RECREATE BY SAME PHONE → RESTORES THE SOFT-DELETED ROW
+### =========================================================
+# @name recreateAfterDelete
+# Same (account_id, phone_number) → service restores the existing row,
+# updates fields from the new payload, and clears is_deleted. Note: the
+# returned id should match the previously soft-deleted contact.
+POST {{baseUrl}}/contacts
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "name": "Ali Restored",
+  "phone_number": "{{contactPhoneAlt}}",
+  "external_id": "ext-restored"
+}
+
+
+### =========================================================
+### 17 — DELETE A NON-EXISTENT / OTHER-ACCOUNT CONTACT → 404
+### =========================================================
+DELETE {{baseUrl}}/contacts/000000000000000000000000
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+
+
+### =========================================================
+### 18 — MISSING ACCOUNT CONTEXT → 400
+### =========================================================
+GET {{baseUrl}}/contacts
+Authorization: Bearer {{authToken}}
+
+
+### =========================================================
+### 19 — DRIVER ROLE FORBIDDEN → 403
+### =========================================================
+# Contacts API requires admin or operations role in the active account.
+GET {{baseUrl}}/contacts
+Authorization: Bearer {{driverToken}}
+x-account-id: {{accountId}}
+
+
+# ============================================================
+# SHIPMENT INTEGRATION (sender_contact_id / recipient_contact_id /
+# sender_external_id / recipient_external_id)
+#
+# These exercise the contact resolution that runs inside the shipment
+# create transaction. Adjust the shipment payload variables below to
+# match your environment, then run.
+# ============================================================
+
+# Required for shipment create:
+@fromCityId       = PASTE_FROM_CITY_ID
+@toCityId         = PASTE_TO_CITY_ID
+@packageTypeId    = PASTE_PACKAGE_TYPE_ID
+@senderPhone      = +963931234567
+@recipientPhone   = +963937654321
+
+
+### =========================================================
+### S1 — SHIPMENT CREATE: AUTO-CREATES SENDER & RECIPIENT CONTACTS
+### =========================================================
+# @name createShipmentWithContacts
+# No sender_contact_id / recipient_contact_id / external_ids: shipment
+# creation resolves both sides by phone, creating contacts as needed.
+#
+# Verify:
+# - 201
+# - data.sender_contact_id and data.recipient_contact_id are set
+# - data.sender.phone == normalized {{senderPhone}}
+# - data.recipient.phone == normalized {{recipientPhone}}
+# - GET /contacts?phone={{senderPhone}} now returns the created sender contact
+POST {{baseUrl}}/shipments
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "sender":     { "name": "Sender Name",    "phone": "{{senderPhone}}" },
+  "recipient":  { "name": "Recipient Name", "phone": "{{recipientPhone}}" },
+  "from_city_id": "{{fromCityId}}",
+  "to_city_id":   "{{toCityId}}",
+  "delivery_type":   "to_address",
+  "handover_method": "drop_off",
+  "fulfillment_type": "private",
+  "owner_account_id": "{{accountId}}",
+  "package_type_id":  "{{packageTypeId}}",
+  "package_count":    1,
+  "is_cod":     false,
+  "cod_amount": 0,
+  "area":       "Mazzeh"
+}
+
+
+### =========================================================
+### S2 — SHIPMENT CREATE: REUSES EXISTING SENDER CONTACT,
+###       AUTO-UPDATES NAME ONLY
+### =========================================================
+# Same sender phone, different submitted name. The sender contact's name
+# is auto-updated; the shipment snapshot still stores the submitted name.
+POST {{baseUrl}}/shipments
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "sender":     { "name": "Sender Renamed", "phone": "{{senderPhone}}" },
+  "recipient":  { "name": "Recipient Name", "phone": "{{recipientPhone}}" },
+  "from_city_id": "{{fromCityId}}",
+  "to_city_id":   "{{toCityId}}",
+  "delivery_type":   "to_address",
+  "handover_method": "drop_off",
+  "fulfillment_type": "private",
+  "owner_account_id": "{{accountId}}",
+  "package_type_id":  "{{packageTypeId}}",
+  "package_count":    1,
+  "is_cod":     false,
+  "cod_amount": 0,
+  "area":       "Mazzeh"
+}
+
+
+### =========================================================
+### S3 — SHIPMENT CREATE WITH EXPLICIT sender_contact_id (matches phone)
+### =========================================================
+# Set @senderContactId from the contact_id returned by S1 (or by GET
+# /contacts?phone={{senderPhone}}).
+@senderContactId = PASTE_SENDER_CONTACT_ID
+
+POST {{baseUrl}}/shipments
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "sender":     { "name": "Sender Name",    "phone": "{{senderPhone}}" },
+  "recipient":  { "name": "Recipient Name", "phone": "{{recipientPhone}}" },
+  "sender_contact_id": "{{senderContactId}}",
+  "from_city_id": "{{fromCityId}}",
+  "to_city_id":   "{{toCityId}}",
+  "delivery_type":   "to_address",
+  "handover_method": "drop_off",
+  "fulfillment_type": "private",
+  "owner_account_id": "{{accountId}}",
+  "package_type_id":  "{{packageTypeId}}",
+  "package_count":    1,
+  "is_cod":     false,
+  "cod_amount": 0,
+  "area":       "Mazzeh"
+}
+
+
+### =========================================================
+### S4 — SHIPMENT CREATE WITH MISMATCHED sender_contact_id
+###       → shipment_sender_contact_phone_mismatch (400)
+### =========================================================
+# Submitted sender.phone != stored phone of {{senderContactId}} → fail.
+POST {{baseUrl}}/shipments
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "sender":     { "name": "Sender Name",    "phone": "+963990000000" },
+  "recipient":  { "name": "Recipient Name", "phone": "{{recipientPhone}}" },
+  "sender_contact_id": "{{senderContactId}}",
+  "from_city_id": "{{fromCityId}}",
+  "to_city_id":   "{{toCityId}}",
+  "delivery_type":   "to_address",
+  "handover_method": "drop_off",
+  "fulfillment_type": "private",
+  "owner_account_id": "{{accountId}}",
+  "package_type_id":  "{{packageTypeId}}",
+  "package_count":    1,
+  "is_cod":     false,
+  "cod_amount": 0,
+  "area":       "Mazzeh"
+}
+
+
+### =========================================================
+### S5 — SHIPMENT CREATE WITH sender_external_id BUT CONTACT HAS NO ext
+###       → shipment_sender_external_id_not_on_contact (409)
+### =========================================================
+# Phone resolves to an existing contact that has no external_id stored.
+# Shipment create does NOT silently backfill — it fails explicitly so the
+# operator can set external_id via PATCH /contacts/:id first.
+POST {{baseUrl}}/shipments
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "sender":             { "name": "Sender Name",    "phone": "{{senderPhone}}" },
+  "recipient":          { "name": "Recipient Name", "phone": "{{recipientPhone}}" },
+  "sender_external_id": "ext-shipment-only",
+  "from_city_id": "{{fromCityId}}",
+  "to_city_id":   "{{toCityId}}",
+  "delivery_type":   "to_address",
+  "handover_method": "drop_off",
+  "fulfillment_type": "private",
+  "owner_account_id": "{{accountId}}",
+  "package_type_id":  "{{packageTypeId}}",
+  "package_count":    1,
+  "is_cod":     false,
+  "cod_amount": 0,
+  "area":       "Mazzeh"
+}
+
+
+### =========================================================
+### S6 — SHIPMENT CREATE: external_id AND PHONE RESOLVE TO DIFFERENT CONTACTS
+###       → shipment_sender_external_id_phone_conflict (409)
+### =========================================================
+# Pre-condition: another contact in {{accountId}} already has external_id
+# "ext-other" attached to a DIFFERENT phone than {{senderPhone}}.
+# Phone is the identity anchor — fails.
+POST {{baseUrl}}/shipments
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "sender":             { "name": "Sender Name",    "phone": "{{senderPhone}}" },
+  "recipient":          { "name": "Recipient Name", "phone": "{{recipientPhone}}" },
+  "sender_external_id": "ext-other",
+  "from_city_id": "{{fromCityId}}",
+  "to_city_id":   "{{toCityId}}",
+  "delivery_type":   "to_address",
+  "handover_method": "drop_off",
+  "fulfillment_type": "private",
+  "owner_account_id": "{{accountId}}",
+  "package_type_id":  "{{packageTypeId}}",
+  "package_count":    1,
+  "is_cod":     false,
+  "cod_amount": 0,
+  "area":       "Mazzeh"
+}
