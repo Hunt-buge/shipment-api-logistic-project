@@ -111,6 +111,16 @@ const shipmentsSchema = new mongoose.Schema(
                 trim: true,
             },
         },
+        sender_contact_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'contacts',
+            default: null,
+        },
+        recipient_contact_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'contacts',
+            default: null,
+        },
         from_city_id: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'destinations',
@@ -241,6 +251,8 @@ shipmentsSchema.index({ owner_account_id: 1, created_at: -1 });
 shipmentsSchema.index({ from_city_id: 1, to_city_id: 1 });
 shipmentsSchema.index({ 'current_holder.account_id': 1 });
 shipmentsSchema.index({ 'current_holder.location_id': 1 });
+shipmentsSchema.index({ sender_contact_id: 1 });
+shipmentsSchema.index({ recipient_contact_id: 1 });
 
 const ShipmentsModel = mongoose.model('shipments', shipmentsSchema);
 

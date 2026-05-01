@@ -40,6 +40,11 @@ jest.mock('../src/modules/locations/locations.service', () => ({
     getLocationById: jest.fn(),
 }));
 
+jest.mock('../src/modules/contacts/contacts.service', () => ({
+    resolveShipmentContact: jest.fn(),
+    linkVerifiedUserToContactsByPhone: jest.fn(),
+}));
+
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
 const shipmentTransferLogsRepository = require('../src/modules/shipments/shipment_transfer_logs.repository');
@@ -50,6 +55,7 @@ const operatorSettingsRepository = require('../src/modules/operator_settings/ope
 const destinationsRepository = require('../src/modules/destinations/destinations.repository');
 const packageTypesService = require('../src/modules/package_types/package_types.service');
 const locationsService = require('../src/modules/locations/locations.service');
+const contactsService = require('../src/modules/contacts/contacts.service');
 
 const CUSTOMER_ACCOUNT_ID = '507f1f77bcf86cd799439012';
 const CREATED_BY = '507f1f77bcf86cd799439011';
@@ -167,6 +173,10 @@ describe('shipments.service.createShipment operator settings integration', () =>
         destinationsRepository.findById.mockImplementation(async (id) => ({ _id: id, type: 'city', is_active: true }));
         packageTypesService.getPackageTypeById.mockResolvedValue({ _id: PACKAGE_TYPE_ID, is_active: true });
         locationsService.getLocationById.mockResolvedValue(null);
+
+        contactsService.resolveShipmentContact.mockImplementation(async ({ contact_id }) => ({
+            contact_id: contact_id || '507f1f77bcf86cd799439062',
+        }));
     });
 
     afterEach(() => {

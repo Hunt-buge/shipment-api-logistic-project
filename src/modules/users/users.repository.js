@@ -1,7 +1,11 @@
 const UsersModel = require('./users.model');
 
-async function findByPhoneNumber(phoneNumber) {
-  return UsersModel.findOne({ phone_number: phoneNumber });
+async function findByPhoneNumber(phoneNumber, options = {}) {
+  // Optional `options.session` allows callers running inside a transaction
+  // (e.g. shipment create) to read users on the same session and avoid
+  // cross-transaction inconsistency when computing linked_user_id.
+  return UsersModel.findOne({ phone_number: phoneNumber })
+    .session(options.session || null);
 }
 
 async function createUser(data) {

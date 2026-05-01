@@ -17,6 +17,10 @@ jest.mock('../src/modules/user_roles/user_roles.service', () => ({
     getUserAccountsWithRoles: jest.fn(),
 }));
 
+jest.mock('../src/modules/contacts/contacts.service', () => ({
+    linkVerifiedUserToContactsByPhone: jest.fn().mockResolvedValue({ matched_count: 0, modified_count: 0 }),
+}));
+
 jest.mock('../src/utils/jwt', () => ({
     generateAccessToken: jest.fn(),
 }));
@@ -58,7 +62,7 @@ describe('auth.service verifyCode', () => {
         ]);
     }
 
-    it('rejects login when user only has inactive account associations', async () => {
+    it('rejects login when user only has inactive account associations, but still verifies phone identity-level', async () => {
         userRolesService.getUserAccountsWithRoles.mockResolvedValue([
             {
                 account: {
@@ -77,7 +81,9 @@ describe('auth.service verifyCode', () => {
             })
         ).rejects.toThrow('no_account_access');
 
-        expect(usersService.markPhoneAsVerified).not.toHaveBeenCalled();
+        // markPhoneAsVerified is identity-level and must run regardless of
+        // account access. Session and access token must NOT be issued.
+        expect(usersService.markPhoneAsVerified).toHaveBeenCalledWith(user._id);
         expect(sessionsService.createSession).not.toHaveBeenCalled();
         expect(generateAccessToken).not.toHaveBeenCalled();
     });

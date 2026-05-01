@@ -16,6 +16,10 @@ jest.mock('../src/modules/user_roles/user_roles.service', () => ({
     getUserAccountsWithRoles: jest.fn(),
 }));
 
+jest.mock('../src/modules/contacts/contacts.service', () => ({
+    linkVerifiedUserToContactsByPhone: jest.fn().mockResolvedValue({ matched_count: 0, modified_count: 0 }),
+}));
+
 jest.mock('../src/utils/jwt', () => ({
     generateAccessToken: jest.fn(),
 }));

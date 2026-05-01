@@ -11,6 +11,7 @@ const packageTypesService = require('../package_types/package_types.service');
 const locationsService = require('../locations/locations.service');
 const locationsRepository = require('../locations/locations.repository');
 const usersRepository = require('../users/users.repository');
+const contactsService = require('../contacts/contacts.service');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
 const labelLockRepository = require('./label/locks/shipment_label_lock.repository');
 const { buildShipmentLabelTemplateData } = require('./label/helpers/labelTemplateData');
@@ -58,6 +59,22 @@ async function generateUniqueTrackingId(session) {
 
 function isDuplicateKeyError(error) {
     return Boolean(error && error.code === 11000);
+}
+
+// Only the tracking_id collision is safe to silently retry from the shipment
+// create loop — any other unique-index collision (e.g. contacts) signals a
+// real validation problem that must surface as itself, not as
+// shipment_tracking_generation_failed after exhausting retries.
+function isTrackingIdDuplicateKeyError(error) {
+    if (!isDuplicateKeyError(error)) {
+        return false;
+    }
+
+    const keyPattern = error.keyPattern || {};
+    const keyValue = error.keyValue || {};
+
+    return Object.prototype.hasOwnProperty.call(keyPattern, 'tracking_id')
+        || Object.prototype.hasOwnProperty.call(keyValue, 'tracking_id');
 }
 
 function ensureValidPhone(phone, errorCode) {
@@ -239,6 +256,62 @@ async function validateCreateAccounts(payload, context) {
     }
 }
 
+const SHIPMENT_CONTACT_ERROR_MAP = {
+    sender: {
+        contact_not_found: 'shipment_sender_contact_not_found',
+        contact_phone_mismatch: 'shipment_sender_contact_phone_mismatch',
+        contact_phone_invalid: 'shipment_sender_phone_invalid',
+        contact_external_id_phone_conflict: 'shipment_sender_external_id_phone_conflict',
+        contact_external_id_mismatch: 'shipment_sender_external_id_mismatch',
+        contact_external_id_not_set_on_contact: 'shipment_sender_external_id_not_on_contact',
+        // Distinct from external_id_phone_conflict: the external_id is taken
+        // by another row in the same account, which is a per-account
+        // uniqueness violation, not a phone-vs-external_id resolution split.
+        contact_duplicate_external_id: 'shipment_sender_external_id_taken',
+        // Surfaced when a write race violates (account_id, phone_number)
+        // during shipment-side resolution. The shipment caller should retry
+        // the whole request — we cannot recover safely inside the aborted
+        // transaction.
+        contact_duplicate_phone: 'shipment_sender_contact_persistence_conflict',
+    },
+    recipient: {
+        contact_not_found: 'shipment_recipient_contact_not_found',
+        contact_phone_mismatch: 'shipment_recipient_contact_phone_mismatch',
+        contact_phone_invalid: 'shipment_recipient_phone_invalid',
+        contact_external_id_phone_conflict: 'shipment_recipient_external_id_phone_conflict',
+        contact_external_id_mismatch: 'shipment_recipient_external_id_mismatch',
+        contact_external_id_not_set_on_contact: 'shipment_recipient_external_id_not_on_contact',
+        contact_duplicate_external_id: 'shipment_recipient_external_id_taken',
+        contact_duplicate_phone: 'shipment_recipient_contact_persistence_conflict',
+    },
+};
+
+async function resolveShipmentSideContact({
+    side,
+    account_id,
+    contact_id,
+    external_id,
+    name,
+    phone_number,
+    session,
+}) {
+    try {
+        return await contactsService.resolveShipmentContact(
+            { account_id, contact_id, external_id, name, phone_number },
+            { session }
+        );
+    } catch (error) {
+        const mapping = SHIPMENT_CONTACT_ERROR_MAP[side] || {};
+        const mapped = mapping[error.message];
+
+        if (mapped) {
+            throw new Error(mapped);
+        }
+
+        throw error;
+    }
+}
+
 function buildInitialCurrentHolder({ sender, owner_account_id, acquired_at }) {
     if (sender.account_id && sender.location_id) {
         return {
@@ -362,6 +435,26 @@ async function createShipment(payload, { created_by, account }) {
                         acquired_at: createdAt,
                     });
 
+                    const senderContact = await resolveShipmentSideContact({
+                        side: 'sender',
+                        account_id: context.owner_account_id,
+                        contact_id: effectivePayload.sender_contact_id || null,
+                        external_id: effectivePayload.sender_external_id || null,
+                        name: effectivePayload.sender.name,
+                        phone_number: senderPhone,
+                        session,
+                    });
+
+                    const recipientContact = await resolveShipmentSideContact({
+                        side: 'recipient',
+                        account_id: context.owner_account_id,
+                        contact_id: effectivePayload.recipient_contact_id || null,
+                        external_id: effectivePayload.recipient_external_id || null,
+                        name: effectivePayload.recipient.name,
+                        phone_number: recipientPhone,
+                        session,
+                    });
+
                     shipment = await shipmentsRepository.createShipment(
                         {
                             tracking_id,
@@ -375,6 +468,8 @@ async function createShipment(payload, { created_by, account }) {
                                 name: effectivePayload.recipient.name.trim(),
                                 phone: recipientPhone,
                             },
+                            sender_contact_id: senderContact.contact_id,
+                            recipient_contact_id: recipientContact.contact_id,
                             from_city_id: context.from_city_id,
                             to_city_id: effectivePayload.to_city_id,
                             delivery_type: effectivePayload.delivery_type,
@@ -436,12 +531,24 @@ async function createShipment(payload, { created_by, account }) {
                 lastError = null;
                 break;
             } catch (error) {
-                lastError = error;
                 shipment = null;
                 packages = [];
 
-                if (isDuplicateKeyError(error)) {
+                if (isTrackingIdDuplicateKeyError(error)) {
+                    lastError = error;
                     continue;
+                }
+
+                lastError = null;
+
+                // Defensive: any non-tracking E11000 that escapes (i.e. a
+                // duplicate-key error on a unique index that the contacts
+                // service did not already translate to a typed error) must
+                // surface as a stable, mappable shipment error. Without this,
+                // it would fall through to the controller's generic
+                // shipment_operation_failed bucket.
+                if (isDuplicateKeyError(error)) {
+                    throw new Error('shipment_contact_persistence_conflict');
                 }
 
                 throw error;

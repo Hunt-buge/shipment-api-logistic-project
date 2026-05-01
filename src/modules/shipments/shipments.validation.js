@@ -68,6 +68,31 @@ const createShipmentValidation = [
         .custom((value) => Boolean(normalizeAndValidatePhone(value)))
         .withMessage(messageKeys.validation.phoneNumberInvalid),
 
+    body('sender_contact_id')
+        .optional({ nullable: true })
+        .isMongoId()
+        .withMessage(messageKeys.validation.shipmentSenderContactIdInvalid),
+    body('recipient_contact_id')
+        .optional({ nullable: true })
+        .isMongoId()
+        .withMessage(messageKeys.validation.shipmentRecipientContactIdInvalid),
+    body('sender_external_id')
+        .optional({ nullable: true })
+        .isString()
+        .withMessage(messageKeys.validation.shipmentSenderExternalIdInvalid)
+        .bail()
+        .trim()
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentSenderExternalIdInvalid),
+    body('recipient_external_id')
+        .optional({ nullable: true })
+        .isString()
+        .withMessage(messageKeys.validation.shipmentRecipientExternalIdInvalid)
+        .bail()
+        .trim()
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentRecipientExternalIdInvalid),
+
     body('from_city_id').isMongoId().withMessage('validation.from_city_id_invalid'),
     body('to_city_id').isMongoId().withMessage('validation.to_city_id_invalid'),
 
