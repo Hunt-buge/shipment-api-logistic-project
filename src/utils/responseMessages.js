@@ -338,6 +338,21 @@ function mapReadableMessage(key, locale) {
         'success.contacts_fetched': 'Contacts fetched successfully',
         'success.contact_updated': 'Contact updated successfully',
         'success.contact_deleted': 'Contact deleted successfully',
+
+        'validation.partner_not_found': 'Partner not found',
+        'validation.partner_id_invalid': 'Invalid partner ID',
+        'validation.partner_name_required': 'Partner name is required',
+        'validation.partner_phone_invalid': 'Invalid partner phone number format',
+        'validation.partner_duplicate_phone': 'A partner with this phone number already exists',
+        'validation.partner_payload_invalid': 'Partner payload must be a valid object',
+        'validation.partner_update_field_not_allowed': 'Partner update payload contains unsupported fields',
+        'validation.partner_linked_account_invalid': 'Linked account was not found',
+
+        'success.partner_created': 'Partner created successfully',
+        'success.partners_fetched': 'Partners fetched successfully',
+        'success.partner_fetched': 'Partner fetched successfully',
+        'success.partner_updated': 'Partner updated successfully',
+        'success.partner_deleted': 'Partner deleted successfully',
     };
 
     return messages[key] || key;
