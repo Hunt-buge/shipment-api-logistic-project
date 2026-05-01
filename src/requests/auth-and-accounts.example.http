@@ -1,0 +1,4 @@
+@baseUrl = http://localhost:3000
+
+@operatorToken = PASTE_TOKEN
+@logisticsAdminToken = PASTE_TOKEN
