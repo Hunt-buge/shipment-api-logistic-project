@@ -7,7 +7,6 @@ node_modules
 
 # but allow shared templates
 !*.example.http
-src/requests/manual_partner_api_test.example.http
 storage/
 .DS_Store
 **/.DS_Store
