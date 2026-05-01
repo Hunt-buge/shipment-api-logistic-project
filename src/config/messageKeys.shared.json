@@ -193,7 +193,15 @@
         "shipmentRecipientExternalIdNotOnContact": "validation.shipment_recipient_external_id_not_on_contact",
         "shipmentSenderContactPersistenceConflict": "validation.shipment_sender_contact_persistence_conflict",
         "shipmentRecipientContactPersistenceConflict": "validation.shipment_recipient_contact_persistence_conflict",
-        "shipmentContactPersistenceConflict": "validation.shipment_contact_persistence_conflict"
+        "shipmentContactPersistenceConflict": "validation.shipment_contact_persistence_conflict",
+        "partnerNotFound": "validation.partner_not_found",
+        "partnerIdInvalid": "validation.partner_id_invalid",
+        "partnerNameRequired": "validation.partner_name_required",
+        "partnerPhoneInvalid": "validation.partner_phone_invalid",
+        "partnerDuplicatePhone": "validation.partner_duplicate_phone",
+        "partnerPayloadInvalid": "validation.partner_payload_invalid",
+        "partnerUpdateFieldNotAllowed": "validation.partner_update_field_not_allowed",
+        "partnerLinkedAccountInvalid": "validation.partner_linked_account_invalid"
     },
     "success": {
         "accountCreated": "success.account_created",
@@ -239,7 +247,12 @@
         "contactCreated": "success.contact_created",
         "contactsFetched": "success.contacts_fetched",
         "contactUpdated": "success.contact_updated",
-        "contactDeleted": "success.contact_deleted"
+        "contactDeleted": "success.contact_deleted",
+        "partnerCreated": "success.partner_created",
+        "partnersFetched": "success.partners_fetched",
+        "partnerFetched": "success.partner_fetched",
+        "partnerUpdated": "success.partner_updated",
+        "partnerDeleted": "success.partner_deleted"
     },
     "accounts": {
         "userAlreadyHasRole": "account.user_already_has_role",

@@ -12,6 +12,7 @@ const accountCoverageRoutes = require('./modules/account_coverage/account_covera
 const operatorSettingsRoutes = require('./modules/operator_settings/operator_settings.routes');
 const shipmentsRoutes = require('./modules/shipments/shipments.routes');
 const contactsRoutes = require('./modules/contacts/contacts.routes');
+const partnersRoutes = require('./modules/partners/partners.routes');
 
 const app = express();
 const storageDriver = (process.env.LABEL_STORAGE_DRIVER || 'local').toLowerCase();
@@ -44,6 +45,7 @@ app.use('/account-coverage', accountCoverageRoutes);
 app.use('/operator-settings', operatorSettingsRoutes);
 app.use('/shipments', shipmentsRoutes);
 app.use('/contacts', contactsRoutes);
+app.use('/partners', partnersRoutes);
 
 // global error handler — must be last
 app.use((err, req, res, next) => {
