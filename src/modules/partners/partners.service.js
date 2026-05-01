@@ -2,9 +2,10 @@ const partnersRepository = require('./partners.repository');
 const accountsRepository = require('../accounts/accounts.repository');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
 
-// Returns the normalized phone (already validated) or throws
-// partner_phone_invalid. All persisted phones MUST be passed through this
-// helper first.
+// Normalizes the input through normalizePhoneNumber and validates the result.
+// All persisted phones MUST go through this helper — never store a raw or
+// pre-validation value in phone_number, since the (account_id, phone_number)
+// unique index relies on every row being normalized identically.
 function ensureValidPhone(phone) {
     const normalized = normalizePhoneNumber(phone);
 
@@ -31,12 +32,6 @@ function buildPartnerDuplicateKeyError(error) {
     }
 
     return error;
-}
-
-function isProvidedPhoneInput(value) {
-    return value !== undefined
-        && value !== null
-        && !(typeof value === 'string' && value.trim() === '');
 }
 
 async function ensureLinkedAccountExists(linked_account_id) {
@@ -67,7 +62,11 @@ async function createPartner(payload, options = {}) {
     }
 
     const trimmedName = name.trim();
-    const hasPhone = isProvidedPhoneInput(phone_number);
+    // Strict normalization: any non-null/non-undefined phone_number is run
+    // through ensureValidPhone (normalize + validate) here in the service.
+    // The validation layer is not trusted to have normalized — phone_number
+    // is persisted only after this step.
+    const hasPhone = phone_number !== undefined && phone_number !== null;
     const normalizedPhone = hasPhone ? ensureValidPhone(phone_number) : null;
 
     if (hasPhone) {
