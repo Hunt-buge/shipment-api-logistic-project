@@ -21,8 +21,14 @@ bridges. Acceptance requires all of the following:
 - V3 holder types are exactly `account`, `driver`, `location`, `partner`,
   `sender`, `recipient` (optional `unknown` / `unresolved`); generic
   `contact` is NOT a v3 holder type.
-- Sender/recipient holders reference contacts through `contact_id` on the
-  holder snapshot; partner holders use `partner_id`.
+- Sender/recipient are person snapshots only: `name`, `phone`, optional
+  `contact_id`, optional `company_name`, and optional `external_id`.
+- Sender/recipient snapshots do not contain `account_id`, `location_id`,
+  `partner_id`, or branch/location/account role fields.
+- Sender/recipient may be used as current-holder/event-holder types only to
+  represent physical custody by the shipment person; this never grants account
+  authority or operational responsibility.
+- Partner holders use `partner_id`.
 - The `shipment_events` model contract is exactly: `shipment_id`,
   `sequence_no`, `event_type`, `from_holder`, `to_holder`,
   `confirmation_state`, `corrects_event_id`, `initiated_by_user_id`,

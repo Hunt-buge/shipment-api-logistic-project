@@ -14,7 +14,7 @@ Do not:
 - translate `action` to `event_type`
 - support both old and new holder types
 - use generic `contact` as a lifecycle holder type
-- model sender/recipient as `contact` plus role metadata
+- model sender/recipient as account/location/partner holders or as `contact` plus role metadata
 - keep `status_before`, `status_after`, or `occurred_at`
 - add compatibility flags or fallback paths
 
@@ -46,7 +46,8 @@ If an older lifecycle document or checklist conflicts with the v3 implementation
 - The naming cleanup has already happened: code uses `shipment_events.model.js` and `shipment_events.repository.js`.
 - The physical Mongoose collection name must remain `shipment_events`.
 - Current `shipment_events` rows still use pre-v3 fields such as `action`, `status_before`, `status_after`, `confirmation_method`, and `occurred_at`.
-- Current shipment holder constants still lack the v3 explicit `sender` holder type, partner holder support, and contact-backed sender/recipient holder snapshots.
+- Current shipment holder constants still lack partner holder support and may incorrectly mix sender/recipient identity with account/location authority.
+- Current sender/recipient shipment data must be clarified as person snapshots only.
 - Current shipment status constants do not yet include `awaiting_pickup`.
 
 Verify these assumptions before editing. If the repo has already moved past any assumption, adapt narrowly to the live code without broadening Phase 1.
@@ -196,15 +197,21 @@ unresolved
 
 Rules:
 
-- Use explicit `sender` and `recipient` holder types.
 - Remove generic `contact` from v3 holder constants.
 - Do not use `contact` as a lifecycle holder type.
+- Use `sender` and `recipient` as person-backed physical custody holder types only.
+- Do not model sender or recipient as account, location, partner, or authority holders.
 - Do not model sender or recipient as `holder_type = contact` plus role metadata.
-- Contacts remain the underlying data source and are referenced by `contact_id` on sender/recipient holder snapshots.
+- Contacts remain the underlying data source and are referenced by optional `contact_id` on sender/recipient shipment snapshots.
 - Keep partner and location structurally distinct.
 - A location is an account-owned physical facility/place.
 - A partner is an account-scoped organization/actor reference.
-- A sender or recipient holder is a lifecycle role with an optional contact record reference, not a generic contact holder.
+- Sender and recipient are physical custody holder types, not operational account types.
+- Sender/recipient shipment snapshots may contain only `name`, `phone`, optional `contact_id`, optional `company_name`, and optional `external_id`.
+- Sender/recipient shipment snapshots must not contain `account_id`, `location_id`, `partner_id`, or branch/location/account role fields.
+- Even for business deliveries, the shipment is addressed to a person with a phone number. Company information is metadata only.
+- Sender/recipient custody does not grant account authority. Lifecycle permissions must come from account responsibility fields and event/reporting rules.
+- Sender/recipient = human identity layer and possible physical custody holder. Accounts/locations/partners/drivers = operational/logistics layer. Account fields = authority/responsibility layer. These must never be mixed.
 
 ## Shipment Event Contract
 
@@ -244,7 +251,7 @@ Rules:
 
 ## Holder Snapshot Shape
 
-Update holder snapshots for both shipment projection and shipment-event rows to support the v3 holder vocabulary.
+Update holder snapshots for both shipment projection and shipment-event rows to support the v3 operational holder vocabulary.
 
 Keep existing fields where still valid:
 
@@ -257,13 +264,17 @@ Keep existing fields where still valid:
 Add fields needed to keep holder types structurally distinct:
 
 - `partner_id` for `partner`
-- `contact_id` for `sender` and `recipient`
+- `contact_id` for `sender` and `recipient` when a contact record exists
 
 Use `user_id` for `driver` unless the repo already has a clearer driver reference pattern.
 
 Do not require both `partner_id` and `location_id` for the same holder.
 
 Do not collapse unknown partner/sender/recipient/location holders to `account`.
+
+Sender/recipient holder snapshots must not include `account_id`, `location_id`, or `partner_id`; they represent physical custody by the shipment person only.
+
+Update shipment sender and recipient snapshots separately from holder snapshots. They must be person-only snapshots with `name`, `phone`, optional `contact_id`, optional `company_name`, and optional `external_id`.
 
 ## Repository Requirements
 
@@ -290,10 +301,13 @@ Align validation constants to use shared lifecycle constants instead of duplicat
 Minimum alignment:
 
 - `current_status` list/query validation accepts `awaiting_pickup`.
-- `current_holder_type` validation accepts v3 holder types, including `sender` and `recipient`, and rejects generic `contact`.
+- `current_holder_type` validation accepts v3 holder types including `sender` and `recipient`, and rejects generic `contact`.
+- sender/recipient holder validation rejects account/location/partner holder fields.
+- sender/recipient validation treats them as person snapshots only and rejects account/location/partner holder fields.
 - shipment event validation/tests accept only v3 event types and confirmation states where applicable.
 - message keys/readable messages exist for new v3 status/holder/event validation failures.
 - readable status/holder formatting includes `awaiting_pickup`, `partner`, `sender`, `recipient`, and any optional `unknown`/`unresolved` values if included.
+- sender/recipient response formatting uses the person snapshot only.
 
 Do not add old-to-new request mapping.
 
@@ -368,7 +382,10 @@ Expected result:
 - No endpoint-specific event types in v3 constants/model/tests.
 - No generic `contact` holder type in v3 holder constants/model/validation surface.
 - No generic contact-as-holder role modeling in lifecycle event payloads, lifecycle current-holder projection logic, or lifecycle tests.
-- `sender` and `recipient` exist as explicit holder types and reference contacts through `contact_id` where a contact record exists.
+- `sender` and `recipient` exist as person-backed physical custody holder types.
+- `contact` does not exist as a holder type.
+- sender/recipient shipment snapshots reference contacts through optional `contact_id` where a contact record exists.
+- sender/recipient shipment snapshots and holder snapshots do not include account/location/partner references.
 
 ## Acceptance Evidence To Return
 
@@ -380,9 +397,9 @@ Return a concise implementation summary with:
 - confirmation that no parallel event collection was added
 - confirmation that `shipment_events` remains the physical collection
 - confirmation that `action`, `status_before`, `status_after`, and `occurred_at` are not in the v3 event contract
-- confirmation that `sender` and `recipient` are explicit v3 holder types
+- confirmation that `sender` and `recipient` are v3 person-backed custody holder types
 - confirmation that generic `contact` is not a v3 holder type
-- confirmation that sender/recipient contacts are referenced through `contact_id`
+- confirmation that sender/recipient contacts are referenced through optional `contact_id` on person snapshots
 - confirmation that no temporary compatibility logic was introduced
 - any known old workflow tests or flows left failing because they require later v3 phases, not compatibility restoration
 

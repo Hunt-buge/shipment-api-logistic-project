@@ -33,14 +33,15 @@ The implementation plan below treats `shipment_events` as the physical collectio
 - `src/modules/shipments/shipments.model.js` stores mutable projection fields directly: `current_status`, `current_holder`, `active_assignment`, `status_reason_code`, and `last_transfer_at`.
 - The status enum is missing `awaiting_pickup`.
 - The holder enum only supports `account`, `location`, `driver`, and `recipient`.
-- The holder shape is missing partner, sender, recipient, contact-backed holder references, and unresolved/unknown references.
+- The holder shape is missing partner, sender/recipient person-holder references, and unresolved/unknown references.
+- The sender/recipient shipment snapshots currently need to be treated as person snapshots only, not account/location references.
 
 ### Current Shipment Events Model
 
 - `src/modules/shipments/shipment_events.model.js` is the current history table (renamed from `shipment_transfer_logs.model.js`).
 - It already has ordered rows through `sequence_no`.
 - It stores `action`, `from_holder`, `to_holder`, `status_before`, `status_after`, `initiated_by_user_id`, proof fields, and timestamps.
-- It lacks v3 `event_type`, `confirmation_state`, correction/dispute relationships, partner/sender/recipient/unresolved holders, contact-backed holder references, and a projection role.
+- It lacks v3 `event_type`, `confirmation_state`, correction/dispute relationships, partner/sender/recipient/unresolved holders, and a projection role.
 - `status_before`, `status_after`, and `occurred_at` should not be carried into the v3 event contract. Lifecycle state must be derived from event history, not stored per event.
 
 ### Current Service Behavior
@@ -91,7 +92,7 @@ Decision: model correction as a `corrected` event type with `corrects_event_id`.
 
 V3 holder types are `account`, `driver`, `location`, `partner`, `sender`, and `recipient`. `unknown` / `unresolved` may be added only if required by the lifecycle document. `contact` is not a v3 lifecycle holder type for Phase 1.
 
-Decision: expand holder snapshots on both shipment projection and shipment-event rows. Do not use location as partner, and do not require partner plus location for the same holder.
+Decision: expand holder snapshots on both shipment projection and shipment-event rows for operational/logistics holders and person-backed sender/recipient holders. Do not use location as partner, and do not require partner plus location for the same holder. Keep sender and recipient as person snapshots on the shipment, and allow holder snapshots to point at that person identity without carrying account/location authority.
 
 ### Conflict: Old Action Endpoints Encode Old Lifecycle
 
@@ -196,10 +197,15 @@ Rules:
 
 - A location is an account-owned physical facility/place.
 - A partner is an account-scoped organization/actor reference.
-- `sender` and `recipient` are explicit lifecycle holder types.
-- Contacts remain the underlying data source for sender/recipient people and are referenced through `contact_id`.
+- Sender and recipient are person-backed physical custody holder types.
+- Sender/recipient snapshots may contain only `name`, `phone`, optional `contact_id`, optional `company_name`, and optional `external_id`.
+- Sender/recipient snapshots must not contain `account_id`, `location_id`, `partner_id`, or branch/location/account role fields.
+- Even for business deliveries, the shipment is addressed to a person with a phone number. Company information is metadata only.
 - Do not use generic `contact` with a role flag as a lifecycle holder type.
+- Model sender or recipient custody as `holder_type = sender` or `holder_type = recipient`, optionally linked through the corresponding shipment person snapshot `contact_id`.
 - Do not model sender or recipient custody as `holder_type = contact` plus role metadata.
+- Sender/recipient custody does not grant account authority. Lifecycle permissions must come from account responsibility fields and event/reporting rules.
+- Sender/recipient = human identity layer and possible physical custody holder. Accounts/locations/partners/drivers = operational/logistics layer. Account fields = authority/responsibility layer. These must never be mixed.
 
 #### Event fields
 
@@ -240,6 +246,7 @@ Rules:
 - Keep the physical collection name `shipment_events`.
 - Replace action-style `action` semantics with `event_type` semantics.
 - Expand holder snapshots for account, driver, location, partner, sender, recipient, and optional unknown/unresolved.
+- Normalize sender/recipient shipment snapshots to person-only shape: `name`, `phone`, optional `contact_id`, optional `company_name`, and optional `external_id`.
 - Remove v3 dependency on per-event `status_before`, `status_after`, and `occurred_at`.
 - Keep `corrects_event_id` as the correction link required for projection logic.
 
@@ -250,7 +257,8 @@ Rules:
 - `transferred` is the only generic custody movement event type.
 - `confirmation_state` allows only `reported`, `confirmed`, `rejected`, `disputed`, and `corrected`.
 - `contact` is not present in v3 holder constants.
-- `sender` and `recipient` are explicit v3 holder types backed by `contact_id` where a contact record exists.
+- `sender` and `recipient` are present as person-backed physical custody holder types.
+- Sender and recipient shipment snapshots are backed by optional `contact_id` where a contact record exists.
 - `status_before`, `status_after`, and `occurred_at` are not part of the v3 event contract.
 - Partner and location holder references are structurally distinct.
 
@@ -262,6 +270,7 @@ Rules:
 - No `unconfirmed` confirmation state.
 - No generic `contact` holder type.
 - No sender/recipient holder represented as `contact` plus role metadata.
+- No sender/recipient holder carrying `account_id`, `location_id`, `partner_id`, or operational authority.
 - No fallback from missing v3 fields to old shipment-event semantics.
 
 ### Phase 2: Build Projection Engine Over Shipment Events
@@ -325,6 +334,7 @@ Rules:
 - Every lifecycle change creates a shipment-event row first.
 - Projection after the command is computed from event history.
 - Partner, location, account, driver, sender, recipient, and optional unresolved holder validation is explicit by holder type.
+- Sender/recipient holder validation must treat them as person custody holders, not account/location/partner holders.
 - Old action concepts like receive-at-location and dispatch-to-driver are represented through `event_type = transferred` with appropriate `from_holder` and `to_holder`.
 
 #### Not allowed
@@ -364,6 +374,7 @@ Rules:
 - Add event history read support if needed, likely `GET /shipments/:id/events`.
 - Update scanner-result behavior so it returns v3 event command actions, not old `/pickup-from-sender` actions.
 - Update status and holder formatting for `awaiting_pickup`, partner, sender, recipient, and optional unresolved holders.
+- Update sender/recipient response formatting as person snapshots only.
 - Expose dispute/unverified projection state where the architecture requires it.
 
 #### Acceptance criteria
@@ -470,7 +481,8 @@ These should not be patched to preserve old behavior. They should be replaced wi
 - Disputed event does not override last accepted holder.
 - Partner holder does not require location.
 - Location holder does not require partner.
-- Sender, recipient, and optional unresolved holders do not collapse to account.
+- Sender and recipient remain person snapshots, may be physical custody holders, and do not collapse to account, location, partner, or operational authority records.
+- Optional unresolved holders do not collapse to account.
 - Old lifecycle endpoints do not mutate lifecycle.
 - No service lifecycle path calls `updateShipmentCustodyTransfer` directly.
 
@@ -486,6 +498,7 @@ These should not be patched to preserve old behavior. They should be replaced wi
 - No per-event `status_before` or `status_after` in the v3 event contract.
 - No generic `contact` holder type in the v3 holder contract.
 - No sender/recipient holder modeled as generic contact plus role metadata.
+- No sender/recipient holder carrying account/location/partner references or operational authority.
 - No merging partners and locations.
 - No making partner linkage imply participation, confirmation, dispute rights, or visibility.
 - No portal/mobile implementation in this backend plan.
@@ -502,7 +515,9 @@ These should not be patched to preserve old behavior. They should be replaced wi
 - `awaiting_pickup` is supported in model, validation, projection, messages, and formatting.
 - Holder snapshots support account, driver, location, partner, sender, recipient, and optional unknown/unresolved holders.
 - `contact` is not a v3 holder type.
-- Sender and recipient holder snapshots reference contacts through `contact_id` where a contact record exists.
+- `sender` and `recipient` are v3 person-backed custody holder types.
+- Sender and recipient shipment snapshots reference contacts through optional `contact_id` where a contact record exists.
+- Sender and recipient shipment snapshots contain only `name`, `phone`, optional `contact_id`, optional `company_name`, and optional `external_id`.
 - Locations and partners remain separate concepts in schema, validation, projection, and response formatting.
 - Corrections append rows and preserve original history through `event_type = corrected` and `corrects_event_id`.
 - Disputes append rows and prevent disputed events from overriding accepted projection.
@@ -517,7 +532,7 @@ The Phase 1 simplification does not break the v3 model, but it creates three exp
 
 1. Removing `status_before` and `status_after` means Phase 2 must define status projection fully from event type order and holder movement.
 2. Removing `occurred_at` means Phase 2 must use `sequence_no` as authoritative ordering and `created_at` only as the document timestamp until a later decision introduces operational occurrence time.
-3. Removing generic `contact` as a holder means sender/recipient projection must use explicit `sender` or `recipient` holder types with `contact_id` as the underlying data reference where available.
+3. Removing generic `contact` as a holder means sender/recipient custody must use explicit `sender` or `recipient` holder types backed by shipment person snapshots with optional `contact_id`; custody projection must not treat them as accounts, locations, partners, or operational authority.
 
 These are acceptable constraints, not blockers.
 
@@ -537,7 +552,7 @@ The projection engine can still be built over ordered `shipment_events` rows bec
 - `reported_by_account_id`
 - `created_at`
 
-The Phase 2 implementation must not assume per-event `status_before`, `status_after`, or `occurred_at`. Status and holder must be derived from event history.
+The Phase 2 implementation must not assume per-event `status_before`, `status_after`, or `occurred_at`. Status and physical holder must be derived from event history. Sender and recipient identity must come from shipment person snapshots; holder events may reference those people through `holder_type = sender` or `holder_type = recipient` but must not derive account authority from them.
 
 ## Final Locked Plan Statement
 

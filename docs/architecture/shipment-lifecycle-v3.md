@@ -127,7 +127,7 @@ Those are events or event states, not shipment statuses.
 
 It answers:
 
-> Who currently holds or controls the shipment for operational purposes?
+> Which actor physically holds the shipment?
 
 `current_holder` may reference:
 
@@ -139,10 +139,15 @@ It answers:
 - recipient
 - unknown or unresolved holder
 
-Sender and recipient are lifecycle holder meanings.
-They may reference underlying contact records, but `contact` itself is not a lifecycle holder type.
-Use `sender` when custody remains with the sender side.
-Use `recipient` when custody has reached the recipient side.
+Sender and recipient are person-backed holder types. They may be used as `current_holder` or event holder types to represent physical custody by the sender person or recipient person.
+
+Sender/recipient identity and operational authority must never be mixed:
+
+- sender/recipient = human identity layer and possible physical custody holder
+- accounts/locations/partners/drivers = operational/logistics layer
+- account fields = authority/responsibility layer
+
+Even for business deliveries, the shipment is addressed to a person with a phone number. Company information is metadata only.
 
 Location and partner references have separate meanings:
 
@@ -157,6 +162,31 @@ Location and partner references have separate meanings:
 `current_holder` must not carry confirmation state.
 
 Do not model separate holder types only to indicate whether an actor is onboarded. A driver is a driver whether or not they are a Shanoo user.
+
+### Sender And Recipient
+
+Sender and recipient are always people.
+
+They represent the human parties involved in the shipment, even when the shipment is for a business.
+
+Sender and recipient snapshots may contain only:
+
+- `name`
+- `phone`
+- `contact_id` optional
+- `company_name` optional
+- `external_id` optional
+
+They must not contain:
+
+- `account_id`
+- `location_id`
+- `partner_id`
+- branch/location/account role fields
+
+Do not use sender or recipient to represent accounts, branches, locations, partners, or operational responsibility. Those concepts belong to account, location, partner, route, and current-holder fields elsewhere in the model.
+
+When sender or recipient is used as a holder, the holder references the shipment's sender/recipient person snapshot. It does not carry `account_id`, `location_id`, or `partner_id`, and it does not grant lifecycle permissions. Lifecycle permissions must come from account responsibility fields and event/reporting rules, not from sender/recipient custody.
 
 ### Confirmation State
 
@@ -344,8 +374,8 @@ Actors may be:
 - recipient
 - unknown or unresolved
 
-Contacts remain account-scoped person records that may be referenced by sender or recipient holder snapshots through `contact_id`.
-Do not treat generic contact as a lifecycle actor or holder type.
+Contacts remain person records that may be referenced by shipment sender/recipient snapshots through `contact_id`.
+Do not treat generic contact as a lifecycle holder type. Sender and recipient are allowed only as person-backed physical custody holder types, not as accounts, locations, partners, or operational authority.
 
 Do not require every actor to be a Shanoo user.
 
