@@ -20,6 +20,8 @@ The command does not:
 - persist projection
 - mutate shipment `current_status`
 - mutate shipment `current_holder`
+- mutate `current_account_id`
+- return updated shipment projection
 - return scanner actions
 - implement failure, return, correction, dispute, or cancellation behavior
 
@@ -34,7 +36,7 @@ Only these event types are accepted in Phase 2A:
 | `out_for_delivery` | Last-mile dispatch into delivery activity | In scope |
 | `delivered` | Successful delivery to recipient | In scope |
 
-`created` is already recorded by shipment creation and is not exposed as a separate Phase 2A command.
+`created` is recorded by shipment creation. It is part of lifecycle history and may be consumed by Phase 2B/later projection, but it is not accepted by `POST /shipments/:id/events` in Phase 2A.
 
 ## 2A. Customer Account Sender Defaults
 
@@ -98,7 +100,7 @@ These values must be rejected by `POST /shipments/:id/events` in Phase 2A:
 | Field | Required? | Phase 2A rule |
 | --- | --- | --- |
 | `event_type` | Yes | Must be one of `picked_up`, `transferred`, `out_for_delivery`, `delivered`. |
-| `confirmation_state` | Yes | Must be `reported` or `confirmed`. |
+| `confirmation_state` | Server-derived | Backend determines the final value. Client input is advisory at best and may be ignored or downgraded. |
 | `from_holder` | Event-specific | Required for all supported Phase 2A events. |
 | `to_holder` | Event-specific | Required for `picked_up`, `transferred`, and `delivered`; required for `out_for_delivery` when custody changes. |
 | `corrects_event_id` | No | Must be absent or null. |
@@ -108,6 +110,21 @@ These values must be rejected by `POST /shipments/:id/events` in Phase 2A:
 | `sequence_no` | Server-generated | Allocated safely by the command layer. |
 
 ## 5. Confirmation State Matrix
+
+Phase 2A1 locks confirmation-state control to the backend.
+
+Rules:
+
+- Client does not control `confirmation_state`.
+- Backend always determines the final recorded `confirmation_state`.
+- The final value must be deterministic from:
+  - `event_type`
+  - `from_holder` / `to_holder`
+  - authenticated actor context: user plus active account
+- Client-provided `confirmation_state`, when accepted in the request shape, is advisory at best.
+- Backend may ignore client-provided `confirmation_state`.
+- Backend must downgrade client-provided or requested `confirmed` to `reported` when direct custody actor context is not strong.
+- Default rule: if actor context is not strong, record `reported`.
 
 | `confirmation_state` | Phase 2A result | Reason |
 | --- | --- | --- |
@@ -139,20 +156,21 @@ Rejected holder types in Phase 2A:
 | `contact` | Generic contact is not a v3 holder type. |
 | `unknown` | Conceptual only right now; not present in current `HOLDER_TYPES`. |
 | `unresolved` | Conceptual only right now; not present in current `HOLDER_TYPES`. |
-| `branch` | Old/alias holder concept. |
 | `operations` | Old/alias holder concept. |
+| legacy facility aliases | Old/alias holder concept. |
 | any other value | Not in the v3 Phase 1 holder contract. |
 
 ## 7. Account Standing Matrix
 
 Phase 2A uses minimal account standing. The active account must have a recognized relationship to the shipment.
 
+For Phase 2A, recognized relationship means exactly one of `origin_account_id`, `current_account_id`, or `planned_account_id`. Do not add a separate non-account authority model.
+
 | Account relationship | Phase 2A standing | Notes |
 | --- | --- | --- |
 | `origin_account_id` | Allowed | Origin authority remains valid. |
 | `current_account_id` | Allowed | Current operational responsibility can report happy-path events. |
 | `planned_account_id` | Allowed | Planned fulfillment account can report relevant happy-path events. |
-| Explicit participating account already recognized by shipment context | Allowed | Only if current code/context can prove participation. |
 | Sender holder | Not allowed by itself | Sender custody is physical custody, not account authority. |
 | Recipient holder | Not allowed by itself | Recipient custody is physical custody, not account authority. |
 | Contact identity | Not allowed by itself | Contacts are person records, not account authority. |
@@ -163,10 +181,10 @@ Phase 2A uses minimal account standing. The active account must have a recognize
 
 | Event | Required `from_holder` | Required `to_holder` | Confirmation state | Account standing | Minimal validation | Explicitly not validated yet |
 | --- | --- | --- | --- | --- | --- | --- |
-| `picked_up` | Yes | Yes | `reported` or `confirmed` | Origin/current/planned/participating account | Supported event, holder shape, required holders, standing, sequence allocation | Full lifecycle transition state machine, projection outcome, correction/dispute behavior |
-| `transferred` | Yes | Yes | `reported` or `confirmed` | Account with shipment standing | Supported event, holder shape, required holders, standing, sequence allocation | Full route logic, transfer reason, projection outcome, partner settlement behavior |
-| `out_for_delivery` | Yes | Required if custody changes | `reported` or `confirmed` | Account with delivery standing | Supported event, holder shape, standing, recipient not used as dispatch holder, sequence allocation | Delivery attempt/failure branches, scanner action behavior, projection outcome |
-| `delivered` | Yes | Yes, normally `recipient` | `reported` or `confirmed` | Account with delivery standing | Supported event, holder shape, recipient authority restrictions, standing, sequence allocation | Delivery proof, recipient dispute, failed delivery, projection outcome |
+| `picked_up` | Yes | Yes | `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, required holders, standing, sequence allocation | Full lifecycle transition state machine, projection outcome, correction/dispute behavior |
+| `transferred` | Yes | Yes | `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, required holders, standing, sequence allocation | Full route logic, transfer reason, projection outcome, partner settlement behavior |
+| `out_for_delivery` | Yes | Required if custody changes | `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, standing, recipient not used as dispatch holder, sequence allocation | Delivery attempt/failure paths, scanner action behavior, projection outcome |
+| `delivered` | Yes | Yes, normally `recipient` | `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, recipient authority restrictions, standing, sequence allocation | Delivery proof, recipient dispute, failed delivery, projection outcome |
 
 ## 9. Sequence Allocation Matrix
 
@@ -261,4 +279,4 @@ Do not write these fields:
 | Sequence allocation safe | Events append with monotonic per-shipment `sequence_no`; duplicate races are handled. |
 | One row appended | Each accepted command creates exactly one `shipment_events` row. |
 | No projection | Command does not compute or return projection. |
-| No shipment mutation | Command does not update `current_status` or `current_holder`. |
+| No shipment mutation | Command does not update `current_status`, `current_holder`, or `current_account_id`. |

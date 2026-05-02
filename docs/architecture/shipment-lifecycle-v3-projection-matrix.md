@@ -186,7 +186,7 @@ Correction behavior:
 Skip the transfer and recompute from the corrected custody chain.
 
 Example:
-A package moves from a branch location to a driver. `current_holder` becomes driver while `current_account_id` stays unchanged.
+A package moves from a facility location to a driver. `current_holder` becomes driver while `current_account_id` stays unchanged.
 
 Warnings/flags:
 
@@ -499,7 +499,7 @@ Warnings/flags:
 ### Event: disputed
 
 Purpose:
-Records structured disagreement about another event that affects a participating account.
+Records structured disagreement about another event that affects an account with later-phase dispute standing.
 
 Allowed before:
 
@@ -517,7 +517,7 @@ Rules:
 
 - Dispute is not a custody movement.
 - Dispute must identify the target event context.
-- Only participating affected accounts can create system-level disputes.
+- Only affected accounts with later-phase dispute standing can create system-level disputes.
 - Single-account mistakes should use correction, not dispute.
 - Do not model recursive dispute-of-dispute behavior by default.
 
@@ -609,8 +609,8 @@ Customer account sender default decision for Phase 2A:
 ### Dispute Edge Cases
 
 - Disputes require a target event context.
-- Disputes are for affected participating accounts, not ordinary single-account mistakes.
-- Recipient/contact complaints become account review context unless another participating account is involved.
+- Disputes are for affected accounts with later-phase dispute standing, not ordinary single-account mistakes.
+- Recipient/contact complaints become account review context unless another affected account is involved.
 - Unresolved disputes should expose warnings and prevent the disputed target from being treated as final truth.
 
 ### Status Edge Cases

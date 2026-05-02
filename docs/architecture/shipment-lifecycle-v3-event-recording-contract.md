@@ -33,7 +33,7 @@ The backend does not yet have the complete event recording/command layer:
 
 ## 2. Recording Principles
 
-1. Every lifecycle command appends exactly one `shipment_events` row before projection is persisted.
+1. Every Phase 2A lifecycle command appends exactly one `shipment_events` row and returns the recorded event.
 2. The appended row is the lifecycle truth; shipment fields are projection output only.
 3. `sequence_no` is the authoritative per-shipment order.
 4. `event_type` describes what happened, not the old endpoint name.
@@ -46,9 +46,19 @@ The backend does not yet have the complete event recording/command layer:
 
 ## 3. Phase 2A/2B Implementation Boundary
 
-Phase 2A/2B has one goal:
+Phase 2A/2B has one overall goal:
 
 > Make one shipment move cleanly from created to delivered using event commands and projection.
+
+Phase 2A is the event command recording layer only:
+
+- `POST /shipments/:id/events`
+- validate the command
+- allocate `sequence_no`
+- append exactly one `shipment_events` row
+- return the recorded event
+
+Phase 2A does not compute projection, persist projection, mutate shipment `current_status`, mutate shipment `current_holder`, mutate `current_account_id`, or return an updated shipment projection. Projection wiring is Phase 2B/later work.
 
 ### Customer Account Sender Defaults (Phase 2A)
 
@@ -87,9 +97,18 @@ Out of scope and deferred:
 
 Rationale: this simplifies Phase 2A implementation and covers the majority of real-world cases without introducing unnecessary flexibility or additional modeling complexity.
 
-In scope for the first command/projection implementation:
+Recorded lifecycle history for the happy path includes:
 
 - `created`
+- `picked_up`
+- `transferred`
+- `out_for_delivery`
+- `delivered`
+
+`created` is recorded by shipment creation. It is part of lifecycle history and may be consumed by projection, but it is not accepted by `POST /shipments/:id/events` in Phase 2A.
+
+Phase 2A command endpoint accepts only:
+
 - `picked_up`
 - `transferred`
 - `out_for_delivery`
@@ -114,8 +133,8 @@ Every event command must resolve these values before writing an event row:
 | --- | --- |
 | `shipment_id` | Target shipment id from route/context. Must exist. |
 | `sequence_no` | Next per-shipment sequence number allocated inside the same transaction as the event append. |
-| `event_type` | One of the canonical v3 event types only. No endpoint-specific aliases. |
-| `from_holder` | Required when the event claims movement from a prior holder; must match or intentionally differ from current projection with warning context. |
+| `event_type` | For Phase 2A `POST /shipments/:id/events`, one of `picked_up`, `transferred`, `out_for_delivery`, or `delivered`. No endpoint-specific aliases. |
+| `from_holder` | Required when the event claims movement from a prior holder. Phase 2A validates shape and presence only; Phase 2B/later may compare it with projection and surface warnings. |
 | `to_holder` | Required when the event establishes custody; optional only for events that do not move custody. |
 | `confirmation_state` | Phase 2A/2B commands should use `reported` or `confirmed` only. `rejected`, `corrected`, and `disputed` are deferred. |
 | `corrects_event_id` | Must be null in Phase 2A/2B. Correction commands are deferred. |
@@ -148,9 +167,9 @@ Current dependency: `unknown` and `unresolved` are described conceptually in v3 
 
 Minimum standing rule for command implementation:
 
-- The reporting account must be `origin_account_id`, `current_account_id`, `planned_account_id`, or another explicitly participating account with standing for that event.
-- A participating account can report events it has standing to record.
-- Phase 2A/2B standing only needs to authorize the happy-path delivery events.
+- For Phase 2A `POST /shipments/:id/events`, the reporting account must be exactly one of `origin_account_id`, `current_account_id`, or `planned_account_id`.
+- Phase 2A standing does not define or accept a separate non-account authority model.
+- Phase 2A standing only needs to authorize the happy-path delivery events.
 - Correction, dispute, cancellation, failure, and return standing are deferred.
 
 ## 7. Phase 2A/2B Happy-Path Event Recording Matrix
@@ -159,11 +178,11 @@ This is the first implementation matrix. It intentionally excludes cancellation,
 
 | Event | Command purpose | Allowed before | Required holder input | Account standing | Reported allowed? | Confirmed allowed? | Correction/dispute support |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `created` | Initial lifecycle record | No prior event | `to_holder` required; `from_holder` null | Origin account creates | Yes, for non-held creation | Yes, when creator physically holds/received shipment | Deferred |
-| `picked_up` | First operational pickup | `awaiting_pickup`, `created` | `from_holder` expected; `to_holder` required | Origin/current/planned/participating account with pickup standing | Yes | Yes | Deferred |
-| `transferred` | Generic custody movement | `in_transit` or another active happy-path movement state | `from_holder` expected; `to_holder` required | Account with custody/responsibility/participation standing | Yes | Yes | Deferred |
-| `out_for_delivery` | Last-mile dispatch | `in_transit`, optionally after a valid `transferred` chain | `from_holder` expected; `to_holder` required if holder changes | Operational account with delivery standing | Yes | Yes | Deferred |
-| `delivered` | Successful delivery | `out_for_delivery` | `from_holder` expected; `to_holder` required, usually recipient | Delivery-standing account | Yes | Yes | Deferred |
+| `created` | Initial lifecycle record | No prior event | `to_holder` required; `from_holder` null | Recorded by shipment creation only; not accepted by the Phase 2A command endpoint | Yes, for non-held creation | Yes, when creator physically holds/received shipment | Deferred |
+| `picked_up` | First operational pickup | `awaiting_pickup`, `created` | `from_holder` expected; `to_holder` required | `origin_account_id`, `current_account_id`, or `planned_account_id` | Yes | Yes | Deferred |
+| `transferred` | Generic custody movement | `in_transit` or another active happy-path movement state | `from_holder` expected; `to_holder` required | `origin_account_id`, `current_account_id`, or `planned_account_id` | Yes | Yes | Deferred |
+| `out_for_delivery` | Last-mile dispatch | `in_transit`, optionally after a valid `transferred` chain | `from_holder` expected; `to_holder` required if holder changes | `origin_account_id`, `current_account_id`, or `planned_account_id` | Yes | Yes | Deferred |
+| `delivered` | Successful delivery | `out_for_delivery` | `from_holder` expected; `to_holder` required, usually recipient | `origin_account_id`, `current_account_id`, or `planned_account_id` | Yes | Yes | Deferred |
 
 ## 8. Phase 2A/2B Detailed Event Recording Rules
 
@@ -183,6 +202,7 @@ Recording rules:
 Dependencies before complete:
 
 - Creation service currently writes a `created` event, but it directly sets shipment projection instead of deriving it from a projection engine.
+- `created` is not a Phase 2A command endpoint event; Phase 2B/later projection may consume it when deriving shipment state.
 - The create flow must support non-held creation explicitly if `awaiting_pickup` creation is required.
 
 ### Event: `picked_up`
@@ -219,7 +239,7 @@ Recording rules:
 Dependencies before complete:
 
 - Need holder validation by holder type for account, driver, location, partner, sender, recipient.
-- Need command authorization for inter-account and partner/location movements.
+- Need command authorization constrained to `origin_account_id`, `current_account_id`, or `planned_account_id`.
 - Need a place to surface mismatch warnings if command accepts a holder mismatch.
 
 ### Event: `out_for_delivery`
@@ -236,7 +256,7 @@ Recording rules:
 
 Dependencies before complete:
 
-- Need delivery-standing rules for account, driver, and partner actors.
+- Need delivery authorization constrained to `origin_account_id`, `current_account_id`, or `planned_account_id`.
 - Need scanner action mapping to v3 event commands if scanner starts delivery workflows.
 
 ### Event: `delivered`
@@ -265,7 +285,7 @@ These are the concrete blockers between the current Phase 1 foundation and a hap
 | Event-type-specific validators | Projection depends on clean `from_holder`, `to_holder`, and `confirmation_state` for the five happy-path events. | Not implemented. |
 | Account standing resolver | Commands must know who can report pickup, transfer, dispatch, and delivery. | Partially old helper logic remains for scanner eligibility; no v3 event-command resolver. |
 | Transactional sequence allocator | Concurrent commands must not race on `sequence_no`. | Repository has `getNextSequenceNo`, but not a complete command-safe allocator. |
-| Projection persistence method | Command flow must append event, recompute projection, and persist in one transaction. | `updateShipmentCustodyTransfer` still exists as a direct projection updater; no projection-specific persistence API yet. |
+| Projection persistence method | Phase 2B/later command flow may append event, recompute projection, and persist in one transaction. This is not Phase 2A implementation work. | `updateShipmentCustodyTransfer` still exists as a direct projection updater; no projection-specific persistence API yet. |
 | Creation projection alignment | The first event should drive the initial projection instead of service hand-building status/holder. | Creation currently writes an event but also directly sets projection fields. |
 | Happy-path scanner event-action mapping | Scanner should eventually return v3 event commands, not old action endpoints, for happy-path operations. | Scanner currently returns no actions in Phase 1. |
 | Event history read endpoint | Review/debug flows likely need to see recorded happy-path events. | Not implemented. |
@@ -279,11 +299,12 @@ Production projection should only be wired as the authoritative lifecycle write 
 Minimum safe order:
 
 1. Lock this event recording contract.
-2. Implement event command route/service and event-type validators for the five happy-path events only.
+2. Implement Phase 2A event command route/service and event-type validators for `picked_up`, `transferred`, `out_for_delivery`, and `delivered` only.
 3. Implement transactional append + sequence allocation.
-4. Implement pure projection module for happy-path rows only.
-5. Keep failure, return, correction, dispute, and cancellation commands unavailable.
-6. Wire command flow to append event, project, persist shipment projection, and return updated shipment in one transaction.
+4. Keep Phase 2A command responses limited to the recorded event.
+5. Implement pure projection module for happy-path rows only in Phase 2B/later.
+6. Keep failure, return, correction, dispute, and cancellation commands unavailable.
+7. In Phase 2B/later, wire command flow to append event, project, persist shipment projection, and return updated shipment in one transaction.
 
 ## 11. Deferred Phases
 
@@ -311,7 +332,7 @@ Deferred event types:
 
 Deferred decisions:
 
-- return-standing rules for origin/current/planned/participating accounts
+- return-standing rules for origin/current/planned accounts and any later explicitly designed authority model
 - valid return destination holders, including sender, origin account, and origin location
 - direct return behavior and `missing_return_start` warning semantics
 
@@ -361,5 +382,5 @@ Deferred decisions:
 - Do not store `status_before`, `status_after`, or `occurred_at` on event rows.
 - Do not use generic `contact` as a holder type.
 - Do not infer account authority from sender/recipient custody.
-- Do not let services directly mutate lifecycle projection outside event append plus projection persistence.
+- Do not let Phase 2A commands mutate lifecycle projection; append plus projection persistence belongs to Phase 2B/later.
 - Do not implement cancellation, disputes, corrections, failed delivery, delivery attempts, or returns in Phase 2A/2B.

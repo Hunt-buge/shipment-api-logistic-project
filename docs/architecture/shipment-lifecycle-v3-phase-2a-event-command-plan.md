@@ -18,6 +18,7 @@ Phase 2A command flow:
 4. Return the recorded event.
 
 No shipment projection is computed or persisted in this phase.
+Phase 2A also does not mutate shipment `current_status`, `current_holder`, `current_account_id`, or return an updated shipment projection.
 
 ## 2. In Scope
 
@@ -37,6 +38,7 @@ delivered
 ```
 
 `created` is already recorded by shipment creation and is not exposed as a separate command in Phase 2A.
+It remains part of lifecycle history and may be consumed by Phase 2B/later projection, but `POST /shipments/:id/events` must reject it in Phase 2A.
 
 Validate:
 
@@ -61,6 +63,8 @@ Do not implement:
 - projection persistence
 - shipment `current_status` mutation
 - shipment `current_holder` mutation
+- shipment `current_account_id` mutation
+- returning updated shipment projection
 - scanner actions
 - failed delivery
 - delivery attempts
@@ -231,7 +235,7 @@ Minimal validation:
 - `from_holder` required
 - `to_holder` required
 - `confirmation_state` must be `reported` or `confirmed`
-- reporting account must have standing through origin/current/planned account responsibility or approved participation
+- reporting account must be `origin_account_id`, `current_account_id`, or `planned_account_id`
 - sender/recipient custody does not grant command permission
 
 Keep transition validation minimal:
@@ -250,7 +254,7 @@ Minimal validation:
 - `to_holder` required
 - `confirmation_state` must be `reported` or `confirmed`
 - both holders must use supported v3 holder types
-- reporting account must have standing
+- reporting account must be `origin_account_id`, `current_account_id`, or `planned_account_id`
 
 Use `transferred` for physical movement that old routes would have named receive/handover/dispatch when the business meaning is custody movement.
 
@@ -264,9 +268,9 @@ Minimal validation:
 - `to_holder` required if custody changes to a delivery actor
 - `confirmation_state` must be `reported` or `confirmed`
 - recipient should not be the `to_holder` for this event
-- reporting account must have delivery standing
+- reporting account must be `origin_account_id`, `current_account_id`, or `planned_account_id`
 
-Do not implement failed-delivery or attempted-delivery branches.
+Do not implement failed-delivery or attempted-delivery paths.
 
 ### `delivered`
 
@@ -279,7 +283,7 @@ Minimal validation:
 - `to_holder.holder_type` should normally be `recipient`
 - recipient holder must not carry `account_id`, `location_id`, or `partner_id`
 - `confirmation_state` must be `reported` or `confirmed`
-- reporting account must have delivery standing
+- reporting account must be `origin_account_id`, `current_account_id`, or `planned_account_id`
 
 Do not implement delivery proof, failed delivery, delivery attempt, or dispute behavior in Phase 2A.
 
@@ -301,7 +305,7 @@ Reject:
 - `contact`
 - `unknown`
 - `unresolved`
-- old holder aliases such as `branch` or `operations`
+- old holder aliases such as legacy facility or operations labels
 
 Reason: `unknown` and `unresolved` are documented conceptually, but they are not currently present in `HOLDER_TYPES`. Do not introduce them in Phase 2A unless constants/model/tests are explicitly updated first.
 
@@ -325,7 +329,6 @@ A command may be accepted only when the active account is one of:
 - `origin_account_id`
 - `current_account_id`
 - `planned_account_id`
-- another explicit participating account already recognized by current shipment context
 
 Do not derive account standing from:
 
@@ -333,8 +336,9 @@ Do not derive account standing from:
 - recipient holder
 - contact identity
 - company name metadata
+- abstract authority wording outside the three concrete account ids above
 
-The resolver should be centralized so Phase 2B/projection and later phases do not duplicate account-standing rules.
+The resolver should be centralized so Phase 2B/projection and later phases do not duplicate Phase 2A account-standing rules. Future phases can extend authority deliberately, but Phase 2A must not define a new non-account authority model.
 
 ## 9. Sequence Allocation
 
@@ -416,9 +420,10 @@ Endpoint tests:
 - `POST /shipments/:id/events` requires auth
 - requires active account context
 - validates request body
-- returns created event envelope for supported command
+- returns recorded event envelope for supported command
 - does not mutate shipment `current_status`
 - does not mutate shipment `current_holder`
+- does not mutate shipment `current_account_id`
 - does not return projection output
 
 ## 12. Acceptance Criteria
@@ -436,6 +441,7 @@ Phase 2A is complete when:
 - It appends exactly one `shipment_events` row per accepted command.
 - It allocates safe per-shipment `sequence_no`.
 - It does not mutate shipment projection fields.
+- It does not mutate `current_account_id`.
 - It does not compute projection.
 - Tests cover supported commands, rejected commands, holder validation, account standing, and sequence allocation.
 
@@ -449,6 +455,7 @@ Specifically:
 - no projection module
 - no projection persistence
 - no shipment state mutation
+- no `current_account_id` mutation
 - no scanner behavior
 - no failed delivery behavior
 - no delivery attempt behavior
