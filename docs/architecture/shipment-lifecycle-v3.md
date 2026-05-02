@@ -106,6 +106,10 @@ Valid status concepts include:
 - `returned`
 - `cancelled`
 
+`awaiting_pickup` is a physical custody status, not a pickup-request status.
+It means the shipment exists but has not yet entered the first confirmed physical custody event.
+It must not be tied specifically to `handover_method = request_pickup`; a shipment may be `awaiting_pickup` whether the next action is customer drop-off, logistics pickup, internal fleet pickup, or another first-custody path.
+
 Status must not use event/action language such as:
 
 - handover

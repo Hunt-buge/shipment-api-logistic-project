@@ -456,6 +456,7 @@ These should not be patched to preserve old behavior. They should be replaced wi
 
 - Creation by holder account creates a confirmed initial event row in `shipment_events`.
 - Creation without physical holder creates explicit `awaiting_pickup` or another explicitly defined initial projection. No ambiguity.
+- `awaiting_pickup` is tested as a first-confirmed-physical-custody boundary, not as a `handover_method = request_pickup` branch; customer drop-off, logistics pickup, internal fleet pickup, and other first-custody paths can all start from it.
 - Later valid event overrides earlier event.
 - Event type `transferred` changes custody only through `from_holder` and `to_holder`.
 - Corrected event is skipped by projection.
