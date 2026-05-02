@@ -9,10 +9,61 @@ const HANDOVER_METHODS = ['request_pickup', 'drop_off'];
 const FULFILLMENT_TYPES = ['network', 'private'];
 const ASSIGNMENT_TYPES = ['pickup', 'linehaul', 'delivery', 'return'];
 
+// Sender / recipient person snapshot.
+//
+// V3 Phase 1 rule: sender and recipient are ALWAYS people. They are human
+// identity snapshots tied to a phone number, even for business deliveries.
+// Company information is metadata only — it does NOT create account
+// authority, location custody, partner participation, or lifecycle
+// permission. Lifecycle permissions come from account responsibility fields
+// (origin_account_id, current_account_id, planned_account_id) and event /
+// reporting rules. See `docs/architecture/shipment-lifecycle-v3.md` §3
+// "Sender And Recipient".
+//
+// Allowed fields: name, phone, optional contact_id, optional company_name,
+// optional external_id. Forbidden: account_id, location_id, partner_id, or
+// any branch / location / account role fields.
+const personSnapshotSchema = new mongoose.Schema(
+    {
+        name: {
+            type: String,
+            required: true,
+            trim: true,
+        },
+        phone: {
+            type: String,
+            required: true,
+            trim: true,
+        },
+        contact_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'contacts',
+            default: null,
+        },
+        company_name: {
+            type: String,
+            trim: true,
+            default: null,
+        },
+        external_id: {
+            type: String,
+            trim: true,
+            default: null,
+        },
+    },
+    {
+        _id: false,
+    }
+);
+
 // Shipment projection holder snapshot. Holder vocabulary is the v3 set
-// (account/driver/location/partner/sender/recipient). `partner_id` and
-// `contact_id` keep partner and sender/recipient holders structurally distinct
-// from `account` and `location` rather than collapsing them.
+// (account/driver/location/partner/sender/recipient).
+//
+// Operational/logistics holders (account/driver/location/partner) carry
+// their respective ids. Person-backed custody holders (sender/recipient)
+// reference the shipment's person snapshot via `contact_id` when a contact
+// record exists; they MUST NOT carry account_id, location_id, or partner_id.
+// Sender/recipient custody never grants account authority.
 const currentHolderSchema = new mongoose.Schema(
     {
         holder_type: {
@@ -55,6 +106,24 @@ const currentHolderSchema = new mongoose.Schema(
     }
 );
 
+// Reject sender/recipient holders that carry operational-layer references.
+// Lifecycle permissions come from account responsibility fields, never from
+// sender/recipient custody. (validateSync() picks this up; mongoose runs
+// schema.validate before persisting.)
+function rejectAuthorityFieldsOnPersonHolder(value) {
+    if (!value || (value.holder_type !== 'sender' && value.holder_type !== 'recipient')) {
+        return true;
+    }
+
+    return value.account_id == null
+        && value.location_id == null
+        && value.partner_id == null;
+}
+
+currentHolderSchema.path('holder_type').validate(function () {
+    return rejectAuthorityFieldsOnPersonHolder(this);
+}, 'Sender/recipient holders must not carry account_id, location_id, or partner_id');
+
 const activeAssignmentSchema = new mongoose.Schema(
     {
         driver_user_id: {
@@ -96,46 +165,12 @@ const shipmentsSchema = new mongoose.Schema(
             immutable: true,
         },
         sender: {
-            name: {
-                type: String,
-                required: true,
-                trim: true,
-            },
-            phone: {
-                type: String,
-                required: true,
-                trim: true,
-            },
-            account_id: {
-                type: mongoose.Schema.Types.ObjectId,
-                ref: 'accounts',
-            },
-            location_id: {
-                type: mongoose.Schema.Types.ObjectId,
-                ref: 'locations',
-            },
+            type: personSnapshotSchema,
+            required: true,
         },
         recipient: {
-            name: {
-                type: String,
-                required: true,
-                trim: true,
-            },
-            phone: {
-                type: String,
-                required: true,
-                trim: true,
-            },
-        },
-        sender_contact_id: {
-            type: mongoose.Schema.Types.ObjectId,
-            ref: 'contacts',
-            default: null,
-        },
-        recipient_contact_id: {
-            type: mongoose.Schema.Types.ObjectId,
-            ref: 'contacts',
-            default: null,
+            type: personSnapshotSchema,
+            required: true,
         },
         from_city_id: {
             type: mongoose.Schema.Types.ObjectId,
@@ -202,21 +237,31 @@ const shipmentsSchema = new mongoose.Schema(
             enum: FULFILLMENT_TYPES,
             required: true,
         },
-        owner_account_id: {
-            type: mongoose.Schema.Types.ObjectId,
-            ref: 'accounts',
-            default: null,
-        },
-        operator_account_id: {
-            type: mongoose.Schema.Types.ObjectId,
-            ref: 'accounts',
-            default: null,
-        },
-        fulfillment_account_id: {
+        // V3 Phase 1 account responsibility fields. Locked names from the
+        // builder prompt:
+        //   origin_account_id  — account that created the shipment and
+        //                        retains authority
+        //   current_account_id — account currently responsible for operating
+        //                        the shipment
+        //   planned_account_id — account expected/planned to fulfill the
+        //                        shipment
+        // No old account fields (owner_account_id, operator_account_id,
+        // fulfillment_account_id) are allowed in v3.
+        origin_account_id: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'accounts',
             required: true,
             immutable: true,
+        },
+        current_account_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'accounts',
+            default: null,
+        },
+        planned_account_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'accounts',
+            default: null,
         },
         reference_number: {
             type: String,
@@ -241,7 +286,10 @@ const shipmentsSchema = new mongoose.Schema(
             trim: true,
             default: null,
         },
-        last_transfer_at: {
+        // Renamed from last_transfer_at as part of the v3 schema surface.
+        // Set by the service when a new shipment_event is appended; not a
+        // projection engine output.
+        last_event_at: {
             type: Date,
             default: null,
         },
@@ -261,16 +309,17 @@ const shipmentsSchema = new mongoose.Schema(
 );
 
 shipmentsSchema.index({ tracking_id: 1 }, { unique: true });
-shipmentsSchema.index({ fulfillment_account_id: 1, created_at: -1 });
+shipmentsSchema.index({ origin_account_id: 1, created_at: -1 });
+shipmentsSchema.index({ current_account_id: 1, created_at: -1 });
+shipmentsSchema.index({ planned_account_id: 1, created_at: -1 });
 shipmentsSchema.index({ current_status: 1, created_at: -1 });
-shipmentsSchema.index({ owner_account_id: 1, created_at: -1 });
 shipmentsSchema.index({ from_city_id: 1, to_city_id: 1 });
 shipmentsSchema.index({ 'current_holder.account_id': 1 });
 shipmentsSchema.index({ 'current_holder.location_id': 1 });
 shipmentsSchema.index({ 'current_holder.partner_id': 1 });
 shipmentsSchema.index({ 'current_holder.contact_id': 1 });
-shipmentsSchema.index({ sender_contact_id: 1 });
-shipmentsSchema.index({ recipient_contact_id: 1 });
+shipmentsSchema.index({ 'sender.contact_id': 1 });
+shipmentsSchema.index({ 'recipient.contact_id': 1 });
 
 const ShipmentsModel = mongoose.model('shipments', shipmentsSchema);
 

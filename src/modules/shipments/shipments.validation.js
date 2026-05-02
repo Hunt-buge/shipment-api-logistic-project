@@ -16,9 +16,42 @@ const HANDOVER_METHODS = ['request_pickup', 'drop_off'];
 const FULFILLMENT_TYPES = ['network', 'private'];
 const ASSIGNMENT_TYPES = ['pickup', 'linehaul', 'delivery', 'return'];
 
-const FORBIDDEN_CREATE_FIELDS = ['current_status', 'current_holder', 'active_assignment', 'status_reason_code', 'last_transfer_at', 'tracking_id', 'created_at', 'updated_at', 'created_by'];
+// Forbidden top-level create fields. Includes server-managed projection
+// fields and v3-retired account naming fields (`owner_account_id`,
+// `operator_account_id`, `fulfillment_account_id`) — clients must use
+// `origin_account_id`, `current_account_id`, `planned_account_id`.
+// Top-level `sender_contact_id` / `recipient_contact_id` are also
+// forbidden — contact_id now lives nested under sender/recipient.
+const FORBIDDEN_CREATE_FIELDS = [
+    'current_status',
+    'current_holder',
+    'active_assignment',
+    'status_reason_code',
+    'last_event_at',
+    'last_transfer_at',
+    'tracking_id',
+    'created_at',
+    'updated_at',
+    'created_by',
+    'owner_account_id',
+    'operator_account_id',
+    'fulfillment_account_id',
+    'sender_contact_id',
+    'recipient_contact_id',
+];
 const LEGACY_CREATE_FIELDS = ['logistics_account_id', 'branch_location_id', 'status'];
 const ASSIGNMENT_FIELDS = ['driver_user_id', 'assignment_type'];
+
+// Sender/recipient person snapshots may carry only these fields. Operational
+// references (account_id, location_id, partner_id) and any branch / role
+// fields are rejected — sender/recipient are PEOPLE, not accounts/locations.
+const PERSON_SNAPSHOT_FIELDS = new Set([
+    'name',
+    'phone',
+    'contact_id',
+    'company_name',
+    'external_id',
+]);
 
 function normalizeAndValidatePhone(value) {
     const normalized = normalizePhoneNumber(value);
@@ -46,6 +79,14 @@ const createShipmentValidation = [
     }),
 
     body('sender').isObject().withMessage('validation.sender_required'),
+    body('sender').custom((value) => {
+        if (!value || typeof value !== 'object') return true;
+        const extras = Object.keys(value).filter((key) => !PERSON_SNAPSHOT_FIELDS.has(key));
+        if (extras.length > 0) {
+            throw new Error(messageKeys.validation.shipmentSenderForbiddenField);
+        }
+        return true;
+    }),
     body('sender.name').trim().notEmpty().withMessage('validation.sender_name_required'),
     body('sender.phone')
         .trim()
@@ -55,10 +96,29 @@ const createShipmentValidation = [
         .customSanitizer((value) => normalizeAndValidatePhone(value) || value)
         .custom((value) => Boolean(normalizeAndValidatePhone(value)))
         .withMessage(messageKeys.validation.phoneNumberInvalid),
-    body('sender.account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
-    body('sender.location_id').optional().isMongoId().withMessage(messageKeys.validation.locationIdInvalid),
+    body('sender.contact_id')
+        .optional({ nullable: true })
+        .isMongoId()
+        .withMessage(messageKeys.validation.shipmentSenderContactIdInvalid),
+    body('sender.company_name').optional({ nullable: true }).isString().trim(),
+    body('sender.external_id')
+        .optional({ nullable: true })
+        .isString()
+        .withMessage(messageKeys.validation.shipmentSenderExternalIdInvalid)
+        .bail()
+        .trim()
+        .notEmpty()
+        .withMessage(messageKeys.validation.shipmentSenderExternalIdInvalid),
 
     body('recipient').isObject().withMessage('validation.recipient_required'),
+    body('recipient').custom((value) => {
+        if (!value || typeof value !== 'object') return true;
+        const extras = Object.keys(value).filter((key) => !PERSON_SNAPSHOT_FIELDS.has(key));
+        if (extras.length > 0) {
+            throw new Error(messageKeys.validation.shipmentRecipientForbiddenField);
+        }
+        return true;
+    }),
     body('recipient.name').trim().notEmpty().withMessage('validation.recipient_name_required'),
     body('recipient.phone')
         .trim()
@@ -68,24 +128,12 @@ const createShipmentValidation = [
         .customSanitizer((value) => normalizeAndValidatePhone(value) || value)
         .custom((value) => Boolean(normalizeAndValidatePhone(value)))
         .withMessage(messageKeys.validation.phoneNumberInvalid),
-
-    body('sender_contact_id')
-        .optional({ nullable: true })
-        .isMongoId()
-        .withMessage(messageKeys.validation.shipmentSenderContactIdInvalid),
-    body('recipient_contact_id')
+    body('recipient.contact_id')
         .optional({ nullable: true })
         .isMongoId()
         .withMessage(messageKeys.validation.shipmentRecipientContactIdInvalid),
-    body('sender_external_id')
-        .optional({ nullable: true })
-        .isString()
-        .withMessage(messageKeys.validation.shipmentSenderExternalIdInvalid)
-        .bail()
-        .trim()
-        .notEmpty()
-        .withMessage(messageKeys.validation.shipmentSenderExternalIdInvalid),
-    body('recipient_external_id')
+    body('recipient.company_name').optional({ nullable: true }).isString().trim(),
+    body('recipient.external_id')
         .optional({ nullable: true })
         .isString()
         .withMessage(messageKeys.validation.shipmentRecipientExternalIdInvalid)
@@ -100,8 +148,15 @@ const createShipmentValidation = [
     body('delivery_type').isIn(DELIVERY_TYPES).withMessage('validation.delivery_type_invalid'),
     body('handover_method').isIn(HANDOVER_METHODS).withMessage(messageKeys.validation.shipmentHandoverMethodInvalid),
     body('fulfillment_type').optional().isIn(FULFILLMENT_TYPES).withMessage(messageKeys.validation.shipmentFulfillmentTypeInvalid),
-    body('owner_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
-    body('fulfillment_account_id')
+    // V3 Phase 1 account responsibility fields. The service constrains
+    // origin_account_id to the active account context (e.g. logistics admin
+    // payloads pass their own account id; customer flows derive it from
+    // auth context). current_account_id and planned_account_id may appear
+    // in payload where the active account context permits (e.g. logistics
+    // workspaces electing a planned partner).
+    body('origin_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
+    body('current_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
+    body('planned_account_id')
         .if((value, { req }) => !(
             req.account?.account_type === 'customer'
             && req.body?.fulfillment_type === 'network'
@@ -110,12 +165,11 @@ const createShipmentValidation = [
         .optional()
         .isMongoId()
         .withMessage(messageKeys.validation.accountIdInvalid),
-    body('fulfillment_account_id')
+    body('planned_account_id')
         .if(body('fulfillment_type').equals('private'))
         .not()
         .exists()
-        .withMessage(messageKeys.validation.shipmentCustomerFulfillmentAccountNotAllowed),
-    body('operator_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
+        .withMessage(messageKeys.validation.shipmentCustomerPlannedAccountNotAllowed),
 
     body('pickup_location_id')
         .if(body('delivery_type').equals('pickup_location'))
@@ -194,12 +248,12 @@ const assignShipmentValidation = [
 ];
 
 const listShipmentsValidation = [
-    query('fulfillment_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
+    query('planned_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
     query('current_status').optional().isIn(SHIPMENT_STATUSES).withMessage(messageKeys.validation.shipmentCurrentStatusInvalid),
     query('tracking_id').optional().matches(/^\d{12}$/).withMessage('validation.shipment_tracking_id_invalid'),
     query('fulfillment_type').optional().isIn(FULFILLMENT_TYPES).withMessage(messageKeys.validation.shipmentFulfillmentTypeInvalid),
-    query('owner_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
-    query('operator_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
+    query('origin_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
+    query('current_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
     query('current_holder_type').optional().isIn(HOLDER_TYPES).withMessage(messageKeys.validation.shipmentCurrentHolderInvalid),
     query('current_holder_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
     query('current_holder_location_id').optional().isMongoId().withMessage(messageKeys.validation.locationIdInvalid),

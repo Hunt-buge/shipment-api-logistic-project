@@ -126,26 +126,26 @@ function resolveCreateShipmentContext(payload, { account }) {
         }
 
         if (
-            payload.owner_account_id !== undefined
-            && payload.owner_account_id !== null
-            && String(payload.owner_account_id) !== derivedOwnerAccountId
+            payload.origin_account_id !== undefined
+            && payload.origin_account_id !== null
+            && String(payload.origin_account_id) !== derivedOwnerAccountId
         ) {
-            throw new Error('shipment_logistics_owner_account_mismatch');
+            throw new Error('shipment_logistics_origin_account_mismatch');
         }
 
         if (
-            payload.fulfillment_account_id !== undefined
-            && payload.fulfillment_account_id !== null
-            && String(payload.fulfillment_account_id) !== derivedFulfillmentAccountId
+            payload.planned_account_id !== undefined
+            && payload.planned_account_id !== null
+            && String(payload.planned_account_id) !== derivedFulfillmentAccountId
         ) {
-            throw new Error('shipment_logistics_fulfillment_account_mismatch');
+            throw new Error('shipment_logistics_planned_account_mismatch');
         }
 
         return {
-            owner_account_id: derivedOwnerAccountId,
-            fulfillment_account_id: derivedFulfillmentAccountId,
+            origin_account_id: derivedOwnerAccountId,
+            planned_account_id: derivedFulfillmentAccountId,
             fulfillment_type: derivedFulfillmentType,
-            operator_account_id: payload.operator_account_id ? String(payload.operator_account_id) : null,
+            current_account_id: payload.current_account_id ? String(payload.current_account_id) : null,
             from_city_id: String(payload.from_city_id),
             _is_logistics_context: true,
         };
@@ -156,22 +156,22 @@ function resolveCreateShipmentContext(payload, { account }) {
     }
 
     if (
-        payload.owner_account_id !== undefined
-        && payload.owner_account_id !== null
-        && String(payload.owner_account_id) !== activeAccountId
+        payload.origin_account_id !== undefined
+        && payload.origin_account_id !== null
+        && String(payload.origin_account_id) !== activeAccountId
     ) {
-        throw new Error('shipment_owner_account_context_mismatch');
+        throw new Error('shipment_origin_account_context_mismatch');
     }
 
     if (payload.fulfillment_type === 'private') {
-        if (payload.fulfillment_account_id !== undefined && payload.fulfillment_account_id !== null) {
-            throw new Error('shipment_customer_fulfillment_account_not_allowed');
+        if (payload.planned_account_id !== undefined && payload.planned_account_id !== null) {
+            throw new Error('shipment_customer_planned_account_not_allowed');
         }
 
         return {
-            owner_account_id: activeAccountId,
-            fulfillment_account_id: activeAccountId,
-            operator_account_id: payload.operator_account_id ? String(payload.operator_account_id) : null,
+            origin_account_id: activeAccountId,
+            planned_account_id: activeAccountId,
+            current_account_id: payload.current_account_id ? String(payload.current_account_id) : null,
             from_city_id: String(payload.from_city_id),
             _is_logistics_context: false,
         };
@@ -179,13 +179,13 @@ function resolveCreateShipmentContext(payload, { account }) {
 
     // Customer + network fulfillment.
     // Network request_pickup is managed by the operator/Shanoo network by default.
-    // Any client-provided fulfillment_account_id is intentionally ignored for this scenario;
+    // Any client-provided planned_account_id is intentionally ignored for this scenario;
     // operator settings resolve the concrete fulfillment provider downstream.
     if (payload.handover_method === 'request_pickup') {
         return {
-            owner_account_id: activeAccountId,
-            fulfillment_account_id: null,
-            operator_account_id: null,
+            origin_account_id: activeAccountId,
+            planned_account_id: null,
+            current_account_id: null,
             from_city_id: String(payload.from_city_id),
             to_city_id: String(payload.to_city_id),
             delivery_type: payload.delivery_type,
@@ -196,14 +196,14 @@ function resolveCreateShipmentContext(payload, { account }) {
         };
     }
 
-    if (!payload.fulfillment_account_id) {
-        throw new Error('shipment_fulfillment_account_required');
+    if (!payload.planned_account_id) {
+        throw new Error('shipment_planned_account_required');
     }
 
     return {
-        owner_account_id: activeAccountId,
-        fulfillment_account_id: String(payload.fulfillment_account_id),
-        operator_account_id: payload.operator_account_id ? String(payload.operator_account_id) : null,
+        origin_account_id: activeAccountId,
+        planned_account_id: String(payload.planned_account_id),
+        current_account_id: payload.current_account_id ? String(payload.current_account_id) : null,
         from_city_id: String(payload.from_city_id),
         _is_logistics_context: false,
     };
@@ -223,7 +223,7 @@ async function resolveOperatorAccountForNetworkRequestPickup(context) {
     const operatorAccountId = String(operatorAccount._id);
     const resolvedProvider = await resolveNetworkFulfillmentProvider({
         operatorAccount,
-        ownerAccount: null,
+        originAccount: null,
         from_city_id: context.from_city_id,
         to_city_id: context.to_city_id,
         delivery_type: context.delivery_type,
@@ -231,27 +231,27 @@ async function resolveOperatorAccountForNetworkRequestPickup(context) {
         fulfillment_type: context.fulfillment_type,
     });
 
-    context.operator_account_id = operatorAccountId;
-    context.fulfillment_account_id = resolvedProvider.fulfillment_account_id;
+    context.current_account_id = operatorAccountId;
+    context.planned_account_id = resolvedProvider.planned_account_id;
     return context;
 }
 
 async function validateCreateAccounts(payload, context) {
     if (context._is_logistics_context) {
-        const ownerAccount = await accountsService.getAccountById(context.owner_account_id);
+        const originAccount = await accountsService.getAccountById(context.origin_account_id);
 
-        if (!ownerAccount) {
-            throw new Error('shipment_logistics_owner_account_not_found');
+        if (!originAccount) {
+            throw new Error('shipment_logistics_origin_account_not_found');
         }
     }
 
     const effectiveFulfillmentType = context.fulfillment_type ?? payload.fulfillment_type;
 
     if (effectiveFulfillmentType === 'network') {
-        const fulfillmentAccount = await accountsService.getAccountById(context.fulfillment_account_id);
+        const fulfillmentAccount = await accountsService.getAccountById(context.planned_account_id);
 
         if (!fulfillmentAccount) {
-            throw new Error('shipment_fulfillment_account_not_found');
+            throw new Error('shipment_planned_account_not_found');
         }
     }
 }
@@ -312,21 +312,18 @@ async function resolveShipmentSideContact({
     }
 }
 
-function buildInitialCurrentHolder({ sender, owner_account_id, acquired_at }) {
-    if (sender.account_id && sender.location_id) {
-        return {
-            holder_type: 'location',
-            account_id: sender.account_id,
-            location_id: sender.location_id,
-            user_id: null,
-            acquired_at,
-        };
-    }
-
+// Initial current_holder is the origin account at create-time. v3 Phase 1
+// does not introduce account/location switching at create — sender/recipient
+// are person snapshots and never carry account/location authority, so the
+// initial holder is the account that created and authoritatively holds the
+// shipment.
+function buildInitialCurrentHolder({ origin_account_id, acquired_at }) {
     return {
         holder_type: 'account',
-        account_id: sender.account_id || owner_account_id,
+        account_id: origin_account_id,
         location_id: null,
+        partner_id: null,
+        contact_id: null,
         user_id: null,
         acquired_at,
     };
@@ -339,9 +336,9 @@ function buildEffectiveCreatePayload(payload, { account }) {
         String(account?.account_type || '') === 'customer'
         && effectivePayload.fulfillment_type === 'network'
         && effectivePayload.handover_method === 'request_pickup'
-        && Object.prototype.hasOwnProperty.call(effectivePayload, 'fulfillment_account_id')
+        && Object.prototype.hasOwnProperty.call(effectivePayload, 'planned_account_id')
     ) {
-        delete effectivePayload.fulfillment_account_id;
+        delete effectivePayload.planned_account_id;
     }
 
     return effectivePayload;
@@ -388,33 +385,11 @@ async function createShipment(payload, { created_by, account }) {
         throw new Error('shipment_package_type_inactive');
     }
 
-    if (effectivePayload.sender.account_id) {
-        const senderAccount = await accountsService.getAccountById(effectivePayload.sender.account_id);
-
-        if (!senderAccount) {
-            throw new Error('shipment_sender_account_not_found');
-        }
-    }
-
-    if (effectivePayload.sender.location_id) {
-        if (!effectivePayload.sender.account_id) {
-            throw new Error('shipment_sender_account_required_for_location');
-        }
-
-        const senderLocation = await locationsService.getLocationById(effectivePayload.sender.location_id);
-
-        if (!senderLocation) {
-            throw new Error('shipment_sender_location_not_found');
-        }
-
-        if (!senderLocation.is_active) {
-            throw new Error('shipment_sender_location_inactive');
-        }
-
-        if (String(senderLocation.account_id) !== String(effectivePayload.sender.account_id)) {
-            throw new Error('shipment_sender_location_account_mismatch');
-        }
-    }
+    // V3 Phase 1: sender is a person snapshot only (name, phone, optional
+    // contact_id / company_name / external_id). Account- and location-based
+    // sender authority were retired; lifecycle authority comes from
+    // origin_account_id / current_account_id / planned_account_id and event
+    // reporting rules, not from the sender snapshot.
 
     const session = await mongoose.startSession();
 
@@ -430,16 +405,15 @@ async function createShipment(payload, { created_by, account }) {
                     const tracking_id = await generateUniqueTrackingId(session);
                     const createdAt = new Date();
                     const currentHolder = buildInitialCurrentHolder({
-                        sender: effectivePayload.sender,
-                        owner_account_id: context.owner_account_id,
+                        origin_account_id: context.origin_account_id,
                         acquired_at: createdAt,
                     });
 
                     const senderContact = await resolveShipmentSideContact({
                         side: 'sender',
-                        account_id: context.owner_account_id,
-                        contact_id: effectivePayload.sender_contact_id || null,
-                        external_id: effectivePayload.sender_external_id || null,
+                        account_id: context.origin_account_id,
+                        contact_id: effectivePayload.sender?.contact_id || null,
+                        external_id: effectivePayload.sender?.external_id || null,
                         name: effectivePayload.sender.name,
                         phone_number: senderPhone,
                         session,
@@ -447,9 +421,9 @@ async function createShipment(payload, { created_by, account }) {
 
                     const recipientContact = await resolveShipmentSideContact({
                         side: 'recipient',
-                        account_id: context.owner_account_id,
-                        contact_id: effectivePayload.recipient_contact_id || null,
-                        external_id: effectivePayload.recipient_external_id || null,
+                        account_id: context.origin_account_id,
+                        contact_id: effectivePayload.recipient?.contact_id || null,
+                        external_id: effectivePayload.recipient?.external_id || null,
                         name: effectivePayload.recipient.name,
                         phone_number: recipientPhone,
                         session,
@@ -461,15 +435,17 @@ async function createShipment(payload, { created_by, account }) {
                             sender: {
                                 name: effectivePayload.sender.name.trim(),
                                 phone: senderPhone,
-                                account_id: effectivePayload.sender.account_id,
-                                location_id: effectivePayload.sender.location_id,
+                                contact_id: senderContact.contact_id,
+                                company_name: effectivePayload.sender?.company_name || null,
+                                external_id: effectivePayload.sender?.external_id || null,
                             },
                             recipient: {
                                 name: effectivePayload.recipient.name.trim(),
                                 phone: recipientPhone,
+                                contact_id: recipientContact.contact_id,
+                                company_name: effectivePayload.recipient?.company_name || null,
+                                external_id: effectivePayload.recipient?.external_id || null,
                             },
-                            sender_contact_id: senderContact.contact_id,
-                            recipient_contact_id: recipientContact.contact_id,
                             from_city_id: context.from_city_id,
                             to_city_id: effectivePayload.to_city_id,
                             delivery_type: effectivePayload.delivery_type,
@@ -484,15 +460,15 @@ async function createShipment(payload, { created_by, account }) {
                             unit_price: effectivePayload.unit_price,
                             total_amount: effectivePayload.total_amount,
                             fulfillment_type: context.fulfillment_type ?? effectivePayload.fulfillment_type,
-                            owner_account_id: context.owner_account_id,
-                            operator_account_id: context.operator_account_id,
-                            fulfillment_account_id: context.fulfillment_account_id,
+                            origin_account_id: context.origin_account_id,
+                            current_account_id: context.current_account_id,
+                            planned_account_id: context.planned_account_id,
                             reference_number: effectivePayload.reference_number,
                             current_status: 'created',
                             current_holder: currentHolder,
                             active_assignment: null,
                             status_reason_code: null,
-                            last_transfer_at: null,
+                            last_event_at: null,
                             created_by,
                         },
                         { session }
@@ -518,7 +494,7 @@ async function createShipment(payload, { created_by, account }) {
                             to_holder: { ...currentHolder },
                             confirmation_state: 'confirmed',
                             initiated_by_user_id: created_by,
-                            reported_by_account_id: shipment.fulfillment_account_id || null,
+                            reported_by_account_id: shipment.planned_account_id || null,
                         },
                         { session }
                     );
@@ -1308,9 +1284,9 @@ function resolveReceiveAtLocationControllingAccount(shipment, account) {
 // Default rule: active account must equal current holder's account.
 //
 // Narrow exception: customer-created network + request_pickup shipments are
-// fulfilled by the configured fulfillment account (operator/Shanoo by default).
-// In that case the active fulfillment account may take custody from the
-// customer holder. Custody transitions to the fulfillment account.
+// fulfilled by the configured planned account (operator/Shanoo by default).
+// In that case the active planned account may take custody from the
+// customer holder. Custody transitions to the planned account.
 function resolvePickupFromSenderControllingAccount(shipment, account) {
     const activeAccountId = account?._id ? String(account._id) : null;
     const holderAccountId = shipment.current_holder?.account_id
@@ -1327,14 +1303,14 @@ function resolvePickupFromSenderControllingAccount(shipment, account) {
         && shipment.current_status === 'created'
         && shipment.current_holder?.holder_type === 'account'
         && holderAccountId
-        && shipment.owner_account_id
-        && holderAccountId === String(shipment.owner_account_id)
-        && shipment.fulfillment_account_id
+        && shipment.origin_account_id
+        && holderAccountId === String(shipment.origin_account_id)
+        && shipment.planned_account_id
         && activeAccountId
-        && activeAccountId === String(shipment.fulfillment_account_id);
+        && activeAccountId === String(shipment.planned_account_id);
 
     if (isRequestPickupException) {
-        return String(shipment.fulfillment_account_id);
+        return String(shipment.planned_account_id);
     }
 
     throw new Error('shipment_holder_account_mismatch');
@@ -1403,12 +1379,12 @@ async function unassignShipment(shipmentId, { account }) {
 }
 
 async function listShipments({
-    fulfillment_account_id,
+    planned_account_id,
     current_status,
     tracking_id,
     fulfillment_type,
-    owner_account_id,
-    operator_account_id,
+    origin_account_id,
+    current_account_id,
     current_holder_type,
     current_holder_account_id,
     current_holder_location_id,
@@ -1428,12 +1404,12 @@ async function listShipments({
 
     const { items, total } = await shipmentsRepository.listShipments({
         filters: {
-            fulfillment_account_id,
+            planned_account_id,
             current_status,
             tracking_id,
             fulfillment_type,
-            owner_account_id,
-            operator_account_id,
+            origin_account_id,
+            current_account_id,
             current_holder_type,
             current_holder_account_id,
             current_holder_location_id,
@@ -1498,10 +1474,10 @@ function hasActiveDriverRoleInAccount(userRoles, userId, accountId) {
         if (ownerId && ownerId !== userIdStr) {
             return false;
         }
-        const ownerAccountId = ur.account_id?._id
+        const originAccountId = ur.account_id?._id
             ? String(ur.account_id._id)
             : (ur.account_id ? String(ur.account_id) : null);
-        return ownerAccountId === accountIdStr;
+        return originAccountId === accountIdStr;
     });
 }
 

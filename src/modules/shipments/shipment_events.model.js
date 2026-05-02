@@ -11,6 +11,11 @@ const {
 // (`account`, `driver`, `location`, `partner`, `sender`, `recipient`).
 // Generic `contact` is intentionally NOT a v3 holder type — sender/recipient
 // holders reference a contact record through `contact_id` instead.
+//
+// Sender/recipient are PERSON-backed physical custody holders. They must
+// not carry account_id, location_id, or partner_id (operational/logistics
+// references). Lifecycle authority belongs to account responsibility fields
+// on the shipment, never to sender/recipient custody.
 const holderSnapshotSchema = new mongoose.Schema(
     {
         holder_type: {
@@ -48,6 +53,16 @@ const holderSnapshotSchema = new mongoose.Schema(
         _id: false,
     }
 );
+
+holderSnapshotSchema.path('holder_type').validate(function () {
+    if (this.holder_type !== 'sender' && this.holder_type !== 'recipient') {
+        return true;
+    }
+
+    return this.account_id == null
+        && this.location_id == null
+        && this.partner_id == null;
+}, 'Sender/recipient event holders must not carry account_id, location_id, or partner_id');
 
 // V3 shipment-event contract. Status is a projection over ordered events; it
 // is intentionally NOT stored on individual rows. Pre-v3 fields `action`,

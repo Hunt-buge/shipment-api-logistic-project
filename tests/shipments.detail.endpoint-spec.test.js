@@ -91,9 +91,9 @@ function buildShipment(overrides = {}) {
         unit_price: 0,
         total_amount: 0,
         fulfillment_type: 'network',
-        owner_account_id: '507f1f77bcf86cd799439012',
-        operator_account_id: '507f1f77bcf86cd799439088',
-        fulfillment_account_id: '507f1f77bcf86cd799439099',
+        origin_account_id: '507f1f77bcf86cd799439012',
+        current_account_id: '507f1f77bcf86cd799439088',
+        planned_account_id: '507f1f77bcf86cd799439099',
         reference_number: 'REF-1',
         current_status: 'in_transit',
         current_holder: {
@@ -111,7 +111,7 @@ function buildShipment(overrides = {}) {
             assigned_at: new Date('2026-01-01T01:00:00.000Z'),
         },
         status_reason_code: 'handover_confirmed',
-        last_transfer_at: new Date('2026-01-01T02:00:00.000Z'),
+        last_event_at: new Date('2026-01-01T02:00:00.000Z'),
         created_by: '507f1f77bcf86cd799439011',
         created_at: new Date('2026-01-01T00:00:00.000Z'),
         updated_at: new Date('2026-01-01T02:00:00.000Z'),
@@ -160,9 +160,9 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                 driver_user_id: '507f1f77bcf86cd799439055',
                 assignment_type: 'delivery',
             },
-            fulfillment_account_id: '507f1f77bcf86cd799439099',
-            owner_account_id: '507f1f77bcf86cd799439012',
-            operator_account_id: '507f1f77bcf86cd799439088',
+            planned_account_id: '507f1f77bcf86cd799439099',
+            origin_account_id: '507f1f77bcf86cd799439012',
+            current_account_id: '507f1f77bcf86cd799439088',
             pickup_location_id: '507f1f77bcf86cd799439024',
             status_reason_code: 'handover_confirmed',
             from_city_id: '507f1f77bcf86cd799439020',
@@ -172,7 +172,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             to_city_name: 'Damascus',
             to_city_name_ar: '\u062f\u0645\u0634\u0642',
         });
-        expect(response.body.data.last_transfer_at).toBeTruthy();
+        expect(response.body.data.last_event_at).toBeTruthy();
         expect(response.body.data.packages).toEqual([
             { package_tracking_id: '123456789012-01', package_index: 1 },
         ]);
@@ -228,9 +228,9 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             { tracking_id: '999999999999-01', package_index: 1 },
         ]);
         // Forbidden top-level internal fields must not leak.
-        expect(response.body.data.owner_account_id).toBeUndefined();
-        expect(response.body.data.fulfillment_account_id).toBeUndefined();
-        expect(response.body.data.operator_account_id).toBeUndefined();
+        expect(response.body.data.origin_account_id).toBeUndefined();
+        expect(response.body.data.planned_account_id).toBeUndefined();
+        expect(response.body.data.current_account_id).toBeUndefined();
         expect(response.body.data.current_holder).toBeUndefined();
         expect(response.body.data.active_assignment).toBeUndefined();
         expect(response.body.data.unit_price).toBeUndefined();
@@ -320,11 +320,11 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             });
         }
 
-        it('allows operator driver when active account matches fulfillment_account_id', async () => {
+        it('allows operator driver when active account matches planned_account_id', async () => {
             setupShipment({
-                owner_account_id: '507f1f77bcf86cd799439012',
-                operator_account_id: '507f1f77bcf86cd799439088',
-                fulfillment_account_id: '507f1f77bcf86cd799439099',
+                origin_account_id: '507f1f77bcf86cd799439012',
+                current_account_id: '507f1f77bcf86cd799439088',
+                planned_account_id: '507f1f77bcf86cd799439099',
                 current_holder: {
                     holder_type: 'account',
                     account_id: '507f1f77bcf86cd799439012',
@@ -342,11 +342,11 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             expect(response.body.data.visibility).toBe('context');
         });
 
-        it('allows operator driver when active account matches operator_account_id', async () => {
+        it('allows operator driver when active account matches current_account_id', async () => {
             setupShipment({
-                owner_account_id: '507f1f77bcf86cd799439012',
-                operator_account_id: '507f1f77bcf86cd799439088',
-                fulfillment_account_id: '507f1f77bcf86cd799439077',
+                origin_account_id: '507f1f77bcf86cd799439012',
+                current_account_id: '507f1f77bcf86cd799439088',
+                planned_account_id: '507f1f77bcf86cd799439077',
                 current_holder: {
                     holder_type: 'account',
                     account_id: '507f1f77bcf86cd799439012',
@@ -364,11 +364,11 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             expect(response.body.data.context).toBeDefined();
         });
 
-        it('allows customer admin/operations when active account matches owner_account_id', async () => {
+        it('allows customer admin/operations when active account matches origin_account_id', async () => {
             setupShipment({
-                owner_account_id: '507f1f77bcf86cd799439012',
-                operator_account_id: '507f1f77bcf86cd799439088',
-                fulfillment_account_id: '507f1f77bcf86cd799439099',
+                origin_account_id: '507f1f77bcf86cd799439012',
+                current_account_id: '507f1f77bcf86cd799439088',
+                planned_account_id: '507f1f77bcf86cd799439099',
                 current_holder: {
                     holder_type: 'location',
                     account_id: '507f1f77bcf86cd799439099',
@@ -387,9 +387,9 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
 
         it('allows account when it matches current_holder.account_id only', async () => {
             setupShipment({
-                owner_account_id: '507f1f77bcf86cd799439012',
-                operator_account_id: '507f1f77bcf86cd799439088',
-                fulfillment_account_id: '507f1f77bcf86cd799439077',
+                origin_account_id: '507f1f77bcf86cd799439012',
+                current_account_id: '507f1f77bcf86cd799439088',
+                planned_account_id: '507f1f77bcf86cd799439077',
                 current_holder: {
                     holder_type: 'account',
                     account_id: '507f1f77bcf86cd799439066',
@@ -408,9 +408,9 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
 
         it('returns Base View 200 when active account is unrelated to the shipment', async () => {
             setupShipment({
-                owner_account_id: '507f1f77bcf86cd799439012',
-                operator_account_id: '507f1f77bcf86cd799439088',
-                fulfillment_account_id: '507f1f77bcf86cd799439099',
+                origin_account_id: '507f1f77bcf86cd799439012',
+                current_account_id: '507f1f77bcf86cd799439088',
+                planned_account_id: '507f1f77bcf86cd799439099',
                 current_holder: {
                     holder_type: 'location',
                     account_id: '507f1f77bcf86cd799439099',
@@ -480,9 +480,9 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                 setupShipment({
                     fulfillment_type: 'network',
                     handover_method: 'request_pickup',
-                    owner_account_id: '507f1f77bcf86cd799439012',
-                    operator_account_id: '507f1f77bcf86cd799439088',
-                    fulfillment_account_id: '507f1f77bcf86cd799439088',
+                    origin_account_id: '507f1f77bcf86cd799439012',
+                    current_account_id: '507f1f77bcf86cd799439088',
+                    planned_account_id: '507f1f77bcf86cd799439088',
                     current_holder: {
                         holder_type: 'driver',
                         account_id: '507f1f77bcf86cd799439012',
@@ -505,9 +505,9 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                 setupShipment({
                     fulfillment_type: 'network',
                     handover_method: 'request_pickup',
-                    owner_account_id: '507f1f77bcf86cd799439012',
-                    operator_account_id: '507f1f77bcf86cd799439088',
-                    fulfillment_account_id: '507f1f77bcf86cd799439088',
+                    origin_account_id: '507f1f77bcf86cd799439012',
+                    current_account_id: '507f1f77bcf86cd799439088',
+                    planned_account_id: '507f1f77bcf86cd799439088',
                     current_holder: {
                         holder_type: 'driver',
                         account_id: '507f1f77bcf86cd799439012',
@@ -529,9 +529,9 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                 setupShipment({
                     fulfillment_type: 'network',
                     handover_method: 'request_pickup',
-                    owner_account_id: '507f1f77bcf86cd799439012',
-                    operator_account_id: '507f1f77bcf86cd799439088',
-                    fulfillment_account_id: '507f1f77bcf86cd799439088',
+                    origin_account_id: '507f1f77bcf86cd799439012',
+                    current_account_id: '507f1f77bcf86cd799439088',
+                    planned_account_id: '507f1f77bcf86cd799439088',
                     current_holder: {
                         holder_type: 'driver',
                         account_id: '507f1f77bcf86cd799439012',
@@ -554,9 +554,9 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                 setupShipment({
                     fulfillment_type: 'private',
                     handover_method: 'request_pickup',
-                    owner_account_id: '507f1f77bcf86cd799439012',
-                    operator_account_id: null,
-                    fulfillment_account_id: '507f1f77bcf86cd799439012',
+                    origin_account_id: '507f1f77bcf86cd799439012',
+                    current_account_id: null,
+                    planned_account_id: '507f1f77bcf86cd799439012',
                     current_holder: {
                         holder_type: 'account',
                         account_id: '507f1f77bcf86cd799439012',
@@ -578,9 +578,9 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                 setupShipment({
                     fulfillment_type: 'network',
                     handover_method: 'drop_off',
-                    owner_account_id: '507f1f77bcf86cd799439012',
-                    operator_account_id: '507f1f77bcf86cd799439088',
-                    fulfillment_account_id: '507f1f77bcf86cd799439088',
+                    origin_account_id: '507f1f77bcf86cd799439012',
+                    current_account_id: '507f1f77bcf86cd799439088',
+                    planned_account_id: '507f1f77bcf86cd799439088',
                     current_holder: {
                         holder_type: 'account',
                         account_id: '507f1f77bcf86cd799439012',
@@ -602,9 +602,9 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                 setupShipment({
                     fulfillment_type: 'network',
                     handover_method: 'request_pickup',
-                    owner_account_id: '507f1f77bcf86cd799439012',
-                    operator_account_id: '507f1f77bcf86cd799439088',
-                    fulfillment_account_id: '507f1f77bcf86cd799439088',
+                    origin_account_id: '507f1f77bcf86cd799439012',
+                    current_account_id: '507f1f77bcf86cd799439088',
+                    planned_account_id: '507f1f77bcf86cd799439088',
                     current_holder: {
                         holder_type: 'driver',
                         account_id: '507f1f77bcf86cd799439012',
@@ -662,9 +662,9 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             expect(data.cod_amount).toBeUndefined();
             expect(data.current_holder).toBeUndefined();
             expect(data.active_assignment).toBeUndefined();
-            expect(data.owner_account_id).toBeUndefined();
-            expect(data.fulfillment_account_id).toBeUndefined();
-            expect(data.operator_account_id).toBeUndefined();
+            expect(data.origin_account_id).toBeUndefined();
+            expect(data.planned_account_id).toBeUndefined();
+            expect(data.current_account_id).toBeUndefined();
             expect(data.unit_price).toBeUndefined();
             expect(data.total_amount).toBeUndefined();
             expect(data.status_reason_code).toBeUndefined();
@@ -700,9 +700,9 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             // No pricing/relationship internals at top level or inside context.
             expect(data.unit_price).toBeUndefined();
             expect(data.total_amount).toBeUndefined();
-            expect(data.owner_account_id).toBeUndefined();
-            expect(data.fulfillment_account_id).toBeUndefined();
-            expect(data.context.owner_account_id).toBeUndefined();
+            expect(data.origin_account_id).toBeUndefined();
+            expect(data.planned_account_id).toBeUndefined();
+            expect(data.context.origin_account_id).toBeUndefined();
             expect(data.context.unit_price).toBeUndefined();
         });
 
@@ -857,7 +857,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
         it('not_your_turn applies when involved viewer is not the current holder', async () => {
             setupShipment({
                 current_status: 'in_transit',
-                owner_account_id: INVOLVED_ACCOUNT_ID,
+                origin_account_id: INVOLVED_ACCOUNT_ID,
                 current_holder: {
                     holder_type: 'account',
                     account_id: '507f1f77bcf86cd799439bbb',
@@ -905,12 +905,12 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                     user_id: holder.user_id || null,
                     acquired_at: new Date('2026-01-01T00:00:00.000Z'),
                 },
-                fulfillment_account_id: HOLDER_ACCOUNT_ID,
+                planned_account_id: HOLDER_ACCOUNT_ID,
             });
         }
 
         beforeEach(() => {
-            // Active account matches fulfillment_account_id from buildHolderShipment so
+            // Active account matches planned_account_id from buildHolderShipment so
             // visibility is `context`.
             mockActiveAccountId = HOLDER_ACCOUNT_ID;
         });

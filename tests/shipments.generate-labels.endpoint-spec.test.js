@@ -167,14 +167,14 @@ describe.skip('POST /shipments/:id/generate-labels (Phase 7 label flow alignment
         expect(res.body.message_key).toBe('validation.shipment_labels_cancelled_not_allowed');
     });
 
-    it('returns 403 when shipment belongs to a different fulfillment account', async () => {
-        shipmentsService.generateLabels.mockRejectedValue(new Error('shipment_fulfillment_account_context_mismatch'));
+    it('returns 403 when shipment belongs to a different planned account', async () => {
+        shipmentsService.generateLabels.mockRejectedValue(new Error('shipment_planned_account_context_mismatch'));
 
         const res = await request(app)
             .post(`/shipments/${SHIPMENT_ID}/generate-labels`)
             .send({ regenerate: true });
 
         expect(res.status).toBe(403);
-        expect(res.body.message_key).toBe('validation.shipment_fulfillment_account_context_mismatch');
+        expect(res.body.message_key).toBe('validation.shipment_planned_account_context_mismatch');
     });
 });

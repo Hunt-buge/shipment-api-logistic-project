@@ -113,7 +113,7 @@ describe('shipments — v3 Phase 1 legacy lifecycle removal', () => {
                 shipment: {
                     _id: SHIPMENT_ID,
                     current_status: 'created',
-                    fulfillment_account_id: '507f1f77bcf86cd799439099',
+                    planned_account_id: '507f1f77bcf86cd799439099',
                     handover_method: 'request_pickup',
                     current_holder: {
                         holder_type: 'account',
