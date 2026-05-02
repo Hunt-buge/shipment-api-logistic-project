@@ -12,8 +12,8 @@ jest.mock('../src/modules/shipment_packages/shipment_packages.repository', () =>
 }));
 
 jest.mock('../src/modules/shipment_labels/shipment_labels.repository', () => ({}));
-jest.mock('../src/modules/shipments/shipment_transfer_logs.repository', () => ({
-    createTransferLog: jest.fn(),
+jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+    createShipmentEvent: jest.fn(),
 }));
 jest.mock('../src/modules/accounts/accounts.service', () => ({
     getAccountById: jest.fn(),

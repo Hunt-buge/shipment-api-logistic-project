@@ -5,8 +5,8 @@ jest.mock('../src/modules/shipments/shipments.repository', () => ({
     createShipment: jest.fn(),
 }));
 
-jest.mock('../src/modules/shipments/shipment_transfer_logs.repository', () => ({
-    createTransferLog: jest.fn(),
+jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+    createShipmentEvent: jest.fn(),
 }));
 
 jest.mock('../src/modules/shipment_packages/shipment_packages.repository', () => ({
@@ -47,7 +47,7 @@ jest.mock('../src/modules/contacts/contacts.service', () => ({
 
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
-const shipmentTransferLogsRepository = require('../src/modules/shipments/shipment_transfer_logs.repository');
+const shipmentEventsRepository = require('../src/modules/shipments/shipment_events.repository');
 const shipmentPackagesRepository = require('../src/modules/shipment_packages/shipment_packages.repository');
 const accountsService = require('../src/modules/accounts/accounts.service');
 const accountsRepository = require('../src/modules/accounts/accounts.repository');
@@ -108,7 +108,7 @@ describe('shipments.service.createShipment operator settings integration', () =>
             _id: '507f1f77bcf86cd799439030',
             ...data,
         }));
-        shipmentTransferLogsRepository.createTransferLog.mockResolvedValue({
+        shipmentEventsRepository.createShipmentEvent.mockResolvedValue({
             _id: '507f1f77bcf86cd799439040',
         });
         shipmentPackagesRepository.createMany.mockResolvedValue([

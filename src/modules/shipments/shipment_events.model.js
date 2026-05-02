@@ -36,7 +36,7 @@ const holderSnapshotSchema = new mongoose.Schema(
     }
 );
 
-const shipmentTransferLogsSchema = new mongoose.Schema(
+const shipmentEventsSchema = new mongoose.Schema(
     {
         shipment_id: {
             type: mongoose.Schema.Types.ObjectId,
@@ -118,9 +118,9 @@ const shipmentTransferLogsSchema = new mongoose.Schema(
     }
 );
 
-shipmentTransferLogsSchema.index({ shipment_id: 1, sequence_no: 1 }, { unique: true });
-shipmentTransferLogsSchema.index({ shipment_id: 1, occurred_at: 1 });
+shipmentEventsSchema.index({ shipment_id: 1, sequence_no: 1 }, { unique: true });
+shipmentEventsSchema.index({ shipment_id: 1, occurred_at: 1 });
 
-const ShipmentTransferLogsModel = mongoose.model('shipment_transfer_logs', shipmentTransferLogsSchema);
+const ShipmentEventsModel = mongoose.model('shipment_events', shipmentEventsSchema);
 
-module.exports = ShipmentTransferLogsModel;
+module.exports = ShipmentEventsModel;

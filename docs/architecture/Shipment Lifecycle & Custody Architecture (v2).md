@@ -1,6 +1,15 @@
 ```md
 # Shipment Lifecycle & Custody Architecture (V2)
 
+> **Historical naming notice (May 2026).** V2 referred to the lifecycle
+> history table as `shipment_transfer_logs` and to event rows as
+> `ShipmentTransferLog`. The collection has since been renamed to
+> `shipment_events` and the rows to shipment events
+> (see `chore/shipment-events-naming`). The names below are preserved as
+> the V2 contract; the active terminology is `shipment_events`. For the
+> current/forward plan see
+> `docs/architecture/shipment-lifecycle-v3-implementation-plan.md`.
+
 ## 1. Purpose
 
 This document defines the shipment lifecycle and custody model for Shanoo.

@@ -15,8 +15,8 @@ jest.mock('../src/modules/user_roles/user_roles.repository', () => ({
     findUserRole: jest.fn(),
 }));
 
-jest.mock('../src/modules/shipments/shipment_transfer_logs.repository', () => ({
-    createTransferLog: jest.fn(),
+jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+    createShipmentEvent: jest.fn(),
     getNextSequenceNo: jest.fn(),
 }));
 
@@ -25,7 +25,7 @@ const shipmentsRepository = require('../src/modules/shipments/shipments.reposito
 const shipmentPackagesRepository = require('../src/modules/shipment_packages/shipment_packages.repository');
 const locationsService = require('../src/modules/locations/locations.service');
 const userRolesRepository = require('../src/modules/user_roles/user_roles.repository');
-const shipmentTransferLogsRepository = require('../src/modules/shipments/shipment_transfer_logs.repository');
+const shipmentEventsRepository = require('../src/modules/shipments/shipment_events.repository');
 
 describe('shipments.service pickupFromSender Phase 5', () => {
     const shipmentId = '507f1f77bcf86cd799439030';
@@ -224,7 +224,7 @@ describe('shipments.service pickupFromSender Phase 5', () => {
                 shipmentPackagesRepository.findByShipmentId.mockResolvedValue([
                     { package_tracking_id: 'PKG001', package_index: 1 },
                 ]);
-                shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(1);
+                shipmentEventsRepository.getNextSequenceNo.mockResolvedValue(1);
 
                 const result = await shipmentsService.pickupFromSender(shipmentId, {
                     to_holder_type: 'location',
@@ -256,7 +256,7 @@ describe('shipments.service pickupFromSender Phase 5', () => {
                     })
                 );
 
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledWith(
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledWith(
                     expect.objectContaining({
                         shipment_id: shipmentId,
                         action: 'pickup_from_sender',
@@ -308,7 +308,7 @@ describe('shipments.service pickupFromSender Phase 5', () => {
                     last_transfer_at: expect.any(Date),
                 });
                 shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
-                shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(1);
+                shipmentEventsRepository.getNextSequenceNo.mockResolvedValue(1);
 
                 await shipmentsService.pickupFromSender(shipmentId, {
                     to_holder_type: 'location',
@@ -320,7 +320,7 @@ describe('shipments.service pickupFromSender Phase 5', () => {
                     initiated_by_user_id: initiatedByUserId,
                 });
 
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledWith(
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledWith(
                     expect.objectContaining({
                         confirmation_method: 'manual_override',
                         override_reason: 'System maintenance required',
@@ -395,7 +395,7 @@ describe('shipments.service pickupFromSender Phase 5', () => {
                     { package_tracking_id: 'PKG001', package_index: 1 },
                     { package_tracking_id: 'PKG002', package_index: 2 },
                 ]);
-                shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(1);
+                shipmentEventsRepository.getNextSequenceNo.mockResolvedValue(1);
 
                 const result = await shipmentsService.pickupFromSender(shipmentId, {
                     to_holder_type: 'driver',
@@ -427,7 +427,7 @@ describe('shipments.service pickupFromSender Phase 5', () => {
                     })
                 );
 
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledWith(
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledWith(
                     expect.objectContaining({
                         shipment_id: shipmentId,
                         action: 'pickup_from_sender',
@@ -476,7 +476,7 @@ describe('shipments.service pickupFromSender Phase 5', () => {
                     last_transfer_at: expect.any(Date),
                 });
                 shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
-                shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(1);
+                shipmentEventsRepository.getNextSequenceNo.mockResolvedValue(1);
 
                 await shipmentsService.pickupFromSender(shipmentId, {
                     to_holder_type: 'driver',
@@ -488,7 +488,7 @@ describe('shipments.service pickupFromSender Phase 5', () => {
                     initiated_by_user_id: initiatedByUserId,
                 });
 
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledWith(
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledWith(
                     expect.objectContaining({
                         confirmation_method: 'signature',
                     })
@@ -575,8 +575,8 @@ describe('shipments.service pickupFromSender Phase 5', () => {
             });
         });
 
-        describe('transfer log creation', () => {
-            it('creates exactly one transfer log on success', async () => {
+        describe('shipment event creation', () => {
+            it('creates exactly one shipment event on success', async () => {
                 shipmentsRepository.findById.mockResolvedValue({
                     _id: shipmentId,
                     current_status: 'created',
@@ -606,7 +606,7 @@ describe('shipments.service pickupFromSender Phase 5', () => {
                     last_transfer_at: expect.any(Date),
                 });
                 shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
-                shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(1);
+                shipmentEventsRepository.getNextSequenceNo.mockResolvedValue(1);
 
                 await shipmentsService.pickupFromSender(shipmentId, {
                     to_holder_type: 'location',
@@ -618,7 +618,7 @@ describe('shipments.service pickupFromSender Phase 5', () => {
                     initiated_by_user_id: initiatedByUserId,
                 });
 
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledTimes(1);
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledTimes(1);
             });
         });
 
@@ -656,7 +656,7 @@ describe('shipments.service pickupFromSender Phase 5', () => {
                     last_transfer_at: expect.any(Date),
                 });
                 shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
-                shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(1);
+                shipmentEventsRepository.getNextSequenceNo.mockResolvedValue(1);
 
                 const result = await shipmentsService.pickupFromSender(shipmentId, {
                     to_holder_type: 'location',
@@ -750,7 +750,7 @@ describe('shipments.service pickupFromSender Phase 5', () => {
                 },
             });
             shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
-            shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(1);
+            shipmentEventsRepository.getNextSequenceNo.mockResolvedValue(1);
 
             const result = await shipmentsService.pickupFromSender(shipmentId, {
                 to_holder_type: 'driver',

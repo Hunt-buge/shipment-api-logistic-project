@@ -7,7 +7,7 @@ Purpose: Keep shipment reasoning anchored to physical custody instead of screen 
 - A shipment must be reasoned about through both `current_status` and `current_holder`.
 - `current_holder` is the source of truth for physical custody.
 - `active_assignment` is planning state only. It does not transfer custody.
-- Custody-changing actions must update live shipment state and create a transfer log.
+- Custody-changing actions must update live shipment state and append a row to the `shipment_events` history.
 - Actions such as pickup, receive, handover, dispatch, and delivery are events, not standalone lifecycle states.
 - When holder detail is known, the most specific holder should be stored.
 

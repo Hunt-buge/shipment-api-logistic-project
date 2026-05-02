@@ -1,5 +1,15 @@
 # Shipment Lifecycle & Custody V1 Implementation Plan
 
+> **Historical naming notice (May 2026).** This V1 plan was authored when the
+> event-store collection was named `shipment_transfer_logs` and was framed as a
+> transfer-log audit table. It has since been renamed to `shipment_events`
+> (see `chore/shipment-events-naming`). References in this V1 plan to
+> `shipment_transfer_logs`, `ShipmentTransferLog`, "transfer log", and
+> "transfer-log foundation" describe the V1 contract under its former naming
+> and are preserved for historical accuracy. The active naming is
+> `shipment_events`; for v3 guidance see
+> `docs/architecture/shipment-lifecycle-v3-implementation-plan.md`.
+
 ## Purpose
 
 Implement the new shipment lifecycle and custody model in reviewable phases, using a clean contract break for new shipments only.

@@ -5,8 +5,8 @@ jest.mock('../src/modules/shipments/shipments.repository', () => ({
     createShipment: jest.fn(),
 }));
 
-jest.mock('../src/modules/shipments/shipment_transfer_logs.repository', () => ({
-    createTransferLog: jest.fn(),
+jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+    createShipmentEvent: jest.fn(),
 }));
 
 jest.mock('../src/modules/shipment_packages/shipment_packages.repository', () => ({
@@ -41,7 +41,7 @@ jest.mock('../src/modules/contacts/contacts.service', () => ({
 
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
-const shipmentTransferLogsRepository = require('../src/modules/shipments/shipment_transfer_logs.repository');
+const shipmentEventsRepository = require('../src/modules/shipments/shipment_events.repository');
 const shipmentPackagesRepository = require('../src/modules/shipment_packages/shipment_packages.repository');
 const accountsService = require('../src/modules/accounts/accounts.service');
 const { resolveNetworkFulfillmentProvider } = require('../src/modules/shipments/networkFulfillmentProviderResolver');
@@ -120,7 +120,7 @@ describe('shipments.service.createShipment Phase 2 create refactor', () => {
             _id: '507f1f77bcf86cd799439030',
             ...data,
         }));
-        shipmentTransferLogsRepository.createTransferLog.mockResolvedValue({
+        shipmentEventsRepository.createShipmentEvent.mockResolvedValue({
             _id: '507f1f77bcf86cd799439040',
         });
         shipmentPackagesRepository.createMany.mockResolvedValue([
@@ -192,7 +192,7 @@ describe('shipments.service.createShipment Phase 2 create refactor', () => {
     it('creates a private shipment when owner and fulfillment match the active customer account', async () => {
         const result = await shipmentsService.createShipment(buildBasePayload(), buildContext());
         const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
-        const transferLog = shipmentTransferLogsRepository.createTransferLog.mock.calls[0][0];
+        const shipmentEvent = shipmentEventsRepository.createShipmentEvent.mock.calls[0][0];
 
         expect(result.shipment).toBeTruthy();
         expect(persistedShipment).toEqual(
@@ -219,8 +219,8 @@ describe('shipments.service.createShipment Phase 2 create refactor', () => {
             })
         );
         expect(persistedShipment.current_holder.holder_type).not.toBe('driver');
-        expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledTimes(1);
-        expect(transferLog).toEqual(
+        expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledTimes(1);
+        expect(shipmentEvent).toEqual(
             expect.objectContaining({
                 shipment_id: result.shipment._id,
                 sequence_no: 1,
@@ -234,7 +234,7 @@ describe('shipments.service.createShipment Phase 2 create refactor', () => {
                 confirmation_method: null,
             })
         );
-        expect(transferLog.occurred_at).toBeInstanceOf(Date);
+        expect(shipmentEvent.occurred_at).toBeInstanceOf(Date);
     });
 
     it('rejects private create when client supplies fulfillment_account_id', async () => {
@@ -798,7 +798,7 @@ describe('shipments.service.createShipment logistics context', () => {
             _id: '507f1f77bcf86cd799439030',
             ...data,
         }));
-        shipmentTransferLogsRepository.createTransferLog.mockResolvedValue({
+        shipmentEventsRepository.createShipmentEvent.mockResolvedValue({
             _id: '507f1f77bcf86cd799439040',
         });
         shipmentPackagesRepository.createMany.mockResolvedValue([
