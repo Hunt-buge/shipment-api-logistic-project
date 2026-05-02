@@ -94,6 +94,43 @@ V3 holder types are `account`, `driver`, `location`, `partner`, `sender`, and `r
 
 Decision: expand holder snapshots on both shipment projection and shipment-event rows for operational/logistics holders and person-backed sender/recipient holders. Do not use location as partner, and do not require partner plus location for the same holder. Keep sender and recipient as person snapshots on the shipment, and allow holder snapshots to point at that person identity without carrying account/location authority.
 
+### Decision: Customer Account Sender Defaults (Phase 2A)
+
+For Phase 2A, the system will use the customer account's primary location contact as the default sender when a shipment is created by a customer account.
+
+Rules:
+
+- Every customer account is expected to have one primary location.
+- For Phase 2A, "primary location" means the customer account's single active/default location.
+- That location must contain:
+  - `contact_name`
+  - `phone_number`
+- For customer-account-created shipments:
+  - `sender.name = account.location.contact_name`
+  - `sender.phone = account.location.phone_number`
+  - `sender.company_name = account.name`
+  - `sender.contact_id = null`
+- Sender is always stored as a snapshot on the shipment.
+- Sender is not structurally tied to the location after creation.
+- Sender remains a shipment snapshot only.
+- Sender does not gain account authority.
+
+Do not add:
+
+- `sender.customer_account_id`
+- `sender.location_id`
+- `account.primary_contact`
+
+Do not create or resolve a contact from the location contact for Phase 2A.
+
+Out of scope and deferred:
+
+- multiple locations per account for sender selection
+- separate account-level primary contact
+- `sender.customer_account_id`
+
+Rationale: this simplifies Phase 2A implementation and covers the majority of real-world cases without introducing unnecessary flexibility or additional modeling complexity.
+
 ### Conflict: Old Action Endpoints Encode Old Lifecycle
 
 The current action endpoints bake old state transitions into route names and validation.

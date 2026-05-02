@@ -93,6 +93,12 @@ Used by:
 Current details:
 
 - `sender` and `recipient` are nested person snapshots.
+- Phase 2A customer-account-created shipments will default `sender.name` from `account.location.contact_name`, `sender.phone` from `account.location.phone_number`, `sender.company_name` from `account.name`, and `sender.contact_id` to null.
+- For Phase 2A, "primary location" means the customer account's single active/default location.
+- Do not add `sender.customer_account_id`, `sender.location_id`, or `account.primary_contact` to the shipment response shape.
+- Do not create or resolve a contact from the location contact for Phase 2A.
+- Sender remains a shipment snapshot only and does not gain account authority.
+- Multi-location sender selection is deferred.
 - There is no top-level `sender_contact_id` or `recipient_contact_id` in this formatted response.
 - There is no `owner_account_id`, `operator_account_id`, or `fulfillment_account_id` in this formatted response.
 - `fulfillment_type` still exists as a shipment business mode field.

@@ -177,6 +177,43 @@ Sender and recipient snapshots may contain only:
 - `company_name` optional
 - `external_id` optional
 
+#### Decision: Customer Account Sender Defaults (Phase 2A)
+
+For Phase 2A, the system will use the customer account's primary location contact as the default sender when a shipment is created by a customer account.
+
+Rules:
+
+- Every customer account is expected to have one primary location.
+- For Phase 2A, "primary location" means the customer account's single active/default location.
+- That location must contain:
+  - `contact_name`
+  - `phone_number`
+- For customer-account-created shipments:
+  - `sender.name = account.location.contact_name`
+  - `sender.phone = account.location.phone_number`
+  - `sender.company_name = account.name`
+  - `sender.contact_id = null`
+- Sender is always stored as a snapshot on the shipment.
+- Sender is not structurally tied to the location after creation.
+- Sender remains a shipment snapshot only.
+- Sender does not gain account authority.
+
+Do not add:
+
+- `sender.customer_account_id`
+- `sender.location_id`
+- `account.primary_contact`
+
+Do not create or resolve a contact from the location contact for Phase 2A.
+
+Out of scope and deferred:
+
+- multiple locations per account for sender selection
+- separate account-level primary contact
+- `sender.customer_account_id`
+
+Rationale: this simplifies Phase 2A implementation and covers the majority of real-world cases without introducing unnecessary flexibility or additional modeling complexity.
+
 They must not contain:
 
 - `account_id`
@@ -408,4 +445,47 @@ The v3 model is:
 
 > Shanoo is an event-backed shipment coordination record. Authoritative creation establishes the initial record when the creating account physically holds the shipment. Later reported events update the working record. Confirmation strengthens events. Correction fixes incorrect records by appending new events. Dispute records multi-party disagreement. Status and current_holder remain clean projections derived from event history.
 
+
 The model must stay useful with one participating account and become more accurate as more participants join.
+
+## 14. Projection Debug Endpoint (Internal)
+
+For Phase 2 development and validation, an internal/debug projection endpoint must exist.
+
+Purpose:
+
+- Allow deterministic validation of projection logic before full write integration.
+- Ensure test output matches final stored shipment projection exactly.
+- Prevent divergence between projection computation and stored state.
+
+Behavior:
+
+- Reads `shipment_events` for a given shipment.
+- Runs the same projection engine used in production (no duplicated logic).
+- Returns computed projection alongside stored shipment projection.
+
+Example conceptual response:
+
+```json
+{
+  "computed_projection": {
+    "current_status": "...",
+    "current_holder": "...",
+    "current_account_id": "...",
+    "flags": []
+  },
+  "stored_projection": {
+    "current_status": "...",
+    "current_holder": "...",
+    "current_account_id": "..."
+  },
+  "matches_stored_projection": true
+}
+```
+
+Rules:
+
+- This endpoint is for internal/testing use only.
+- It must not introduce separate projection logic.
+- It must call the exact same projection function used by production writes.
+- It must not mutate shipment data.
