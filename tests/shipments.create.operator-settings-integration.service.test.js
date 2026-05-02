@@ -81,8 +81,8 @@ function buildNetworkRequestPickupPayload() {
         delivery_type: 'to_address',
         handover_method: 'request_pickup',
         fulfillment_type: 'network',
-        owner_account_id: CUSTOMER_ACCOUNT_ID,
-        fulfillment_account_id: CUSTOMER_SUPPLIED_FULFILLMENT_ACCOUNT_ID,
+        origin_account_id: CUSTOMER_ACCOUNT_ID,
+        planned_account_id: CUSTOMER_SUPPLIED_FULFILLMENT_ACCOUNT_ID,
         package_type_id: PACKAGE_TYPE_ID,
         package_count: 1,
         is_cod: false,
@@ -164,7 +164,7 @@ describe('shipments.service.createShipment operator settings integration', () =>
         });
         operatorSettingsRepository.findActiveByOperatorAccountId.mockResolvedValue({
             _id: '507f1f77bcf86cd799439055',
-            operator_account_id: OPERATOR_ACCOUNT_ID,
+            current_account_id: OPERATOR_ACCOUNT_ID,
             preferred_logistics_partner_account_id: PREFERRED_LOGISTICS_PARTNER_ACCOUNT_ID,
             is_active: true,
         });
@@ -201,9 +201,9 @@ describe('shipments.service.createShipment operator settings integration', () =>
         expect(accountsRepository.findById).toHaveBeenCalledWith(PREFERRED_LOGISTICS_PARTNER_ACCOUNT_ID);
 
         const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
-        expect(persistedShipment.operator_account_id).toBe(OPERATOR_ACCOUNT_ID);
-        expect(persistedShipment.fulfillment_account_id).toBe(PREFERRED_LOGISTICS_PARTNER_ACCOUNT_ID);
-        expect(persistedShipment.fulfillment_account_id).not.toBe(CUSTOMER_SUPPLIED_FULFILLMENT_ACCOUNT_ID);
-        expect(payload.fulfillment_account_id).toBe(CUSTOMER_SUPPLIED_FULFILLMENT_ACCOUNT_ID);
+        expect(persistedShipment.current_account_id).toBe(OPERATOR_ACCOUNT_ID);
+        expect(persistedShipment.planned_account_id).toBe(PREFERRED_LOGISTICS_PARTNER_ACCOUNT_ID);
+        expect(persistedShipment.planned_account_id).not.toBe(CUSTOMER_SUPPLIED_FULFILLMENT_ACCOUNT_ID);
+        expect(payload.planned_account_id).toBe(CUSTOMER_SUPPLIED_FULFILLMENT_ACCOUNT_ID);
     });
 });

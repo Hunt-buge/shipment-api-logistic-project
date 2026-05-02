@@ -7,10 +7,8 @@ function formatShipment(shipment) {
     return {
         id: shipment._id,
         tracking_id: shipment.tracking_id,
-        sender: shipment.sender,
-        recipient: shipment.recipient,
-        sender_contact_id: shipment.sender_contact_id || null,
-        recipient_contact_id: shipment.recipient_contact_id || null,
+        sender: formatPersonSnapshot(shipment.sender),
+        recipient: formatPersonSnapshot(shipment.recipient),
         from_city_id: shipment.from_city_id,
         from_city_name: shipment.from_city_name ?? null,
         from_city_name_ar: shipment.from_city_name_ar ?? null,
@@ -29,18 +27,35 @@ function formatShipment(shipment) {
         unit_price: shipment.unit_price,
         total_amount: shipment.total_amount,
         fulfillment_type: shipment.fulfillment_type || null,
-        owner_account_id: shipment.owner_account_id || null,
-        operator_account_id: shipment.operator_account_id || null,
-        fulfillment_account_id: shipment.fulfillment_account_id || null,
+        origin_account_id: shipment.origin_account_id || null,
+        current_account_id: shipment.current_account_id || null,
+        planned_account_id: shipment.planned_account_id || null,
         reference_number: shipment.reference_number,
         current_status: shipment.current_status || null,
         current_holder: shipment.current_holder || null,
         active_assignment: shipment.active_assignment || null,
         status_reason_code: shipment.status_reason_code || null,
-        last_transfer_at: shipment.last_transfer_at || null,
+        last_event_at: shipment.last_event_at || null,
         created_by: shipment.created_by,
         created_at: shipment.created_at,
         updated_at: shipment.updated_at,
+    };
+}
+
+// V3 person snapshot output. Always returns the v3 sender/recipient shape
+// (name, phone, contact_id, company_name, external_id) and intentionally
+// drops any operational reference (account_id, location_id, partner_id) so
+// the response can never imply that a sender/recipient grants account
+// authority.
+function formatPersonSnapshot(person) {
+    if (!person) return null;
+    const source = typeof person.toObject === 'function' ? person.toObject() : person;
+    return {
+        name: source.name ?? null,
+        phone: source.phone ?? null,
+        contact_id: source.contact_id || null,
+        company_name: source.company_name || null,
+        external_id: source.external_id || null,
     };
 }
 
@@ -62,11 +77,11 @@ function mapCreateErrors(error) {
         shipment_sender_phone_invalid: messageKeys.validation.phoneNumberInvalid,
         shipment_recipient_phone_invalid: messageKeys.validation.phoneNumberInvalid,
         shipment_cod_amount_invalid: messageKeys.validation.shipmentCodAmountInvalid,
-        shipment_owner_account_context_mismatch: messageKeys.validation.shipmentFulfillmentAccountContextMismatch,
-        shipment_fulfillment_private_mismatch: messageKeys.validation.shipmentFulfillmentAccountContextMismatch,
-        shipment_fulfillment_account_not_found: messageKeys.validation.shipmentFulfillmentAccountNotFound,
-        shipment_fulfillment_account_not_logistics: messageKeys.validation.shipmentFulfillmentAccountNotLogistics,
-        shipment_fulfillment_account_context_mismatch: messageKeys.validation.shipmentFulfillmentAccountContextMismatch,
+        shipment_origin_account_context_mismatch: messageKeys.validation.shipmentOriginAccountContextMismatch,
+        shipment_fulfillment_private_mismatch: messageKeys.validation.shipmentPlannedAccountContextMismatch,
+        shipment_planned_account_not_found: messageKeys.validation.shipmentPlannedAccountNotFound,
+        shipment_planned_account_not_logistics: messageKeys.validation.shipmentPlannedAccountNotLogistics,
+        shipment_planned_account_context_mismatch: messageKeys.validation.shipmentPlannedAccountContextMismatch,
         shipment_member_default_ship_from_city_required: messageKeys.validation.shipmentMemberDefaultShipFromCityRequired,
         shipment_member_default_ship_from_city_invalid_or_inactive: messageKeys.validation.shipmentMemberDefaultShipFromCityInvalidOrInactive,
         shipment_from_city_context_mismatch: messageKeys.validation.shipmentFromCityContextMismatch,
@@ -81,14 +96,14 @@ function mapCreateErrors(error) {
         shipment_fulfillment_type_invalid: messageKeys.validation.shipmentFulfillmentTypeInvalid,
         shipment_legacy_lifecycle_unsupported: messageKeys.validation.shipmentLegacyLifecycleUnsupported,
         shipment_logistics_fulfillment_type_must_be_network: messageKeys.validation.shipmentLogisticsFulfillmentTypeMustBeNetwork,
-        shipment_logistics_fulfillment_account_mismatch: messageKeys.validation.shipmentLogisticsFulfillmentAccountMismatch,
-        shipment_logistics_owner_account_mismatch: messageKeys.validation.shipmentLogisticsOwnerAccountMismatch,
-        shipment_logistics_owner_account_required: messageKeys.validation.shipmentLogisticsOwnerAccountRequired,
-        shipment_logistics_owner_account_not_found: messageKeys.validation.shipmentLogisticsOwnerAccountNotFound,
-        shipment_logistics_owner_account_not_customer: messageKeys.validation.shipmentLogisticsOwnerAccountNotCustomer,
-        shipment_fulfillment_account_required: messageKeys.validation.shipmentFulfillmentAccountRequired,
+        shipment_logistics_planned_account_mismatch: messageKeys.validation.shipmentLogisticsPlannedAccountMismatch,
+        shipment_logistics_origin_account_mismatch: messageKeys.validation.shipmentLogisticsOriginAccountMismatch,
+        shipment_logistics_origin_account_required: messageKeys.validation.shipmentLogisticsOriginAccountRequired,
+        shipment_logistics_origin_account_not_found: messageKeys.validation.shipmentLogisticsOriginAccountNotFound,
+        shipment_logistics_origin_account_not_customer: messageKeys.validation.shipmentLogisticsOriginAccountNotCustomer,
+        shipment_planned_account_required: messageKeys.validation.shipmentPlannedAccountRequired,
         shipment_operator_account_not_configured: messageKeys.validation.shipmentOperatorAccountNotConfigured,
-        shipment_customer_fulfillment_account_not_allowed: messageKeys.validation.shipmentCustomerFulfillmentAccountNotAllowed,
+        shipment_customer_planned_account_not_allowed: messageKeys.validation.shipmentCustomerPlannedAccountNotAllowed,
         operator_settings_not_configured: messageKeys.validation.operatorSettingsNotConfigured,
         operator_settings_inactive: messageKeys.validation.operatorSettingsInactive,
         operator_settings_operator_account_invalid: messageKeys.validation.operatorSettingsOperatorAccountInvalid,
@@ -103,11 +118,11 @@ function mapCreateErrors(error) {
         shipment_pickup_location_account_mismatch: messageKeys.validation.shipmentPickupLocationAccountMismatch,
         shipment_pickup_location_inactive: messageKeys.validation.shipmentPickupLocationInactive,
         shipment_pickup_location_city_mismatch: messageKeys.validation.shipmentPickupLocationCityMismatch,
-        shipment_sender_account_not_found: messageKeys.validation.shipmentSenderAccountNotFound,
-        shipment_sender_account_required_for_location: messageKeys.validation.shipmentSenderAccountRequiredForLocation,
-        shipment_sender_location_not_found: messageKeys.validation.shipmentSenderLocationNotFound,
-        shipment_sender_location_inactive: messageKeys.validation.shipmentSenderLocationInactive,
-        shipment_sender_location_account_mismatch: messageKeys.validation.shipmentSenderLocationAccountMismatch,
+        // Sender account/location operational error mappings were retired
+        // in v3 Phase 1 along with the sender-as-operational-actor model.
+        // Sender is now a person snapshot only; the validator rejects
+        // account/location/partner refs on sender directly via
+        // shipmentSenderForbiddenField.
         shipment_sender_contact_not_found: messageKeys.validation.shipmentSenderContactNotFound,
         shipment_recipient_contact_not_found: messageKeys.validation.shipmentRecipientContactNotFound,
         shipment_sender_contact_phone_mismatch: messageKeys.validation.shipmentSenderContactPhoneMismatch,
@@ -316,7 +331,7 @@ async function generateLabels(req, res) {
             return handleShipmentError(res, error, 500);
         }
 
-        if (error.message === 'shipment_fulfillment_account_context_mismatch') {
+        if (error.message === 'shipment_planned_account_context_mismatch') {
             return handleShipmentError(res, error, 403);
         }
 
@@ -413,11 +428,12 @@ async function getShipmentScannerResultByTrackingId(req, res) {
     }
 }
 
-const SCANNER_ACTION_LABEL_KEYS = {
-    'shipment.pickup_from_sender': {
-        labelKey: messageKeys.scannerAction.pickupFromSenderLabel,
-    },
-};
+// Legacy scanner action labels (`shipment.pickup_from_sender`, etc.) were
+// removed in v3 Phase 1 along with the legacy lifecycle action endpoints.
+// `resolveScannerAction` returns null in v3 Phase 1, so no labels are
+// looked up. v3 event-command scanner action labels are introduced in a
+// later phase (Phase 6).
+const SCANNER_ACTION_LABEL_KEYS = {};
 
 function buildScannerActionEnvelope(action, locale) {
     const labels = SCANNER_ACTION_LABEL_KEYS[action.key] || {};
@@ -519,9 +535,9 @@ function isShipmentContextVisibleToActiveAccount(shipment, account) {
 
     const activeAccountId = String(account._id);
     const candidates = [
-        shipment.owner_account_id,
-        shipment.fulfillment_account_id,
-        shipment.operator_account_id,
+        shipment.origin_account_id,
+        shipment.planned_account_id,
+        shipment.current_account_id,
         shipment.current_holder && shipment.current_holder.account_id,
     ];
 
@@ -653,8 +669,8 @@ function buildShipmentTimeline(shipment, locale) {
         : -1;
 
     const createdAt = shipment.created_at ? new Date(shipment.created_at).toISOString() : undefined;
-    const lastTransferAt = shipment.last_transfer_at
-        ? new Date(shipment.last_transfer_at).toISOString()
+    const lastTransferAt = shipment.last_event_at
+        ? new Date(shipment.last_event_at).toISOString()
         : undefined;
 
     return TIMELINE_MILESTONES.map((milestone, index) => {
@@ -930,12 +946,12 @@ async function listShipments(req, res) {
                 current_holder: shipment.current_holder || null,
                 active_assignment: shipment.active_assignment || null,
                 fulfillment_type: shipment.fulfillment_type || null,
-                fulfillment_account_id: shipment.fulfillment_account_id || null,
-                owner_account_id: shipment.owner_account_id || null,
-                operator_account_id: shipment.operator_account_id || null,
+                planned_account_id: shipment.planned_account_id || null,
+                origin_account_id: shipment.origin_account_id || null,
+                current_account_id: shipment.current_account_id || null,
                 pickup_location_id: shipment.pickup_location_id || null,
                 status_reason_code: shipment.status_reason_code || null,
-                last_transfer_at: shipment.last_transfer_at || null,
+                last_event_at: shipment.last_event_at || null,
                 from_city_id: shipment.from_city_id,
                 to_city_id: shipment.to_city_id,
                 created_at: shipment.created_at,

@@ -34,8 +34,8 @@ async function updateShipmentAssignment(id, active_assignment) {
 async function listShipments({ filters = {}, limit = 20, skip = 0 } = {}) {
     const query = {};
 
-    if (filters.fulfillment_account_id) {
-        query.fulfillment_account_id = filters.fulfillment_account_id;
+    if (filters.planned_account_id) {
+        query.planned_account_id = filters.planned_account_id;
     }
 
     if (filters.current_status) {
@@ -50,12 +50,12 @@ async function listShipments({ filters = {}, limit = 20, skip = 0 } = {}) {
         query.fulfillment_type = filters.fulfillment_type;
     }
 
-    if (filters.owner_account_id) {
-        query.owner_account_id = filters.owner_account_id;
+    if (filters.origin_account_id) {
+        query.origin_account_id = filters.origin_account_id;
     }
 
-    if (filters.operator_account_id) {
-        query.operator_account_id = filters.operator_account_id;
+    if (filters.current_account_id) {
+        query.current_account_id = filters.current_account_id;
     }
 
     if (filters.current_holder_type) {
@@ -101,14 +101,14 @@ async function listShipments({ filters = {}, limit = 20, skip = 0 } = {}) {
     return { items, total };
 }
 
-async function updateShipmentCustodyTransfer(id, { current_status, current_holder, last_transfer_at }) {
+async function updateShipmentCustodyTransfer(id, { current_status, current_holder, last_event_at }) {
     return await ShipmentsModel.findByIdAndUpdate(
         id,
         {
             $set: {
                 current_status,
                 current_holder,
-                last_transfer_at,
+                last_event_at,
             },
         },
         {

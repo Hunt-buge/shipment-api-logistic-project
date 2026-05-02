@@ -73,27 +73,53 @@ const SHIPMENT_ID = '507f1f77bcf86cd799439030';
 const SENDER_NORMALIZED = '+963931234567';
 const RECIPIENT_NORMALIZED = '+963937654321';
 
+// V3 person-snapshot helper. Pre-v3 tests passed top-level
+// sender_contact_id / sender_external_id / recipient_contact_id /
+// recipient_external_id overrides; in v3 these belong nested under
+// sender / recipient. This helper folds those legacy overrides into the
+// nested shape so the existing test bodies keep reading naturally without
+// reintroducing the legacy top-level fields into the actual payload.
 function buildPayload(overrides = {}) {
+    const {
+        sender: senderOverride,
+        recipient: recipientOverride,
+        sender_contact_id,
+        sender_external_id,
+        recipient_contact_id,
+        recipient_external_id,
+        ...rest
+    } = overrides;
+
+    const sender = {
+        name: 'Sender Name',
+        phone: '0931234567',
+        ...(senderOverride || {}),
+    };
+    if (sender_contact_id !== undefined) sender.contact_id = sender_contact_id;
+    if (sender_external_id !== undefined) sender.external_id = sender_external_id;
+
+    const recipient = {
+        name: 'Recipient Name',
+        phone: '0937654321',
+        ...(recipientOverride || {}),
+    };
+    if (recipient_contact_id !== undefined) recipient.contact_id = recipient_contact_id;
+    if (recipient_external_id !== undefined) recipient.external_id = recipient_external_id;
+
     return {
-        sender: {
-            name: 'Sender Name',
-            phone: '0931234567',
-        },
-        recipient: {
-            name: 'Recipient Name',
-            phone: '0937654321',
-        },
+        sender,
+        recipient,
         from_city_id: FROM_CITY_ID,
         to_city_id: TO_CITY_ID,
         delivery_type: 'to_address',
         handover_method: 'drop_off',
         fulfillment_type: 'private',
-        owner_account_id: ACTIVE_ACCOUNT_ID,
+        origin_account_id: ACTIVE_ACCOUNT_ID,
         package_type_id: PACKAGE_TYPE_ID,
         package_count: 1,
         is_cod: false,
         cod_amount: 0,
-        ...overrides,
+        ...rest,
     };
 }
 
@@ -181,8 +207,8 @@ describe('shipments.service.createShipment contact integration', () => {
         }
 
         const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
-        expect(persisted.sender_contact_id).toBe(SENDER_CONTACT_ID);
-        expect(persisted.recipient_contact_id).toBe(RECIPIENT_CONTACT_ID);
+        expect(persisted.sender.contact_id).toBe(SENDER_CONTACT_ID);
+        expect(persisted.recipient.contact_id).toBe(RECIPIENT_CONTACT_ID);
         expect(persisted.sender).toEqual(
             expect.objectContaining({
                 name: 'Sender Name',
@@ -218,7 +244,7 @@ describe('shipments.service.createShipment contact integration', () => {
         expect(senderUpdate[1]).toEqual({ name: 'Sender Name' });
 
         const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
-        expect(persisted.sender_contact_id).toBe(SENDER_CONTACT_ID);
+        expect(persisted.sender.contact_id).toBe(SENDER_CONTACT_ID);
         expect(persisted.sender.name).toBe('Sender Name');
     });
 
@@ -251,7 +277,7 @@ describe('shipments.service.createShipment contact integration', () => {
         );
 
         const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
-        expect(persisted.sender_contact_id).toBe(SENDER_CONTACT_ID);
+        expect(persisted.sender.contact_id).toBe(SENDER_CONTACT_ID);
     });
 
     it('preserves submitted snapshot phone (normalized) and submitted name independent of contact-row name updates', async () => {
@@ -277,7 +303,7 @@ describe('shipments.service.createShipment contact integration', () => {
                 phone: RECIPIENT_NORMALIZED,
             })
         );
-        expect(persisted.recipient_contact_id).toBe(RECIPIENT_CONTACT_ID);
+        expect(persisted.recipient.contact_id).toBe(RECIPIENT_CONTACT_ID);
     });
 
     it('accepts explicit sender_contact_id when submitted phone matches contact phone', async () => {
@@ -300,7 +326,7 @@ describe('shipments.service.createShipment contact integration', () => {
         );
 
         const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
-        expect(persisted.sender_contact_id).toBe(SENDER_CONTACT_ID);
+        expect(persisted.sender.contact_id).toBe(SENDER_CONTACT_ID);
     });
 
     it('rejects when explicit sender_contact_id phone does not match submitted sender phone', async () => {

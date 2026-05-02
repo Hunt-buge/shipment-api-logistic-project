@@ -75,7 +75,7 @@ function buildPayload(overrides = {}) {
         handover_method: 'drop_off',
         area: 'Mazzeh',
         fulfillment_type: 'private',
-        owner_account_id: '507f1f77bcf86cd799439012',
+        origin_account_id: '507f1f77bcf86cd799439012',
         package_type_id: '507f1f77bcf86cd799439022',
         package_count: 1,
         is_cod: false,
@@ -105,9 +105,9 @@ describe('POST /shipments create Phase 2 contract', () => {
                 is_cod: false,
                 cod_amount: 0,
                 fulfillment_type: 'private',
-                owner_account_id: '507f1f77bcf86cd799439012',
-                operator_account_id: null,
-                fulfillment_account_id: '507f1f77bcf86cd799439012',
+                origin_account_id: '507f1f77bcf86cd799439012',
+                current_account_id: null,
+                planned_account_id: '507f1f77bcf86cd799439012',
                 current_status: 'created',
                 current_holder: {
                     holder_type: 'account',
@@ -118,7 +118,7 @@ describe('POST /shipments create Phase 2 contract', () => {
                 },
                 active_assignment: null,
                 status_reason_code: null,
-                last_transfer_at: null,
+                last_event_at: null,
                 created_by: '507f1f77bcf86cd799439011',
                 created_at: new Date('2026-01-01T00:00:00.000Z'),
                 updated_at: new Date('2026-01-01T00:00:00.000Z'),
@@ -142,13 +142,13 @@ describe('POST /shipments create Phase 2 contract', () => {
         expect(response.body.data).toMatchObject({
             tracking_id: '123456789012',
             fulfillment_type: 'private',
-            owner_account_id: '507f1f77bcf86cd799439012',
-            operator_account_id: null,
-            fulfillment_account_id: '507f1f77bcf86cd799439012',
+            origin_account_id: '507f1f77bcf86cd799439012',
+            current_account_id: null,
+            planned_account_id: '507f1f77bcf86cd799439012',
             current_status: 'created',
             active_assignment: null,
             status_reason_code: null,
-            last_transfer_at: null,
+            last_event_at: null,
         });
         expect(response.body.data.current_holder).toMatchObject({
             holder_type: 'account',
@@ -189,12 +189,12 @@ describe('POST /shipments create Phase 2 contract', () => {
         expect(shipmentsService.createShipment).not.toHaveBeenCalled();
     });
 
-    it('accepts customer network request_pickup create without fulfillment_account_id', async () => {
+    it('accepts customer network request_pickup create without planned_account_id', async () => {
         const payload = buildPayload({
             fulfillment_type: 'network',
             handover_method: 'request_pickup',
         });
-        delete payload.fulfillment_account_id;
+        delete payload.planned_account_id;
 
         const response = await request(app)
             .post('/shipments')
@@ -205,16 +205,16 @@ describe('POST /shipments create Phase 2 contract', () => {
         const calledPayload = shipmentsService.createShipment.mock.calls[0][0];
         expect(calledPayload.fulfillment_type).toBe('network');
         expect(calledPayload.handover_method).toBe('request_pickup');
-        expect(calledPayload.fulfillment_account_id).toBeUndefined();
+        expect(calledPayload.planned_account_id).toBeUndefined();
     });
 
-    it('accepts customer network request_pickup create matching the manual lifecycle payload (no owner_account_id, no fulfillment_account_id)', async () => {
+    it('accepts customer network request_pickup create matching the manual lifecycle payload (no origin_account_id, no planned_account_id)', async () => {
         const payload = buildPayload({
             fulfillment_type: 'network',
             handover_method: 'request_pickup',
         });
-        delete payload.fulfillment_account_id;
-        delete payload.owner_account_id;
+        delete payload.planned_account_id;
+        delete payload.origin_account_id;
 
         const response = await request(app)
             .post('/shipments')
@@ -223,8 +223,8 @@ describe('POST /shipments create Phase 2 contract', () => {
         expect(response.status).toBe(201);
         expect(shipmentsService.createShipment).toHaveBeenCalledTimes(1);
         const calledPayload = shipmentsService.createShipment.mock.calls[0][0];
-        expect(calledPayload.owner_account_id).toBeUndefined();
-        expect(calledPayload.fulfillment_account_id).toBeUndefined();
+        expect(calledPayload.origin_account_id).toBeUndefined();
+        expect(calledPayload.planned_account_id).toBeUndefined();
         expect(calledPayload.fulfillment_type).toBe('network');
         expect(calledPayload.handover_method).toBe('request_pickup');
     });
@@ -233,11 +233,11 @@ describe('POST /shipments create Phase 2 contract', () => {
         ['arbitrary valid Mongo ID', '507f1f77bcf86cd799439099'],
         ['non-Mongo string', 'not-a-mongo-id'],
         ['numeric value', 12345],
-    ])('accepts customer network request_pickup create when fulfillment_account_id is %s (validation does not block; service ignores)', async (_label, fulfillmentAccountId) => {
+    ])('accepts customer network request_pickup create when planned_account_id is %s (validation does not block; service ignores)', async (_label, fulfillmentAccountId) => {
         const payload = buildPayload({
             fulfillment_type: 'network',
             handover_method: 'request_pickup',
-            fulfillment_account_id: fulfillmentAccountId,
+            planned_account_id: fulfillmentAccountId,
         });
 
         const response = await request(app)
@@ -255,13 +255,13 @@ describe('POST /shipments create Phase 2 contract', () => {
         // The validator must not have stripped or rejected the field; the value
         // reaches the service exactly as sent (the service is responsible for
         // ignoring it and deriving the operator account).
-        expect(calledPayload.fulfillment_account_id).toEqual(fulfillmentAccountId);
+        expect(calledPayload.planned_account_id).toEqual(fulfillmentAccountId);
     });
 
-    it('accepts private create without fulfillment_account_id (backend defaults to owner)', async () => {
+    it('accepts private create without planned_account_id (backend defaults to owner)', async () => {
         const payload = buildPayload();
 
-        expect(payload.fulfillment_account_id).toBeUndefined();
+        expect(payload.planned_account_id).toBeUndefined();
 
         const response = await request(app).post('/shipments').send(payload);
 
@@ -269,19 +269,19 @@ describe('POST /shipments create Phase 2 contract', () => {
         expect(shipmentsService.createShipment).toHaveBeenCalledTimes(1);
         const calledPayload = shipmentsService.createShipment.mock.calls[0][0];
         expect(calledPayload.fulfillment_type).toBe('private');
-        expect(calledPayload.fulfillment_account_id).toBeUndefined();
+        expect(calledPayload.planned_account_id).toBeUndefined();
     });
 
-    it('rejects private create that supplies fulfillment_account_id', async () => {
+    it('rejects private create that supplies planned_account_id', async () => {
         const response = await request(app)
             .post('/shipments')
-            .send(buildPayload({ fulfillment_account_id: '507f1f77bcf86cd799439012' }));
+            .send(buildPayload({ planned_account_id: '507f1f77bcf86cd799439012' }));
 
         expect(response.status).toBe(400);
         expect(response.body.message).toBe('validation_failed');
         expect(
             response.body.errors.some(
-                (error) => error.message_key === 'validation.shipment_customer_fulfillment_account_not_allowed'
+                (error) => error.message_key === 'validation.shipment_customer_planned_account_not_allowed'
             )
         ).toBe(true);
         expect(shipmentsService.createShipment).not.toHaveBeenCalled();
@@ -310,9 +310,9 @@ describe('POST /shipments create logistics context', () => {
                 is_cod: false,
                 cod_amount: 0,
                 fulfillment_type: 'network',
-                owner_account_id: '507f1f77bcf86cd799439055',
-                operator_account_id: null,
-                fulfillment_account_id: '507f1f77bcf86cd799439055',
+                origin_account_id: '507f1f77bcf86cd799439055',
+                current_account_id: null,
+                planned_account_id: '507f1f77bcf86cd799439055',
                 current_status: 'created',
                 current_holder: {
                     holder_type: 'account',
@@ -323,7 +323,7 @@ describe('POST /shipments create logistics context', () => {
                 },
                 active_assignment: null,
                 status_reason_code: null,
-                last_transfer_at: null,
+                last_event_at: null,
                 created_by: '507f1f77bcf86cd799439011',
                 created_at: new Date('2026-01-01T00:00:00.000Z'),
                 updated_at: new Date('2026-01-01T00:00:00.000Z'),
@@ -332,28 +332,28 @@ describe('POST /shipments create logistics context', () => {
         });
     });
 
-    it('logistics admin can create a network shipment with owner_account_id = active logistics account and receives 201', async () => {
+    it('logistics admin can create a network shipment with origin_account_id = active logistics account and receives 201', async () => {
         const response = await request(logisticsApp)
             .post('/shipments')
             .send(buildPayload({
                 fulfillment_type: 'network',
-                owner_account_id: '507f1f77bcf86cd799439055',
-                fulfillment_account_id: '507f1f77bcf86cd799439055',
+                origin_account_id: '507f1f77bcf86cd799439055',
+                planned_account_id: '507f1f77bcf86cd799439055',
             }));
 
         expect(response.status).toBe(201);
         expect(response.body.message_key).toBe('success.shipment_created');
         expect(response.body.data).toMatchObject({
             fulfillment_type: 'network',
-            owner_account_id: '507f1f77bcf86cd799439055',
-            fulfillment_account_id: '507f1f77bcf86cd799439055',
+            origin_account_id: '507f1f77bcf86cd799439055',
+            planned_account_id: '507f1f77bcf86cd799439055',
             current_status: 'created',
         });
         expect(shipmentsService.createShipment).toHaveBeenCalledWith(
             expect.objectContaining({
                 fulfillment_type: 'network',
-                owner_account_id: '507f1f77bcf86cd799439055',
-                fulfillment_account_id: '507f1f77bcf86cd799439055',
+                origin_account_id: '507f1f77bcf86cd799439055',
+                planned_account_id: '507f1f77bcf86cd799439055',
             }),
             expect.objectContaining({
                 account: expect.objectContaining({
@@ -367,8 +367,8 @@ describe('POST /shipments create logistics context', () => {
     it('logistics admin can create a network shipment WITHOUT ownership/fulfillment fields and receives 201', async () => {
         const payload = buildPayload();
         delete payload.fulfillment_type;
-        delete payload.owner_account_id;
-        delete payload.fulfillment_account_id;
+        delete payload.origin_account_id;
+        delete payload.planned_account_id;
 
         const response = await request(logisticsApp)
             .post('/shipments')
@@ -378,12 +378,12 @@ describe('POST /shipments create logistics context', () => {
         expect(response.body.message_key).toBe('success.shipment_created');
         const calledPayload = shipmentsService.createShipment.mock.calls[0][0];
         expect(calledPayload.fulfillment_type).toBeUndefined();
-        expect(calledPayload.owner_account_id).toBeUndefined();
-        expect(calledPayload.fulfillment_account_id).toBeUndefined();
+        expect(calledPayload.origin_account_id).toBeUndefined();
+        expect(calledPayload.planned_account_id).toBeUndefined();
         expect(response.body.data).toMatchObject({
             fulfillment_type: 'network',
-            owner_account_id: '507f1f77bcf86cd799439055',
-            fulfillment_account_id: '507f1f77bcf86cd799439055',
+            origin_account_id: '507f1f77bcf86cd799439055',
+            planned_account_id: '507f1f77bcf86cd799439055',
         });
     });
 
@@ -392,8 +392,8 @@ describe('POST /shipments create logistics context', () => {
             .post('/shipments')
             .send(buildPayload({
                 fulfillment_type: 'network',
-                owner_account_id: '507f1f77bcf86cd799439055',
-                fulfillment_account_id: '507f1f77bcf86cd799439055',
+                origin_account_id: '507f1f77bcf86cd799439055',
+                planned_account_id: '507f1f77bcf86cd799439055',
                 sender: {
                     name: 'External Walkin Sender',
                     phone: '0931234567',
@@ -411,19 +411,19 @@ describe('POST /shipments create logistics context', () => {
         expect(response.body.data.sender.account_id).toBeFalsy();
     });
 
-    it('rejects logistics create when client-supplied owner_account_id mismatches active logistics account', async () => {
-        shipmentsService.createShipment.mockRejectedValueOnce(new Error('shipment_logistics_owner_account_mismatch'));
+    it('rejects logistics create when client-supplied origin_account_id mismatches active logistics account', async () => {
+        shipmentsService.createShipment.mockRejectedValueOnce(new Error('shipment_logistics_origin_account_mismatch'));
 
         const response = await request(logisticsApp)
             .post('/shipments')
             .send(buildPayload({
                 fulfillment_type: 'network',
-                owner_account_id: '507f1f77bcf86cd799439099',
-                fulfillment_account_id: '507f1f77bcf86cd799439055',
+                origin_account_id: '507f1f77bcf86cd799439099',
+                planned_account_id: '507f1f77bcf86cd799439055',
             }));
 
         expect(response.status).toBe(400);
-        expect(response.body.message_key).toBe('validation.shipment_logistics_owner_account_mismatch');
+        expect(response.body.message_key).toBe('validation.shipment_logistics_origin_account_mismatch');
     });
 
     it('rejects legacy forbidden fields (logistics_account_id, branch_location_id, status) for logistics create', async () => {

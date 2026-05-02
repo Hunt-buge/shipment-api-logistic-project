@@ -204,7 +204,7 @@ describe('shipments.service assignment Phase 4', () => {
                     assigned_at: new Date('2025-12-31T12:00:00.000Z'),
                 },
                 status_reason_code: 'handover_confirmed',
-                last_transfer_at: originalLastTransferAt,
+                last_event_at: originalLastTransferAt,
             });
             userRolesRepository.findUserRole.mockResolvedValue({
                 _id: '507f1f77bcf86cd799439066',
@@ -223,7 +223,7 @@ describe('shipments.service assignment Phase 4', () => {
                 },
                 active_assignment,
                 status_reason_code: 'handover_confirmed',
-                last_transfer_at: originalLastTransferAt,
+                last_event_at: originalLastTransferAt,
             }));
             shipmentPackagesRepository.findByShipmentId.mockResolvedValue([
                 { package_tracking_id: '123456789012-01', package_index: 1 },
@@ -253,7 +253,7 @@ describe('shipments.service assignment Phase 4', () => {
                 location_id: '507f1f77bcf86cd799439024',
             });
             expect(result.shipment.status_reason_code).toBe('handover_confirmed');
-            expect(result.shipment.last_transfer_at).toEqual(originalLastTransferAt);
+            expect(result.shipment.last_event_at).toEqual(originalLastTransferAt);
             expect(result.packages).toEqual([
                 { package_tracking_id: '123456789012-01', package_index: 1 },
             ]);
@@ -295,7 +295,7 @@ describe('shipments.service assignment Phase 4', () => {
                 current_holder: { account_id: accountId, holder_type: 'location' },
                 active_assignment: null,
                 status_reason_code: 'handover_confirmed',
-                last_transfer_at: new Date('2026-01-01T00:00:00.000Z'),
+                last_event_at: new Date('2026-01-01T00:00:00.000Z'),
             };
 
             shipmentsRepository.findById.mockResolvedValue(originalShipment);
@@ -312,7 +312,7 @@ describe('shipments.service assignment Phase 4', () => {
             expect(result.shipment.current_status).toBe(originalShipment.current_status);
             expect(result.shipment.current_holder).toEqual(originalShipment.current_holder);
             expect(result.shipment.status_reason_code).toBe(originalShipment.status_reason_code);
-            expect(result.shipment.last_transfer_at).toEqual(originalShipment.last_transfer_at);
+            expect(result.shipment.last_event_at).toEqual(originalShipment.last_event_at);
 
             // Verify shipment event is NOT created during unassignment
             expect(shipmentEventsRepository.createShipmentEvent).not.toHaveBeenCalled();

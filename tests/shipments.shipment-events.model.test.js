@@ -135,4 +135,57 @@ describe('shipment_events model — v3 contract', () => {
         });
         expect(doc.validateSync()).toBeUndefined();
     });
+
+    it('accepts sender and recipient as person-backed physical custody holders', () => {
+        for (const holder_type of ['sender', 'recipient']) {
+            const doc = new ShipmentEventsModel({
+                shipment_id: '507f1f77bcf86cd799439001',
+                sequence_no: 1,
+                event_type: 'transferred',
+                confirmation_state: 'confirmed',
+                initiated_by_user_id: '507f1f77bcf86cd799439002',
+                to_holder: {
+                    holder_type,
+                    contact_id: '507f1f77bcf86cd799439003',
+                },
+            });
+            expect(doc.validateSync()).toBeUndefined();
+        }
+    });
+
+    it('rejects a sender holder snapshot that carries account_id', () => {
+        const doc = new ShipmentEventsModel({
+            shipment_id: '507f1f77bcf86cd799439001',
+            sequence_no: 1,
+            event_type: 'transferred',
+            confirmation_state: 'confirmed',
+            initiated_by_user_id: '507f1f77bcf86cd799439002',
+            to_holder: {
+                holder_type: 'sender',
+                account_id: '507f1f77bcf86cd799439004',
+            },
+        });
+        const err = doc.validateSync();
+        expect(err).toBeTruthy();
+        expect(err.errors['to_holder.holder_type']).toBeTruthy();
+    });
+
+    it('rejects a recipient holder snapshot that carries location_id or partner_id', () => {
+        for (const extra of ['location_id', 'partner_id']) {
+            const doc = new ShipmentEventsModel({
+                shipment_id: '507f1f77bcf86cd799439001',
+                sequence_no: 1,
+                event_type: 'transferred',
+                confirmation_state: 'confirmed',
+                initiated_by_user_id: '507f1f77bcf86cd799439002',
+                to_holder: {
+                    holder_type: 'recipient',
+                    [extra]: '507f1f77bcf86cd799439005',
+                },
+            });
+            const err = doc.validateSync();
+            expect(err).toBeTruthy();
+            expect(err.errors['to_holder.holder_type']).toBeTruthy();
+        }
+    });
 });
