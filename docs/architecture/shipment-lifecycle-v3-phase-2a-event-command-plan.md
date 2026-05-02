@@ -45,7 +45,7 @@ Validate:
 - supported `event_type`
 - required holders
 - holder shape
-- `confirmation_state` is only `reported` or `confirmed`
+- backend-derived `confirmation_state` records only `reported` or `confirmed`
 - account standing
 - safe `sequence_no` allocation
 
@@ -111,7 +111,7 @@ Customer account sender default decision for Phase 2A:
 - Do not create or resolve a contact from the location contact for Phase 2A.
 - Multi-location sender selection, separate account-level primary contact, and `sender.customer_account_id` are deferred.
 
-Still missing for Phase 2A:
+Phase 2A implementation surface:
 
 - command route
 - command controller
@@ -143,7 +143,6 @@ Common shape:
 ```json
 {
   "event_type": "picked_up",
-  "confirmation_state": "reported",
   "from_holder": {
     "holder_type": "sender",
     "contact_id": "..."
@@ -155,6 +154,8 @@ Common shape:
 }
 ```
 
+Clients do not control final `confirmation_state`. If a client sends `confirmation_state`, the backend treats it as advisory at best and records the backend-derived value.
+
 Allowed `event_type` values:
 
 ```text
@@ -164,7 +165,7 @@ out_for_delivery
 delivered
 ```
 
-Allowed `confirmation_state` values:
+Allowed recorded `confirmation_state` values:
 
 ```text
 reported
@@ -178,6 +179,8 @@ rejected
 corrected
 disputed
 ```
+
+If client input requests one of those values, the command must not record it as the final event state.
 
 Rejected event types in Phase 2A:
 
@@ -234,7 +237,7 @@ Minimal validation:
 
 - `from_holder` required
 - `to_holder` required
-- `confirmation_state` must be `reported` or `confirmed`
+- backend-derived `confirmation_state` must record `reported` or `confirmed`
 - reporting account must be `origin_account_id`, `current_account_id`, or `planned_account_id`
 - sender/recipient custody does not grant command permission
 
@@ -252,7 +255,7 @@ Minimal validation:
 
 - `from_holder` required
 - `to_holder` required
-- `confirmation_state` must be `reported` or `confirmed`
+- backend-derived `confirmation_state` must record `reported` or `confirmed`
 - both holders must use supported v3 holder types
 - reporting account must be `origin_account_id`, `current_account_id`, or `planned_account_id`
 
@@ -266,7 +269,7 @@ Minimal validation:
 
 - `from_holder` required
 - `to_holder` required if custody changes to a delivery actor
-- `confirmation_state` must be `reported` or `confirmed`
+- backend-derived `confirmation_state` must record `reported` or `confirmed`
 - recipient should not be the `to_holder` for this event
 - reporting account must be `origin_account_id`, `current_account_id`, or `planned_account_id`
 
@@ -282,7 +285,7 @@ Minimal validation:
 - `to_holder` required
 - `to_holder.holder_type` should normally be `recipient`
 - recipient holder must not carry `account_id`, `location_id`, or `partner_id`
-- `confirmation_state` must be `reported` or `confirmed`
+- backend-derived `confirmation_state` must record `reported` or `confirmed`
 - reporting account must be `origin_account_id`, `current_account_id`, or `planned_account_id`
 
 Do not implement delivery proof, failed delivery, delivery attempt, or dispute behavior in Phase 2A.
@@ -407,6 +410,7 @@ Service tests:
 - rejects `confirmation_state = rejected`
 - rejects `confirmation_state = corrected`
 - rejects `confirmation_state = disputed`
+- proves client-provided `confirmation_state` does not control the final recorded value
 - rejects non-null `corrects_event_id`
 - rejects missing required `from_holder`
 - rejects missing required `to_holder`
@@ -434,7 +438,7 @@ Phase 2A is complete when:
 - It accepts only `picked_up`, `transferred`, `out_for_delivery`, and `delivered`.
 - It rejects all deferred lifecycle event types.
 - It rejects old endpoint-style event names.
-- It accepts only `reported` and `confirmed` confirmation states.
+- It records only `reported` and `confirmed` confirmation states.
 - It validates required holder presence and holder shape.
 - It validates sender/recipient holder authority restrictions.
 - It validates minimal account standing.

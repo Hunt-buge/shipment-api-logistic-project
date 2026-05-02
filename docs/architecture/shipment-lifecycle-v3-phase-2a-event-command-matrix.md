@@ -181,10 +181,10 @@ For Phase 2A, recognized relationship means exactly one of `origin_account_id`, 
 
 | Event | Required `from_holder` | Required `to_holder` | Confirmation state | Account standing | Minimal validation | Explicitly not validated yet |
 | --- | --- | --- | --- | --- | --- | --- |
-| `picked_up` | Yes | Yes | `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, required holders, standing, sequence allocation | Full lifecycle transition state machine, projection outcome, correction/dispute behavior |
-| `transferred` | Yes | Yes | `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, required holders, standing, sequence allocation | Full route logic, transfer reason, projection outcome, partner settlement behavior |
-| `out_for_delivery` | Yes | Required if custody changes | `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, standing, recipient not used as dispatch holder, sequence allocation | Delivery attempt/failure paths, scanner action behavior, projection outcome |
-| `delivered` | Yes | Yes, normally `recipient` | `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, recipient authority restrictions, standing, sequence allocation | Delivery proof, recipient dispute, failed delivery, projection outcome |
+| `picked_up` | Yes | Yes | Backend-derived `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, required holders, standing, sequence allocation | Full lifecycle transition state machine, projection outcome, correction/dispute behavior |
+| `transferred` | Yes | Yes | Backend-derived `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, required holders, standing, sequence allocation | Full route logic, transfer reason, projection outcome, partner settlement behavior |
+| `out_for_delivery` | Yes | Required if custody changes | Backend-derived `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, standing, recipient not used as dispatch holder, sequence allocation | Delivery attempt/failure paths, scanner action behavior, projection outcome |
+| `delivered` | Yes | Yes, normally `recipient` | Backend-derived `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, recipient authority restrictions, standing, sequence allocation | Delivery proof, recipient dispute, failed delivery, projection outcome |
 
 ## 9. Sequence Allocation Matrix
 
@@ -208,7 +208,7 @@ Every accepted Phase 2A command must write these event fields:
 | `event_type` | Validated request body. |
 | `from_holder` | Validated request body. |
 | `to_holder` | Validated request body or null only when allowed by event rule. |
-| `confirmation_state` | Validated request body, `reported` or `confirmed`. |
+| `confirmation_state` | Backend-derived value, `reported` or `confirmed`. Client input is advisory at best and may be ignored or downgraded. |
 | `corrects_event_id` | Null. |
 | `initiated_by_user_id` | Authenticated user context. |
 | `reported_by_account_id` | Active account context after standing validation. |
@@ -241,7 +241,7 @@ Do not write these fields:
 | Missing required `to_holder` | Validation error. |
 | Invalid holder type | Validation error. |
 | Sender/recipient holder carries account/location/partner ref | Validation error. |
-| Unsupported `confirmation_state` | Validation error. |
+| Unsupported client `confirmation_state` input | Validation error or ignored per request handling, but never recorded as an unsupported final value. |
 | Active account lacks standing | Authorization/conflict error per existing API conventions. |
 | Shipment not found | Not found error. |
 | Sequence race cannot be resolved | Stable sequence allocation error. |
@@ -274,7 +274,7 @@ Do not write these fields:
 | Old action names rejected | Endpoint-style values fail validation. |
 | Holder shape enforced | Supported holder types and required ids are validated. |
 | Sender/recipient authority blocked | Sender/recipient holders with account/location/partner refs fail validation. |
-| Confirmation state limited | Only `reported` and `confirmed` are accepted. |
+| Confirmation state limited | Only backend-derived `reported` and `confirmed` are recorded. |
 | Account standing enforced | Unrelated accounts cannot append events. |
 | Sequence allocation safe | Events append with monotonic per-shipment `sequence_no`; duplicate races are handled. |
 | One row appended | Each accepted command creates exactly one `shipment_events` row. |

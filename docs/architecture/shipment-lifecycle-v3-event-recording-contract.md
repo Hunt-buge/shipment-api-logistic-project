@@ -19,17 +19,16 @@ The live backend has the Phase 1 event-store foundation:
 - Old fields such as `action`, `status_before`, `status_after`, `occurred_at`, `confirmation_method`, proof fields, reason fields, and old confirmation actor/timestamp fields are not part of the v3 event contract.
 - Shipment creation currently appends one `created` event in the create transaction.
 
-### Not Implemented Today
+### Implemented In The Phase 2A Command Layer
 
-The backend does not yet have the complete event recording/command layer:
+The backend has the Phase 2A command-recording layer for happy-path non-create events:
 
-- No active `POST /shipments/:id/events` command route exists.
+- `POST /shipments/:id/events` exists for Phase 2A event commands.
 - Old lifecycle action routes were removed and intentionally 404.
-- Only shipment creation appends a lifecycle event today.
-- There are no command handlers for pickup, transfer, delivery, return, correction, or dispute.
-- There is no event-type-specific command validation layer.
-- There is no production sequence allocator that is safe as a command boundary under concurrent writes.
-- There is no projection write integration after event append.
+- Shipment creation appends the `created` lifecycle event.
+- Phase 2A command handling supports `picked_up`, `transferred`, `out_for_delivery`, and `delivered`.
+- Phase 2A validates supported event types, holder shape, account standing, and sequence allocation.
+- Projection write integration after event append remains Phase 2B/later work and is intentionally not part of Phase 2A.
 
 ## 2. Recording Principles
 
@@ -136,7 +135,7 @@ Every event command must resolve these values before writing an event row:
 | `event_type` | For Phase 2A `POST /shipments/:id/events`, one of `picked_up`, `transferred`, `out_for_delivery`, or `delivered`. No endpoint-specific aliases. |
 | `from_holder` | Required when the event claims movement from a prior holder. Phase 2A validates shape and presence only; Phase 2B/later may compare it with projection and surface warnings. |
 | `to_holder` | Required when the event establishes custody; optional only for events that do not move custody. |
-| `confirmation_state` | Phase 2A/2B commands should use `reported` or `confirmed` only. `rejected`, `corrected`, and `disputed` are deferred. |
+| `confirmation_state` | Backend determines the final recorded value. Phase 2A records only `reported` or `confirmed`; client input is advisory at best and may be ignored or downgraded. `rejected`, `corrected`, and `disputed` are deferred. |
 | `corrects_event_id` | Must be null in Phase 2A/2B. Correction commands are deferred. |
 | `initiated_by_user_id` | Authenticated user initiating the command. Required. |
 | `reported_by_account_id` | Account on whose behalf the event is reported. Required for event commands even though Phase 1 schema currently allows null. |
@@ -281,10 +280,10 @@ These are the concrete blockers between the current Phase 1 foundation and a hap
 
 | Dependency | Why it matters before projection | Current state |
 | --- | --- | --- |
-| V3 event command route/service | Happy-path non-create events need one command boundary. | Not implemented. Old action routes are removed. |
-| Event-type-specific validators | Projection depends on clean `from_holder`, `to_holder`, and `confirmation_state` for the five happy-path events. | Not implemented. |
+| V3 event command route/service | Happy-path non-create events need one command boundary. | Implemented for Phase 2A command recording. Old action routes are removed. |
+| Event-type-specific validators | Projection depends on clean `from_holder`, `to_holder`, and backend-derived `confirmation_state` for the five happy-path events. | Implemented for Phase 2A command recording. |
 | Account standing resolver | Commands must know who can report pickup, transfer, dispatch, and delivery. | Partially old helper logic remains for scanner eligibility; no v3 event-command resolver. |
-| Transactional sequence allocator | Concurrent commands must not race on `sequence_no`. | Repository has `getNextSequenceNo`, but not a complete command-safe allocator. |
+| Transactional sequence allocator | Concurrent commands must not race on `sequence_no`. | Implemented for the Phase 2A command boundary. |
 | Projection persistence method | Phase 2B/later command flow may append event, recompute projection, and persist in one transaction. This is not Phase 2A implementation work. | `updateShipmentCustodyTransfer` still exists as a direct projection updater; no projection-specific persistence API yet. |
 | Creation projection alignment | The first event should drive the initial projection instead of service hand-building status/holder. | Creation currently writes an event but also directly sets projection fields. |
 | Happy-path scanner event-action mapping | Scanner should eventually return v3 event commands, not old action endpoints, for happy-path operations. | Scanner currently returns no actions in Phase 1. |
