@@ -1,12 +1,18 @@
 const mongoose = require('mongoose');
+const {
+    SHIPMENT_STATUSES,
+    HOLDER_TYPES,
+} = require('./shipment_lifecycle.constants');
 
 const DELIVERY_TYPES = ['pickup_location', 'to_address'];
 const HANDOVER_METHODS = ['request_pickup', 'drop_off'];
-const CURRENT_STATUSES = ['created', 'in_transit', 'ready_for_pickup', 'out_for_delivery', 'delivery_failed', 'delivered', 'returning', 'returned', 'cancelled'];
 const FULFILLMENT_TYPES = ['network', 'private'];
-const HOLDER_TYPES = ['account', 'location', 'driver', 'recipient'];
 const ASSIGNMENT_TYPES = ['pickup', 'linehaul', 'delivery', 'return'];
 
+// Shipment projection holder snapshot. Holder vocabulary is the v3 set
+// (account/driver/location/partner/sender/recipient). `partner_id` and
+// `contact_id` keep partner and sender/recipient holders structurally distinct
+// from `account` and `location` rather than collapsing them.
 const currentHolderSchema = new mongoose.Schema(
     {
         holder_type: {
@@ -22,6 +28,16 @@ const currentHolderSchema = new mongoose.Schema(
         location_id: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'locations',
+            default: null,
+        },
+        partner_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'partners',
+            default: null,
+        },
+        contact_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'contacts',
             default: null,
         },
         user_id: {
@@ -208,7 +224,7 @@ const shipmentsSchema = new mongoose.Schema(
         },
         current_status: {
             type: String,
-            enum: CURRENT_STATUSES,
+            enum: SHIPMENT_STATUSES,
             default: 'created',
             required: true,
         },
@@ -251,6 +267,8 @@ shipmentsSchema.index({ owner_account_id: 1, created_at: -1 });
 shipmentsSchema.index({ from_city_id: 1, to_city_id: 1 });
 shipmentsSchema.index({ 'current_holder.account_id': 1 });
 shipmentsSchema.index({ 'current_holder.location_id': 1 });
+shipmentsSchema.index({ 'current_holder.partner_id': 1 });
+shipmentsSchema.index({ 'current_holder.contact_id': 1 });
 shipmentsSchema.index({ sender_contact_id: 1 });
 shipmentsSchema.index({ recipient_contact_id: 1 });
 

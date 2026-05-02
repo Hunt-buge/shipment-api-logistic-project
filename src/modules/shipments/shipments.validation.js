@@ -1,23 +1,24 @@
 const { body, param, query } = require('express-validator');
 const { messageKeys } = require('../../config/messageKeys');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
+const {
+    SHIPMENT_STATUSES,
+    HOLDER_TYPES,
+} = require('./shipment_lifecycle.constants');
 
-const CURRENT_STATUSES = ['created', 'in_transit', 'ready_for_pickup', 'out_for_delivery', 'delivery_failed', 'delivered', 'returning', 'returned', 'cancelled'];
+// Projection vocabulary (current_status, current_holder_type) is shared with
+// the model. Lifecycle action endpoints (and their payload vocabulary —
+// confirmation_method, override_reason, to_holder_type, proof_ref) were
+// removed in v3 Phase 1; v3 event commands will introduce their own payload
+// validators in a later phase.
 const DELIVERY_TYPES = ['pickup_location', 'to_address'];
 const HANDOVER_METHODS = ['request_pickup', 'drop_off'];
 const FULFILLMENT_TYPES = ['network', 'private'];
-const HOLDER_TYPES = ['account', 'location', 'driver', 'recipient'];
 const ASSIGNMENT_TYPES = ['pickup', 'linehaul', 'delivery', 'return'];
-const CONFIRMATION_METHODS = ['scan', 'otp', 'signature', 'manual_override'];
 
 const FORBIDDEN_CREATE_FIELDS = ['current_status', 'current_holder', 'active_assignment', 'status_reason_code', 'last_transfer_at', 'tracking_id', 'created_at', 'updated_at', 'created_by'];
 const LEGACY_CREATE_FIELDS = ['logistics_account_id', 'branch_location_id', 'status'];
 const ASSIGNMENT_FIELDS = ['driver_user_id', 'assignment_type'];
-const PICKUP_FROM_SENDER_FIELDS = ['to_holder_type', 'to_location_id', 'to_user_id', 'confirmation_method', 'override_reason'];
-const RECEIVE_AT_LOCATION_FIELDS = ['to_location_id', 'confirmation_method', 'override_reason'];
-const HANDOVER_TO_ACCOUNT_FIELDS = ['to_account_id', 'confirmation_method', 'override_reason'];
-const DISPATCH_TO_DRIVER_FIELDS = ['to_user_id', 'confirmation_method', 'override_reason'];
-const DELIVER_TO_RECIPIENT_FIELDS = ['confirmation_method', 'proof_ref', 'override_reason'];
 
 function normalizeAndValidatePhone(value) {
     const normalized = normalizePhoneNumber(value);
@@ -194,7 +195,7 @@ const assignShipmentValidation = [
 
 const listShipmentsValidation = [
     query('fulfillment_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
-    query('current_status').optional().isIn(CURRENT_STATUSES).withMessage(messageKeys.validation.shipmentCurrentStatusInvalid),
+    query('current_status').optional().isIn(SHIPMENT_STATUSES).withMessage(messageKeys.validation.shipmentCurrentStatusInvalid),
     query('tracking_id').optional().matches(/^\d{12}$/).withMessage('validation.shipment_tracking_id_invalid'),
     query('fulfillment_type').optional().isIn(FULFILLMENT_TYPES).withMessage(messageKeys.validation.shipmentFulfillmentTypeInvalid),
     query('owner_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
@@ -222,184 +223,11 @@ const unassignShipmentValidation = [
     param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
 ];
 
-const pickupFromSenderValidation = [
-    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
-    body().custom((value) => {
-        if (!value || typeof value !== 'object' || Array.isArray(value)) {
-            throw new Error(messageKeys.validation.shipmentPickupFromSenderPayloadInvalid);
-        }
-
-        const extraFields = Object.keys(value).filter((field) => !PICKUP_FROM_SENDER_FIELDS.includes(field));
-
-        if (extraFields.length > 0) {
-            throw new Error(messageKeys.validation.shipmentPickupFromSenderFieldNotAllowed);
-        }
-
-        return true;
-    }),
-    body('to_holder_type')
-        .notEmpty()
-        .withMessage(messageKeys.validation.shipmentPickupFromSenderToHolderTypeRequired)
-        .bail()
-        .isIn(['location', 'driver'])
-        .withMessage(messageKeys.validation.shipmentPickupFromSenderToHolderTypeInvalid),
-    body('to_location_id')
-        .if(body('to_holder_type').equals('location'))
-        .notEmpty()
-        .withMessage(messageKeys.validation.shipmentPickupFromSenderToLocationIdRequired)
-        .bail()
-        .isMongoId()
-        .withMessage(messageKeys.validation.shipmentPickupFromSenderToLocationIdInvalid),
-    body('to_location_id')
-        .if(body('to_holder_type').equals('driver'))
-        .isEmpty()
-        .withMessage(messageKeys.validation.shipmentPickupFromSenderToLocationIdForbidden),
-    body('to_user_id')
-        .if(body('to_holder_type').equals('driver'))
-        .notEmpty()
-        .withMessage(messageKeys.validation.shipmentPickupFromSenderToUserIdRequired)
-        .bail()
-        .isMongoId()
-        .withMessage(messageKeys.validation.shipmentPickupFromSenderToUserIdInvalid),
-    body('to_user_id')
-        .if(body('to_holder_type').equals('location'))
-        .isEmpty()
-        .withMessage(messageKeys.validation.shipmentPickupFromSenderToUserIdForbidden),
-    body('confirmation_method')
-        .notEmpty()
-        .withMessage(messageKeys.validation.shipmentPickupFromSenderConfirmationMethodRequired)
-        .bail()
-        .isIn(CONFIRMATION_METHODS)
-        .withMessage(messageKeys.validation.shipmentPickupFromSenderConfirmationMethodInvalid),
-    body('override_reason')
-        .if(body('confirmation_method').equals('manual_override'))
-        .notEmpty()
-        .withMessage(messageKeys.validation.shipmentPickupFromSenderOverrideReasonRequired),
-];
-
-const receiveAtLocationValidation = [
-    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
-    body().custom((value) => {
-        if (!value || typeof value !== 'object' || Array.isArray(value)) {
-            throw new Error(messageKeys.validation.shipmentReceiveAtLocationPayloadInvalid);
-        }
-
-        const extraFields = Object.keys(value).filter((field) => !RECEIVE_AT_LOCATION_FIELDS.includes(field));
-
-        if (extraFields.length > 0) {
-            throw new Error(messageKeys.validation.shipmentReceiveAtLocationFieldNotAllowed);
-        }
-
-        return true;
-    }),
-    body('to_location_id')
-        .notEmpty()
-        .withMessage(messageKeys.validation.shipmentReceiveAtLocationToLocationIdRequired)
-        .bail()
-        .isMongoId()
-        .withMessage(messageKeys.validation.shipmentReceiveAtLocationToLocationIdInvalid),
-    body('confirmation_method')
-        .notEmpty()
-        .withMessage(messageKeys.validation.shipmentReceiveAtLocationConfirmationMethodRequired)
-        .bail()
-        .isIn(CONFIRMATION_METHODS)
-        .withMessage(messageKeys.validation.shipmentReceiveAtLocationConfirmationMethodInvalid),
-    body('override_reason')
-        .if(body('confirmation_method').equals('manual_override'))
-        .notEmpty()
-        .withMessage(messageKeys.validation.shipmentReceiveAtLocationOverrideReasonRequired),
-];
-
-const handoverToAccountValidation = [
-    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
-    body().custom((value) => {
-        if (!value || typeof value !== 'object' || Array.isArray(value)) {
-            throw new Error(messageKeys.validation.shipmentHandoverToAccountPayloadInvalid);
-        }
-
-        const extraFields = Object.keys(value).filter((field) => !HANDOVER_TO_ACCOUNT_FIELDS.includes(field));
-
-        if (extraFields.length > 0) {
-            throw new Error(messageKeys.validation.shipmentHandoverToAccountFieldNotAllowed);
-        }
-
-        return true;
-    }),
-    body('to_account_id')
-        .notEmpty()
-        .withMessage(messageKeys.validation.shipmentHandoverToAccountToAccountIdRequired)
-        .bail()
-        .isMongoId()
-        .withMessage(messageKeys.validation.shipmentHandoverToAccountToAccountIdInvalid),
-    body('confirmation_method')
-        .notEmpty()
-        .withMessage(messageKeys.validation.shipmentHandoverToAccountConfirmationMethodRequired)
-        .bail()
-        .isIn(CONFIRMATION_METHODS)
-        .withMessage(messageKeys.validation.shipmentHandoverToAccountConfirmationMethodInvalid),
-    body('override_reason')
-        .if(body('confirmation_method').equals('manual_override'))
-        .notEmpty()
-        .withMessage(messageKeys.validation.shipmentHandoverToAccountOverrideReasonRequired),
-];
-
-const dispatchToDriverValidation = [
-    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
-    body().custom((value) => {
-        if (!value || typeof value !== 'object' || Array.isArray(value)) {
-            throw new Error(messageKeys.validation.shipmentDispatchToDriverPayloadInvalid);
-        }
-
-        const extraFields = Object.keys(value).filter((field) => !DISPATCH_TO_DRIVER_FIELDS.includes(field));
-
-        if (extraFields.length > 0) {
-            throw new Error(messageKeys.validation.shipmentDispatchToDriverFieldNotAllowed);
-        }
-
-        return true;
-    }),
-    body('to_user_id')
-        .notEmpty()
-        .withMessage(messageKeys.validation.shipmentDispatchToDriverToUserIdRequired)
-        .bail()
-        .isMongoId()
-        .withMessage(messageKeys.validation.shipmentDispatchToDriverToUserIdInvalid),
-    body('confirmation_method')
-        .notEmpty()
-        .withMessage(messageKeys.validation.shipmentDispatchToDriverConfirmationMethodRequired)
-        .bail()
-        .isIn(CONFIRMATION_METHODS)
-        .withMessage(messageKeys.validation.shipmentDispatchToDriverConfirmationMethodInvalid),
-    body('override_reason')
-        .if(body('confirmation_method').equals('manual_override'))
-        .notEmpty()
-        .withMessage(messageKeys.validation.shipmentDispatchToDriverOverrideReasonRequired),
-];
-
-const deliverToRecipientValidation = [
-    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
-    body().custom((value) => {
-        if (!value || typeof value !== 'object' || Array.isArray(value)) {
-            throw new Error(messageKeys.validation.shipmentDeliverToRecipientPayloadInvalid);
-        }
-
-        const extraFields = Object.keys(value).filter((field) => !DELIVER_TO_RECIPIENT_FIELDS.includes(field));
-
-        if (extraFields.length > 0) {
-            throw new Error(messageKeys.validation.shipmentDeliverToRecipientFieldNotAllowed);
-        }
-
-        return true;
-    }),
-    body('confirmation_method')
-        .optional()
-        .isIn(CONFIRMATION_METHODS)
-        .withMessage(messageKeys.validation.shipmentDeliverToRecipientConfirmationMethodInvalid),
-    body('override_reason')
-        .if(body('confirmation_method').equals('manual_override'))
-        .notEmpty()
-        .withMessage(messageKeys.validation.shipmentDeliverToRecipientOverrideReasonRequired),
-];
+// Lifecycle action endpoint validators (pickup-from-sender, receive-at-location,
+// handover-to-account, dispatch-to-driver, deliver-to-recipient) are removed in
+// v3 Phase 1. They are replaced by v3 event-command validators in a later
+// phase. Their payload vocabulary (confirmation_method, override_reason,
+// to_holder_type) is intentionally not exported here.
 
 module.exports = {
     createShipmentValidation,
@@ -409,9 +237,4 @@ module.exports = {
     listShipmentsValidation,
     generateLabelsValidation,
     unassignShipmentValidation,
-    pickupFromSenderValidation,
-    receiveAtLocationValidation,
-    handoverToAccountValidation,
-    dispatchToDriverValidation,
-    deliverToRecipientValidation,
 };

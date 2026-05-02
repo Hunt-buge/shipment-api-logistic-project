@@ -1,9 +1,16 @@
 const mongoose = require('mongoose');
+const {
+    SHIPMENT_EVENT_TYPES,
+    CONFIRMATION_STATES,
+    HOLDER_TYPES,
+} = require('./shipment_lifecycle.constants');
 
-const CURRENT_STATUSES = ['created', 'in_transit', 'ready_for_pickup', 'out_for_delivery', 'delivery_failed', 'delivered', 'returning', 'returned', 'cancelled'];
-const HOLDER_TYPES = ['account', 'location', 'driver', 'recipient'];
-const CONFIRMATION_METHODS = ['scan', 'otp', 'signature', 'manual_override'];
-
+// Holder snapshot used inside an event row's from_holder/to_holder.
+//
+// `holder_type` MUST come from the v3 holder vocabulary
+// (`account`, `driver`, `location`, `partner`, `sender`, `recipient`).
+// Generic `contact` is intentionally NOT a v3 holder type — sender/recipient
+// holders reference a contact record through `contact_id` instead.
 const holderSnapshotSchema = new mongoose.Schema(
     {
         holder_type: {
@@ -21,14 +28,20 @@ const holderSnapshotSchema = new mongoose.Schema(
             ref: 'locations',
             default: null,
         },
+        partner_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'partners',
+            default: null,
+        },
+        contact_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'contacts',
+            default: null,
+        },
         user_id: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'users',
             default: null,
-        },
-        acquired_at: {
-            type: Date,
-            required: true,
         },
     },
     {
@@ -36,6 +49,12 @@ const holderSnapshotSchema = new mongoose.Schema(
     }
 );
 
+// V3 shipment-event contract. Status is a projection over ordered events; it
+// is intentionally NOT stored on individual rows. Pre-v3 fields `action`,
+// `status_before`, `status_after`, `occurred_at`, `confirmation_method`,
+// `proof_ref`, `reason_code`, `override_reason`, `confirmed_by_user_id`, and
+// `confirmed_at` are removed. Ordering authority is `sequence_no`; document
+// timestamps are mongoose `created_at` / `updated_at`.
 const shipmentEventsSchema = new mongoose.Schema(
     {
         shipment_id: {
@@ -48,10 +67,10 @@ const shipmentEventsSchema = new mongoose.Schema(
             required: true,
             min: 1,
         },
-        action: {
+        event_type: {
             type: String,
+            enum: SHIPMENT_EVENT_TYPES,
             required: true,
-            trim: true,
         },
         from_holder: {
             type: holderSnapshotSchema,
@@ -61,52 +80,29 @@ const shipmentEventsSchema = new mongoose.Schema(
             type: holderSnapshotSchema,
             default: null,
         },
-        status_before: {
+        confirmation_state: {
             type: String,
-            enum: CURRENT_STATUSES,
-            default: null,
-        },
-        status_after: {
-            type: String,
-            enum: CURRENT_STATUSES,
+            enum: CONFIRMATION_STATES,
             required: true,
+        },
+        // Set only on `event_type = corrected` rows; references the prior event
+        // being superseded. Projection skips the corrected event in favor of
+        // the corrector.
+        corrects_event_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'shipment_events',
+            default: null,
         },
         initiated_by_user_id: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'users',
             required: true,
         },
-        confirmed_by_user_id: {
+        // Account on whose behalf the event was reported. Optional in Phase 1
+        // (resolution semantics are settled in later phases).
+        reported_by_account_id: {
             type: mongoose.Schema.Types.ObjectId,
-            ref: 'users',
-            default: null,
-        },
-        confirmation_method: {
-            type: String,
-            enum: CONFIRMATION_METHODS,
-            default: null,
-        },
-        reason_code: {
-            type: String,
-            trim: true,
-            default: null,
-        },
-        proof_ref: {
-            type: String,
-            trim: true,
-            default: null,
-        },
-        override_reason: {
-            type: String,
-            trim: true,
-            default: null,
-        },
-        occurred_at: {
-            type: Date,
-            required: true,
-        },
-        confirmed_at: {
-            type: Date,
+            ref: 'accounts',
             default: null,
         },
     },
@@ -119,7 +115,7 @@ const shipmentEventsSchema = new mongoose.Schema(
 );
 
 shipmentEventsSchema.index({ shipment_id: 1, sequence_no: 1 }, { unique: true });
-shipmentEventsSchema.index({ shipment_id: 1, occurred_at: 1 });
+shipmentEventsSchema.index({ shipment_id: 1, created_at: 1 });
 
 const ShipmentEventsModel = mongoose.model('shipment_events', shipmentEventsSchema);
 

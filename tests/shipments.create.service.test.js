@@ -220,21 +220,24 @@ describe('shipments.service.createShipment Phase 2 create refactor', () => {
         );
         expect(persistedShipment.current_holder.holder_type).not.toBe('driver');
         expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledTimes(1);
+        // Phase 1 v3 event contract: event_type/confirmation_state are
+        // required, action/status_before/status_after/occurred_at are gone.
         expect(shipmentEvent).toEqual(
             expect.objectContaining({
                 shipment_id: result.shipment._id,
                 sequence_no: 1,
-                action: 'create_shipment',
+                event_type: 'created',
                 from_holder: null,
                 to_holder: persistedShipment.current_holder,
-                status_before: null,
-                status_after: 'created',
+                confirmation_state: 'confirmed',
                 initiated_by_user_id: CREATED_BY,
-                confirmed_by_user_id: null,
-                confirmation_method: null,
             })
         );
-        expect(shipmentEvent.occurred_at).toBeInstanceOf(Date);
+        expect(shipmentEvent.action).toBeUndefined();
+        expect(shipmentEvent.status_before).toBeUndefined();
+        expect(shipmentEvent.status_after).toBeUndefined();
+        expect(shipmentEvent.occurred_at).toBeUndefined();
+        expect(shipmentEvent.confirmation_method).toBeUndefined();
     });
 
     it('rejects private create when client supplies fulfillment_account_id', async () => {

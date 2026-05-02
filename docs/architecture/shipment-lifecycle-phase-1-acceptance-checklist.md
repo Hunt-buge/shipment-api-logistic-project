@@ -1,8 +1,53 @@
 # Shipment Lifecycle Phase 1 Acceptance Checklist
 
-## Phase 1 Intent
+> **V3 supplement (May 2026).** The original Phase 1 checklist below was authored
+> for the V1 lifecycle ("V1 Phase 1 — locked V1 vocabulary"). The v3 plan
+> (`shipment-lifecycle-v3-implementation-plan.md`) introduces a new Phase 1
+> with a separate acceptance surface focused on the v3 event contract.
+> See "## V3 Phase 1 Acceptance" below for the canonical v3 list. The V1 list
+> is preserved as historical reference for the V1 contract foundation phase
+> that already shipped.
 
-Phase 1 is a contract-foundation phase only. It exists to lock the shipment vocabulary, schema surface, validation, messages, `shipment_events` foundation, and documentation before any deeper lifecycle behavior is implemented.
+## V3 Phase 1 Acceptance
+
+V3 Phase 1 is contract-foundation only; it must not implement projection
+behavior, event-command endpoints, corrections/disputes, or compatibility
+bridges. Acceptance requires all of the following:
+
+- `src/modules/shipments/shipment_lifecycle.constants.js` exists and is the
+  single source of truth for shipment statuses, event types, confirmation
+  states, and holder types.
+- Shipment statuses include `awaiting_pickup`.
+- V3 holder types are exactly `account`, `driver`, `location`, `partner`,
+  `sender`, `recipient` (optional `unknown` / `unresolved`); generic
+  `contact` is NOT a v3 holder type.
+- Sender/recipient holders reference contacts through `contact_id` on the
+  holder snapshot; partner holders use `partner_id`.
+- The `shipment_events` model contract is exactly: `shipment_id`,
+  `sequence_no`, `event_type`, `from_holder`, `to_holder`,
+  `confirmation_state`, `corrects_event_id`, `initiated_by_user_id`,
+  `reported_by_account_id`, `created_at`, `updated_at`.
+- The `shipment_events` model does NOT include `action`, `status_before`,
+  `status_after`, `occurred_at`, `confirmation_method`,
+  `confirmed_by_user_id`, `confirmed_at`, `proof_ref`, `reason_code`, or
+  `override_reason`.
+- `event_type` is locked to the canonical v3 event-type set; no
+  endpoint-specific event types like `receive_at_location`,
+  `handover_to_account`, or `dispatch_to_driver`.
+- `confirmation_state` is locked to `reported`, `confirmed`, `rejected`,
+  `disputed`, `corrected`; `unconfirmed` is not allowed.
+- The `shipment_events` collection name is `shipment_events`; no parallel
+  event collection is introduced.
+- The unique `(shipment_id, sequence_no)` index is preserved; the
+  `occurred_at` index is removed.
+- Existing service writers append v3-shaped event rows (no `action`,
+  `status_before`, `status_after`, or `occurred_at`).
+- No projection engine, no `shipment_events.projection.js`, no v3 event
+  command endpoints, no scanner/correction/dispute behavior.
+
+## V1 Phase 1 Intent (historical)
+
+V1 Phase 1 was a contract-foundation phase only. It existed to lock the shipment vocabulary, schema surface, validation, messages, `shipment_events` foundation (then named `shipment_transfer_logs`), and documentation before any deeper lifecycle behavior was implemented.
 
 ## Required In Scope
 
