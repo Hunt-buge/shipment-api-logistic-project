@@ -2,7 +2,7 @@ const mongoose = require('mongoose');
 const shipmentsRepository = require('./shipments.repository');
 const shipmentPackagesRepository = require('../shipment_packages/shipment_packages.repository');
 const shipmentLabelsRepository = require('../shipment_labels/shipment_labels.repository');
-const shipmentTransferLogsRepository = require('./shipment_transfer_logs.repository');
+const shipmentEventsRepository = require('./shipment_events.repository');
 const userRolesRepository = require('../user_roles/user_roles.repository');
 const accountsService = require('../accounts/accounts.service');
 const accountsRepository = require('../accounts/accounts.repository');
@@ -509,7 +509,7 @@ async function createShipment(payload, { created_by, account }) {
 
                     packages = await shipmentPackagesRepository.createMany(packageRows, { session });
 
-                    await shipmentTransferLogsRepository.createTransferLog(
+                    await shipmentEventsRepository.createShipmentEvent(
                         {
                             shipment_id: shipment._id,
                             sequence_no: 1,
@@ -1538,9 +1538,9 @@ async function pickupFromSender(shipmentId, { to_holder_type, to_location_id, to
         throw new Error('shipment_not_found');
     }
 
-    const sequenceNo = await shipmentTransferLogsRepository.getNextSequenceNo(shipmentId);
+    const sequenceNo = await shipmentEventsRepository.getNextSequenceNo(shipmentId);
 
-    await shipmentTransferLogsRepository.createTransferLog({
+    await shipmentEventsRepository.createShipmentEvent({
         shipment_id: shipmentId,
         sequence_no: sequenceNo,
         action: 'pickup_from_sender',
@@ -1618,9 +1618,9 @@ async function receiveAtLocation(shipmentId, { to_location_id, confirmation_meth
         throw new Error('shipment_not_found');
     }
 
-    const sequenceNo = await shipmentTransferLogsRepository.getNextSequenceNo(shipmentId);
+    const sequenceNo = await shipmentEventsRepository.getNextSequenceNo(shipmentId);
 
-    await shipmentTransferLogsRepository.createTransferLog({
+    await shipmentEventsRepository.createShipmentEvent({
         shipment_id: shipmentId,
         sequence_no: sequenceNo,
         action: 'receive_at_location',
@@ -1709,9 +1709,9 @@ async function handoverToAccount(shipmentId, { to_account_id, confirmation_metho
         throw new Error('shipment_not_found');
     }
 
-    const sequenceNo = await shipmentTransferLogsRepository.getNextSequenceNo(shipmentId);
+    const sequenceNo = await shipmentEventsRepository.getNextSequenceNo(shipmentId);
 
-    await shipmentTransferLogsRepository.createTransferLog({
+    await shipmentEventsRepository.createShipmentEvent({
         shipment_id: shipmentId,
         sequence_no: sequenceNo,
         action: 'handover_to_account',
@@ -1784,9 +1784,9 @@ async function dispatchToDriver(shipmentId, { to_user_id, confirmation_method, o
         throw new Error('shipment_not_found');
     }
 
-    const sequenceNo = await shipmentTransferLogsRepository.getNextSequenceNo(shipmentId);
+    const sequenceNo = await shipmentEventsRepository.getNextSequenceNo(shipmentId);
 
-    await shipmentTransferLogsRepository.createTransferLog({
+    await shipmentEventsRepository.createShipmentEvent({
         shipment_id: shipmentId,
         sequence_no: sequenceNo,
         action: 'dispatch_to_driver',
@@ -1851,9 +1851,9 @@ async function deliverToRecipient(shipmentId, { confirmation_method, proof_ref, 
         throw new Error('shipment_not_found');
     }
 
-    const sequenceNo = await shipmentTransferLogsRepository.getNextSequenceNo(shipmentId);
+    const sequenceNo = await shipmentEventsRepository.getNextSequenceNo(shipmentId);
 
-    await shipmentTransferLogsRepository.createTransferLog({
+    await shipmentEventsRepository.createShipmentEvent({
         shipment_id: shipmentId,
         sequence_no: sequenceNo,
         action: 'deliver_to_recipient',

@@ -11,8 +11,8 @@ jest.mock('../src/modules/user_roles/user_roles.repository', () => ({
     findUserRole: jest.fn(),
 }));
 
-jest.mock('../src/modules/shipments/shipment_transfer_logs.repository', () => ({
-    createTransferLog: jest.fn(),
+jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+    createShipmentEvent: jest.fn(),
     getNextSequenceNo: jest.fn(),
 }));
 
@@ -20,7 +20,7 @@ const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
 const shipmentPackagesRepository = require('../src/modules/shipment_packages/shipment_packages.repository');
 const userRolesRepository = require('../src/modules/user_roles/user_roles.repository');
-const shipmentTransferLogsRepository = require('../src/modules/shipments/shipment_transfer_logs.repository');
+const shipmentEventsRepository = require('../src/modules/shipments/shipment_events.repository');
 
 describe('shipments.service dispatchToDriver Phase 8', () => {
     const shipmentId = '507f1f77bcf86cd799439030';
@@ -256,7 +256,7 @@ describe('shipments.service dispatchToDriver Phase 8', () => {
                 });
                 shipmentsRepository.updateShipmentCustodyTransfer.mockResolvedValue(updatedShipment);
                 shipmentPackagesRepository.findByShipmentId.mockResolvedValue(packages);
-                shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(sequenceNo);
+                shipmentEventsRepository.getNextSequenceNo.mockResolvedValue(sequenceNo);
             }
 
             it('keeps current_status = in_transit after dispatch', async () => {
@@ -367,7 +367,7 @@ describe('shipments.service dispatchToDriver Phase 8', () => {
                 expect(updateCall).not.toHaveProperty('active_assignment');
             });
 
-            it('writes exactly one transfer log with correct fields', async () => {
+            it('writes exactly one shipment event with correct fields', async () => {
                 const shipmentInput = buildShipmentInput();
                 const updatedShipment = buildUpdatedShipment();
                 setupMocks({ shipmentInput, updatedShipment, sequenceNo: 4 });
@@ -380,9 +380,9 @@ describe('shipments.service dispatchToDriver Phase 8', () => {
                     initiated_by_user_id: initiatedByUserId,
                 });
 
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledTimes(1);
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledTimes(1);
 
-                const logCall = shipmentTransferLogsRepository.createTransferLog.mock.calls[0][0];
+                const logCall = shipmentEventsRepository.createShipmentEvent.mock.calls[0][0];
                 expect(logCall).toMatchObject({
                     shipment_id: shipmentId,
                     sequence_no: 4,
@@ -404,7 +404,7 @@ describe('shipments.service dispatchToDriver Phase 8', () => {
                 });
             });
 
-            it('writes transfer log with override_reason when manual_override', async () => {
+            it('writes shipment event with override_reason when manual_override', async () => {
                 const shipmentInput = buildShipmentInput();
                 const updatedShipment = buildUpdatedShipment();
                 setupMocks({ shipmentInput, updatedShipment });
@@ -419,7 +419,7 @@ describe('shipments.service dispatchToDriver Phase 8', () => {
                     initiated_by_user_id: initiatedByUserId,
                 });
 
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledWith(
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledWith(
                     expect.objectContaining({
                         confirmation_method: 'manual_override',
                         override_reason: overrideReason,

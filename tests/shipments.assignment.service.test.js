@@ -11,15 +11,15 @@ jest.mock('../src/modules/user_roles/user_roles.repository', () => ({
     findUserRole: jest.fn(),
 }));
 
-jest.mock('../src/modules/shipments/shipment_transfer_logs.repository', () => ({
-    createTransferLog: jest.fn(),
+jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+    createShipmentEvent: jest.fn(),
 }));
 
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
 const shipmentPackagesRepository = require('../src/modules/shipment_packages/shipment_packages.repository');
 const userRolesRepository = require('../src/modules/user_roles/user_roles.repository');
-const shipmentTransferLogsRepository = require('../src/modules/shipments/shipment_transfer_logs.repository');
+const shipmentEventsRepository = require('../src/modules/shipments/shipment_events.repository');
 
 describe('shipments.service assignment Phase 4', () => {
     const shipmentId = '507f1f77bcf86cd799439030';
@@ -258,8 +258,8 @@ describe('shipments.service assignment Phase 4', () => {
                 { package_tracking_id: '123456789012-01', package_index: 1 },
             ]);
 
-            // Verify transfer log is NOT created during assignment
-            expect(shipmentTransferLogsRepository.createTransferLog).not.toHaveBeenCalled();
+            // Verify shipment event is NOT created during assignment
+            expect(shipmentEventsRepository.createShipmentEvent).not.toHaveBeenCalled();
         });
     });
 
@@ -314,8 +314,8 @@ describe('shipments.service assignment Phase 4', () => {
             expect(result.shipment.status_reason_code).toBe(originalShipment.status_reason_code);
             expect(result.shipment.last_transfer_at).toEqual(originalShipment.last_transfer_at);
 
-            // Verify transfer log is NOT created during unassignment
-            expect(shipmentTransferLogsRepository.createTransferLog).not.toHaveBeenCalled();
+            // Verify shipment event is NOT created during unassignment
+            expect(shipmentEventsRepository.createShipmentEvent).not.toHaveBeenCalled();
         });
     });
 });

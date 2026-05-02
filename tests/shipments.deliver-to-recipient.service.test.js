@@ -7,15 +7,15 @@ jest.mock('../src/modules/shipment_packages/shipment_packages.repository', () =>
     findByShipmentId: jest.fn(),
 }));
 
-jest.mock('../src/modules/shipments/shipment_transfer_logs.repository', () => ({
-    createTransferLog: jest.fn(),
+jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+    createShipmentEvent: jest.fn(),
     getNextSequenceNo: jest.fn(),
 }));
 
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
 const shipmentPackagesRepository = require('../src/modules/shipment_packages/shipment_packages.repository');
-const shipmentTransferLogsRepository = require('../src/modules/shipments/shipment_transfer_logs.repository');
+const shipmentEventsRepository = require('../src/modules/shipments/shipment_events.repository');
 
 describe('shipments.service deliverToRecipient Phase 9', () => {
     const shipmentId = '507f1f77bcf86cd799439030';
@@ -66,7 +66,7 @@ describe('shipments.service deliverToRecipient Phase 9', () => {
         shipmentsRepository.findById.mockResolvedValue(shipmentInput);
         shipmentsRepository.updateShipmentCustodyTransfer.mockResolvedValue(updatedShipment);
         shipmentPackagesRepository.findByShipmentId.mockResolvedValue(packages);
-        shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(sequenceNo);
+        shipmentEventsRepository.getNextSequenceNo.mockResolvedValue(sequenceNo);
     }
 
     beforeEach(() => {
@@ -201,12 +201,12 @@ describe('shipments.service deliverToRecipient Phase 9', () => {
                 });
 
                 expect(result.shipment.current_status).toBe('delivered');
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledWith(
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledWith(
                     expect.objectContaining({ confirmation_method: 'scan' })
                 );
             });
 
-            it('defaults omitted confirmation_method to scan in transfer log', async () => {
+            it('defaults omitted confirmation_method to scan in shipment event', async () => {
                 setupMocks({ shipmentInput: buildShipmentInput(), updatedShipment: buildUpdatedShipment() });
 
                 await shipmentsService.deliverToRecipient(shipmentId, {
@@ -217,7 +217,7 @@ describe('shipments.service deliverToRecipient Phase 9', () => {
                     initiated_by_user_id: initiatedByUserId,
                 });
 
-                const logCall = shipmentTransferLogsRepository.createTransferLog.mock.calls[0][0];
+                const logCall = shipmentEventsRepository.createShipmentEvent.mock.calls[0][0];
                 expect(logCall.confirmation_method).toBe('scan');
             });
 
@@ -232,7 +232,7 @@ describe('shipments.service deliverToRecipient Phase 9', () => {
                     initiated_by_user_id: initiatedByUserId,
                 });
 
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledWith(
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledWith(
                     expect.objectContaining({ confirmation_method: method })
                 );
             });
@@ -248,7 +248,7 @@ describe('shipments.service deliverToRecipient Phase 9', () => {
                     initiated_by_user_id: initiatedByUserId,
                 });
 
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledWith(
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledWith(
                     expect.objectContaining({
                         confirmation_method: 'manual_override',
                         override_reason: 'system_reconciliation',
@@ -256,7 +256,7 @@ describe('shipments.service deliverToRecipient Phase 9', () => {
                 );
             });
 
-            it('stores optional proof_ref in transfer log when provided', async () => {
+            it('stores optional proof_ref in shipment event when provided', async () => {
                 setupMocks({ shipmentInput: buildShipmentInput(), updatedShipment: buildUpdatedShipment() });
 
                 await shipmentsService.deliverToRecipient(shipmentId, {
@@ -267,7 +267,7 @@ describe('shipments.service deliverToRecipient Phase 9', () => {
                     initiated_by_user_id: initiatedByUserId,
                 });
 
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledWith(
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledWith(
                     expect.objectContaining({ proof_ref: 'photo://abc123' })
                 );
             });
@@ -283,7 +283,7 @@ describe('shipments.service deliverToRecipient Phase 9', () => {
                     initiated_by_user_id: initiatedByUserId,
                 });
 
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledWith(
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledWith(
                     expect.objectContaining({ proof_ref: null })
                 );
             });
@@ -330,7 +330,7 @@ describe('shipments.service deliverToRecipient Phase 9', () => {
                 );
             });
 
-            it('writes exactly one transfer log with action = deliver_to_recipient', async () => {
+            it('writes exactly one shipment event with action = deliver_to_recipient', async () => {
                 setupMocks({ shipmentInput: buildShipmentInput(), updatedShipment: buildUpdatedShipment(), sequenceNo: 5 });
 
                 await shipmentsService.deliverToRecipient(shipmentId, {
@@ -341,8 +341,8 @@ describe('shipments.service deliverToRecipient Phase 9', () => {
                     initiated_by_user_id: initiatedByUserId,
                 });
 
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledTimes(1);
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledWith(
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledTimes(1);
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledWith(
                     expect.objectContaining({
                         shipment_id: shipmentId,
                         sequence_no: 5,

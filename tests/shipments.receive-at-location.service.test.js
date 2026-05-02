@@ -11,8 +11,8 @@ jest.mock('../src/modules/locations/locations.service', () => ({
     getLocationById: jest.fn(),
 }));
 
-jest.mock('../src/modules/shipments/shipment_transfer_logs.repository', () => ({
-    createTransferLog: jest.fn(),
+jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+    createShipmentEvent: jest.fn(),
     getNextSequenceNo: jest.fn(),
 }));
 
@@ -20,7 +20,7 @@ const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
 const shipmentPackagesRepository = require('../src/modules/shipment_packages/shipment_packages.repository');
 const locationsService = require('../src/modules/locations/locations.service');
-const shipmentTransferLogsRepository = require('../src/modules/shipments/shipment_transfer_logs.repository');
+const shipmentEventsRepository = require('../src/modules/shipments/shipment_events.repository');
 
 describe('shipments.service receiveAtLocation Phase 6', () => {
     const shipmentId = '507f1f77bcf86cd799439030';
@@ -293,7 +293,7 @@ describe('shipments.service receiveAtLocation Phase 6', () => {
                 shipmentPackagesRepository.findByShipmentId.mockResolvedValue([
                     { package_tracking_id: 'PKG001', package_index: 1 },
                 ]);
-                shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(1);
+                shipmentEventsRepository.getNextSequenceNo.mockResolvedValue(1);
 
                 const result = await shipmentsService.receiveAtLocation(shipmentId, {
                     to_location_id: locationId,
@@ -324,8 +324,8 @@ describe('shipments.service receiveAtLocation Phase 6', () => {
                     })
                 );
 
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledTimes(1);
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledWith(
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledTimes(1);
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledWith(
                     expect.objectContaining({
                         shipment_id: shipmentId,
                         action: 'receive_at_location',
@@ -383,7 +383,7 @@ describe('shipments.service receiveAtLocation Phase 6', () => {
                 shipmentPackagesRepository.findByShipmentId.mockResolvedValue([
                     { package_tracking_id: 'PKG001', package_index: 1 },
                 ]);
-                shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(2);
+                shipmentEventsRepository.getNextSequenceNo.mockResolvedValue(2);
 
                 const overrideReason = 'driver_unable_to_proceed';
 
@@ -398,8 +398,8 @@ describe('shipments.service receiveAtLocation Phase 6', () => {
                 expect(result.shipment.current_holder.holder_type).toBe('location');
                 expect(result.packages).toHaveLength(1);
 
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledTimes(1);
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledWith(
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledTimes(1);
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledWith(
                     expect.objectContaining({
                         confirmation_method: 'manual_override',
                         override_reason: overrideReason,
@@ -452,7 +452,7 @@ describe('shipments.service receiveAtLocation Phase 6', () => {
                 });
                 shipmentsRepository.updateShipmentCustodyTransfer.mockResolvedValue(updatedShipment);
                 shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
-                shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(3);
+                shipmentEventsRepository.getNextSequenceNo.mockResolvedValue(3);
 
                 const result = await shipmentsService.receiveAtLocation(shipmentId, {
                     to_location_id: locationId,
@@ -464,10 +464,10 @@ describe('shipments.service receiveAtLocation Phase 6', () => {
 
                 expect(result.shipment.active_assignment).toEqual(nonNullAssignment);
                 expect(result.shipment.status_reason_code).toBe('in_delivery');
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledTimes(1);
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledTimes(1);
             });
 
-            it('creates transfer log with correct fields', async () => {
+            it('creates shipment event with correct fields', async () => {
                 const driverHolder = {
                     holder_type: 'driver',
                     account_id: accountId,
@@ -501,7 +501,7 @@ describe('shipments.service receiveAtLocation Phase 6', () => {
                 });
                 shipmentsRepository.updateShipmentCustodyTransfer.mockResolvedValue(updatedShipment);
                 shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
-                shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(5);
+                shipmentEventsRepository.getNextSequenceNo.mockResolvedValue(5);
 
                 await shipmentsService.receiveAtLocation(shipmentId, {
                     to_location_id: locationId,
@@ -511,9 +511,9 @@ describe('shipments.service receiveAtLocation Phase 6', () => {
                     initiated_by_user_id: initiatedByUserId,
                 });
 
-                const logCall = shipmentTransferLogsRepository.createTransferLog.mock.calls[0][0];
+                const logCall = shipmentEventsRepository.createShipmentEvent.mock.calls[0][0];
 
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledTimes(1);
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledTimes(1);
                 expect(logCall).toMatchObject({
                     shipment_id: shipmentId,
                     sequence_no: 5,
@@ -535,7 +535,7 @@ describe('shipments.service receiveAtLocation Phase 6', () => {
                 });
             });
 
-            it('handles multiple packages in transfer log', async () => {
+            it('handles multiple packages in shipment event', async () => {
                 const driverHolder = {
                     holder_type: 'driver',
                     account_id: accountId,
@@ -573,7 +573,7 @@ describe('shipments.service receiveAtLocation Phase 6', () => {
                     { package_tracking_id: 'PKG002', package_index: 2 },
                     { package_tracking_id: 'PKG003', package_index: 3 },
                 ]);
-                shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(1);
+                shipmentEventsRepository.getNextSequenceNo.mockResolvedValue(1);
 
                 const result = await shipmentsService.receiveAtLocation(shipmentId, {
                     to_location_id: locationId,
@@ -587,7 +587,7 @@ describe('shipments.service receiveAtLocation Phase 6', () => {
                 expect(result.packages[0].package_tracking_id).toBe('PKG001');
                 expect(result.packages[1].package_tracking_id).toBe('PKG002');
                 expect(result.packages[2].package_tracking_id).toBe('PKG003');
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledTimes(1);
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledTimes(1);
             });
         });
 
@@ -631,7 +631,7 @@ describe('shipments.service receiveAtLocation Phase 6', () => {
                 shipmentPackagesRepository.findByShipmentId.mockResolvedValue([
                     { package_tracking_id: 'PKG001', package_index: 1 },
                 ]);
-                shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(1);
+                shipmentEventsRepository.getNextSequenceNo.mockResolvedValue(1);
             }
 
             it('allows logistics account to receive a network request_pickup shipment not previously linked', async () => {
@@ -699,7 +699,7 @@ describe('shipments.service receiveAtLocation Phase 6', () => {
                 );
             });
 
-            it('writes exactly one receive_at_location transfer log with from=driver, to=new location, and timestamps', async () => {
+            it('writes exactly one receive_at_location shipment event with from=driver, to=new location, and timestamps', async () => {
                 const claimable = buildClaimableShipment();
                 shipmentsRepository.findById.mockResolvedValue(claimable);
                 mockClaimSuccess(ACTIVE_ID);
@@ -712,8 +712,8 @@ describe('shipments.service receiveAtLocation Phase 6', () => {
                     initiated_by_user_id: initiatedByUserId,
                 });
 
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledTimes(1);
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledWith(
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledTimes(1);
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledWith(
                     expect.objectContaining({
                         shipment_id: shipmentId,
                         action: 'receive_at_location',

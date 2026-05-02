@@ -11,8 +11,8 @@ jest.mock('../src/modules/accounts/accounts.service', () => ({
     getAccountById: jest.fn(),
 }));
 
-jest.mock('../src/modules/shipments/shipment_transfer_logs.repository', () => ({
-    createTransferLog: jest.fn(),
+jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+    createShipmentEvent: jest.fn(),
     getNextSequenceNo: jest.fn(),
 }));
 
@@ -20,7 +20,7 @@ const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
 const shipmentPackagesRepository = require('../src/modules/shipment_packages/shipment_packages.repository');
 const accountsService = require('../src/modules/accounts/accounts.service');
-const shipmentTransferLogsRepository = require('../src/modules/shipments/shipment_transfer_logs.repository');
+const shipmentEventsRepository = require('../src/modules/shipments/shipment_events.repository');
 
 describe('shipments.service handoverToAccount Phase 7', () => {
     const shipmentId = '507f1f77bcf86cd799439030';
@@ -308,7 +308,7 @@ describe('shipments.service handoverToAccount Phase 7', () => {
                 });
                 shipmentsRepository.updateShipmentCustodyTransfer.mockResolvedValue(updatedShipment);
                 shipmentPackagesRepository.findByShipmentId.mockResolvedValue(packages);
-                shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(sequenceNo);
+                shipmentEventsRepository.getNextSequenceNo.mockResolvedValue(sequenceNo);
             }
 
             it('keeps current_status = in_transit after handover', async () => {
@@ -429,7 +429,7 @@ describe('shipments.service handoverToAccount Phase 7', () => {
                 expect(result.shipment.status_reason_code).toBe('in_delivery');
             });
 
-            it('writes exactly one transfer log with correct fields', async () => {
+            it('writes exactly one shipment event with correct fields', async () => {
                 const shipmentInput = buildShipmentInput();
                 const updatedShipment = buildUpdatedShipment();
                 setupMocks({ shipmentInput, updatedShipment, sequenceNo: 3 });
@@ -442,9 +442,9 @@ describe('shipments.service handoverToAccount Phase 7', () => {
                     initiated_by_user_id: initiatedByUserId,
                 });
 
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledTimes(1);
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledTimes(1);
 
-                const logCall = shipmentTransferLogsRepository.createTransferLog.mock.calls[0][0];
+                const logCall = shipmentEventsRepository.createShipmentEvent.mock.calls[0][0];
                 expect(logCall).toMatchObject({
                     shipment_id: shipmentId,
                     sequence_no: 3,
@@ -466,7 +466,7 @@ describe('shipments.service handoverToAccount Phase 7', () => {
                 });
             });
 
-            it('writes transfer log with override_reason when manual_override', async () => {
+            it('writes shipment event with override_reason when manual_override', async () => {
                 const shipmentInput = buildShipmentInput();
                 const updatedShipment = buildUpdatedShipment();
                 setupMocks({ shipmentInput, updatedShipment, sequenceNo: 1 });
@@ -481,8 +481,8 @@ describe('shipments.service handoverToAccount Phase 7', () => {
                     initiated_by_user_id: initiatedByUserId,
                 });
 
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledTimes(1);
-                expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledWith(
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledTimes(1);
+                expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledWith(
                     expect.objectContaining({
                         confirmation_method: 'manual_override',
                         override_reason: overrideReason,
@@ -564,7 +564,7 @@ describe('shipments.service handoverToAccount Phase 7', () => {
                     active_assignment: null,
                 });
                 shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
-                shipmentTransferLogsRepository.getNextSequenceNo.mockResolvedValue(1);
+                shipmentEventsRepository.getNextSequenceNo.mockResolvedValue(1);
 
                 const result = await shipmentsService.handoverToAccount(shipmentId, {
                     to_account_id: fulfillmentReceiverId,

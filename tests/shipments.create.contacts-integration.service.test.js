@@ -5,8 +5,8 @@ jest.mock('../src/modules/shipments/shipments.repository', () => ({
     createShipment: jest.fn(),
 }));
 
-jest.mock('../src/modules/shipments/shipment_transfer_logs.repository', () => ({
-    createTransferLog: jest.fn(),
+jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+    createShipmentEvent: jest.fn(),
 }));
 
 jest.mock('../src/modules/shipment_packages/shipment_packages.repository', () => ({
@@ -51,7 +51,7 @@ jest.mock('../src/modules/users/users.repository', () => ({
 
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
-const shipmentTransferLogsRepository = require('../src/modules/shipments/shipment_transfer_logs.repository');
+const shipmentEventsRepository = require('../src/modules/shipments/shipment_events.repository');
 const shipmentPackagesRepository = require('../src/modules/shipment_packages/shipment_packages.repository');
 const accountsService = require('../src/modules/accounts/accounts.service');
 const destinationsRepository = require('../src/modules/destinations/destinations.repository');
@@ -128,7 +128,7 @@ describe('shipments.service.createShipment contact integration', () => {
             _id: SHIPMENT_ID,
             ...data,
         }));
-        shipmentTransferLogsRepository.createTransferLog.mockResolvedValue({ _id: 'log-1' });
+        shipmentEventsRepository.createShipmentEvent.mockResolvedValue({ _id: 'log-1' });
         shipmentPackagesRepository.createMany.mockResolvedValue([
             { _id: 'pkg-1', package_index: 1, package_tracking_id: '123456789012-01' },
         ]);
@@ -391,7 +391,7 @@ describe('shipments.service.createShipment contact integration', () => {
                 account_id: ACTIVE_ACCOUNT_ID,
             })
         );
-        expect(shipmentTransferLogsRepository.createTransferLog).toHaveBeenCalledTimes(1);
+        expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledTimes(1);
     });
 
     describe('sender_external_id / recipient_external_id', () => {

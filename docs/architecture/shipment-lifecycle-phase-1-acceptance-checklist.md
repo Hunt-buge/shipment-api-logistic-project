@@ -2,7 +2,7 @@
 
 ## Phase 1 Intent
 
-Phase 1 is a contract-foundation phase only. It exists to lock the shipment vocabulary, schema surface, validation, messages, transfer-log foundation, and documentation before any deeper lifecycle behavior is implemented.
+Phase 1 is a contract-foundation phase only. It exists to lock the shipment vocabulary, schema surface, validation, messages, `shipment_events` foundation, and documentation before any deeper lifecycle behavior is implemented.
 
 ## Required In Scope
 
@@ -14,7 +14,7 @@ Phase 1 is a contract-foundation phase only. It exists to lock the shipment voca
   - `handover_method = request_pickup | drop_off`
 - Validation uses only the new contract and rejects retired values.
 - Shared message keys and readable messages are aligned with the new contract.
-- Transfer log model and repository exist as a foundation only.
+- `shipment_events` model and repository exist as a foundation only.
 - Architecture and contract documents are updated to the new vocabulary.
 - Narrow tests cover the Phase 1 contract surface.
 
@@ -45,8 +45,8 @@ Acceptance requires all of the following to be true in the touched shipment surf
 
 - `src/modules/shipments/shipments.model.js`
 - `src/modules/shipments/shipments.validation.js`
-- `src/modules/shipments/shipment_transfer_logs.model.js`
-- `src/modules/shipments/shipment_transfer_logs.repository.js`
+- `src/modules/shipments/shipment_events.model.js`
+- `src/modules/shipments/shipment_events.repository.js`
 - `src/modules/shipments/shipments.controller.js`
 - `src/config/messageKeys.shared.json`
 - `src/utils/responseMessages.js`
