@@ -1521,6 +1521,193 @@ function resolveScannerAction() {
     return null;
 }
 
+// ------------------------------------------------------------------
+// V3 Phase 2A — recordShipmentEvent
+// ------------------------------------------------------------------
+//
+// Phase 2A is a thin command boundary. Per
+// `docs/architecture/shipment-lifecycle-v3-phase-2a-event-command-plan.md`
+// it appends exactly one `shipment_events` row per accepted command and
+// does NOT compute or persist projection. It must not mutate
+// `current_status`, `current_holder`, `current_account_id`, or
+// `planned_account_id`.
+//
+// Account standing in Phase 2A comes ONLY from the shipment's account
+// responsibility fields (origin / current / planned). Sender / recipient
+// custody, contact identity, and company-name metadata never grant
+// command authority.
+
+const PHASE_2A_EVENT_TYPES_SET = new Set([
+    'picked_up',
+    'transferred',
+    'out_for_delivery',
+    'delivered',
+]);
+
+const PHASE_2A_CONFIRMATION_STATES_SET = new Set(['reported', 'confirmed']);
+
+const PHASE_2A_HOLDER_TYPES_SET = new Set([
+    'account',
+    'driver',
+    'location',
+    'partner',
+    'sender',
+    'recipient',
+]);
+
+const MAX_EVENT_SEQUENCE_RETRIES = 5;
+
+function defensiveValidateHolder(holder, label) {
+    if (!holder || typeof holder !== 'object') {
+        throw new Error(`shipment_event_${label}_required`);
+    }
+    if (!PHASE_2A_HOLDER_TYPES_SET.has(holder.holder_type)) {
+        throw new Error(`shipment_event_${label}_holder_type_invalid`);
+    }
+    if (holder.holder_type === 'account' && !holder.account_id) {
+        throw new Error(`shipment_event_${label}_account_id_required`);
+    }
+    if (holder.holder_type === 'driver' && !holder.user_id) {
+        throw new Error(`shipment_event_${label}_user_id_required`);
+    }
+    if (holder.holder_type === 'location' && !holder.location_id) {
+        throw new Error(`shipment_event_${label}_location_id_required`);
+    }
+    if (holder.holder_type === 'partner' && !holder.partner_id) {
+        throw new Error(`shipment_event_${label}_partner_id_required`);
+    }
+    if (
+        (holder.holder_type === 'sender' || holder.holder_type === 'recipient')
+        && (holder.account_id || holder.location_id || holder.partner_id)
+    ) {
+        throw new Error(`shipment_event_${label}_person_holder_authority_forbidden`);
+    }
+}
+
+function buildHolderSnapshot(holder) {
+    const snapshot = { holder_type: holder.holder_type };
+    if (holder.account_id) snapshot.account_id = holder.account_id;
+    if (holder.location_id) snapshot.location_id = holder.location_id;
+    if (holder.partner_id) snapshot.partner_id = holder.partner_id;
+    if (holder.contact_id) snapshot.contact_id = holder.contact_id;
+    if (holder.user_id) snapshot.user_id = holder.user_id;
+    return snapshot;
+}
+
+// Active account has standing iff it matches one of the shipment's account
+// responsibility fields. Sender, recipient, contact, and company-name
+// references are intentionally not considered.
+function hasAccountStanding(shipment, accountId) {
+    if (!accountId) return false;
+    const target = String(accountId);
+    return [
+        shipment.origin_account_id,
+        shipment.current_account_id,
+        shipment.planned_account_id,
+    ].some((id) => id != null && String(id) === target);
+}
+
+async function recordShipmentEvent(shipmentId, payload, { account, initiated_by_user_id } = {}) {
+    if (!shipmentId) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+    if (!payload || typeof payload !== 'object') {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const { event_type, confirmation_state, from_holder, to_holder, corrects_event_id } = payload;
+
+    // Defensive command-shape validation. The route validator catches this
+    // first, but the service must independently enforce v3 contract limits
+    // because it can also be called from internal callers/tests.
+    if (!PHASE_2A_EVENT_TYPES_SET.has(event_type)) {
+        throw new Error('shipment_event_event_type_invalid');
+    }
+    if (!PHASE_2A_CONFIRMATION_STATES_SET.has(confirmation_state)) {
+        throw new Error('shipment_event_confirmation_state_invalid');
+    }
+    if (corrects_event_id !== undefined && corrects_event_id !== null) {
+        throw new Error('shipment_event_corrects_event_id_forbidden');
+    }
+    defensiveValidateHolder(from_holder, 'from_holder');
+    defensiveValidateHolder(to_holder, 'to_holder');
+
+    if (!account || !account._id) {
+        throw new Error('shipment_event_no_standing');
+    }
+    if (!initiated_by_user_id) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const shipment = await shipmentsRepository.findById(shipmentId);
+    if (!shipment) {
+        throw new Error('shipment_not_found');
+    }
+
+    if (!hasAccountStanding(shipment, account._id)) {
+        throw new Error('shipment_event_no_standing');
+    }
+
+    const reportedByAccountId = String(account._id);
+    const session = await mongoose.startSession();
+    let recordedEvent = null;
+
+    try {
+        for (let attempt = 0; attempt < MAX_EVENT_SEQUENCE_RETRIES; attempt += 1) {
+            try {
+                await session.withTransaction(async () => {
+                    const sequenceNo = await shipmentEventsRepository.getNextSequenceNo(
+                        shipment._id,
+                        { session }
+                    );
+
+                    recordedEvent = await shipmentEventsRepository.createShipmentEvent(
+                        {
+                            shipment_id: shipment._id,
+                            sequence_no: sequenceNo,
+                            event_type,
+                            from_holder: buildHolderSnapshot(from_holder),
+                            to_holder: buildHolderSnapshot(to_holder),
+                            confirmation_state,
+                            corrects_event_id: null,
+                            initiated_by_user_id,
+                            reported_by_account_id: reportedByAccountId,
+                        },
+                        { session }
+                    );
+                });
+                break;
+            } catch (error) {
+                // Concurrent commands may race the unique
+                // (shipment_id, sequence_no) index. Retry the whole
+                // transaction a small bounded number of times. After the
+                // final attempt, surface a stable sequence-conflict error
+                // so the caller can map to 409.
+                if (
+                    isDuplicateKeyError(error)
+                    && error.keyPattern
+                    && Object.prototype.hasOwnProperty.call(error.keyPattern, 'sequence_no')
+                ) {
+                    if (attempt + 1 >= MAX_EVENT_SEQUENCE_RETRIES) {
+                        throw new Error('shipment_event_sequence_conflict');
+                    }
+                    recordedEvent = null;
+                    continue;
+                }
+                throw error;
+            }
+        }
+    } finally {
+        await session.endSession();
+    }
+
+    if (!recordedEvent) {
+        throw new Error('shipment_event_sequence_conflict');
+    }
+
+    return recordedEvent;
+}
+
 module.exports = {
     createShipment,
     generateLabels,
@@ -1530,4 +1717,5 @@ module.exports = {
     unassignShipment,
     listShipments,
     resolveScannerAction,
+    recordShipmentEvent,
 };
