@@ -135,9 +135,14 @@ It answers:
 - driver
 - location
 - partner
-- contact
+- sender
 - recipient
 - unknown or unresolved holder
+
+Sender and recipient are lifecycle holder meanings.
+They may reference underlying contact records, but `contact` itself is not a lifecycle holder type.
+Use `sender` when custody remains with the sender side.
+Use `recipient` when custody has reached the recipient side.
 
 Location and partner references have separate meanings:
 
@@ -335,9 +340,12 @@ Actors may be:
 - driver
 - location-backed
 - partner company
-- contact
+- sender
 - recipient
 - unknown or unresolved
+
+Contacts remain account-scoped person records that may be referenced by sender or recipient holder snapshots through `contact_id`.
+Do not treat generic contact as a lifecycle actor or holder type.
 
 Do not require every actor to be a Shanoo user.
 
