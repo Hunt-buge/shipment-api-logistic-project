@@ -79,7 +79,7 @@ Decision: lifecycle services must append a shipment-event row, recompute project
 
 The current model uses `confirmation_method` values like `scan`, `otp`, `signature`, and `manual_override`. V3 requires `confirmation_state` on events.
 
-Decision: add `confirmation_state` as the canonical event state with only `reported`, `confirmed`, and `disputed`. Keep proof/method fields only as evidence metadata, not lifecycle state.
+Decision: add `confirmation_state` as the canonical event state with `reported`, `confirmed`, `rejected`, `disputed`, and `corrected`. Keep proof/method fields only as evidence metadata, not lifecycle state.
 
 ### Conflict: Corrections And Disputes Do Not Exist
 
@@ -155,14 +155,16 @@ Use exactly:
 ```text
 reported
 confirmed
+rejected
 disputed
+corrected
 ```
 
 Rules:
 
 - Do not use `unconfirmed`.
-- Do not use `corrected` as a `confirmation_state`; correction is represented by `event_type = corrected` plus `corrects_event_id`.
-- Do not use `rejected` in Phase 1 unless a later locked decision adds rejection semantics separately from dispute.
+- `corrected` may be used as `confirmation_state` on the event being superseded; correction rows still use `event_type = corrected` plus `corrects_event_id`.
+- `rejected` is a canonical event confirmation state and is distinct from `disputed`.
 
 #### Holder types
 
@@ -246,7 +248,7 @@ Rules:
 - Shipment-event rows can represent the canonical v3 event type set and no endpoint-specific event types.
 - Movement events can represent custody movement using only `from_holder` and `to_holder`.
 - `transferred` is the only generic custody movement event type.
-- `confirmation_state` allows only `reported`, `confirmed`, and `disputed`.
+- `confirmation_state` allows only `reported`, `confirmed`, `rejected`, `disputed`, and `corrected`.
 - `contact` is not present in v3 holder constants.
 - `sender` and `recipient` are explicit v3 holder types backed by `contact_id` where a contact record exists.
 - `status_before`, `status_after`, and `occurred_at` are not part of the v3 event contract.
@@ -495,7 +497,7 @@ These should not be patched to preserve old behavior. They should be replaced wi
 - Shipment projection is always derived from ordered shipment-event rows.
 - V3 event types are exactly: `created`, `picked_up`, `transferred`, `out_for_delivery`, `delivery_attempted`, `delivered`, `delivery_failed`, `return_started`, `returned`, `corrected`, `disputed`.
 - Movement is represented through `from_holder` and `to_holder`; `transferred` is the only generic custody movement event.
-- `confirmation_state` exists on event rows and only allows `reported`, `confirmed`, and `disputed`.
+- `confirmation_state` exists on event rows and only allows `reported`, `confirmed`, `rejected`, `disputed`, and `corrected`.
 - `confirmation_state` does not live on shipment status/current holder.
 - `awaiting_pickup` is supported in model, validation, projection, messages, and formatting.
 - Holder snapshots support account, driver, location, partner, sender, recipient, and optional unknown/unresolved holders.

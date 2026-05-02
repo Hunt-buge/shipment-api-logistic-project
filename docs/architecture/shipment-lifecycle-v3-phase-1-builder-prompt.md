@@ -162,14 +162,16 @@ Use exactly:
 ```text
 reported
 confirmed
+rejected
 disputed
+corrected
 ```
 
 Rules:
 
 - Do not use `unconfirmed`.
-- Do not use `corrected` as a confirmation state.
-- Do not use `rejected` in Phase 1.
+- `corrected` may be used as `confirmation_state` on the event being superseded; correction rows still use `event_type = corrected` plus `corrects_event_id`.
+- `rejected` is a canonical event confirmation state and is distinct from `disputed`.
 - Do not keep old confirmation/proof/method payload fields in the v3 lifecycle event contract to preserve existing flows. If old services still write those fields, update the writes to the v3 event contract or let the old workflow tests fail for later phases.
 
 ### Holder types
