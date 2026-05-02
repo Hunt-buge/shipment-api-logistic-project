@@ -4,6 +4,28 @@ Use this prompt to implement only Phase 1 of Shipment Lifecycle v3 in `shanoo-ap
 
 Do not implement Phase 2 or later. Do not add projection behavior, event-command endpoints, correction/dispute workflows, scanner behavior, portal behavior, mobile behavior, or compatibility bridges.
 
+## Strict v3 Enforcement Rule
+
+This phase intentionally breaks legacy lifecycle behavior.
+
+Do not:
+
+- preserve old payload shapes
+- translate `action` to `event_type`
+- support both old and new holder types
+- keep `recipient` anywhere in lifecycle logic
+- keep `status_before`, `status_after`, or `occurred_at`
+- add compatibility flags or fallback paths
+
+If existing services, tests, or flows break due to these changes:
+
+- update them only to align with the v3 Phase 1 contract, or
+- allow them to fail for later phases
+
+Do not introduce temporary compatibility logic.
+
+Phase 1 defines the new lifecycle truth. All existing code must conform to it. The implementation is expected to proceed from the v3 perspective through the remaining lifecycle phases; legacy behavior is not a constraint.
+
 ## Builder Role
 
 You are implementing a narrow backend contract-foundation change.
@@ -70,7 +92,7 @@ Docs, only if needed:
 
 ## Files Out Of Scope
 
-Do not modify these unless a Phase 1 compile/test failure proves a tiny compatibility edit is required:
+Do not modify these unless they still emit or depend on old lifecycle fields and must be updated to conform to the v3 Phase 1 contract:
 
 - `src/modules/shipments/shipments.routes.js`
 - lifecycle action endpoint handlers beyond message/formatting alignment
@@ -147,7 +169,7 @@ Rules:
 - Do not use `unconfirmed`.
 - Do not use `corrected` as a confirmation state.
 - Do not use `rejected` in Phase 1.
-- Existing proof/method fields may remain only if clearly treated as evidence metadata, not lifecycle state. Prefer excluding them from the v3 event contract unless a focused test or existing code path forces a temporary metadata-only field.
+- Do not keep old confirmation/proof/method payload fields in the v3 lifecycle event contract to preserve existing flows. If old services still write those fields, update the writes to the v3 event contract or let the old workflow tests fail for later phases.
 
 ### Holder types
 
@@ -170,6 +192,7 @@ unresolved
 
 Rules:
 
+- `recipient` must not appear anywhere in v3 lifecycle constants, holder snapshots, lifecycle validation, lifecycle event payloads, lifecycle event tests, or lifecycle current-holder projection logic.
 - Remove `recipient` from v3 holder constants.
 - Do not model `recipient` as current holder in Phase 1.
 - Keep partner and location structurally distinct.
@@ -272,6 +295,8 @@ Do not accept both old and new field names.
 
 Do not silently translate legacy lifecycle values.
 
+Do not keep old payload fields or old holder types to preserve old service/test compatibility.
+
 ## Explicit Non-Goals
 
 Do not implement:
@@ -292,7 +317,7 @@ Do not implement:
 - fallback mapping from `action` to `event_type`
 - fallback mapping from old holder/status fields
 
-If existing tests fail because they assert old lifecycle behavior, do not patch old behavior back in. Either update only the Phase 1 contract expectation or leave broader workflow rewrites for later phases.
+If existing tests fail because they assert old lifecycle behavior, do not patch old behavior back in. Update those tests only to assert the v3 Phase 1 contract, or let broader workflow tests fail for later phases.
 
 ## Implementation Order
 
@@ -336,6 +361,7 @@ Expected result:
 - No v3 event model/repository contract references to removed event fields.
 - No endpoint-specific event types in v3 constants/model/tests.
 - No `recipient` in v3 holder constants/model/validation surface.
+- No `recipient` in lifecycle event payloads, lifecycle current-holder projection logic, or lifecycle tests except historical documentation explicitly describing removed behavior.
 
 ## Acceptance Evidence To Return
 
@@ -348,14 +374,14 @@ Return a concise implementation summary with:
 - confirmation that `shipment_events` remains the physical collection
 - confirmation that `action`, `status_before`, `status_after`, and `occurred_at` are not in the v3 event contract
 - confirmation that `recipient` is not a v3 holder type
-- any known residual old lifecycle code left intentionally for later phases
+- confirmation that no temporary compatibility logic was introduced
+- any known old workflow tests or flows left failing because they require later v3 phases, not compatibility restoration
 
 ## Stop Conditions
 
 Stop and ask for direction only if:
 
 - the live repo contradicts the v3 implementation plan in a way that would require changing Phase 2+ behavior to make Phase 1 pass
-- existing production data compatibility becomes unavoidable
 - tests require implementing projection/commands/corrections/disputes to pass
 - the branch contains unrelated dirty changes that would be mixed into the Phase 1 implementation
 
