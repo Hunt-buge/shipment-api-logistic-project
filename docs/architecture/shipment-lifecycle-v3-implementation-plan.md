@@ -33,14 +33,14 @@ The implementation plan below treats `shipment_events` as the physical collectio
 - `src/modules/shipments/shipments.model.js` stores mutable projection fields directly: `current_status`, `current_holder`, `active_assignment`, `status_reason_code`, and `last_transfer_at`.
 - The status enum is missing `awaiting_pickup`.
 - The holder enum only supports `account`, `location`, `driver`, and `recipient`.
-- The holder shape is missing partner, contact, and unresolved/unknown references.
+- The holder shape is missing partner, sender, recipient, contact-backed holder references, and unresolved/unknown references.
 
 ### Current Shipment Events Model
 
 - `src/modules/shipments/shipment_events.model.js` is the current history table (renamed from `shipment_transfer_logs.model.js`).
 - It already has ordered rows through `sequence_no`.
 - It stores `action`, `from_holder`, `to_holder`, `status_before`, `status_after`, `initiated_by_user_id`, proof fields, and timestamps.
-- It lacks v3 `event_type`, `confirmation_state`, correction/dispute relationships, partner/contact/unresolved holders, and a projection role.
+- It lacks v3 `event_type`, `confirmation_state`, correction/dispute relationships, partner/sender/recipient/unresolved holders, contact-backed holder references, and a projection role.
 - `status_before`, `status_after`, and `occurred_at` should not be carried into the v3 event contract. Lifecycle state must be derived from event history, not stored per event.
 
 ### Current Service Behavior
@@ -79,7 +79,7 @@ Decision: lifecycle services must append a shipment-event row, recompute project
 
 The current model uses `confirmation_method` values like `scan`, `otp`, `signature`, and `manual_override`. V3 requires `confirmation_state` on events.
 
-Decision: add `confirmation_state` as the canonical event state with only `reported`, `confirmed`, and `disputed`. Keep proof/method fields only as evidence metadata, not lifecycle state.
+Decision: add `confirmation_state` as the canonical event state with `reported`, `confirmed`, `rejected`, `disputed`, and `corrected`. Keep proof/method fields only as evidence metadata, not lifecycle state.
 
 ### Conflict: Corrections And Disputes Do Not Exist
 
@@ -89,7 +89,7 @@ Decision: model correction as a `corrected` event type with `corrects_event_id`.
 
 ### Conflict: Holder Shape Is Too Narrow
 
-V3 holder types are `account`, `driver`, `location`, `partner`, and `contact`. `unknown` / `unresolved` may be added only if required by the lifecycle document. `recipient` is not a v3 holder type for Phase 1.
+V3 holder types are `account`, `driver`, `location`, `partner`, `sender`, and `recipient`. `unknown` / `unresolved` may be added only if required by the lifecycle document. `contact` is not a v3 lifecycle holder type for Phase 1.
 
 Decision: expand holder snapshots on both shipment projection and shipment-event rows. Do not use location as partner, and do not require partner plus location for the same holder.
 
@@ -155,14 +155,16 @@ Use exactly:
 ```text
 reported
 confirmed
+rejected
 disputed
+corrected
 ```
 
 Rules:
 
 - Do not use `unconfirmed`.
-- Do not use `corrected` as a `confirmation_state`; correction is represented by `event_type = corrected` plus `corrects_event_id`.
-- Do not use `rejected` in Phase 1 unless a later locked decision adds rejection semantics separately from dispute.
+- `corrected` may be used as `confirmation_state` on the event being superseded; correction rows still use `event_type = corrected` plus `corrects_event_id`.
+- `rejected` is a canonical event confirmation state and is distinct from `disputed`.
 
 #### Holder types
 
@@ -173,7 +175,8 @@ account
 driver
 location
 partner
-contact
+sender
+recipient
 ```
 
 Optional only if required by the lifecycle document:
@@ -186,15 +189,17 @@ unresolved
 Remove from v3 holder constants:
 
 ```text
-recipient
+contact
 ```
 
 Rules:
 
 - A location is an account-owned physical facility/place.
 - A partner is an account-scoped organization/actor reference.
-- A contact is an account-scoped person/contact reference.
-- Do not use `recipient` as a holder type in Phase 1. Recipient delivery should be represented by a delivery event and projection rules, not by projecting current holder to `recipient`.
+- `sender` and `recipient` are explicit lifecycle holder types.
+- Contacts remain the underlying data source for sender/recipient people and are referenced through `contact_id`.
+- Do not use generic `contact` with a role flag as a lifecycle holder type.
+- Do not model sender or recipient custody as `holder_type = contact` plus role metadata.
 
 #### Event fields
 
@@ -234,7 +239,7 @@ Rules:
 - Evolve `shipment_events.model.js` around the canonical v3 event contract.
 - Keep the physical collection name `shipment_events`.
 - Replace action-style `action` semantics with `event_type` semantics.
-- Expand holder snapshots for account, driver, location, partner, contact, and optional unknown/unresolved.
+- Expand holder snapshots for account, driver, location, partner, sender, recipient, and optional unknown/unresolved.
 - Remove v3 dependency on per-event `status_before`, `status_after`, and `occurred_at`.
 - Keep `corrects_event_id` as the correction link required for projection logic.
 
@@ -243,8 +248,9 @@ Rules:
 - Shipment-event rows can represent the canonical v3 event type set and no endpoint-specific event types.
 - Movement events can represent custody movement using only `from_holder` and `to_holder`.
 - `transferred` is the only generic custody movement event type.
-- `confirmation_state` allows only `reported`, `confirmed`, and `disputed`.
-- `recipient` is not present in v3 holder constants.
+- `confirmation_state` allows only `reported`, `confirmed`, `rejected`, `disputed`, and `corrected`.
+- `contact` is not present in v3 holder constants.
+- `sender` and `recipient` are explicit v3 holder types backed by `contact_id` where a contact record exists.
 - `status_before`, `status_after`, and `occurred_at` are not part of the v3 event contract.
 - Partner and location holder references are structurally distinct.
 
@@ -254,7 +260,8 @@ Rules:
 - No old holder aliases such as `branch` or `operations` in v3 constants.
 - No endpoint-specific event types.
 - No `unconfirmed` confirmation state.
-- No `recipient` holder type.
+- No generic `contact` holder type.
+- No sender/recipient holder represented as `contact` plus role metadata.
 - No fallback from missing v3 fields to old shipment-event semantics.
 
 ### Phase 2: Build Projection Engine Over Shipment Events
@@ -317,7 +324,7 @@ Rules:
 
 - Every lifecycle change creates a shipment-event row first.
 - Projection after the command is computed from event history.
-- Partner, location, account, driver, contact, and optional unresolved holder validation is explicit by holder type.
+- Partner, location, account, driver, sender, recipient, and optional unresolved holder validation is explicit by holder type.
 - Old action concepts like receive-at-location and dispatch-to-driver are represented through `event_type = transferred` with appropriate `from_holder` and `to_holder`.
 
 #### Not allowed
@@ -356,7 +363,7 @@ Rules:
 - Keep shipment reads/lists powered by stored projection fields, but guarantee those fields are produced only by the event projection engine.
 - Add event history read support if needed, likely `GET /shipments/:id/events`.
 - Update scanner-result behavior so it returns v3 event command actions, not old `/pickup-from-sender` actions.
-- Update status and holder formatting for `awaiting_pickup`, partner, contact, and optional unresolved holders.
+- Update status and holder formatting for `awaiting_pickup`, partner, sender, recipient, and optional unresolved holders.
 - Expose dispute/unverified projection state where the architecture requires it.
 
 #### Acceptance criteria
@@ -456,13 +463,14 @@ These should not be patched to preserve old behavior. They should be replaced wi
 
 - Creation by holder account creates a confirmed initial event row in `shipment_events`.
 - Creation without physical holder creates explicit `awaiting_pickup` or another explicitly defined initial projection. No ambiguity.
+- `awaiting_pickup` is tested as a first-confirmed-physical-custody boundary, not as a `handover_method = request_pickup` branch; customer drop-off, logistics pickup, internal fleet pickup, and other first-custody paths can all start from it.
 - Later valid event overrides earlier event.
 - Event type `transferred` changes custody only through `from_holder` and `to_holder`.
 - Corrected event is skipped by projection.
 - Disputed event does not override last accepted holder.
 - Partner holder does not require location.
 - Location holder does not require partner.
-- Contact and optional unresolved holders do not collapse to account.
+- Sender, recipient, and optional unresolved holders do not collapse to account.
 - Old lifecycle endpoints do not mutate lifecycle.
 - No service lifecycle path calls `updateShipmentCustodyTransfer` directly.
 
@@ -476,7 +484,8 @@ These should not be patched to preserve old behavior. They should be replaced wi
 - No compatibility bridge from old action payloads to v3 event commands.
 - No endpoint-specific event types such as `receive_at_location` or `dispatch_to_driver`.
 - No per-event `status_before` or `status_after` in the v3 event contract.
-- No `recipient` holder type in the v3 holder contract.
+- No generic `contact` holder type in the v3 holder contract.
+- No sender/recipient holder modeled as generic contact plus role metadata.
 - No merging partners and locations.
 - No making partner linkage imply participation, confirmation, dispute rights, or visibility.
 - No portal/mobile implementation in this backend plan.
@@ -488,11 +497,12 @@ These should not be patched to preserve old behavior. They should be replaced wi
 - Shipment projection is always derived from ordered shipment-event rows.
 - V3 event types are exactly: `created`, `picked_up`, `transferred`, `out_for_delivery`, `delivery_attempted`, `delivered`, `delivery_failed`, `return_started`, `returned`, `corrected`, `disputed`.
 - Movement is represented through `from_holder` and `to_holder`; `transferred` is the only generic custody movement event.
-- `confirmation_state` exists on event rows and only allows `reported`, `confirmed`, and `disputed`.
+- `confirmation_state` exists on event rows and only allows `reported`, `confirmed`, `rejected`, `disputed`, and `corrected`.
 - `confirmation_state` does not live on shipment status/current holder.
 - `awaiting_pickup` is supported in model, validation, projection, messages, and formatting.
-- Holder snapshots support account, driver, location, partner, contact, and optional unknown/unresolved holders.
-- `recipient` is not a v3 holder type.
+- Holder snapshots support account, driver, location, partner, sender, recipient, and optional unknown/unresolved holders.
+- `contact` is not a v3 holder type.
+- Sender and recipient holder snapshots reference contacts through `contact_id` where a contact record exists.
 - Locations and partners remain separate concepts in schema, validation, projection, and response formatting.
 - Corrections append rows and preserve original history through `event_type = corrected` and `corrects_event_id`.
 - Disputes append rows and prevent disputed events from overriding accepted projection.
@@ -507,7 +517,7 @@ The Phase 1 simplification does not break the v3 model, but it creates three exp
 
 1. Removing `status_before` and `status_after` means Phase 2 must define status projection fully from event type order and holder movement.
 2. Removing `occurred_at` means Phase 2 must use `sequence_no` as authoritative ordering and `created_at` only as the document timestamp until a later decision introduces operational occurrence time.
-3. Removing `recipient` as a holder means delivery projection must not set `current_holder.holder_type = recipient`; delivered state must be represented through status projection from delivery events.
+3. Removing generic `contact` as a holder means sender/recipient projection must use explicit `sender` or `recipient` holder types with `contact_id` as the underlying data reference where available.
 
 These are acceptable constraints, not blockers.
 
