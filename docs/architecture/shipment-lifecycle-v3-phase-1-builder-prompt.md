@@ -1,0 +1,362 @@
+# Shipment Lifecycle v3 Phase 1 Builder Prompt
+
+Use this prompt to implement only Phase 1 of Shipment Lifecycle v3 in `shanoo-api`.
+
+Do not implement Phase 2 or later. Do not add projection behavior, event-command endpoints, correction/dispute workflows, scanner behavior, portal behavior, mobile behavior, or compatibility bridges.
+
+## Builder Role
+
+You are implementing a narrow backend contract-foundation change.
+
+Your job is to lock the v3 shipment lifecycle vocabulary, shipment projection schema surface, and `shipment_events` event-store schema foundation so later phases can build projection and workflow behavior on top.
+
+Treat these documents as authoritative, in this order:
+
+1. `docs/architecture/shipment-lifecycle-v3-implementation-plan.md`
+2. `docs/architecture/shipment-lifecycle-v3.md`
+3. This builder prompt
+
+If an older lifecycle document or checklist conflicts with the v3 implementation plan, update or ignore the older wording. Do not let older Phase 1 terminology override the v3 plan.
+
+## Current Repo State To Assume
+
+- The naming cleanup has already happened: code uses `shipment_events.model.js` and `shipment_events.repository.js`.
+- The physical Mongoose collection name must remain `shipment_events`.
+- Current `shipment_events` rows still use pre-v3 fields such as `action`, `status_before`, `status_after`, `confirmation_method`, and `occurred_at`.
+- Current shipment holder constants still include `recipient` and do not yet support `partner` or `contact`.
+- Current shipment status constants do not yet include `awaiting_pickup`.
+
+Verify these assumptions before editing. If the repo has already moved past any assumption, adapt narrowly to the live code without broadening Phase 1.
+
+## Phase 1 Scope
+
+Implement only this foundation:
+
+- Add shared shipment lifecycle constants.
+- Evolve `shipment_events` model to the v3 event contract.
+- Evolve `shipment_events` repository names/operations only as needed for the v3 event contract foundation.
+- Expand shipment projection enums/schema to accept v3 status and holder vocabulary.
+- Align validation and response/message keys for the Phase 1 contract surface.
+- Add focused tests proving the Phase 1 contract.
+- Update docs only where required to keep Phase 1 acceptance language aligned with the v3 plan.
+
+## Files In Scope
+
+Primary implementation files:
+
+- `src/modules/shipments/shipment_lifecycle.constants.js`
+- `src/modules/shipments/shipment_events.model.js`
+- `src/modules/shipments/shipment_events.repository.js`
+- `src/modules/shipments/shipments.model.js`
+- `src/modules/shipments/shipments.validation.js`
+- `src/modules/shipments/shipments.controller.js`
+- `src/config/messageKeys.shared.json`
+- `src/utils/responseMessages.js`
+
+Focused tests:
+
+- Add or update only narrow tests needed for Phase 1 contract coverage.
+- Prefer focused model/validation/repository tests over endpoint workflow tests.
+- Candidate new tests:
+  - `tests/shipments.shipment-events.model.test.js`
+  - `tests/shipments.shipment-events.repository.test.js`
+  - focused updates to existing create/read/list tests only if Phase 1 schema or validation changes require them.
+
+Docs, only if needed:
+
+- `docs/architecture/shipment-lifecycle-v3-implementation-plan.md`
+- `docs/architecture/shipment-lifecycle-v3.md`
+- `docs/architecture/shipment-lifecycle-phase-1-acceptance-checklist.md`
+
+## Files Out Of Scope
+
+Do not modify these unless a Phase 1 compile/test failure proves a tiny compatibility edit is required:
+
+- `src/modules/shipments/shipments.routes.js`
+- lifecycle action endpoint handlers beyond message/formatting alignment
+- assignment service behavior
+- scanner service behavior
+- label generation behavior
+- portal/mobile repositories
+- migration scripts
+- seed scripts
+
+## Canonical Constants To Implement
+
+Create `src/modules/shipments/shipment_lifecycle.constants.js` and export canonical arrays/objects for the shipment lifecycle vocabulary.
+
+### Shipment statuses
+
+Use:
+
+```text
+created
+awaiting_pickup
+in_transit
+ready_for_pickup
+out_for_delivery
+delivery_failed
+delivered
+returning
+returned
+cancelled
+```
+
+Rules:
+
+- `awaiting_pickup` is a physical custody status, not a pickup-request status.
+- Do not tie `awaiting_pickup` to `handover_method = request_pickup`.
+- It can precede customer drop-off, logistics pickup, internal fleet pickup, or another first-custody path.
+
+### Event types
+
+Use exactly:
+
+```text
+created
+picked_up
+transferred
+out_for_delivery
+delivery_attempted
+delivered
+delivery_failed
+return_started
+returned
+corrected
+disputed
+```
+
+Rules:
+
+- Do not add endpoint-specific event types.
+- Do not add `receive_at_location`, `handover_to_account`, `dispatch_to_driver`, or `create_shipment`.
+- `transferred` is the only generic custody movement event type.
+
+### Confirmation states
+
+Use exactly:
+
+```text
+reported
+confirmed
+disputed
+```
+
+Rules:
+
+- Do not use `unconfirmed`.
+- Do not use `corrected` as a confirmation state.
+- Do not use `rejected` in Phase 1.
+- Existing proof/method fields may remain only if clearly treated as evidence metadata, not lifecycle state. Prefer excluding them from the v3 event contract unless a focused test or existing code path forces a temporary metadata-only field.
+
+### Holder types
+
+Use:
+
+```text
+account
+driver
+location
+partner
+contact
+```
+
+Optional only if required by the live architecture doc or tests:
+
+```text
+unknown
+unresolved
+```
+
+Rules:
+
+- Remove `recipient` from v3 holder constants.
+- Do not model `recipient` as current holder in Phase 1.
+- Keep partner and location structurally distinct.
+- A location is an account-owned physical facility/place.
+- A partner is an account-scoped organization/actor reference.
+- A contact is an account-scoped person/contact reference.
+
+## Shipment Event Contract
+
+The v3 shipment-event contract must include:
+
+```text
+shipment_id
+sequence_no
+event_type
+from_holder
+to_holder
+confirmation_state
+corrects_event_id
+initiated_by_user_id
+reported_by_account_id
+created_at
+```
+
+Remove from the v3 event contract:
+
+```text
+action
+status_before
+status_after
+occurred_at
+```
+
+Rules:
+
+- Keep Mongo timestamps with `created_at` and `updated_at`.
+- Keep `sequence_no` as the authoritative per-shipment order.
+- Keep the unique index on `{ shipment_id: 1, sequence_no: 1 }`.
+- Replace any `occurred_at` index with a `created_at` or `sequence_no` oriented index if needed.
+- Do not store projected status on individual event rows.
+- Do not create a parallel event collection.
+- Do not rename the physical collection away from `shipment_events`.
+
+## Holder Snapshot Shape
+
+Update holder snapshots for both shipment projection and shipment-event rows to support the v3 holder vocabulary.
+
+Keep existing fields where still valid:
+
+- `holder_type`
+- `account_id`
+- `location_id`
+- `user_id`
+- `acquired_at` on shipment `current_holder` only if already used by current projection code
+
+Add fields needed to keep holder types structurally distinct:
+
+- `partner_id` for `partner`
+- `contact_id` for `contact`
+
+Use `user_id` for `driver` unless the repo already has a clearer driver reference pattern.
+
+Do not require both `partner_id` and `location_id` for the same holder.
+
+Do not collapse unknown partner/contact/location holders to `account`.
+
+## Repository Requirements
+
+Keep repository behavior foundational only.
+
+Required operations:
+
+- create/append one shipment event row
+- find events by shipment id sorted by `sequence_no`
+- compute next `sequence_no`
+
+Allowed rename if useful:
+
+- `createShipmentEvent`
+- `findByShipmentId`
+- `getNextSequenceNo`
+
+Do not add projection, correction resolution, dispute resolution, or lifecycle command orchestration in the repository.
+
+## Validation And Messages
+
+Align validation constants to use shared lifecycle constants instead of duplicated arrays where practical.
+
+Minimum alignment:
+
+- `current_status` list/query validation accepts `awaiting_pickup`.
+- `current_holder_type` validation accepts v3 holder types and rejects `recipient`.
+- shipment event validation/tests accept only v3 event types and confirmation states where applicable.
+- message keys/readable messages exist for new v3 status/holder/event validation failures.
+- readable status/holder formatting includes `awaiting_pickup`, `partner`, `contact`, and any optional `unknown`/`unresolved` values if included.
+
+Do not add old-to-new request mapping.
+
+Do not accept both old and new field names.
+
+Do not silently translate legacy lifecycle values.
+
+## Explicit Non-Goals
+
+Do not implement:
+
+- projection engine
+- `shipment_events.projection.js`
+- `POST /shipments/:id/events`
+- event history read endpoint
+- shipment creation event-backed projection behavior
+- corrections workflow
+- disputes workflow
+- scanner action changes
+- lifecycle action endpoint replacement
+- old action endpoint removal
+- portal/mobile changes
+- production data migration
+- compatibility layer for old events
+- fallback mapping from `action` to `event_type`
+- fallback mapping from old holder/status fields
+
+If existing tests fail because they assert old lifecycle behavior, do not patch old behavior back in. Either update only the Phase 1 contract expectation or leave broader workflow rewrites for later phases.
+
+## Implementation Order
+
+1. Inspect current git status and current shipment files.
+2. Add `shipment_lifecycle.constants.js`.
+3. Replace local duplicated lifecycle arrays in touched shipment files with shared constants where practical.
+4. Update `shipment_events.model.js` to the v3 event contract.
+5. Update `shipment_events.repository.js` only for contract-compatible event creation/read ordering.
+6. Update `shipments.model.js` holder/status schema surface.
+7. Update validation/message/formatting surface for new constants.
+8. Add focused Phase 1 tests.
+9. Update docs/checklist only if needed to remove v3 conflicts.
+10. Run focused tests.
+11. Run targeted grep checks for forbidden Phase 1 drift.
+12. Report changed files, removed legacy fields, test results, and remaining risks.
+
+## Required Verification Commands
+
+Run focused tests first. Adjust file names to match actual tests created/updated:
+
+```bash
+npm test -- --runInBand tests/shipments.shipment-events.model.test.js tests/shipments.shipment-events.repository.test.js
+```
+
+Then run any existing focused shipment tests touched by the change, for example:
+
+```bash
+npm test -- --runInBand tests/shipments.create.service.test.js tests/shipments.read.service.test.js
+```
+
+Run forbidden-drift checks:
+
+```bash
+rg "status_before|status_after|occurred_at|action:" src/modules/shipments/shipment_events.model.js src/modules/shipments/shipment_events.repository.js
+rg "receive_at_location|handover_to_account|dispatch_to_driver|create_shipment" src/modules/shipments/shipment_events.model.js src/modules/shipments/shipment_lifecycle.constants.js tests
+rg "recipient" src/modules/shipments/shipment_lifecycle.constants.js src/modules/shipments/shipment_events.model.js src/modules/shipments/shipments.model.js src/modules/shipments/shipments.validation.js
+```
+
+Expected result:
+
+- No v3 event model/repository contract references to removed event fields.
+- No endpoint-specific event types in v3 constants/model/tests.
+- No `recipient` in v3 holder constants/model/validation surface.
+
+## Acceptance Evidence To Return
+
+Return a concise implementation summary with:
+
+- files changed
+- tests run and results
+- confirmation that no Phase 2+ behavior was added
+- confirmation that no parallel event collection was added
+- confirmation that `shipment_events` remains the physical collection
+- confirmation that `action`, `status_before`, `status_after`, and `occurred_at` are not in the v3 event contract
+- confirmation that `recipient` is not a v3 holder type
+- any known residual old lifecycle code left intentionally for later phases
+
+## Stop Conditions
+
+Stop and ask for direction only if:
+
+- the live repo contradicts the v3 implementation plan in a way that would require changing Phase 2+ behavior to make Phase 1 pass
+- existing production data compatibility becomes unavoidable
+- tests require implementing projection/commands/corrections/disputes to pass
+- the branch contains unrelated dirty changes that would be mixed into the Phase 1 implementation
+
+Otherwise keep the change narrow and finish Phase 1 cleanly.
