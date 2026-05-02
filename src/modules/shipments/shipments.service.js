@@ -513,16 +513,12 @@ async function createShipment(payload, { created_by, account }) {
                         {
                             shipment_id: shipment._id,
                             sequence_no: 1,
-                            action: 'create_shipment',
+                            event_type: 'created',
                             from_holder: null,
                             to_holder: { ...currentHolder },
-                            status_before: null,
-                            status_after: 'created',
+                            confirmation_state: 'confirmed',
                             initiated_by_user_id: created_by,
-                            confirmed_by_user_id: null,
-                            confirmation_method: null,
-                            occurred_at: createdAt,
-                            confirmed_at: null,
+                            reported_by_account_id: shipment.fulfillment_account_id || null,
                         },
                         { session }
                     );
@@ -1229,7 +1225,7 @@ async function resolveHolderDisplayName(holder, locale) {
             const account = await accountsRepository.findById(holder.account_id);
             return account?.name || undefined;
         }
-        if ((type === 'location' || type === 'branch') && holder.location_id) {
+        if (type === 'location' && holder.location_id) {
             const location = await locationsRepository.findById(holder.location_id);
             if (!location) return undefined;
             if (locale === 'ar' && location.name_ar) {
@@ -1237,7 +1233,7 @@ async function resolveHolderDisplayName(holder, locale) {
             }
             return location.name || undefined;
         }
-        if ((type === 'driver' || type === 'user') && holder.user_id) {
+        if (type === 'driver' && holder.user_id) {
             const user = await usersRepository.findById(holder.user_id);
             if (!user) return undefined;
             const fullName = [user.first_name, user.last_name]
@@ -1462,417 +1458,13 @@ async function listShipments({
     };
 }
 
-async function pickupFromSender(shipmentId, { to_holder_type, to_location_id, to_user_id, confirmation_method, override_reason, account, initiated_by_user_id }) {
-    const shipment = await shipmentsRepository.findById(shipmentId);
+// Lifecycle action service functions (pickupFromSender, receiveAtLocation,
+// handoverToAccount, dispatchToDriver, deliverToRecipient) and their helpers
+// (requireAssignableShipment, requireControllingAccountMatch with confirmation_method
+// branches) were removed in v3 Phase 1 along with their endpoints. v3 event
+// commands replace them in a later phase; the only mutator that still appends
+// shipment_events is createShipment.
 
-    requireAssignableShipment(shipment);
-
-    if (shipment.current_status !== 'created') {
-        throw new Error('shipment_pickup_from_sender_not_in_created_status');
-    }
-
-    const controllingAccountId = resolvePickupFromSenderControllingAccount(shipment, account);
-
-    if (!confirmation_method) {
-        throw new Error('shipment_pickup_from_sender_confirmation_method_required');
-    }
-
-    if (confirmation_method === 'manual_override' && !override_reason) {
-        throw new Error('shipment_pickup_from_sender_override_reason_required');
-    }
-
-    let newCurrentHolder;
-
-    if (to_holder_type === 'location') {
-        const location = await locationsService.getLocationById(to_location_id);
-
-        if (!location) {
-            throw new Error('shipment_pickup_from_sender_location_not_found');
-        }
-
-        if (!location.is_active) {
-            throw new Error('shipment_pickup_from_sender_location_inactive');
-        }
-
-        const locationAccountId = String(location.account_id);
-        if (locationAccountId !== String(controllingAccountId)) {
-            throw new Error('shipment_pickup_from_sender_location_account_mismatch');
-        }
-
-        newCurrentHolder = {
-            holder_type: 'location',
-            account_id: controllingAccountId,
-            location_id: to_location_id,
-            user_id: null,
-            acquired_at: new Date(),
-        };
-    } else if (to_holder_type === 'driver') {
-        const driverMembership = await userRolesRepository.findUserRole({
-            user_id: to_user_id,
-            account_id: controllingAccountId,
-            role: 'driver',
-        });
-
-        if (!driverMembership || !driverMembership.is_active) {
-            throw new Error('shipment_pickup_from_sender_driver_not_found');
-        }
-
-        newCurrentHolder = {
-            holder_type: 'driver',
-            account_id: controllingAccountId,
-            location_id: null,
-            user_id: to_user_id,
-            acquired_at: new Date(),
-        };
-    }
-
-    const now = new Date();
-
-    const updatedShipment = await shipmentsRepository.updateShipmentCustodyTransfer(shipmentId, {
-        current_status: 'in_transit',
-        current_holder: newCurrentHolder,
-        last_transfer_at: now,
-    });
-
-    if (!updatedShipment) {
-        throw new Error('shipment_not_found');
-    }
-
-    const sequenceNo = await shipmentEventsRepository.getNextSequenceNo(shipmentId);
-
-    await shipmentEventsRepository.createShipmentEvent({
-        shipment_id: shipmentId,
-        sequence_no: sequenceNo,
-        action: 'pickup_from_sender',
-        from_holder: shipment.current_holder,
-        to_holder: newCurrentHolder,
-        status_before: 'created',
-        status_after: 'in_transit',
-        initiated_by_user_id,
-        confirmation_method,
-        override_reason: override_reason || null,
-        occurred_at: now,
-        confirmed_at: now,
-    });
-
-    const packages = await shipmentPackagesRepository.findByShipmentId(updatedShipment._id);
-
-    return { shipment: updatedShipment, packages };
-}
-
-async function receiveAtLocation(shipmentId, { to_location_id, confirmation_method, override_reason, account, initiated_by_user_id }) {
-    const shipment = await shipmentsRepository.findById(shipmentId);
-
-    requireAssignableShipment(shipment);
-
-    if (shipment.current_status !== 'in_transit') {
-        throw new Error('shipment_receive_at_location_not_in_transit');
-    }
-
-    if (shipment.current_holder.holder_type !== 'driver') {
-        throw new Error('shipment_receive_at_location_holder_not_driver');
-    }
-
-    const controllingAccountId = resolveReceiveAtLocationControllingAccount(shipment, account);
-
-    if (!confirmation_method) {
-        throw new Error('shipment_receive_at_location_confirmation_method_required');
-    }
-
-    if (confirmation_method === 'manual_override' && !override_reason) {
-        throw new Error('shipment_receive_at_location_override_reason_required');
-    }
-
-    const location = await locationsService.getLocationById(to_location_id);
-
-    if (!location) {
-        throw new Error('shipment_receive_at_location_location_not_found');
-    }
-
-    if (!location.is_active) {
-        throw new Error('shipment_receive_at_location_location_inactive');
-    }
-
-    const locationAccountId = String(location.account_id);
-    if (locationAccountId !== String(controllingAccountId)) {
-        throw new Error('shipment_receive_at_location_location_account_mismatch');
-    }
-
-    const newCurrentHolder = {
-        holder_type: 'location',
-        account_id: controllingAccountId,
-        location_id: to_location_id,
-        user_id: null,
-        acquired_at: new Date(),
-    };
-
-    const now = new Date();
-
-    const updatedShipment = await shipmentsRepository.updateShipmentCustodyTransfer(shipmentId, {
-        current_status: 'in_transit',
-        current_holder: newCurrentHolder,
-        last_transfer_at: now,
-    });
-
-    if (!updatedShipment) {
-        throw new Error('shipment_not_found');
-    }
-
-    const sequenceNo = await shipmentEventsRepository.getNextSequenceNo(shipmentId);
-
-    await shipmentEventsRepository.createShipmentEvent({
-        shipment_id: shipmentId,
-        sequence_no: sequenceNo,
-        action: 'receive_at_location',
-        from_holder: shipment.current_holder,
-        to_holder: newCurrentHolder,
-        status_before: 'in_transit',
-        status_after: 'in_transit',
-        initiated_by_user_id,
-        confirmation_method,
-        override_reason: override_reason || null,
-        occurred_at: now,
-        confirmed_at: now,
-    });
-
-    const packages = await shipmentPackagesRepository.findByShipmentId(updatedShipment._id);
-
-    return { shipment: updatedShipment, packages };
-}
-
-async function handoverToAccount(shipmentId, { to_account_id, confirmation_method, override_reason, account, initiated_by_user_id }) {
-    const shipment = await shipmentsRepository.findById(shipmentId);
-
-    requireAssignableShipment(shipment);
-
-    if (shipment.current_status !== 'in_transit') {
-        throw new Error('shipment_handover_to_account_not_in_transit');
-    }
-
-    if (shipment.current_holder.holder_type !== 'location') {
-        throw new Error('shipment_handover_to_account_holder_not_location');
-    }
-
-    const controllingAccountId = requireControllingAccountMatch(shipment, account);
-
-    if (!confirmation_method) {
-        throw new Error('shipment_handover_to_account_confirmation_method_required');
-    }
-
-    if (confirmation_method === 'manual_override' && !override_reason) {
-        throw new Error('shipment_handover_to_account_override_reason_required');
-    }
-
-    const receiverAccount = await accountsService.getAccountById(to_account_id);
-
-    if (!receiverAccount) {
-        throw new Error('shipment_handover_to_account_receiver_not_found');
-    }
-
-    if (!receiverAccount.is_active) {
-        throw new Error('shipment_handover_to_account_receiver_inactive');
-    }
-
-    if (String(receiverAccount._id) === String(controllingAccountId)) {
-        throw new Error('shipment_handover_to_account_receiver_same_as_holder');
-    }
-
-    const linkedAccountIds = [
-        shipment.owner_account_id,
-        shipment.operator_account_id,
-        shipment.fulfillment_account_id,
-    ]
-        .filter(Boolean)
-        .map(String);
-
-    if (!linkedAccountIds.includes(String(receiverAccount._id))) {
-        throw new Error('shipment_handover_to_account_receiver_not_linked');
-    }
-
-    const newCurrentHolder = {
-        holder_type: 'account',
-        account_id: to_account_id,
-        location_id: null,
-        user_id: null,
-        acquired_at: new Date(),
-    };
-
-    const now = new Date();
-
-    const updatedShipment = await shipmentsRepository.updateShipmentCustodyTransfer(shipmentId, {
-        current_status: 'in_transit',
-        current_holder: newCurrentHolder,
-        last_transfer_at: now,
-    });
-
-    if (!updatedShipment) {
-        throw new Error('shipment_not_found');
-    }
-
-    const sequenceNo = await shipmentEventsRepository.getNextSequenceNo(shipmentId);
-
-    await shipmentEventsRepository.createShipmentEvent({
-        shipment_id: shipmentId,
-        sequence_no: sequenceNo,
-        action: 'handover_to_account',
-        from_holder: shipment.current_holder,
-        to_holder: newCurrentHolder,
-        status_before: 'in_transit',
-        status_after: 'in_transit',
-        initiated_by_user_id,
-        confirmation_method,
-        override_reason: override_reason || null,
-        occurred_at: now,
-        confirmed_at: now,
-    });
-
-    const packages = await shipmentPackagesRepository.findByShipmentId(updatedShipment._id);
-
-    return { shipment: updatedShipment, packages };
-}
-
-async function dispatchToDriver(shipmentId, { to_user_id, confirmation_method, override_reason, account, initiated_by_user_id }) {
-    const shipment = await shipmentsRepository.findById(shipmentId);
-
-    requireAssignableShipment(shipment);
-
-    if (shipment.current_status !== 'in_transit') {
-        throw new Error('shipment_dispatch_to_driver_not_in_in_transit_status');
-    }
-
-    if (shipment.current_holder.holder_type !== 'location') {
-        throw new Error('shipment_dispatch_to_driver_holder_not_location');
-    }
-
-    const controllingAccountId = requireControllingAccountMatch(shipment, account);
-
-    if (!confirmation_method) {
-        throw new Error('shipment_dispatch_to_driver_confirmation_method_required');
-    }
-
-    if (confirmation_method === 'manual_override' && !override_reason) {
-        throw new Error('shipment_dispatch_to_driver_override_reason_required');
-    }
-
-    const driverMembership = await userRolesRepository.findUserRole({
-        user_id: to_user_id,
-        account_id: controllingAccountId,
-        role: 'driver',
-    });
-
-    if (!driverMembership || !driverMembership.is_active) {
-        throw new Error('shipment_dispatch_to_driver_driver_not_found');
-    }
-
-    const newCurrentHolder = {
-        holder_type: 'driver',
-        account_id: controllingAccountId,
-        location_id: null,
-        user_id: to_user_id,
-        acquired_at: new Date(),
-    };
-
-    const now = new Date();
-
-    const updatedShipment = await shipmentsRepository.updateShipmentCustodyTransfer(shipmentId, {
-        current_status: 'in_transit',
-        current_holder: newCurrentHolder,
-        last_transfer_at: now,
-    });
-
-    if (!updatedShipment) {
-        throw new Error('shipment_not_found');
-    }
-
-    const sequenceNo = await shipmentEventsRepository.getNextSequenceNo(shipmentId);
-
-    await shipmentEventsRepository.createShipmentEvent({
-        shipment_id: shipmentId,
-        sequence_no: sequenceNo,
-        action: 'dispatch_to_driver',
-        from_holder: shipment.current_holder,
-        to_holder: newCurrentHolder,
-        status_before: 'in_transit',
-        status_after: 'in_transit',
-        initiated_by_user_id,
-        confirmation_method,
-        override_reason: override_reason || null,
-        occurred_at: now,
-        confirmed_at: now,
-    });
-
-    const packages = await shipmentPackagesRepository.findByShipmentId(updatedShipment._id);
-
-    return { shipment: updatedShipment, packages };
-}
-
-async function deliverToRecipient(shipmentId, { confirmation_method, proof_ref, override_reason, account, initiated_by_user_id }) {
-    const shipment = await shipmentsRepository.findById(shipmentId);
-
-    requireAssignableShipment(shipment);
-
-    if (shipment.delivery_type !== 'to_address') {
-        throw new Error('shipment_deliver_to_recipient_delivery_type_not_to_address');
-    }
-
-    if (shipment.current_status !== 'in_transit') {
-        throw new Error('shipment_deliver_to_recipient_not_in_in_transit_status');
-    }
-
-    if (shipment.current_holder.holder_type !== 'driver') {
-        throw new Error('shipment_deliver_to_recipient_holder_not_driver');
-    }
-
-    requireControllingAccountMatch(shipment, account);
-
-    const effectiveConfirmationMethod = confirmation_method || 'scan';
-
-    if (effectiveConfirmationMethod === 'manual_override' && !override_reason) {
-        throw new Error('shipment_deliver_to_recipient_override_reason_required');
-    }
-
-    const now = new Date();
-
-    const newCurrentHolder = {
-        holder_type: 'recipient',
-        account_id: null,
-        location_id: null,
-        user_id: null,
-        acquired_at: now,
-    };
-
-    const updatedShipment = await shipmentsRepository.updateShipmentCustodyTransfer(shipmentId, {
-        current_status: 'delivered',
-        current_holder: newCurrentHolder,
-        last_transfer_at: now,
-    });
-
-    if (!updatedShipment) {
-        throw new Error('shipment_not_found');
-    }
-
-    const sequenceNo = await shipmentEventsRepository.getNextSequenceNo(shipmentId);
-
-    await shipmentEventsRepository.createShipmentEvent({
-        shipment_id: shipmentId,
-        sequence_no: sequenceNo,
-        action: 'deliver_to_recipient',
-        from_holder: shipment.current_holder,
-        to_holder: newCurrentHolder,
-        status_before: 'in_transit',
-        status_after: 'delivered',
-        initiated_by_user_id,
-        confirmation_method: effectiveConfirmationMethod,
-        proof_ref: proof_ref || null,
-        override_reason: override_reason || null,
-        occurred_at: now,
-        confirmed_at: now,
-    });
-
-    const packages = await shipmentPackagesRepository.findByShipmentId(updatedShipment._id);
-
-    return { shipment: updatedShipment, packages };
-}
 
 // Scanner action resolver. Decides whether the scanner-result endpoint
 // (GET /shipments/by-tracking/:tracking_id/scanner-result) should return an
@@ -1944,23 +1536,12 @@ function resolvePickupFromSenderActionEligibility(shipment, context) {
     return hasActiveDriverRoleInAccount(userRoles, user.user_id, controllingAccountId);
 }
 
-function resolveScannerAction(result, context) {
-    if (!result || !result.shipment) {
-        return null;
-    }
-
-    const { shipment } = result;
-
-    if (resolvePickupFromSenderActionEligibility(shipment, context)) {
-        return {
-            key: 'shipment.pickup_from_sender',
-            screen: 'confirm',
-            method: 'POST',
-            endpoint: `/shipments/${shipment._id}/pickup-from-sender`,
-            confirmation_type: 'hold',
-        };
-    }
-
+// v3 Phase 1: no scanner actions are returned. The previous scanner action
+// dispatched to legacy lifecycle endpoints (POST /pickup-from-sender, etc.)
+// which were removed in Phase 1. v3 event commands and their corresponding
+// scanner actions are introduced in a later phase. Until then, the
+// scanner-result endpoint always returns a Shipment View envelope.
+function resolveScannerAction() {
     return null;
 }
 
@@ -1972,10 +1553,5 @@ module.exports = {
     assignShipment,
     unassignShipment,
     listShipments,
-    pickupFromSender,
-    receiveAtLocation,
-    handoverToAccount,
-    dispatchToDriver,
-    deliverToRecipient,
     resolveScannerAction,
 };

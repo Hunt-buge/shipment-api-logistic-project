@@ -125,9 +125,6 @@ function mapCreateErrors(error) {
         shipment_contact_persistence_conflict: messageKeys.validation.shipmentContactPersistenceConflict,
         shipment_tracking_generation_failed: messageKeys.validation.shipmentTrackingGenerationFailed,
         shipment_operation_failed: messageKeys.validation.shipmentOperationFailed,
-        shipment_transfer_confirmation_method_invalid: messageKeys.validation.shipmentTransferConfirmationMethodInvalid,
-        shipment_transfer_current_holder_mismatch: messageKeys.validation.shipmentTransferCurrentHolderMismatch,
-        shipment_transfer_from_holder_mismatch: messageKeys.validation.shipmentTransferFromHolderMismatch,
         shipment_labels_generation_in_progress: messageKeys.validation.shipmentLabelsGenerationInProgress,
         shipment_labels_lock_lost: messageKeys.validation.shipmentLabelsLockLost,
         shipment_labels_partial_state: messageKeys.validation.shipmentLabelsPartialState,
@@ -152,31 +149,12 @@ function mapCreateErrors(error) {
         shipment_holder_account_mismatch: messageKeys.validation.shipmentHolderAccountMismatch,
         shipment_assignment_driver_invalid: messageKeys.validation.shipmentAssignmentDriverInvalid,
         shipment_driver_holder_mismatch: messageKeys.validation.shipmentDriverHolderMismatch,
-        shipment_pickup_from_sender_location_not_found: messageKeys.validation.shipmentPickupFromSenderLocationNotFound,
-        shipment_pickup_from_sender_location_inactive: messageKeys.validation.shipmentPickupFromSenderLocationInactive,
-        shipment_pickup_from_sender_location_account_mismatch: messageKeys.validation.shipmentPickupFromSenderLocationAccountMismatch,
-        shipment_pickup_from_sender_driver_not_found: messageKeys.validation.shipmentPickupFromSenderDriverNotFound,
-        shipment_pickup_from_sender_not_in_created_status: messageKeys.validation.shipmentPickupFromSenderNotInCreatedStatus,
-        shipment_receive_at_location_not_in_transit: messageKeys.validation.shipmentReceiveAtLocationNotInTransit,
-        shipment_receive_at_location_holder_not_driver: messageKeys.validation.shipmentReceiveAtLocationHolderNotDriver,
-        shipment_receive_at_location_location_not_found: messageKeys.validation.shipmentReceiveAtLocationLocationNotFound,
-        shipment_receive_at_location_location_inactive: messageKeys.validation.shipmentReceiveAtLocationLocationInactive,
-        shipment_receive_at_location_location_account_mismatch: messageKeys.validation.shipmentReceiveAtLocationLocationAccountMismatch,
-        shipment_handover_to_account_not_in_transit: messageKeys.validation.shipmentHandoverToAccountNotInTransit,
-        shipment_handover_to_account_holder_not_location: messageKeys.validation.shipmentHandoverToAccountHolderNotLocation,
-        shipment_handover_to_account_receiver_not_found: messageKeys.validation.shipmentHandoverToAccountReceiverNotFound,
-        shipment_handover_to_account_receiver_inactive: messageKeys.validation.shipmentHandoverToAccountReceiverInactive,
-        shipment_handover_to_account_receiver_same_as_holder: messageKeys.validation.shipmentHandoverToAccountReceiverSameAsHolder,
-        shipment_handover_to_account_receiver_not_linked: messageKeys.validation.shipmentHandoverToAccountReceiverNotLinked,
-        shipment_dispatch_to_driver_not_in_in_transit_status: messageKeys.validation.shipmentDispatchToDriverNotInInTransitStatus,
-        shipment_dispatch_to_driver_holder_not_location: messageKeys.validation.shipmentDispatchToDriverHolderNotLocation,
-        shipment_dispatch_to_driver_confirmation_method_required: messageKeys.validation.shipmentDispatchToDriverConfirmationMethodRequired,
-        shipment_dispatch_to_driver_override_reason_required: messageKeys.validation.shipmentDispatchToDriverOverrideReasonRequired,
-        shipment_dispatch_to_driver_driver_not_found: messageKeys.validation.shipmentDispatchToDriverDriverNotFound,
-        shipment_deliver_to_recipient_not_in_in_transit_status: messageKeys.validation.shipmentDeliverToRecipientNotInInTransitStatus,
-        shipment_deliver_to_recipient_holder_not_driver: messageKeys.validation.shipmentDeliverToRecipientHolderNotDriver,
-        shipment_deliver_to_recipient_delivery_type_not_to_address: messageKeys.validation.shipmentDeliverToRecipientDeliveryTypeNotToAddress,
-        shipment_deliver_to_recipient_override_reason_required: messageKeys.validation.shipmentDeliverToRecipientOverrideReasonRequired,
+        // Lifecycle action error mappings (shipment_pickup_from_sender_*,
+        // shipment_receive_at_location_*, shipment_handover_to_account_*,
+        // shipment_dispatch_to_driver_*, shipment_deliver_to_recipient_*)
+        // were removed in v3 Phase 1 along with the corresponding routes
+        // and service functions. v3 event commands will reintroduce their
+        // own error vocabulary in a later phase.
     };
 
     return mapping[error.message];
@@ -234,27 +212,10 @@ function resolveAssignmentErrorStatus(error) {
     return 400;
 }
 
-function resolvePickupFromSenderErrorStatus(error) {
-    if (error.message === 'shipment_not_found') {
-        return 404;
-    }
-
-    if (
-        error.message === 'shipment_holder_account_mismatch'
-        || error.message === 'shipment_pickup_from_sender_location_account_mismatch'
-    ) {
-        return 403;
-    }
-
-    if (
-        error.message === 'shipment_lifecycle_field_missing'
-        || error.message === 'shipment_pickup_from_sender_not_in_created_status'
-    ) {
-        return 409;
-    }
-
-    return 400;
-}
+// Lifecycle action controller handlers (pickupFromSender, receiveAtLocation,
+// handoverToAccount, dispatchToDriver, deliverToRecipient) and their
+// resolve*ErrorStatus helpers were removed in v3 Phase 1 along with the
+// corresponding routes. v3 event commands replace them in a later phase.
 
 async function assignShipment(req, res) {
     try {
@@ -300,231 +261,6 @@ async function unassignShipment(req, res) {
         });
     } catch (error) {
         return handleShipmentError(res, error, resolveAssignmentErrorStatus(error));
-    }
-}
-
-async function pickupFromSender(req, res) {
-    try {
-        const { id } = req.params;
-        const { to_holder_type, to_location_id, to_user_id, confirmation_method, override_reason } = req.body;
-        const initiated_by_user_id = req.user.user_id;
-
-        const result = await shipmentsService.pickupFromSender(id, {
-            to_holder_type,
-            to_location_id,
-            to_user_id,
-            confirmation_method,
-            override_reason,
-            account: req.account,
-            initiated_by_user_id,
-        });
-
-        return res.status(200).json({
-            message_key: messageKeys.success.shipmentPickedUpFromSender,
-            message: mapReadableMessage(messageKeys.success.shipmentPickedUpFromSender),
-            data: {
-                ...formatShipment(result.shipment),
-                packages: formatPackages(result.packages),
-            },
-        });
-    } catch (error) {
-        return handleShipmentError(res, error, resolvePickupFromSenderErrorStatus(error));
-    }
-}
-
-function resolveReceiveAtLocationErrorStatus(error) {
-    if (error.message === 'shipment_not_found') {
-        return 404;
-    }
-
-    if (
-        error.message === 'shipment_holder_account_mismatch'
-        || error.message === 'shipment_receive_at_location_location_account_mismatch'
-    ) {
-        return 403;
-    }
-
-    if (
-        error.message === 'shipment_lifecycle_field_missing'
-        || error.message === 'shipment_receive_at_location_not_in_transit'
-        || error.message === 'shipment_receive_at_location_holder_not_driver'
-    ) {
-        return 409;
-    }
-
-    return 400;
-}
-
-async function receiveAtLocation(req, res) {
-    try {
-        const { id } = req.params;
-        const { to_location_id, confirmation_method, override_reason } = req.body;
-        const initiated_by_user_id = req.user.user_id;
-
-        const result = await shipmentsService.receiveAtLocation(id, {
-            to_location_id,
-            confirmation_method,
-            override_reason,
-            account: req.account,
-            initiated_by_user_id,
-        });
-
-        return res.status(200).json({
-            message_key: messageKeys.success.shipmentReceivedAtLocation,
-            message: mapReadableMessage(messageKeys.success.shipmentReceivedAtLocation),
-            data: {
-                ...formatShipment(result.shipment),
-                packages: formatPackages(result.packages),
-            },
-        });
-    } catch (error) {
-        return handleShipmentError(res, error, resolveReceiveAtLocationErrorStatus(error));
-    }
-}
-
-function resolveHandoverToAccountErrorStatus(error) {
-    if (error.message === 'shipment_not_found') {
-        return 404;
-    }
-
-    if (
-        error.message === 'shipment_holder_account_mismatch'
-        || error.message === 'shipment_handover_to_account_receiver_same_as_holder'
-        || error.message === 'shipment_handover_to_account_receiver_not_linked'
-    ) {
-        return 403;
-    }
-
-    if (
-        error.message === 'shipment_lifecycle_field_missing'
-        || error.message === 'shipment_handover_to_account_not_in_transit'
-        || error.message === 'shipment_handover_to_account_holder_not_location'
-    ) {
-        return 409;
-    }
-
-    return 400;
-}
-
-async function handoverToAccount(req, res) {
-    try {
-        const { id } = req.params;
-        const { to_account_id, confirmation_method, override_reason } = req.body;
-        const initiated_by_user_id = req.user.user_id;
-
-        const result = await shipmentsService.handoverToAccount(id, {
-            to_account_id,
-            confirmation_method,
-            override_reason,
-            account: req.account,
-            initiated_by_user_id,
-        });
-
-        return res.status(200).json({
-            message_key: messageKeys.success.shipmentHandedOverToAccount,
-            message: mapReadableMessage(messageKeys.success.shipmentHandedOverToAccount),
-            data: {
-                ...formatShipment(result.shipment),
-                packages: formatPackages(result.packages),
-            },
-        });
-    } catch (error) {
-        return handleShipmentError(res, error, resolveHandoverToAccountErrorStatus(error));
-    }
-}
-
-function resolveDispatchToDriverErrorStatus(error) {
-    if (error.message === 'shipment_not_found') {
-        return 404;
-    }
-
-    if (error.message === 'shipment_holder_account_mismatch') {
-        return 403;
-    }
-
-    if (
-        error.message === 'shipment_lifecycle_field_missing'
-        || error.message === 'shipment_dispatch_to_driver_not_in_in_transit_status'
-        || error.message === 'shipment_dispatch_to_driver_holder_not_location'
-    ) {
-        return 409;
-    }
-
-    return 400;
-}
-
-async function dispatchToDriver(req, res) {
-    try {
-        const { id } = req.params;
-        const { to_user_id, confirmation_method, override_reason } = req.body;
-        const initiated_by_user_id = req.user.user_id;
-
-        const result = await shipmentsService.dispatchToDriver(id, {
-            to_user_id,
-            confirmation_method,
-            override_reason,
-            account: req.account,
-            initiated_by_user_id,
-        });
-
-        return res.status(200).json({
-            message_key: messageKeys.success.shipmentDispatchedToDriver,
-            message: mapReadableMessage(messageKeys.success.shipmentDispatchedToDriver),
-            data: {
-                ...formatShipment(result.shipment),
-                packages: formatPackages(result.packages),
-            },
-        });
-    } catch (error) {
-        return handleShipmentError(res, error, resolveDispatchToDriverErrorStatus(error));
-    }
-}
-
-function resolveDeliverToRecipientErrorStatus(error) {
-    if (error.message === 'shipment_not_found') {
-        return 404;
-    }
-
-    if (error.message === 'shipment_holder_account_mismatch') {
-        return 403;
-    }
-
-    if (
-        error.message === 'shipment_lifecycle_field_missing'
-        || error.message === 'shipment_deliver_to_recipient_not_in_in_transit_status'
-        || error.message === 'shipment_deliver_to_recipient_holder_not_driver'
-        || error.message === 'shipment_deliver_to_recipient_delivery_type_not_to_address'
-    ) {
-        return 409;
-    }
-
-    return 400;
-}
-
-async function deliverToRecipient(req, res) {
-    try {
-        const { id } = req.params;
-        const { confirmation_method, proof_ref, override_reason } = req.body;
-        const initiated_by_user_id = req.user.user_id;
-
-        const result = await shipmentsService.deliverToRecipient(id, {
-            confirmation_method,
-            proof_ref,
-            override_reason,
-            account: req.account,
-            initiated_by_user_id,
-        });
-
-        return res.status(200).json({
-            message_key: messageKeys.success.shipmentDeliveredToRecipient,
-            message: mapReadableMessage(messageKeys.success.shipmentDeliveredToRecipient),
-            data: {
-                ...formatShipment(result.shipment),
-                packages: formatPackages(result.packages),
-            },
-        });
-    } catch (error) {
-        return handleShipmentError(res, error, resolveDeliverToRecipientErrorStatus(error));
     }
 }
 
@@ -814,6 +550,7 @@ function isShipmentContextVisibleToActiveAccount(shipment, account) {
 
 const SHIPMENT_STATUS_KEYS = {
     created: { key: 'shipment.status.created', messageKey: messageKeys.shipmentView.statusCreated },
+    awaiting_pickup: { key: 'shipment.status.awaiting_pickup', messageKey: messageKeys.shipmentView.statusAwaitingPickup },
     ready_for_pickup: { key: 'shipment.status.ready_for_pickup', messageKey: messageKeys.shipmentView.statusReadyForPickup },
     in_transit: { key: 'shipment.status.in_transit', messageKey: messageKeys.shipmentView.statusInTransit },
     out_for_delivery: { key: 'shipment.status.out_for_delivery', messageKey: messageKeys.shipmentView.statusOutForDelivery },
@@ -838,17 +575,26 @@ function formatShipmentStatus(status, locale) {
     };
 }
 
+// V3 holder vocabulary. `branch` and `operations` were never canonical v3
+// holder types and have been removed; `partner` and `sender` are added.
+// Generic `contact` is intentionally NOT a holder type.
 const HOLDER_TYPE_KEYS = {
     account: { key: 'holder.account', messageKey: messageKeys.shipmentView.holderAccount },
-    location: { key: 'holder.location', messageKey: messageKeys.shipmentView.holderLocation },
     driver: { key: 'holder.driver', messageKey: messageKeys.shipmentView.holderDriver },
-    branch: { key: 'holder.branch', messageKey: messageKeys.shipmentView.holderBranch },
-    operations: { key: 'holder.operations', messageKey: messageKeys.shipmentView.holderOperations },
+    location: { key: 'holder.location', messageKey: messageKeys.shipmentView.holderLocation },
+    partner: { key: 'holder.partner', messageKey: messageKeys.shipmentView.holderPartner },
+    sender: { key: 'holder.sender', messageKey: messageKeys.shipmentView.holderSender },
     recipient: { key: 'holder.recipient', messageKey: messageKeys.shipmentView.holderRecipient },
 };
 
+// Strict v3 holder display lookup: returns null for unknown / unsupported
+// holder types. Callers must omit the holder type from the response payload
+// rather than fall back to `account`.
 function formatHolderTypeDisplayValue(rawType, locale) {
-    const value = HOLDER_TYPE_KEYS[rawType] || HOLDER_TYPE_KEYS.account;
+    const value = HOLDER_TYPE_KEYS[rawType];
+    if (!value) {
+        return null;
+    }
     return { key: value.key, label: mapReadableMessage(value.messageKey, locale) };
 }
 
@@ -954,16 +700,29 @@ function buildDeliveryRequirements(shipment, locale) {
     return requirements;
 }
 
+// V3 holder vocabulary only: account, driver, location, partner, sender,
+// recipient. Unknown / unsupported holder types are NOT silently downgraded
+// to `account`; the response simply omits the holder block.
+const V3_HOLDER_TYPES = new Set([
+    'account',
+    'driver',
+    'location',
+    'partner',
+    'sender',
+    'recipient',
+]);
+
 function formatCurrentHolder(holder, locale, displayName) {
     if (!holder) {
         return undefined;
     }
 
-    const allowedTypes = new Set(['driver', 'branch', 'operations', 'account', 'location', 'recipient']);
     const rawType = String(holder.holder_type || '');
-    const normalized = allowedTypes.has(rawType) ? rawType : 'account';
+    if (!V3_HOLDER_TYPES.has(rawType)) {
+        return undefined;
+    }
 
-    const result = { type: formatHolderTypeDisplayValue(normalized, locale) };
+    const result = { type: formatHolderTypeDisplayValue(rawType, locale) };
     if (typeof displayName === 'string' && displayName.trim()) {
         result.display_name = displayName.trim();
     }
@@ -1192,11 +951,6 @@ module.exports = {
     createShipment,
     assignShipment,
     unassignShipment,
-    pickupFromSender,
-    receiveAtLocation,
-    handoverToAccount,
-    dispatchToDriver,
-    deliverToRecipient,
     generateLabels,
     getShipmentById,
     getShipmentByTrackingId,

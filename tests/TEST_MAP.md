@@ -2,6 +2,27 @@
 
 Use this map when changing API code to know which tests must be updated or added.
 
+> **Shipment lifecycle v3 — Phase 1 coverage gap.** The legacy lifecycle
+> action endpoints (`POST /shipments/:id/pickup-from-sender`,
+> `/receive-at-location`, `/handover-to-account`, `/dispatch-to-driver`,
+> `/deliver-to-recipient`) and their service/controller/validator surface
+> were removed in v3 Phase 1 and the corresponding test files were deleted
+> rather than left as `describe.skip`. Phase 1 ships with narrow
+> removal-proof coverage only:
+>
+> - `tests/shipments.lifecycle-v3-phase-1-removal.test.js` proves the
+>   routes return 404, the service / controller / validator no longer
+>   export the legacy functions, and `resolveScannerAction` returns null.
+> - `tests/shipments.shipment-events.model.test.js` and
+>   `tests/shipments.shipment-events.repository.test.js` lock the v3
+>   event-store contract.
+>
+> **TODO: full lifecycle behavioral coverage (event commands,
+> corrections, disputes, scanner actions, holder transitions) will be
+> reintroduced in the v3 event-command phase.** Until that phase lands,
+> there is intentionally no test coverage for the lifecycle action
+> endpoints — they do not exist in active code.
+
 ## Current Coverage
 
 - Health route

@@ -12,11 +12,6 @@ const {
     listShipmentsValidation,
     generateLabelsValidation,
     unassignShipmentValidation,
-    pickupFromSenderValidation,
-    receiveAtLocationValidation,
-    handoverToAccountValidation,
-    dispatchToDriverValidation,
-    deliverToRecipientValidation,
 } = require('./shipments.validation');
 
 const router = express.Router();
@@ -73,55 +68,12 @@ router.delete(
     shipmentsController.unassignShipment
 );
 
-router.post(
-    '/:id/pickup-from-sender',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations', 'driver']),
-    pickupFromSenderValidation,
-    validateRequest,
-    shipmentsController.pickupFromSender
-);
-
-router.post(
-    '/:id/receive-at-location',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
-    receiveAtLocationValidation,
-    validateRequest,
-    shipmentsController.receiveAtLocation
-);
-
-router.post(
-    '/:id/handover-to-account',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
-    handoverToAccountValidation,
-    validateRequest,
-    shipmentsController.handoverToAccount
-);
-
-router.post(
-    '/:id/dispatch-to-driver',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations', 'driver']),
-    dispatchToDriverValidation,
-    validateRequest,
-    shipmentsController.dispatchToDriver
-);
-
-router.post(
-    '/:id/deliver-to-recipient',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations', 'driver']),
-    deliverToRecipientValidation,
-    validateRequest,
-    shipmentsController.deliverToRecipient
-);
+// Lifecycle action endpoints (POST /:id/pickup-from-sender,
+// /:id/receive-at-location, /:id/handover-to-account,
+// /:id/dispatch-to-driver, /:id/deliver-to-recipient) are removed in v3
+// Phase 1. They are replaced by v3 event commands in a later phase. The
+// routes intentionally do not exist on the active router; requests to those
+// paths will 404 from Express.
 
 /**
  * @swagger
