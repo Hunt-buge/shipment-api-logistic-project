@@ -1,11 +1,15 @@
 jest.mock('../src/modules/shipments/shipment_events.model', () => {
+    // Single shared chain stubs reset between tests so we can assert the
+    // exact `.session()` argument the repository passes through.
     const findOneChain = {
         sort: jest.fn().mockReturnThis(),
         select: jest.fn().mockReturnThis(),
+        session: jest.fn().mockReturnThis(),
         lean: jest.fn(),
     };
     const findChain = {
-        sort: jest.fn(),
+        sort: jest.fn().mockReturnThis(),
+        session: jest.fn(),
     };
 
     return {
@@ -54,13 +58,20 @@ describe('shipment_events.repository — v3 contract', () => {
     describe('findByShipmentId', () => {
         it('queries by shipment_id and returns rows sorted by sequence_no', async () => {
             const rows = [{ _id: 'evt_1' }, { _id: 'evt_2' }];
-            ShipmentEventsModel.__findChain.sort.mockResolvedValue(rows);
+            ShipmentEventsModel.__findChain.session.mockResolvedValue(rows);
 
             const result = await shipmentEventsRepository.findByShipmentId('shp_1');
 
             expect(ShipmentEventsModel.find).toHaveBeenCalledWith({ shipment_id: 'shp_1' });
             expect(ShipmentEventsModel.__findChain.sort).toHaveBeenCalledWith({ sequence_no: 1 });
+            expect(ShipmentEventsModel.__findChain.session).toHaveBeenCalledWith(null);
             expect(result).toBe(rows);
+        });
+
+        it('forwards session option to .session() when provided', async () => {
+            ShipmentEventsModel.__findChain.session.mockResolvedValue([]);
+            await shipmentEventsRepository.findByShipmentId('shp_1', { session: 'sess_1' });
+            expect(ShipmentEventsModel.__findChain.session).toHaveBeenCalledWith('sess_1');
         });
     });
 
@@ -83,6 +94,18 @@ describe('shipment_events.repository — v3 contract', () => {
             expect(ShipmentEventsModel.findOne).toHaveBeenCalledWith({ shipment_id: 'shp_1' });
             expect(ShipmentEventsModel.__findOneChain.sort).toHaveBeenCalledWith({ sequence_no: -1 });
             expect(ShipmentEventsModel.__findOneChain.select).toHaveBeenCalledWith('sequence_no');
+        });
+
+        it('passes session=null by default for backward-compat callers', async () => {
+            ShipmentEventsModel.__findOneChain.lean.mockResolvedValue({ sequence_no: 1 });
+            await shipmentEventsRepository.getNextSequenceNo('shp_1');
+            expect(ShipmentEventsModel.__findOneChain.session).toHaveBeenCalledWith(null);
+        });
+
+        it('forwards session option to .session() when provided (Phase 2A command boundary)', async () => {
+            ShipmentEventsModel.__findOneChain.lean.mockResolvedValue({ sequence_no: 1 });
+            await shipmentEventsRepository.getNextSequenceNo('shp_1', { session: 'sess_1' });
+            expect(ShipmentEventsModel.__findOneChain.session).toHaveBeenCalledWith('sess_1');
         });
     });
 });

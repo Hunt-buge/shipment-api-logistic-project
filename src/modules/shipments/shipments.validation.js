@@ -277,11 +277,130 @@ const unassignShipmentValidation = [
     param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
 ];
 
-// Lifecycle action endpoint validators (pickup-from-sender, receive-at-location,
-// handover-to-account, dispatch-to-driver, deliver-to-recipient) are removed in
-// v3 Phase 1. They are replaced by v3 event-command validators in a later
-// phase. Their payload vocabulary (confirmation_method, override_reason,
-// to_holder_type) is intentionally not exported here.
+// ------------------------------------------------------------------
+// V3 Phase 2A — POST /shipments/:id/events validation
+// ------------------------------------------------------------------
+//
+// Phase 2A intentionally accepts a strict subset of the canonical v3
+// vocabulary: only the four happy-path event types and only the two
+// confirmation states that can enter operational truth. `corrects_event_id`
+// must be absent or null (correction commands are deferred). Every other
+// field on the body is rejected — Phase 2A is a thin command boundary, not
+// a generic event recorder.
+
+const PHASE_2A_EVENT_TYPES = Object.freeze([
+    'picked_up',
+    'transferred',
+    'out_for_delivery',
+    'delivered',
+]);
+
+const PHASE_2A_CONFIRMATION_STATES = Object.freeze([
+    'reported',
+    'confirmed',
+]);
+
+const SHIPMENT_EVENT_COMMAND_FIELDS = new Set([
+    'event_type',
+    'confirmation_state',
+    'from_holder',
+    'to_holder',
+    'corrects_event_id',
+]);
+
+const HOLDER_SNAPSHOT_FIELDS = new Set([
+    'holder_type',
+    'account_id',
+    'location_id',
+    'partner_id',
+    'contact_id',
+    'user_id',
+    'acquired_at',
+]);
+
+// Server-derived holder fields the client must not supply on event
+// commands. Account/location/partner ids are explicitly forbidden on
+// sender/recipient holders to prevent backdoor account-authority claims;
+// the holder-shape validator below also enforces this.
+const PERSON_HOLDER_FORBIDDEN_REFS = ['account_id', 'location_id', 'partner_id'];
+
+function validateHolderShape(holder, label) {
+    if (!holder || typeof holder !== 'object' || Array.isArray(holder)) {
+        throw new Error(`validation.shipment_event_${label}_required`);
+    }
+
+    const extras = Object.keys(holder).filter((key) => !HOLDER_SNAPSHOT_FIELDS.has(key));
+    if (extras.length > 0) {
+        throw new Error(`validation.shipment_event_${label}_unknown_field`);
+    }
+
+    const holder_type = holder.holder_type;
+    if (typeof holder_type !== 'string' || !HOLDER_TYPES.includes(holder_type)) {
+        throw new Error(`validation.shipment_event_${label}_holder_type_invalid`);
+    }
+
+    if (holder_type === 'account' && !holder.account_id) {
+        throw new Error(`validation.shipment_event_${label}_account_id_required`);
+    }
+    if (holder_type === 'driver' && !holder.user_id) {
+        throw new Error(`validation.shipment_event_${label}_user_id_required`);
+    }
+    if (holder_type === 'location' && !holder.location_id) {
+        throw new Error(`validation.shipment_event_${label}_location_id_required`);
+    }
+    if (holder_type === 'partner' && !holder.partner_id) {
+        throw new Error(`validation.shipment_event_${label}_partner_id_required`);
+    }
+
+    if (holder_type === 'sender' || holder_type === 'recipient') {
+        for (const forbidden of PERSON_HOLDER_FORBIDDEN_REFS) {
+            if (holder[forbidden] != null) {
+                throw new Error(`validation.shipment_event_${label}_person_holder_authority_forbidden`);
+            }
+        }
+    }
+
+    return true;
+}
+
+const recordShipmentEventValidation = [
+    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
+
+    body().custom((value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+            throw new Error('validation.shipment_event_payload_invalid');
+        }
+
+        const extras = Object.keys(value).filter((field) => !SHIPMENT_EVENT_COMMAND_FIELDS.has(field));
+        if (extras.length > 0) {
+            throw new Error('validation.shipment_event_field_not_allowed');
+        }
+
+        return true;
+    }),
+
+    body('event_type')
+        .exists({ checkNull: true }).withMessage('validation.shipment_event_event_type_required')
+        .bail()
+        .isIn(PHASE_2A_EVENT_TYPES).withMessage('validation.shipment_event_event_type_invalid'),
+
+    body('confirmation_state')
+        .exists({ checkNull: true }).withMessage('validation.shipment_event_confirmation_state_required')
+        .bail()
+        .isIn(PHASE_2A_CONFIRMATION_STATES).withMessage('validation.shipment_event_confirmation_state_invalid'),
+
+    // corrects_event_id must be absent or null in Phase 2A — correction
+    // commands are deferred. A non-null value is a hard reject.
+    body('corrects_event_id').custom((value) => {
+        if (value === undefined || value === null) {
+            return true;
+        }
+        throw new Error('validation.shipment_event_corrects_event_id_forbidden');
+    }),
+
+    body('from_holder').custom((value) => validateHolderShape(value, 'from_holder')),
+    body('to_holder').custom((value) => validateHolderShape(value, 'to_holder')),
+];
 
 module.exports = {
     createShipmentValidation,
@@ -291,4 +410,9 @@ module.exports = {
     listShipmentsValidation,
     generateLabelsValidation,
     unassignShipmentValidation,
+    recordShipmentEventValidation,
+    // exported for tests / service-side defensive validation
+    PHASE_2A_EVENT_TYPES,
+    PHASE_2A_CONFIRMATION_STATES,
+    validateHolderShape,
 };

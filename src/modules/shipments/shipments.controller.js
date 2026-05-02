@@ -963,6 +963,104 @@ async function listShipments(req, res) {
     }
 }
 
+// ------------------------------------------------------------------
+// V3 Phase 2A — POST /shipments/:id/events handler
+// ------------------------------------------------------------------
+
+const SHIPMENT_EVENT_ERROR_KEY_MAP = {
+    shipment_event_payload_invalid: messageKeys.validation.shipmentEventPayloadInvalid,
+    shipment_event_event_type_invalid: messageKeys.validation.shipmentEventTypeInvalid,
+    shipment_event_confirmation_state_invalid: messageKeys.validation.shipmentEventConfirmationStateInvalid,
+    shipment_event_corrects_event_id_forbidden: messageKeys.validation.shipmentEventCorrectsEventIdForbidden,
+    shipment_event_from_holder_required: messageKeys.validation.shipmentEventFromHolderRequired,
+    shipment_event_to_holder_required: messageKeys.validation.shipmentEventToHolderRequired,
+    shipment_event_from_holder_holder_type_invalid: messageKeys.validation.shipmentEventFromHolderTypeInvalid,
+    shipment_event_to_holder_holder_type_invalid: messageKeys.validation.shipmentEventToHolderTypeInvalid,
+    shipment_event_from_holder_account_id_required: messageKeys.validation.shipmentEventFromHolderAccountIdRequired,
+    shipment_event_to_holder_account_id_required: messageKeys.validation.shipmentEventToHolderAccountIdRequired,
+    shipment_event_from_holder_user_id_required: messageKeys.validation.shipmentEventFromHolderUserIdRequired,
+    shipment_event_to_holder_user_id_required: messageKeys.validation.shipmentEventToHolderUserIdRequired,
+    shipment_event_from_holder_location_id_required: messageKeys.validation.shipmentEventFromHolderLocationIdRequired,
+    shipment_event_to_holder_location_id_required: messageKeys.validation.shipmentEventToHolderLocationIdRequired,
+    shipment_event_from_holder_partner_id_required: messageKeys.validation.shipmentEventFromHolderPartnerIdRequired,
+    shipment_event_to_holder_partner_id_required: messageKeys.validation.shipmentEventToHolderPartnerIdRequired,
+    shipment_event_from_holder_person_holder_authority_forbidden:
+        messageKeys.validation.shipmentEventFromHolderPersonAuthorityForbidden,
+    shipment_event_to_holder_person_holder_authority_forbidden:
+        messageKeys.validation.shipmentEventToHolderPersonAuthorityForbidden,
+    shipment_event_no_standing: messageKeys.validation.shipmentEventNoStanding,
+    shipment_event_sequence_conflict: messageKeys.validation.shipmentEventSequenceConflict,
+    shipment_not_found: messageKeys.validation.shipmentNotFound,
+};
+
+function resolveRecordShipmentEventStatus(error) {
+    if (error.message === 'shipment_not_found') {
+        return 404;
+    }
+    if (error.message === 'shipment_event_no_standing') {
+        return 403;
+    }
+    if (error.message === 'shipment_event_sequence_conflict') {
+        return 409;
+    }
+    return 400;
+}
+
+function formatShipmentEventEnvelope(event) {
+    if (!event) return null;
+    const source = typeof event.toObject === 'function' ? event.toObject() : event;
+    return {
+        _id: source._id,
+        shipment_id: source.shipment_id,
+        sequence_no: source.sequence_no,
+        event_type: source.event_type,
+        from_holder: source.from_holder ?? null,
+        to_holder: source.to_holder ?? null,
+        confirmation_state: source.confirmation_state,
+        corrects_event_id: source.corrects_event_id ?? null,
+        initiated_by_user_id: source.initiated_by_user_id,
+        reported_by_account_id: source.reported_by_account_id ?? null,
+        created_at: source.created_at ?? null,
+        updated_at: source.updated_at ?? null,
+    };
+}
+
+async function recordShipmentEvent(req, res) {
+    try {
+        const { id } = req.params;
+        const initiated_by_user_id = req.user?.user_id;
+
+        const event = await shipmentsService.recordShipmentEvent(
+            id,
+            {
+                event_type: req.body?.event_type,
+                confirmation_state: req.body?.confirmation_state,
+                from_holder: req.body?.from_holder,
+                to_holder: req.body?.to_holder,
+                corrects_event_id: req.body?.corrects_event_id,
+            },
+            {
+                account: req.account,
+                initiated_by_user_id,
+            }
+        );
+
+        return res.status(201).json({
+            message_key: messageKeys.success.shipmentEventRecorded,
+            message: mapReadableMessage(messageKeys.success.shipmentEventRecorded),
+            data: { event: formatShipmentEventEnvelope(event) },
+        });
+    } catch (error) {
+        const mappedKey = SHIPMENT_EVENT_ERROR_KEY_MAP[error.message]
+            || messageKeys.validation.shipmentOperationFailed;
+        const status = resolveRecordShipmentEventStatus(error);
+        return res.status(status).json({
+            message_key: mappedKey,
+            message: mapReadableMessage(mappedKey),
+        });
+    }
+}
+
 module.exports = {
     createShipment,
     assignShipment,
@@ -972,4 +1070,5 @@ module.exports = {
     getShipmentByTrackingId,
     getShipmentScannerResultByTrackingId,
     listShipments,
+    recordShipmentEvent,
 };

@@ -12,6 +12,7 @@ const {
     listShipmentsValidation,
     generateLabelsValidation,
     unassignShipmentValidation,
+    recordShipmentEventValidation,
 } = require('./shipments.validation');
 
 const router = express.Router();
@@ -70,10 +71,46 @@ router.delete(
 
 // Lifecycle action endpoints (POST /:id/pickup-from-sender,
 // /:id/receive-at-location, /:id/handover-to-account,
-// /:id/dispatch-to-driver, /:id/deliver-to-recipient) are removed in v3
-// Phase 1. They are replaced by v3 event commands in a later phase. The
-// routes intentionally do not exist on the active router; requests to those
-// paths will 404 from Express.
+// /:id/dispatch-to-driver, /:id/deliver-to-recipient) were removed in v3
+// Phase 1. They are replaced by the v3 event-command surface below.
+
+/**
+ * @swagger
+ * /shipments/{id}/events:
+ *   post:
+ *     summary: V3 Phase 2A — record one happy-path shipment event
+ *     description: |
+ *       Appends exactly one row to `shipment_events` for the target shipment.
+ *       Phase 2A only accepts the four happy-path event types (`picked_up`,
+ *       `transferred`, `out_for_delivery`, `delivered`) and the two
+ *       non-resolution confirmation states (`reported`, `confirmed`).
+ *       Active account standing is enforced through `origin_account_id`,
+ *       `current_account_id`, or `planned_account_id`. The endpoint does
+ *       NOT mutate shipment projection fields.
+ *     tags: [Shipments]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       201:
+ *         description: Event recorded
+ *       400:
+ *         description: Invalid event command payload
+ *       403:
+ *         description: Active account lacks standing on this shipment
+ *       404:
+ *         description: Shipment not found
+ *       409:
+ *         description: Sequence allocation conflict could not be resolved
+ */
+router.post(
+    '/:id/events',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations']),
+    recordShipmentEventValidation,
+    validateRequest,
+    shipmentsController.recordShipmentEvent
+);
 
 /**
  * @swagger
