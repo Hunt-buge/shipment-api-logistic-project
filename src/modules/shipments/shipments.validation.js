@@ -318,11 +318,36 @@ const HOLDER_SNAPSHOT_FIELDS = new Set([
     'acquired_at',
 ]);
 
-// Server-derived holder fields the client must not supply on event
-// commands. Account/location/partner ids are explicitly forbidden on
-// sender/recipient holders to prevent backdoor account-authority claims;
-// the holder-shape validator below also enforces this.
-const PERSON_HOLDER_FORBIDDEN_REFS = ['account_id', 'location_id', 'partner_id'];
+// V3 Phase 2A1 trust boundary: per-holder-type allowed reference id fields.
+// Each holder type carries exactly the references it needs and nothing
+// more. Cross-refs (e.g. account_id on a location holder) are rejected so
+// a client cannot smuggle confirmation_state proof through fabricated
+// holder ids — confirmation derivation in the service resolves location
+// ownership server-side and never trusts client-supplied account_id on
+// non-account holders.
+//
+//   account   → account_id  (+ optional contact_id)
+//   driver    → user_id     (+ optional contact_id)
+//   location  → location_id (+ optional contact_id)
+//   partner   → partner_id  (+ optional contact_id)
+//   sender    → contact_id only
+//   recipient → contact_id only
+const ALLOWED_HOLDER_REF_FIELDS_BY_TYPE = {
+    account:   new Set(['account_id', 'contact_id']),
+    driver:    new Set(['user_id', 'contact_id']),
+    location:  new Set(['location_id', 'contact_id']),
+    partner:   new Set(['partner_id', 'contact_id']),
+    sender:    new Set(['contact_id']),
+    recipient: new Set(['contact_id']),
+};
+
+const HOLDER_REF_FIELDS = new Set([
+    'account_id',
+    'location_id',
+    'partner_id',
+    'user_id',
+    'contact_id',
+]);
 
 function validateHolderShape(holder, label) {
     if (!holder || typeof holder !== 'object' || Array.isArray(holder)) {
@@ -352,12 +377,20 @@ function validateHolderShape(holder, label) {
         throw new Error(`validation.shipment_event_${label}_partner_id_required`);
     }
 
-    if (holder_type === 'sender' || holder_type === 'recipient') {
-        for (const forbidden of PERSON_HOLDER_FORBIDDEN_REFS) {
-            if (holder[forbidden] != null) {
-                throw new Error(`validation.shipment_event_${label}_person_holder_authority_forbidden`);
-            }
+    // Reject cross-refs. For sender/recipient this preserves the existing
+    // "person holders never carry account_id/location_id/partner_id" rule
+    // with a more specific error key; for account/driver/location/partner
+    // it shuts the Phase 2A1 client-trust hole on
+    // location/partner holders carrying account_id (used to be tolerated).
+    const allowedRefs = ALLOWED_HOLDER_REF_FIELDS_BY_TYPE[holder_type];
+    for (const refField of HOLDER_REF_FIELDS) {
+        if (allowedRefs.has(refField)) continue;
+        if (holder[refField] == null) continue;
+
+        if (holder_type === 'sender' || holder_type === 'recipient') {
+            throw new Error(`validation.shipment_event_${label}_person_holder_authority_forbidden`);
         }
+        throw new Error(`validation.shipment_event_${label}_holder_ref_not_allowed`);
     }
 
     return true;
@@ -384,9 +417,14 @@ const recordShipmentEventValidation = [
         .bail()
         .isIn(PHASE_2A_EVENT_TYPES).withMessage('validation.shipment_event_event_type_invalid'),
 
+    // V3 Phase 2A1: client-supplied `confirmation_state` is ADVISORY only.
+    // The backend always derives the final recorded value (see
+    // `deriveConfirmationState` in shipments.service.js). Phase 2A1 still
+    // rejects deferred / unsupported values when present so a client cannot
+    // smuggle `rejected` / `corrected` / `disputed` past the wire layer.
+    // Missing / null is allowed; the service will derive the value.
     body('confirmation_state')
-        .exists({ checkNull: true }).withMessage('validation.shipment_event_confirmation_state_required')
-        .bail()
+        .optional({ nullable: true })
         .isIn(PHASE_2A_CONFIRMATION_STATES).withMessage('validation.shipment_event_confirmation_state_invalid'),
 
     // corrects_event_id must be absent or null in Phase 2A — correction

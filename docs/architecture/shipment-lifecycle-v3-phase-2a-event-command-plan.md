@@ -156,6 +156,15 @@ Common shape:
 
 Clients do not control final `confirmation_state`. If a client sends `confirmation_state`, the backend treats it as advisory at best and records the backend-derived value.
 
+`reported` and `confirmed` are both accepted operational lifecycle events. The distinction is evidentiary, not operational:
+
+- `reported` means an actor with shipment standing recorded that the custody event happened.
+- `confirmed` means the receiving or taking-custody side recorded or accepted the custody event.
+- A driver-recorded delivery to a recipient is normally `reported` in Phase 2A because the recipient did not record or accept receipt.
+- A reported event may later be disputed by the receiving side. A confirmed event generally cannot be disputed by the same receiving side as non-receipt, because that side was the source of the acceptance.
+- Client-supplied holder references are request data only; they are not proof of receiving-side authority.
+- If receiving-side acceptance is not proven by server-trusted context, record `reported`.
+
 Allowed `event_type` values:
 
 ```text
@@ -285,7 +294,7 @@ Minimal validation:
 - `to_holder` required
 - `to_holder.holder_type` should normally be `recipient`
 - recipient holder must not carry `account_id`, `location_id`, or `partner_id`
-- backend-derived `confirmation_state` must record `reported` or `confirmed`
+- backend-derived `confirmation_state` is **always `reported`** in Phase 2A — recipient-side acceptance / authentication / proof is deferred to a later phase, so a driver, admin, or account reporting "I delivered it" is not receiving-side proof and must not be promoted to `confirmed`
 - reporting account must be `origin_account_id`, `current_account_id`, or `planned_account_id`
 
 Do not implement delivery proof, failed delivery, delivery attempt, or dispute behavior in Phase 2A.

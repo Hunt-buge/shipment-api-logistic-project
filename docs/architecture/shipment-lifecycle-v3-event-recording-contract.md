@@ -38,10 +38,13 @@ The backend has the Phase 2A command-recording layer for happy-path non-create e
 4. `event_type` describes what happened, not the old endpoint name.
 5. `from_holder` and `to_holder` describe custody movement; status is not stored on the event.
 6. `reported` and `confirmed` events can be accepted into operational truth unless later corrected or disputed.
-7. `rejected` events are recorded but must not advance accepted projection.
-8. `corrected` and `disputed` are append-only interpretation events, not destructive edits.
-9. Sender and recipient may be physical holders but never account authorities.
-10. `origin_account_id` authority is never transferred by event recording.
+7. The `reported` versus `confirmed` distinction is evidentiary, not operational: `reported` means an actor with standing recorded that the custody event happened, while `confirmed` means the receiving or taking-custody side recorded or accepted it.
+8. A reported event may later be disputed by the receiving side. A confirmed event generally cannot be disputed by the same receiving side as non-receipt, because that side was the source of the acceptance.
+9. Client-supplied holder references are request data only; they are not proof of receiving-side authority.
+10. `rejected` events are recorded but must not advance accepted projection.
+11. `corrected` and `disputed` are append-only interpretation events, not destructive edits.
+12. Sender and recipient may be physical holders but never account authorities.
+13. `origin_account_id` authority is never transferred by event recording.
 
 ## 3. Phase 2A/2B Implementation Boundary
 
@@ -135,7 +138,7 @@ Every event command must resolve these values before writing an event row:
 | `event_type` | For Phase 2A `POST /shipments/:id/events`, one of `picked_up`, `transferred`, `out_for_delivery`, or `delivered`. No endpoint-specific aliases. |
 | `from_holder` | Required when the event claims movement from a prior holder. Phase 2A validates shape and presence only; Phase 2B/later may compare it with projection and surface warnings. |
 | `to_holder` | Required when the event establishes custody; optional only for events that do not move custody. |
-| `confirmation_state` | Backend determines the final recorded value. Phase 2A records only `reported` or `confirmed`; client input is advisory at best and may be ignored or downgraded. `rejected`, `corrected`, and `disputed` are deferred. |
+| `confirmation_state` | Backend determines the final recorded value. Phase 2A records only `reported` or `confirmed`; client input is advisory at best and may be ignored or downgraded. `reported` means an actor with standing recorded the custody event. `confirmed` means the receiving or taking-custody side recorded or accepted it. If receiving-side acceptance is not proven by server-trusted context, record `reported`. `rejected`, `corrected`, and `disputed` are deferred. |
 | `corrects_event_id` | Must be null in Phase 2A/2B. Correction commands are deferred. |
 | `initiated_by_user_id` | Authenticated user initiating the command. Required. |
 | `reported_by_account_id` | Account on whose behalf the event is reported. Required for event commands even though Phase 1 schema currently allows null. |
@@ -181,7 +184,7 @@ This is the first implementation matrix. It intentionally excludes cancellation,
 | `picked_up` | First operational pickup | `awaiting_pickup`, `created` | `from_holder` expected; `to_holder` required | `origin_account_id`, `current_account_id`, or `planned_account_id` | Yes | Yes | Deferred |
 | `transferred` | Generic custody movement | `in_transit` or another active happy-path movement state | `from_holder` expected; `to_holder` required | `origin_account_id`, `current_account_id`, or `planned_account_id` | Yes | Yes | Deferred |
 | `out_for_delivery` | Last-mile dispatch | `in_transit`, optionally after a valid `transferred` chain | `from_holder` expected; `to_holder` required if holder changes | `origin_account_id`, `current_account_id`, or `planned_account_id` | Yes | Yes | Deferred |
-| `delivered` | Successful delivery | `out_for_delivery` | `from_holder` expected; `to_holder` required, usually recipient | `origin_account_id`, `current_account_id`, or `planned_account_id` | Yes | Yes | Deferred |
+| `delivered` | Successful delivery | `out_for_delivery` | `from_holder` expected; `to_holder` required, usually recipient | `origin_account_id`, `current_account_id`, or `planned_account_id` | Yes (always in Phase 2A) | Deferred (no recipient-side auth/proof in Phase 2A) | Deferred |
 
 ## 8. Phase 2A/2B Detailed Event Recording Rules
 
@@ -268,11 +271,11 @@ Recording rules:
 - `from_holder` should be the current delivery holder.
 - `to_holder` is required and is normally `recipient`.
 - Recipient remains a person-backed holder and cannot carry account/location/partner authority.
-- `reported` delivery can be recorded; `confirmed` delivery strengthens evidence.
+- In Phase 2A, backend-derived `confirmation_state` is **always `reported`** for `delivered`. There is no recipient-side authentication, acceptance, signature, OTP, or proof system in Phase 2A, so a driver, admin, or account reporting "I delivered it" is not receiving-side proof and must not be promoted to `confirmed`. Recipient-side acceptance / authentication / proof is later-phase work.
 
 Dependencies before complete:
 
-- Need decision on where delivery proof/evidence lives, because current v3 event schema intentionally removed `proof_ref` and confirmation-method fields.
+- Need decision on where delivery proof/evidence lives, because current v3 event schema intentionally removed `proof_ref` and confirmation-method fields. This is the same dependency that gates `delivered` ever being recorded as `confirmed`.
 
 ## 9. Dependencies To Cover Before Phase 2A/2B Can Ship
 

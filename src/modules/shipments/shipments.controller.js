@@ -969,6 +969,9 @@ async function listShipments(req, res) {
 
 const SHIPMENT_EVENT_ERROR_KEY_MAP = {
     shipment_event_payload_invalid: messageKeys.validation.shipmentEventPayloadInvalid,
+    shipment_event_field_not_allowed: messageKeys.validation.shipmentEventFieldNotAllowed,
+    shipment_event_from_holder_unknown_field: messageKeys.validation.shipmentEventFromHolderUnknownField,
+    shipment_event_to_holder_unknown_field: messageKeys.validation.shipmentEventToHolderUnknownField,
     shipment_event_event_type_invalid: messageKeys.validation.shipmentEventTypeInvalid,
     shipment_event_confirmation_state_invalid: messageKeys.validation.shipmentEventConfirmationStateInvalid,
     shipment_event_corrects_event_id_forbidden: messageKeys.validation.shipmentEventCorrectsEventIdForbidden,
@@ -988,6 +991,10 @@ const SHIPMENT_EVENT_ERROR_KEY_MAP = {
         messageKeys.validation.shipmentEventFromHolderPersonAuthorityForbidden,
     shipment_event_to_holder_person_holder_authority_forbidden:
         messageKeys.validation.shipmentEventToHolderPersonAuthorityForbidden,
+    shipment_event_from_holder_holder_ref_not_allowed:
+        messageKeys.validation.shipmentEventFromHolderRefNotAllowed,
+    shipment_event_to_holder_holder_ref_not_allowed:
+        messageKeys.validation.shipmentEventToHolderRefNotAllowed,
     shipment_event_no_standing: messageKeys.validation.shipmentEventNoStanding,
     shipment_event_sequence_conflict: messageKeys.validation.shipmentEventSequenceConflict,
     shipment_not_found: messageKeys.validation.shipmentNotFound,
@@ -1041,6 +1048,7 @@ async function recordShipmentEvent(req, res) {
             },
             {
                 account: req.account,
+                user: req.user,
                 initiated_by_user_id,
             }
         );

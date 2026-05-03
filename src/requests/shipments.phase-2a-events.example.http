@@ -1,0 +1,1372 @@
+@baseUrl = http://localhost:3000
+
+# ============================================================
+# Shipment Lifecycle V3 — Phase 2A + Phase 2A1 manual test
+#
+# Source of truth:
+#   docs/architecture/shipment-lifecycle-v3-phase-2a-event-command-matrix.md
+#   docs/architecture/shipment-lifecycle-v3-phase-2a-event-command-plan.md
+#   docs/architecture/shipment-lifecycle-v3-event-recording-contract.md
+#
+# Surface under test:
+#   POST /shipments/:id/events
+#
+# Phase 2A locks:
+#   event_type        ∈ { picked_up, transferred, out_for_delivery, delivered }
+#   confirmation_state — optional in request; backend always derives final
+#                        value (Phase 2A1). When client *does* send a value,
+#                        only `reported` and `confirmed` are accepted at the
+#                        wire layer. `rejected` / `corrected` / `disputed`
+#                        and any other value are rejected outright.
+#   from_holder       — required for all four supported event types
+#   to_holder         — required for all four supported event types
+#   corrects_event_id — must be absent or null in Phase 2A
+#
+# Phase 2A1 confirmation_state rules — RECEIVING-SIDE rule:
+#   * Client does NOT control confirmation_state.
+#   * Backend always determines the final recorded value, deterministically
+#     from event_type + to_holder + authenticated actor (user + active
+#     account).
+#   * Core rule:
+#       confirmed = the receiving side / party taking custody records or
+#                   accepts the event.
+#       reported  = the sending side or another actor records the event on
+#                   behalf of reality.
+#         (A reports handoff to B → reported.
+#          B records receipt from A → confirmed.)
+#   * Receiving-side proof, by to_holder.holder_type:
+#       - account   → confirmed iff to_holder.account_id === active account
+#       - location  → confirmed iff server-resolved location.account_id ===
+#                     active account (client-supplied account_id is IGNORED;
+#                     and rejected by validation — cross-refs are forbidden)
+#       - partner   → reported (no authoritative partner-account proof in
+#                     Phase 2A; Shanoo partners are typically not Shanoo
+#                     accounts)
+#       - driver    → confirmed iff active user.user_id === to_holder.user_id
+#                     (admin/operator recording for someone else does NOT
+#                     count)
+#       - sender    → reported (no sender auth in Phase 2A)
+#       - recipient → reported (no OTP/signature/proof/recipient-auth in
+#                     Phase 2A)
+#   * Per-event:
+#       picked_up        → check to_holder
+#       transferred      → check to_holder (B accepts from A — from_holder
+#                          match is NOT enough)
+#       out_for_delivery → check to_holder
+#       delivered        → ALWAYS reported (do NOT mark delivered confirmed
+#                          just because driver/admin/account reports it)
+#   * Default rule: weak / non-matching / unprovable actor context →
+#     backend records `reported`.
+#
+# Phase 2A1 trust boundary on holder shape:
+#   The validator rejects cross-refs on holder snapshots so a client cannot
+#   smuggle confirmation through fabricated ids. Per holder_type:
+#       account   → account_id  (+ optional contact_id)
+#       driver    → user_id     (+ optional contact_id)
+#       location  → location_id (+ optional contact_id)
+#       partner   → partner_id  (+ optional contact_id)
+#       sender    → contact_id only
+#       recipient → contact_id only
+#   Sending account_id on a non-account holder is a 400.
+#
+# Out of scope for Phase 2A (do not test here, do not expect):
+#   * projection / current_status / current_holder mutation
+#   * scanner action endpoints
+#   * delivery_failed / delivery_attempted / return / correction / dispute /
+#     cancellation behavior
+#   * proof / OTP / signature
+#
+# This file uses the project-standard headers:
+#   Authorization: Bearer {{authToken}}
+#   x-account-id:  <account context for the test>
+#   Content-Type:  application/json
+# ============================================================
+
+
+# ============================================================
+# REQUIRED VARIABLES — fill these in before running anything
+# ============================================================
+
+# Bearer token for a user with admin OR operations role in the active
+# account context used per request. The same token may carry roles across
+# multiple accounts — the active context is determined by `x-account-id`.
+@authToken = PASTE_AUTH_TOKEN_HERE
+
+# Default x-account-id sent on most requests. For the standing matrix
+# section you will swap this to {{originAccountId}}, {{currentAccountId}},
+# {{plannedAccountId}}, or {{unrelatedAccountId}} depending on the test.
+@accountId = {{originAccountId}}
+
+# Target shipment for every command in this file.
+# Create a shipment first via the existing create flow
+# (see src/requests/shipment-lifecycle-manual-test.http) and paste its
+# ObjectId here. For Phase 2A1 derivation tests the shipment's
+# origin_account_id / current_account_id / planned_account_id need to be
+# known so you can drive standing and direct-actor matching deliberately.
+@shipmentId = PASTE_SHIPMENT_ID_HERE
+
+# ----- account responsibility fields on the shipment -----
+# Use these for the Phase 2A account standing matrix (section 6) and for
+# Phase 2A1 confirmed/reported derivation (section 3). Each must be a
+# valid Mongo ObjectId.
+@originAccountId  = PASTE_ORIGIN_ACCOUNT_ID
+@currentAccountId = PASTE_CURRENT_ACCOUNT_ID
+@plannedAccountId = PASTE_PLANNED_ACCOUNT_ID
+
+# An account that has NO standing on this shipment. Used to prove the
+# command rejects unrelated accounts even when the user has a valid token.
+@unrelatedAccountId = PASTE_UNRELATED_ACCOUNT_ID
+
+# ----- holder reference variables -----
+# A driver user (Shanoo user) used as the canonical driver holder. For
+# Phase 2A1 "confirmed" tests this user_id must match the user_id the
+# `authToken` decodes to.
+@driverUserId = PASTE_DRIVER_USER_ID
+
+# An active location belonging to one of the standing accounts (typically
+# `currentAccountId`). For Phase 2A1 "location accepting custody →
+# confirmed" tests, the location holder snapshot below carries
+# `account_id = {{currentAccountId}}` to make matching explicit.
+@locationId = PASTE_LOCATION_ID
+
+# A partner (org-actor reference) belonging to one of the standing accounts.
+# Same reasoning as @locationId for Phase 2A1 partner-acceptance tests.
+@partnerId = PASTE_PARTNER_ID
+
+# Optional contact_id for sender / recipient person snapshots. Sender /
+# recipient holders may reference these via `contact_id` only — never
+# account_id / location_id / partner_id.
+@senderContactId    = PASTE_SENDER_CONTACT_ID
+@recipientContactId = PASTE_RECIPIENT_CONTACT_ID
+
+
+# ============================================================
+# 1 — SETUP NOTES (read me before running anything)
+# ============================================================
+#
+# Step 0. Create or pick an existing shipment.
+#   The Phase 2A endpoint records events against an existing shipment;
+#   it does NOT create one. Use the create flow in
+#   src/requests/shipment-lifecycle-manual-test.http to seed
+#   {{shipmentId}}, then paste the resulting ObjectId above.
+#
+# Step 1. Set @authToken and the four account responsibility variables.
+#   {{originAccountId}}, {{currentAccountId}}, {{plannedAccountId}} must
+#   match what was persisted on the shipment at create time. Swap
+#   {{accountId}} per request to drive the account standing matrix.
+#
+# Step 2. Expected status codes:
+#   201 — accepted, exactly one shipment_events row appended
+#   400 — invalid command payload (event_type / holder shape / etc.)
+#   403 — active account has no standing on this shipment
+#   404 — shipment not found
+#   409 — sequence_no allocation conflict could not be resolved
+#   401 — missing / invalid token (auth middleware)
+#
+# Step 3. The endpoint is a thin command boundary:
+#   * It returns ONLY the recorded event envelope:
+#       { "data": { "event": { ... } } }
+#   * It does NOT return a recomputed shipment projection.
+#   * It does NOT mutate current_status / current_holder /
+#     current_account_id / planned_account_id.
+#   * Verify those properties via the GET shipment requests in section 8.
+
+
+# ============================================================
+# 2 — HAPPY PATH COMMANDS
+#
+# Each request below is the canonical shape for one of the four supported
+# Phase 2A event types. Expected: 201 with the recorded event envelope.
+# Verify in the response:
+#   * data.event.event_type matches what you sent
+#   * data.event.confirmation_state is backend-derived (see section 3)
+#   * data.event.sequence_no is server-allocated and monotonically
+#     increasing per shipment
+#   * data.event.from_holder / data.event.to_holder echo what you sent
+#     (only the fields the v3 holder snapshot allows)
+#   * data.event.corrects_event_id is null
+#   * data.event.reported_by_account_id is the active account context
+# ============================================================
+
+
+### 2A — picked_up (sender → driver)
+# @name happyPickedUp
+# Phase 2A1 derivation:
+#   anchor = to_holder. Backend records `confirmed` if {{driverUserId}}
+#   equals the user_id encoded in {{authToken}}. Otherwise `reported`.
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": {
+    "holder_type": "sender",
+    "contact_id": "{{senderContactId}}"
+  },
+  "to_holder": {
+    "holder_type": "driver",
+    "user_id": "{{driverUserId}}"
+  }
+}
+
+
+### 2B — transferred (driver → location)
+# @name happyTransferredDriverLocation
+# Phase 2A1 derivation:
+#   anchor = to_holder (B accepts from A). Backend resolves
+#   {{locationId}} server-side; records `confirmed` ONLY when the
+#   resolved location's owning account === active {{accountId}}.
+#   The client must NOT send `account_id` on the location holder
+#   (validator rejects it as a holder-ref-not-allowed 400).
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "transferred",
+  "from_holder": {
+    "holder_type": "driver",
+    "user_id": "{{driverUserId}}"
+  },
+  "to_holder": {
+    "holder_type": "location",
+    "location_id": "{{locationId}}"
+  }
+}
+
+
+### 2C — transferred (location → partner)
+# @name happyTransferredLocationPartner
+# Phase 2A1 derivation:
+#   anchor = to_holder. Partner has NO authoritative
+#   partner-account receiving relationship in Phase 2A (Shanoo
+#   partners are typically not Shanoo accounts), so this is ALWAYS
+#   recorded as `reported` regardless of who the active account is.
+#   Do NOT send `account_id` on the location/partner holders — the
+#   validator rejects extra refs as a holder-ref-not-allowed 400.
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "transferred",
+  "from_holder": {
+    "holder_type": "location",
+    "location_id": "{{locationId}}"
+  },
+  "to_holder": {
+    "holder_type": "partner",
+    "partner_id": "{{partnerId}}"
+  }
+}
+
+
+### 2D — out_for_delivery (location → driver)
+# @name happyOutForDelivery
+# Phase 2A1 derivation:
+#   anchor = to_holder. Backend records `confirmed` if {{driverUserId}}
+#   equals the user_id of the active token (driver accepting custody for
+#   delivery). Otherwise `reported`.
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "out_for_delivery",
+  "from_holder": {
+    "holder_type": "location",
+    "location_id": "{{locationId}}"
+  },
+  "to_holder": {
+    "holder_type": "driver",
+    "user_id": "{{driverUserId}}"
+  }
+}
+
+
+### 2E — delivered (driver → recipient)
+# @name happyDelivered
+# Phase 2A1 derivation:
+#   `delivered` is ALWAYS recorded as `reported` in Phase 2A. There is
+#   no recipient-side auth/proof system (no OTP, no signature, no
+#   recipient login), so a driver/admin/account "I delivered it"
+#   report is not receiving-side proof. This will be revisited in a
+#   later phase when recipient-side acceptance/auth/proof is introduced.
+# Verify in response:
+#   * data.event.to_holder.holder_type === "recipient"
+#   * data.event.to_holder.account_id / location_id / partner_id are absent
+#   * data.event.confirmation_state === "reported"
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "delivered",
+  "from_holder": {
+    "holder_type": "driver",
+    "user_id": "{{driverUserId}}"
+  },
+  "to_holder": {
+    "holder_type": "recipient",
+    "contact_id": "{{recipientContactId}}"
+  }
+}
+
+
+# ============================================================
+# 3 — PHASE 2A1 confirmation_state TESTS
+#
+# These tests PROVE the client cannot dictate confirmation_state.
+# In every case below, the recorded data.event.confirmation_state is the
+# backend-derived value, NOT the client value. The client value is
+# advisory at best and may be ignored or downgraded.
+# ============================================================
+
+
+### 3A — Client sends "confirmed" but actor context is weak
+# Use a token whose user_id is NOT {{driverUserId}}, OR an active account
+# that is not the to_holder.account_id. Expected:
+#   * 201
+#   * data.event.confirmation_state === "reported"  ← downgraded
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "confirmation_state": "confirmed",
+  "from_holder": {
+    "holder_type": "sender",
+    "contact_id": "{{senderContactId}}"
+  },
+  "to_holder": {
+    "holder_type": "driver",
+    "user_id": "{{driverUserId}}"
+  }
+}
+
+
+### 3B — Client sends "reported" but backend can prove receiving side
+# Use a token + active account context where x-account-id = active
+# account, and to_holder is an `account` holder whose account_id ===
+# active account. The event is `picked_up`, where the receiving side
+# is the to_holder. Expected:
+#   * 201
+#   * data.event.confirmation_state === "confirmed"  ← upgraded
+#
+# Note: do NOT use `delivered` here — Phase 2A records delivered as
+# `reported` regardless of holder match (no recipient-side auth).
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{currentAccountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "confirmation_state": "reported",
+  "from_holder": {
+    "holder_type": "sender",
+    "contact_id": "{{senderContactId}}"
+  },
+  "to_holder": {
+    "holder_type": "account",
+    "account_id": "{{currentAccountId}}"
+  }
+}
+
+
+### 3C — Missing confirmation_state in request body
+# The wire validator allows `confirmation_state` to be omitted. Expected:
+#   * 201
+#   * data.event.confirmation_state is whatever the backend derives
+#     (usually "reported" unless the active actor matches the per-event
+#     anchor)
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "transferred",
+  "from_holder": {
+    "holder_type": "driver",
+    "user_id": "{{driverUserId}}"
+  },
+  "to_holder": {
+    "holder_type": "location",
+    "location_id": "{{locationId}}"
+  }
+}
+
+
+### 3D-1 — Unsupported client confirmation_state: "rejected"
+# Phase 2A locks `rejected` out at the wire layer. Expected:
+#   * 400
+#   * errors[*].message_key === "validation.shipment_event_confirmation_state_invalid"
+#   * NO event row appended
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "confirmation_state": "rejected",
+  "from_holder": { "holder_type": "sender", "contact_id": "{{senderContactId}}" },
+  "to_holder":   { "holder_type": "driver", "user_id":    "{{driverUserId}}"    }
+}
+
+
+### 3D-2 — Unsupported client confirmation_state: "corrected"
+# Same shape as 3D-1 — expected 400, never recorded.
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "confirmation_state": "corrected",
+  "from_holder": { "holder_type": "sender", "contact_id": "{{senderContactId}}" },
+  "to_holder":   { "holder_type": "driver", "user_id":    "{{driverUserId}}"    }
+}
+
+
+### 3D-3 — Unsupported client confirmation_state: "disputed"
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "confirmation_state": "disputed",
+  "from_holder": { "holder_type": "sender", "contact_id": "{{senderContactId}}" },
+  "to_holder":   { "holder_type": "driver", "user_id":    "{{driverUserId}}"    }
+}
+
+
+### 3D-4 — Garbage client confirmation_state: "mystery"
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "confirmation_state": "mystery",
+  "from_holder": { "holder_type": "sender", "contact_id": "{{senderContactId}}" },
+  "to_holder":   { "holder_type": "driver", "user_id":    "{{driverUserId}}"    }
+}
+
+
+# ============================================================
+# 4 — REJECTED EVENT TYPE MATRIX
+#
+# Each request below uses a syntactically valid holder shape so the
+# failure can ONLY be event_type validation. Expected for every one:
+#   * 400
+#   * errors[*].message_key === "validation.shipment_event_event_type_invalid"
+#   * NO event row appended
+# ============================================================
+
+
+### 4A — created (creation is recorded by shipment-create, not by this command)
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "created",
+  "from_holder": { "holder_type": "sender", "contact_id": "{{senderContactId}}" },
+  "to_holder":   { "holder_type": "driver", "user_id":    "{{driverUserId}}"    }
+}
+
+
+### 4B — create_shipment (legacy action name)
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "create_shipment",
+  "from_holder": { "holder_type": "sender", "contact_id": "{{senderContactId}}" },
+  "to_holder":   { "holder_type": "driver", "user_id":    "{{driverUserId}}"    }
+}
+
+
+### 4C — receive_at_location (legacy endpoint-specific)
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "receive_at_location",
+  "from_holder": { "holder_type": "driver",   "user_id":     "{{driverUserId}}" },
+  "to_holder":   { "holder_type": "location", "location_id": "{{locationId}}"   }
+}
+
+
+### 4D — handover_to_account (legacy endpoint-specific)
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "handover_to_account",
+  "from_holder": { "holder_type": "location", "location_id": "{{locationId}}"        },
+  "to_holder":   { "holder_type": "account",  "account_id":  "{{currentAccountId}}"  }
+}
+
+
+### 4E — dispatch_to_driver (legacy endpoint-specific)
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "dispatch_to_driver",
+  "from_holder": { "holder_type": "location", "location_id": "{{locationId}}"   },
+  "to_holder":   { "holder_type": "driver",   "user_id":     "{{driverUserId}}" }
+}
+
+
+### 4F — deliver_to_recipient (legacy endpoint-specific)
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "deliver_to_recipient",
+  "from_holder": { "holder_type": "driver",    "user_id":    "{{driverUserId}}"      },
+  "to_holder":   { "holder_type": "recipient", "contact_id": "{{recipientContactId}}" }
+}
+
+
+### 4G — delivery_attempted (deferred to failure layer)
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "delivery_attempted",
+  "from_holder": { "holder_type": "driver",    "user_id":    "{{driverUserId}}"      },
+  "to_holder":   { "holder_type": "recipient", "contact_id": "{{recipientContactId}}" }
+}
+
+
+### 4H — delivery_failed (deferred to failure layer)
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "delivery_failed",
+  "from_holder": { "holder_type": "driver",    "user_id":    "{{driverUserId}}"      },
+  "to_holder":   { "holder_type": "recipient", "contact_id": "{{recipientContactId}}" }
+}
+
+
+### 4I — return_started (deferred to return layer)
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "return_started",
+  "from_holder": { "holder_type": "driver", "user_id":     "{{driverUserId}}" },
+  "to_holder":   { "holder_type": "sender", "contact_id":  "{{senderContactId}}" }
+}
+
+
+### 4J — returned (deferred to return layer)
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "returned",
+  "from_holder": { "holder_type": "driver", "user_id":    "{{driverUserId}}"   },
+  "to_holder":   { "holder_type": "sender", "contact_id": "{{senderContactId}}" }
+}
+
+
+### 4K — corrected (deferred to correction layer)
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "corrected",
+  "from_holder": { "holder_type": "driver", "user_id":    "{{driverUserId}}"   },
+  "to_holder":   { "holder_type": "sender", "contact_id": "{{senderContactId}}" }
+}
+
+
+### 4L — disputed (deferred to dispute layer)
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "disputed",
+  "from_holder": { "holder_type": "driver", "user_id":    "{{driverUserId}}"   },
+  "to_holder":   { "holder_type": "sender", "contact_id": "{{senderContactId}}" }
+}
+
+
+### 4M — cancelled (deferred cancellation behavior)
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "cancelled",
+  "from_holder": { "holder_type": "driver", "user_id":    "{{driverUserId}}"   },
+  "to_holder":   { "holder_type": "sender", "contact_id": "{{senderContactId}}" }
+}
+
+
+# ============================================================
+# 5 — HOLDER SHAPE MATRIX
+#
+# 5.1 — Valid holder examples (these are reused inside the requests below).
+# 5.2 — Invalid holder negative tests. Each one expects 400 with the
+#       specific `errors[*].message_key`. NO event row should be appended.
+# ============================================================
+
+
+# ============================================================
+# 5.1 — Valid holder reference examples
+# (No request — these are reference snippets you can copy into any
+# happy-path request above.)
+# ============================================================
+#
+# account holder:
+#   { "holder_type": "account",   "account_id":  "{{currentAccountId}}" }
+#
+# driver holder:
+#   { "holder_type": "driver",    "user_id":     "{{driverUserId}}"    }
+#
+# location holder:
+#   { "holder_type": "location",  "location_id": "{{locationId}}"      }
+#   (may also carry account_id to enable Phase 2A1 direct-actor match)
+#
+# partner holder:
+#   { "holder_type": "partner",   "partner_id":  "{{partnerId}}"       }
+#   (may also carry account_id to enable Phase 2A1 direct-actor match)
+#
+# sender holder (person custody — no account/location/partner refs):
+#   { "holder_type": "sender",    "contact_id":  "{{senderContactId}}" }
+#
+# recipient holder (person custody — no account/location/partner refs):
+#   { "holder_type": "recipient", "contact_id":  "{{recipientContactId}}" }
+
+
+# ============================================================
+# 5.2 — Invalid holder negative matrix
+# ============================================================
+
+
+### 5.2A — missing from_holder
+# Expected: 400, errors[*].message_key === "validation.shipment_event_from_holder_required"
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "to_holder": { "holder_type": "driver", "user_id": "{{driverUserId}}" }
+}
+
+
+### 5.2B — missing to_holder
+# Expected: 400, errors[*].message_key === "validation.shipment_event_to_holder_required"
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": { "holder_type": "sender", "contact_id": "{{senderContactId}}" }
+}
+
+
+### 5.2C — holder_type = "contact" (generic contact is not a v3 holder type)
+# Expected: 400, errors[*].message_key === "validation.shipment_event_from_holder_holder_type_invalid"
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": { "holder_type": "contact", "contact_id": "{{senderContactId}}" },
+  "to_holder":   { "holder_type": "driver",  "user_id":    "{{driverUserId}}"     }
+}
+
+
+### 5.2D — holder_type = "unknown" (conceptual only; not in HOLDER_TYPES today)
+# Expected: 400, errors[*].message_key === "validation.shipment_event_from_holder_holder_type_invalid"
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": { "holder_type": "unknown" },
+  "to_holder":   { "holder_type": "driver", "user_id": "{{driverUserId}}" }
+}
+
+
+### 5.2E — holder_type = "unresolved" (conceptual only)
+# Expected: 400, errors[*].message_key === "validation.shipment_event_from_holder_holder_type_invalid"
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": { "holder_type": "unresolved" },
+  "to_holder":   { "holder_type": "driver", "user_id": "{{driverUserId}}" }
+}
+
+
+### 5.2F — holder_type = "operations" (legacy alias)
+# Expected: 400, errors[*].message_key === "validation.shipment_event_from_holder_holder_type_invalid"
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": { "holder_type": "operations" },
+  "to_holder":   { "holder_type": "driver", "user_id": "{{driverUserId}}" }
+}
+
+
+### 5.2G — holder_type = "branch" (legacy facility alias)
+# Expected: 400, errors[*].message_key === "validation.shipment_event_from_holder_holder_type_invalid"
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": { "holder_type": "branch", "location_id": "{{locationId}}" },
+  "to_holder":   { "holder_type": "driver", "user_id":     "{{driverUserId}}" }
+}
+
+
+### 5.2H — sender holder carries account_id (forbidden authority leak)
+# Expected: 400,
+#   errors[*].message_key === "validation.shipment_event_from_holder_person_holder_authority_forbidden"
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": {
+    "holder_type": "sender",
+    "contact_id":  "{{senderContactId}}",
+    "account_id":  "{{currentAccountId}}"
+  },
+  "to_holder": { "holder_type": "driver", "user_id": "{{driverUserId}}" }
+}
+
+
+### 5.2I — sender holder carries location_id
+# Expected: 400, person-holder-authority-forbidden on from_holder
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": {
+    "holder_type": "sender",
+    "contact_id":  "{{senderContactId}}",
+    "location_id": "{{locationId}}"
+  },
+  "to_holder": { "holder_type": "driver", "user_id": "{{driverUserId}}" }
+}
+
+
+### 5.2J — sender holder carries partner_id
+# Expected: 400, person-holder-authority-forbidden on from_holder
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": {
+    "holder_type": "sender",
+    "contact_id":  "{{senderContactId}}",
+    "partner_id":  "{{partnerId}}"
+  },
+  "to_holder": { "holder_type": "driver", "user_id": "{{driverUserId}}" }
+}
+
+
+### 5.2K — recipient holder carries account_id
+# Expected: 400,
+#   errors[*].message_key === "validation.shipment_event_to_holder_person_holder_authority_forbidden"
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "delivered",
+  "from_holder": { "holder_type": "driver", "user_id": "{{driverUserId}}" },
+  "to_holder": {
+    "holder_type": "recipient",
+    "contact_id":  "{{recipientContactId}}",
+    "account_id":  "{{currentAccountId}}"
+  }
+}
+
+
+### 5.2L — recipient holder carries location_id
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "delivered",
+  "from_holder": { "holder_type": "driver", "user_id": "{{driverUserId}}" },
+  "to_holder": {
+    "holder_type": "recipient",
+    "contact_id":  "{{recipientContactId}}",
+    "location_id": "{{locationId}}"
+  }
+}
+
+
+### 5.2M — recipient holder carries partner_id
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "delivered",
+  "from_holder": { "holder_type": "driver", "user_id": "{{driverUserId}}" },
+  "to_holder": {
+    "holder_type": "recipient",
+    "contact_id":  "{{recipientContactId}}",
+    "partner_id":  "{{partnerId}}"
+  }
+}
+
+
+### 5.2N — account holder missing account_id
+# Expected: 400, errors[*].message_key === "validation.shipment_event_to_holder_account_id_required"
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "transferred",
+  "from_holder": { "holder_type": "driver",  "user_id": "{{driverUserId}}" },
+  "to_holder":   { "holder_type": "account" }
+}
+
+
+### 5.2O — driver holder missing user_id
+# Expected: 400, errors[*].message_key === "validation.shipment_event_to_holder_user_id_required"
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": { "holder_type": "sender", "contact_id": "{{senderContactId}}" },
+  "to_holder":   { "holder_type": "driver" }
+}
+
+
+### 5.2P — location holder missing location_id
+# Expected: 400, errors[*].message_key === "validation.shipment_event_to_holder_location_id_required"
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "transferred",
+  "from_holder": { "holder_type": "driver",   "user_id": "{{driverUserId}}" },
+  "to_holder":   { "holder_type": "location" }
+}
+
+
+### 5.2Q — partner holder missing partner_id
+# Expected: 400, errors[*].message_key === "validation.shipment_event_to_holder_partner_id_required"
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "transferred",
+  "from_holder": { "holder_type": "driver",  "user_id": "{{driverUserId}}" },
+  "to_holder":   { "holder_type": "partner" }
+}
+
+
+# ============================================================
+# 6 — ACCOUNT STANDING MATRIX
+#
+# Same valid event command run under different x-account-id values.
+# Phase 2A standing recognizes ONLY:
+#   * origin_account_id
+#   * current_account_id
+#   * planned_account_id
+# Sender / recipient / contact identity / company-name metadata never
+# grant standing — even when the active actor is the sender or recipient
+# in person.
+# ============================================================
+
+
+### 6A — Allowed: x-account-id = originAccountId
+# Expected: 201, recorded event with reported_by_account_id = originAccountId
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{originAccountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": { "holder_type": "sender", "contact_id": "{{senderContactId}}" },
+  "to_holder":   { "holder_type": "driver", "user_id":    "{{driverUserId}}"    }
+}
+
+
+### 6B — Allowed: x-account-id = currentAccountId
+# Expected: 201, recorded event with reported_by_account_id = currentAccountId
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{currentAccountId}}
+Content-Type: application/json
+
+{
+  "event_type": "transferred",
+  "from_holder": { "holder_type": "driver",   "user_id":     "{{driverUserId}}" },
+  "to_holder":   { "holder_type": "location", "location_id": "{{locationId}}"   }
+}
+
+
+### 6C — Allowed: x-account-id = plannedAccountId
+# Expected: 201, recorded event with reported_by_account_id = plannedAccountId
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{plannedAccountId}}
+Content-Type: application/json
+
+{
+  "event_type": "out_for_delivery",
+  "from_holder": { "holder_type": "location", "location_id": "{{locationId}}"   },
+  "to_holder":   { "holder_type": "driver",   "user_id":     "{{driverUserId}}" }
+}
+
+
+### 6D — Rejected: x-account-id = unrelatedAccountId
+# Expected: 403, message_key === "validation.shipment_event_no_standing"
+# NO event row appended.
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{unrelatedAccountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": { "holder_type": "sender", "contact_id": "{{senderContactId}}" },
+  "to_holder":   { "holder_type": "driver", "user_id":    "{{driverUserId}}"    }
+}
+
+
+### 6E — Sender contact identity does NOT grant standing
+# Use a token whose user is the sender contact's underlying user (if any),
+# with x-account-id pointing at an account that has no standing on the
+# shipment. Expected: 403 — sender custody/contact identity is never
+# account authority.
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{unrelatedAccountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": { "holder_type": "sender", "contact_id": "{{senderContactId}}" },
+  "to_holder":   { "holder_type": "driver", "user_id":    "{{driverUserId}}"    }
+}
+
+
+# ============================================================
+# 7 — SEQUENCE BEHAVIOR
+#
+# Run requests 7A → 7B → 7C in order against the same {{shipmentId}}.
+# After each, verify in the response:
+#   * data.event.sequence_no is strictly greater than the previous one
+#   * exactly one event row was appended (no duplicates)
+#
+# The first event after creation should normally be sequence_no = 2
+# (sequence_no = 1 is the `created` event written by shipment-create).
+#
+# Concurrent test (manual):
+#   Open two REST Client tabs, prepare two valid requests against the
+#   same {{shipmentId}}, and fire them as close together as possible.
+#   Expected behavior:
+#     * Both succeed with distinct, monotonically-increasing sequence_no
+#       values (the service retries on duplicate-key collision up to 5
+#       times), OR
+#     * One succeeds and the other returns 409 with
+#       message_key === "validation.shipment_event_sequence_conflict"
+#       after retries are exhausted.
+#   What MUST NOT happen:
+#     * Two rows with the same sequence_no (the unique
+#       (shipment_id, sequence_no) index is the final guard).
+#     * A single accepted command resulting in two rows.
+# ============================================================
+
+
+### 7A — first command: picked_up
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": { "holder_type": "sender", "contact_id": "{{senderContactId}}" },
+  "to_holder":   { "holder_type": "driver", "user_id":    "{{driverUserId}}"    }
+}
+
+
+### 7B — second command: transferred
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "transferred",
+  "from_holder": { "holder_type": "driver",   "user_id":     "{{driverUserId}}" },
+  "to_holder":   { "holder_type": "location", "location_id": "{{locationId}}"   }
+}
+
+
+### 7C — third command: out_for_delivery
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "out_for_delivery",
+  "from_holder": { "holder_type": "location", "location_id": "{{locationId}}"   },
+  "to_holder":   { "holder_type": "driver",   "user_id":     "{{driverUserId}}" }
+}
+
+
+# ============================================================
+# 8 — PROJECTION NON-MUTATION CHECK
+#
+# Phase 2A is a thin command boundary:
+#   * It must NOT mutate current_status, current_holder,
+#     current_account_id, or planned_account_id on the shipment.
+#   * It must NOT return a recomputed shipment projection.
+#
+# The internal GET /shipments/:id endpoint requires an operator-admin
+# token (see shipment-lifecycle-manual-test.http for the @readAuthToken
+# pattern). Run 8A → 8B → 8C and compare 8A.body and 8C.body — every
+# projection field MUST be identical.
+# ============================================================
+
+
+### 8A — read shipment projection BEFORE event command
+# Expected:
+#   * 200
+#   * Note current_status, current_holder, current_account_id,
+#     planned_account_id, last_event_at — these are the fields that
+#     MUST NOT change after 8B.
+GET {{baseUrl}}/shipments/{{shipmentId}}
+Authorization: Bearer {{authToken}}
+
+
+### 8B — record an event command
+# Expected:
+#   * 201 with the recorded event envelope
+#   * Response shape is { data: { event: { ... } } } — NOT a shipment
+#     projection. Confirm there is NO `data.shipment` field and NO
+#     top-level `current_status` / `current_holder`.
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "event_type": "transferred",
+  "from_holder": { "holder_type": "driver",   "user_id":     "{{driverUserId}}" },
+  "to_holder":   { "holder_type": "location", "location_id": "{{locationId}}"   }
+}
+
+
+### 8C — read shipment projection AFTER event command
+# Expected:
+#   * 200
+#   * current_status         — IDENTICAL to 8A
+#   * current_holder         — IDENTICAL to 8A
+#   * current_account_id     — IDENTICAL to 8A
+#   * planned_account_id     — IDENTICAL to 8A
+#   * origin_account_id      — IDENTICAL to 8A
+#   * last_event_at          — IDENTICAL to 8A (Phase 2A does not touch
+#                              projection fields, including last_event_at)
+GET {{baseUrl}}/shipments/{{shipmentId}}
+Authorization: Bearer {{authToken}}
+
+
+# ============================================================
+# 9 — PHASE 2A1 TRUST BOUNDARY (smuggling defense)
+#
+# Each request below tries to smuggle a fabricated `account_id` on a
+# non-account holder so a client could trick derivation into recording
+# `confirmed`. The validator rejects every one of these at the wire
+# layer — the service never runs derivation.
+# ============================================================
+
+
+### 9A — to_holder.location with smuggled account_id
+# Expected:
+#   * 400
+#   * errors[*].message_key === "validation.shipment_event_to_holder_holder_ref_not_allowed"
+#   * NO event row appended
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{originAccountId}}
+Content-Type: application/json
+
+{
+  "event_type": "transferred",
+  "from_holder": { "holder_type": "driver",   "user_id":     "{{driverUserId}}" },
+  "to_holder": {
+    "holder_type": "location",
+    "location_id": "{{locationId}}",
+    "account_id":  "{{originAccountId}}"
+  }
+}
+
+
+### 9B — to_holder.partner with smuggled account_id
+# Expected: 400, holder_ref_not_allowed
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{originAccountId}}
+Content-Type: application/json
+
+{
+  "event_type": "transferred",
+  "from_holder": { "holder_type": "driver",  "user_id":    "{{driverUserId}}" },
+  "to_holder": {
+    "holder_type": "partner",
+    "partner_id":  "{{partnerId}}",
+    "account_id":  "{{originAccountId}}"
+  }
+}
+
+
+### 9C — to_holder.driver carrying smuggled account_id
+# Expected: 400, holder_ref_not_allowed (driver only takes user_id +
+# optional contact_id; account_id is rejected)
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{originAccountId}}
+Content-Type: application/json
+
+{
+  "event_type": "out_for_delivery",
+  "from_holder": { "holder_type": "location", "location_id": "{{locationId}}" },
+  "to_holder": {
+    "holder_type": "driver",
+    "user_id":     "{{driverUserId}}",
+    "account_id":  "{{originAccountId}}"
+  }
+}
+
+
+### 9D — to_holder.account carrying smuggled location_id
+# Expected: 400, holder_ref_not_allowed (account only takes
+# account_id + optional contact_id; location_id is rejected)
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{originAccountId}}
+Content-Type: application/json
+
+{
+  "event_type": "transferred",
+  "from_holder": { "holder_type": "driver", "user_id":     "{{driverUserId}}" },
+  "to_holder": {
+    "holder_type": "account",
+    "account_id":  "{{originAccountId}}",
+    "location_id": "{{locationId}}"
+  }
+}
+
+
+# ============================================================
+# 10 — UNSUPPORTED FIELDS (top-level command + holder snapshot)
+#
+# The route validator rejects any unknown top-level command field and
+# any unknown holder snapshot field. The service layer also enforces
+# the same allowlists, so a direct internal caller cannot smuggle
+# extra fields either.
+#
+# Allowed top-level fields: event_type, confirmation_state,
+#   from_holder, to_holder, corrects_event_id.
+# Allowed holder snapshot fields: holder_type, account_id, location_id,
+#   partner_id, contact_id, user_id, acquired_at.
+# ============================================================
+
+
+### 10A — unknown top-level command field "status_before"
+# Expected:
+#   * 400
+#   * errors[*].message_key === "validation.shipment_event_field_not_allowed"
+#   * NO event row appended
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{originAccountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": { "holder_type": "sender", "contact_id": "{{senderContactId}}" },
+  "to_holder":   { "holder_type": "driver", "user_id":    "{{driverUserId}}" },
+  "status_before": "awaiting_pickup"
+}
+
+
+### 10B — unknown top-level command field "occurred_at"
+# Expected: 400, validation.shipment_event_field_not_allowed
+# (Phase 2A intentionally has no client-supplied event timestamp;
+# event ordering is by sequence_no and server-side created_at only.)
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{originAccountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": { "holder_type": "sender", "contact_id": "{{senderContactId}}" },
+  "to_holder":   { "holder_type": "driver", "user_id":    "{{driverUserId}}" },
+  "occurred_at": "2026-05-01T12:00:00Z"
+}
+
+
+### 10C — unknown top-level command field "action" (legacy alias)
+# Expected: 400, validation.shipment_event_field_not_allowed
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{originAccountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": { "holder_type": "sender", "contact_id": "{{senderContactId}}" },
+  "to_holder":   { "holder_type": "driver", "user_id":    "{{driverUserId}}" },
+  "action": "pickup"
+}
+
+
+### 10D — unknown from_holder field "action"
+# Expected:
+#   * 400
+#   * errors[*].message_key === "validation.shipment_event_from_holder_unknown_field"
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{originAccountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": {
+    "holder_type": "sender",
+    "contact_id":  "{{senderContactId}}",
+    "action":      "handoff"
+  },
+  "to_holder": { "holder_type": "driver", "user_id": "{{driverUserId}}" }
+}
+
+
+### 10E — unknown to_holder field "status"
+# Expected:
+#   * 400
+#   * errors[*].message_key === "validation.shipment_event_to_holder_unknown_field"
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{originAccountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
+  "from_holder": { "holder_type": "sender", "contact_id": "{{senderContactId}}" },
+  "to_holder": {
+    "holder_type": "driver",
+    "user_id":     "{{driverUserId}}",
+    "status":      "received"
+  }
+}
+
+
+### 10F — unknown to_holder field "note"
+# Expected: 400, validation.shipment_event_to_holder_unknown_field
+# (Free-text holder annotations are not part of the v3 holder snapshot;
+# add them later as separate event-level fields if ever needed.)
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{authToken}}
+x-account-id: {{originAccountId}}
+Content-Type: application/json
+
+{
+  "event_type": "transferred",
+  "from_holder": { "holder_type": "driver", "user_id": "{{driverUserId}}" },
+  "to_holder": {
+    "holder_type": "location",
+    "location_id": "{{locationId}}",
+    "note":        "scanned at gate"
+  }
+}

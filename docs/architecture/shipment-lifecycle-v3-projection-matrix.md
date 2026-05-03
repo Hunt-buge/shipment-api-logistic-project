@@ -545,7 +545,9 @@ These details should guide implementation and review, but they should not domina
 ### Confirmation States
 
 - `reported` events may advance operational truth unless later rejected, corrected, or disputed.
-- `confirmed` events advance operational truth with stronger evidence.
+- `confirmed` events may advance operational truth; they mean the receiving or taking-custody side recorded or accepted the custody event.
+- The `reported` versus `confirmed` distinction is evidentiary, not operational.
+- A driver-recorded delivery to a recipient is normally `reported` until the recipient records or accepts receipt.
 - `rejected` events do not advance accepted projection.
 - `disputed` events prevent the disputed target from blindly overriding prior accepted projection while unresolved.
 - `corrected` events supersede the corrected target only when the correction path is accepted.

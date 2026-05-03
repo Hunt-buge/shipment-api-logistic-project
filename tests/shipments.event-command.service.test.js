@@ -26,9 +26,18 @@ jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
     findByShipmentId: jest.fn(),
 }));
 
+// Phase 2A1: location ownership is resolved server-side. Mock the
+// locations repository so we can drive the resolution outcome
+// deterministically (returning a location that belongs to a specific
+// account, returning null, or throwing).
+jest.mock('../src/modules/locations/locations.repository', () => ({
+    findById: jest.fn(),
+}));
+
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
 const shipmentEventsRepository = require('../src/modules/shipments/shipment_events.repository');
+const locationsRepository = require('../src/modules/locations/locations.repository');
 
 const SHIPMENT_ID = '507f1f77bcf86cd799439030';
 const ORIGIN_ACCOUNT_ID = '507f1f77bcf86cd799439001';
@@ -95,6 +104,9 @@ describe('shipments.service.recordShipmentEvent — V3 Phase 2A', () => {
             _id: '507f1f77bcf86cd799439040',
             ...data,
         }));
+        // Default: no location resolves. Tests that need an owned
+        // location override this per-test.
+        locationsRepository.findById.mockResolvedValue(null);
     });
 
     afterEach(() => {
@@ -438,5 +450,510 @@ describe('shipments.service.recordShipmentEvent — V3 Phase 2A', () => {
                 }),
             ).rejects.toThrow('shipment_event_payload_invalid');
         });
+
+        // Defense-in-depth: the route validator already rejects unknown
+        // top-level / holder fields, but the service layer must too because
+        // it can be called directly from internal flows / tests. A direct
+        // caller cannot smuggle e.g. `status_before`, `occurred_at`,
+        // `action`, or random holder keys past the service.
+        it('rejects unknown top-level command field (e.g. status_before)', async () => {
+            await expect(
+                shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    { ...buildPickedUpPayload(), status_before: 'awaiting_pickup' },
+                    buildContext(),
+                ),
+            ).rejects.toThrow('shipment_event_field_not_allowed');
+            expect(shipmentEventsRepository.createShipmentEvent).not.toHaveBeenCalled();
+        });
+
+        it('rejects unknown from_holder field (e.g. action)', async () => {
+            await expect(
+                shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    buildPickedUpPayload({
+                        from_holder: {
+                            holder_type: 'sender',
+                            contact_id: CONTACT_ID,
+                            action: 'handoff',
+                        },
+                    }),
+                    buildContext(),
+                ),
+            ).rejects.toThrow('shipment_event_from_holder_unknown_field');
+            expect(shipmentEventsRepository.createShipmentEvent).not.toHaveBeenCalled();
+        });
+
+        it('rejects unknown to_holder field (e.g. status)', async () => {
+            await expect(
+                shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    buildPickedUpPayload({
+                        to_holder: {
+                            holder_type: 'driver',
+                            user_id: DRIVER_USER_ID,
+                            status: 'received',
+                        },
+                    }),
+                    buildContext(),
+                ),
+            ).rejects.toThrow('shipment_event_to_holder_unknown_field');
+            expect(shipmentEventsRepository.createShipmentEvent).not.toHaveBeenCalled();
+        });
     });
+
+    // ----------------------------------------------------------------
+    // V3 Phase 2A1 — confirmation_state derivation (RECEIVING-SIDE rule)
+    // ----------------------------------------------------------------
+    //
+    // confirmed = the receiving side / party taking custody records or
+    //             accepts the event.
+    // reported  = the sending side or another actor records the event on
+    //             behalf of reality.
+    //
+    // Receiving-side proof is per-to_holder type:
+    //   - account   → confirmed iff to_holder.account_id === active account
+    //   - location  → confirmed iff server-resolved location.account_id ===
+    //                 active account (client-supplied account_id ignored)
+    //   - partner   → reported (no authoritative partner-account proof)
+    //   - driver    → confirmed iff active user.user_id === to_holder.user_id
+    //   - sender    → reported (no sender auth)
+    //   - recipient → reported (no OTP/signature/proof)
+    //
+    // Per-event:
+    //   - picked_up / transferred / out_for_delivery → check to_holder
+    //   - delivered → ALWAYS reported (no recipient-side auth in Phase 2A)
+    describe('confirmation_state derivation (Phase 2A1 receiving-side rule)', () => {
+        function ctx({ accountId = ORIGIN_ACCOUNT_ID, userId = USER_ID } = {}) {
+            return {
+                account: { _id: accountId, account_type: 'logistics', is_active: true },
+                user: { user_id: userId },
+                initiated_by_user_id: userId,
+            };
+        }
+
+        function recordedConfirmationState() {
+            return shipmentEventsRepository.createShipmentEvent.mock.calls[0][0].confirmation_state;
+        }
+
+        describe('client trust boundary', () => {
+            it('client cannot force confirmed when active account is not the receiving side', async () => {
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'picked_up',
+                        confirmation_state: 'confirmed',
+                        from_holder: SENDER_HOLDER,
+                        to_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                    },
+                    ctx({ userId: USER_ID }),
+                );
+                expect(recordedConfirmationState()).toBe('reported');
+            });
+
+            it('client sends reported but backend can prove receiving side → records confirmed', async () => {
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'picked_up',
+                        confirmation_state: 'reported',
+                        from_holder: SENDER_HOLDER,
+                        to_holder: { holder_type: 'account', account_id: ORIGIN_ACCOUNT_ID },
+                    },
+                    ctx({ accountId: ORIGIN_ACCOUNT_ID }),
+                );
+                expect(recordedConfirmationState()).toBe('confirmed');
+            });
+
+            it('missing client confirmation_state still records a deterministic backend value', async () => {
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'picked_up',
+                        from_holder: SENDER_HOLDER,
+                        to_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                    },
+                    ctx(),
+                );
+                expect(recordedConfirmationState()).toBe('reported');
+            });
+
+            it('null client confirmation_state still records a deterministic backend value', async () => {
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'picked_up',
+                        confirmation_state: null,
+                        from_holder: SENDER_HOLDER,
+                        to_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                    },
+                    ctx(),
+                );
+                expect(recordedConfirmationState()).toBe('reported');
+            });
+        });
+
+        describe('account holder receiving side', () => {
+            it('to_holder.account === active account → confirmed', async () => {
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'picked_up',
+                        from_holder: SENDER_HOLDER,
+                        to_holder: { holder_type: 'account', account_id: CURRENT_ACCOUNT_ID },
+                    },
+                    ctx({ accountId: CURRENT_ACCOUNT_ID }),
+                );
+                expect(recordedConfirmationState()).toBe('confirmed');
+            });
+
+            it('to_holder.account !== active account → reported', async () => {
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'picked_up',
+                        from_holder: SENDER_HOLDER,
+                        to_holder: { holder_type: 'account', account_id: PLANNED_ACCOUNT_ID },
+                    },
+                    ctx({ accountId: ORIGIN_ACCOUNT_ID }),
+                );
+                expect(recordedConfirmationState()).toBe('reported');
+            });
+        });
+
+        describe('location holder receiving side (server-side resolution)', () => {
+            it('server-resolved location.account === active account → confirmed', async () => {
+                locationsRepository.findById.mockResolvedValue({
+                    _id: LOCATION_ID,
+                    account_id: CURRENT_ACCOUNT_ID,
+                });
+
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'transferred',
+                        from_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                        to_holder: { holder_type: 'location', location_id: LOCATION_ID },
+                    },
+                    ctx({ accountId: CURRENT_ACCOUNT_ID }),
+                );
+                expect(locationsRepository.findById).toHaveBeenCalledWith(LOCATION_ID);
+                expect(recordedConfirmationState()).toBe('confirmed');
+            });
+
+            it('server-resolved location.account !== active account → reported', async () => {
+                locationsRepository.findById.mockResolvedValue({
+                    _id: LOCATION_ID,
+                    account_id: UNRELATED_ACCOUNT_ID,
+                });
+
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'transferred',
+                        from_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                        to_holder: { holder_type: 'location', location_id: LOCATION_ID },
+                    },
+                    ctx({ accountId: ORIGIN_ACCOUNT_ID }),
+                );
+                expect(recordedConfirmationState()).toBe('reported');
+            });
+
+            it('location server lookup returns null (not found) → reported', async () => {
+                locationsRepository.findById.mockResolvedValue(null);
+
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'transferred',
+                        from_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                        to_holder: { holder_type: 'location', location_id: LOCATION_ID },
+                    },
+                    ctx({ accountId: ORIGIN_ACCOUNT_ID }),
+                );
+                expect(recordedConfirmationState()).toBe('reported');
+            });
+
+            it('location server lookup throws → reported (never trusts client)', async () => {
+                locationsRepository.findById.mockRejectedValue(new Error('db blip'));
+
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'transferred',
+                        from_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                        to_holder: { holder_type: 'location', location_id: LOCATION_ID },
+                    },
+                    ctx({ accountId: ORIGIN_ACCOUNT_ID }),
+                );
+                expect(recordedConfirmationState()).toBe('reported');
+            });
+        });
+
+        describe('partner holder receiving side', () => {
+            it('partner is always reported in Phase 2A (no authoritative partner-account proof)', async () => {
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'transferred',
+                        from_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                        to_holder: { holder_type: 'partner', partner_id: PARTNER_ID },
+                    },
+                    ctx({ accountId: ORIGIN_ACCOUNT_ID }),
+                );
+                expect(recordedConfirmationState()).toBe('reported');
+            });
+        });
+
+        describe('driver holder receiving side', () => {
+            it('active user IS the to_holder driver → confirmed', async () => {
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'out_for_delivery',
+                        from_holder: { holder_type: 'location', location_id: LOCATION_ID },
+                        to_holder: { holder_type: 'driver', user_id: USER_ID },
+                    },
+                    ctx({ userId: USER_ID }),
+                );
+                expect(recordedConfirmationState()).toBe('confirmed');
+            });
+
+            it('admin/operator records to_holder driver for someone else → reported', async () => {
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'out_for_delivery',
+                        from_holder: { holder_type: 'location', location_id: LOCATION_ID },
+                        to_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                    },
+                    ctx({ userId: USER_ID }),
+                );
+                expect(recordedConfirmationState()).toBe('reported');
+            });
+        });
+
+        describe('person holders never anchor confirmed', () => {
+            it('to_holder = sender → reported (no sender auth in Phase 2A)', async () => {
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'transferred',
+                        from_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                        to_holder: { holder_type: 'sender', contact_id: CONTACT_ID },
+                    },
+                    ctx({ userId: USER_ID }),
+                );
+                expect(recordedConfirmationState()).toBe('reported');
+            });
+
+            it('to_holder = recipient → reported (no recipient auth in Phase 2A)', async () => {
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'transferred',
+                        from_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                        to_holder: { holder_type: 'recipient', contact_id: CONTACT_ID },
+                    },
+                    ctx({ userId: USER_ID }),
+                );
+                expect(recordedConfirmationState()).toBe('reported');
+            });
+        });
+
+        describe('client smuggling defense', () => {
+            it('client sends to_holder.location with smuggled account_id → validation rejects', async () => {
+                await expect(
+                    shipmentsService.recordShipmentEvent(
+                        SHIPMENT_ID,
+                        {
+                            event_type: 'transferred',
+                            from_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                            to_holder: {
+                                holder_type: 'location',
+                                location_id: LOCATION_ID,
+                                account_id: ORIGIN_ACCOUNT_ID,
+                            },
+                        },
+                        ctx({ accountId: ORIGIN_ACCOUNT_ID }),
+                    ),
+                ).rejects.toThrow('shipment_event_to_holder_holder_ref_not_allowed');
+                expect(shipmentEventsRepository.createShipmentEvent).not.toHaveBeenCalled();
+            });
+
+            it('client sends to_holder.partner with smuggled account_id → validation rejects', async () => {
+                await expect(
+                    shipmentsService.recordShipmentEvent(
+                        SHIPMENT_ID,
+                        {
+                            event_type: 'transferred',
+                            from_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                            to_holder: {
+                                holder_type: 'partner',
+                                partner_id: PARTNER_ID,
+                                account_id: ORIGIN_ACCOUNT_ID,
+                            },
+                        },
+                        ctx({ accountId: ORIGIN_ACCOUNT_ID }),
+                    ),
+                ).rejects.toThrow('shipment_event_to_holder_holder_ref_not_allowed');
+            });
+        });
+
+        describe('directional event behavior', () => {
+            it('picked_up: sending side (active = origin) reports → reported', async () => {
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'picked_up',
+                        from_holder: SENDER_HOLDER,
+                        to_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                    },
+                    ctx({ accountId: ORIGIN_ACCOUNT_ID, userId: USER_ID }),
+                );
+                expect(recordedConfirmationState()).toBe('reported');
+            });
+
+            it('transferred: from_holder match alone is NOT enough (only to_holder counts)', async () => {
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'transferred',
+                        from_holder: { holder_type: 'driver', user_id: USER_ID },
+                        to_holder: { holder_type: 'location', location_id: LOCATION_ID },
+                    },
+                    ctx({ userId: USER_ID }),
+                );
+                expect(recordedConfirmationState()).toBe('reported');
+            });
+
+            it('out_for_delivery: dispatch/admin → reported', async () => {
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'out_for_delivery',
+                        from_holder: { holder_type: 'location', location_id: LOCATION_ID },
+                        to_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                    },
+                    ctx({ userId: USER_ID }),
+                );
+                expect(recordedConfirmationState()).toBe('reported');
+            });
+
+            it('delivered: ALWAYS reported in Phase 2A (no recipient-side auth)', async () => {
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'delivered',
+                        from_holder: { holder_type: 'driver', user_id: USER_ID },
+                        to_holder: { holder_type: 'recipient', contact_id: CONTACT_ID },
+                    },
+                    ctx({ userId: USER_ID }),
+                );
+                expect(recordedConfirmationState()).toBe('reported');
+            });
+
+            it('delivered: ALWAYS reported even if to_holder.account matches active account', async () => {
+                await shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    {
+                        event_type: 'delivered',
+                        from_holder: { holder_type: 'driver', user_id: USER_ID },
+                        to_holder: { holder_type: 'account', account_id: ORIGIN_ACCOUNT_ID },
+                    },
+                    ctx({ accountId: ORIGIN_ACCOUNT_ID, userId: USER_ID }),
+                );
+                expect(recordedConfirmationState()).toBe('reported');
+            });
+        });
+
+        describe('client cannot smuggle deferred confirmation_state values', () => {
+            it('rejected → 400, never recorded', async () => {
+                await expect(
+                    shipmentsService.recordShipmentEvent(
+                        SHIPMENT_ID,
+                        buildPickedUpPayload({ confirmation_state: 'rejected' }),
+                        ctx(),
+                    ),
+                ).rejects.toThrow('shipment_event_confirmation_state_invalid');
+                expect(shipmentEventsRepository.createShipmentEvent).not.toHaveBeenCalled();
+            });
+
+            it('disputed → 400, never recorded', async () => {
+                await expect(
+                    shipmentsService.recordShipmentEvent(
+                        SHIPMENT_ID,
+                        buildPickedUpPayload({ confirmation_state: 'disputed' }),
+                        ctx(),
+                    ),
+                ).rejects.toThrow('shipment_event_confirmation_state_invalid');
+            });
+        });
+
+        describe('deriveConfirmationState helper (async pure function)', () => {
+            it('exposes deriveConfirmationState + actorMatchesHolder + activeActorIsReceivingSide', () => {
+                expect(typeof shipmentsService.deriveConfirmationState).toBe('function');
+                expect(typeof shipmentsService.actorMatchesHolder).toBe('function');
+                expect(typeof shipmentsService.activeActorIsReceivingSide).toBe('function');
+            });
+
+            it('returns confirmed for picked_up when to_holder.account matches active account', async () => {
+                const result = await shipmentsService.deriveConfirmationState({
+                    event_type: 'picked_up',
+                    to_holder: { holder_type: 'account', account_id: ORIGIN_ACCOUNT_ID },
+                    user: { user_id: USER_ID },
+                    account: { _id: ORIGIN_ACCOUNT_ID },
+                });
+                expect(result).toBe('confirmed');
+            });
+
+            it('returns confirmed for transferred when active user IS the to_holder driver', async () => {
+                const result = await shipmentsService.deriveConfirmationState({
+                    event_type: 'transferred',
+                    to_holder: { holder_type: 'driver', user_id: USER_ID },
+                    user: { user_id: USER_ID },
+                    account: { _id: ORIGIN_ACCOUNT_ID },
+                });
+                expect(result).toBe('confirmed');
+            });
+
+            it('returns reported for delivered always (no recipient auth)', async () => {
+                const result = await shipmentsService.deriveConfirmationState({
+                    event_type: 'delivered',
+                    to_holder: { holder_type: 'recipient' },
+                    user: { user_id: USER_ID },
+                    account: { _id: ORIGIN_ACCOUNT_ID },
+                });
+                expect(result).toBe('reported');
+            });
+
+            it('returns reported by default for unsupported event_type (defensive)', async () => {
+                const result = await shipmentsService.deriveConfirmationState({
+                    event_type: 'mystery',
+                    to_holder: { holder_type: 'driver', user_id: USER_ID },
+                    user: { user_id: USER_ID },
+                    account: { _id: ORIGIN_ACCOUNT_ID },
+                });
+                expect(result).toBe('reported');
+            });
+
+            it('uses injected locationsRepository dep (never trusts client account_id on location)', async () => {
+                const fakeLocationsRepo = {
+                    findById: jest.fn().mockResolvedValue({ _id: LOCATION_ID, account_id: ORIGIN_ACCOUNT_ID }),
+                };
+                const result = await shipmentsService.deriveConfirmationState(
+                    {
+                        event_type: 'transferred',
+                        to_holder: { holder_type: 'location', location_id: LOCATION_ID },
+                        user: { user_id: USER_ID },
+                        account: { _id: ORIGIN_ACCOUNT_ID },
+                    },
+                    { locationsRepository: fakeLocationsRepo },
+                );
+                expect(fakeLocationsRepo.findById).toHaveBeenCalledWith(LOCATION_ID);
+                expect(result).toBe('confirmed');
+            });
+        });
+    });
+
 });
