@@ -118,6 +118,37 @@ async function updateShipmentCustodyTransfer(id, { current_status, current_holde
     );
 }
 
+// V3 Phase 2B — projection persistence for the post-event recompute.
+// Updates ONLY the four projection fields. The $set object is built
+// from the explicit allowlist (PHASE_2B_PROJECTION_FIELDS) so the
+// caller cannot accidentally smuggle origin_account_id /
+// planned_account_id / sender / recipient / pricing / package /
+// fulfillment fields through this method. Session-aware so the
+// projection write happens in the same transaction as the event
+// append in shipments.service.recordShipmentEvent.
+async function updateShipmentProjection(
+    id,
+    { current_status, current_holder, current_account_id, last_event_at } = {},
+    options = {}
+) {
+    return await ShipmentsModel.findByIdAndUpdate(
+        id,
+        {
+            $set: {
+                current_status,
+                current_holder,
+                current_account_id,
+                last_event_at,
+            },
+        },
+        {
+            returnDocument: 'after',
+            runValidators: true,
+            session: options.session,
+        }
+    );
+}
+
 module.exports = {
     createShipment,
     findById,
@@ -125,5 +156,6 @@ module.exports = {
     existsByTrackingId,
     updateShipmentAssignment,
     updateShipmentCustodyTransfer,
+    updateShipmentProjection,
     listShipments,
 };
