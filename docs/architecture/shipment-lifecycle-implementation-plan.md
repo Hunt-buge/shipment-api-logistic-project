@@ -79,7 +79,7 @@ This plan is execution-oriented. It is separate from the lifecycle architecture 
 ### Delivery and handover enums
 
 - `delivery_type`: `pickup_location | to_address`
-- `handover_method`: `request_pickup | drop_off`
+- `handover_method`: `request_pickup | drop_off` for customer-created shipment intake; null/omitted for logistics-created shipments.
 - `current_status`: `created | in_transit | ready_for_pickup | out_for_delivery | delivery_failed | delivered | returning | returned | cancelled`
 - `fulfillment_type`: `network | private`
 - `assignment_type`: `pickup | linehaul | delivery | return`
@@ -184,7 +184,7 @@ Prepare the codebase for the new shipment lifecycle contract without implementin
 - Add `current_status`, `fulfillment_type`, `owner_account_id`, `operator_account_id`, `fulfillment_account_id`, `pickup_location_id`, `current_holder`, `active_assignment`, `status_reason_code`, and `last_transfer_at`.
 - Remove `membership_id` from holder definitions.
 - Rename `delivery_type` values to use `pickup_location`.
-- Rename `handover_method` values to `request_pickup | drop_off`.
+- Rename non-null `handover_method` values to `request_pickup | drop_off`.
 - Add transfer log persistence model and repository only.
 - Add contract-level validation constants and message keys.
 - Align docs to the final approved vocabulary.
@@ -239,7 +239,7 @@ Refactor shipment creation so all new shipments are born under the new lifecycle
 
 - For `private`, `owner_account_id` must equal `fulfillment_account_id`.
 - For `pickup_location`, `pickup_location_id` is required.
-- `handover_method` uses `request_pickup | drop_off` only.
+- Non-null `handover_method` uses `request_pickup | drop_off` only.
 - No legacy shipment backfill.
 
 ### Review checkpoint
