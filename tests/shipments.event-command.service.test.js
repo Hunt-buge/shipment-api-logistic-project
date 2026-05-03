@@ -196,6 +196,37 @@ describe('shipments.service.recordShipmentEvent — V3 Phase 2A', () => {
                 shipmentsService.recordShipmentEvent(SHIPMENT_ID, buildPickedUpPayload(), buildContext(UNRELATED_ACCOUNT_ID)),
             ).rejects.toThrow('shipment_event_no_standing');
         });
+
+        // V3 planned-account semantics: planned_account_id is nullable
+        // and only populated by an explicit planning decision. A creator
+        // (origin account) must still have standing when planned_account_id
+        // is null. Locks in that hasAccountStanding correctly skips null
+        // candidates and does not break origin standing.
+        it('grants origin account standing when planned_account_id is null', async () => {
+            shipmentsRepository.findById.mockResolvedValue(buildShipment({
+                origin_account_id: ORIGIN_ACCOUNT_ID,
+                current_account_id: null,
+                planned_account_id: null,
+            }));
+
+            await expect(
+                shipmentsService.recordShipmentEvent(SHIPMENT_ID, buildPickedUpPayload(), buildContext(ORIGIN_ACCOUNT_ID)),
+            ).resolves.toBeTruthy();
+
+            expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledTimes(1);
+        });
+
+        it('rejects unrelated account when planned_account_id is null (null is not a wildcard)', async () => {
+            shipmentsRepository.findById.mockResolvedValue(buildShipment({
+                origin_account_id: ORIGIN_ACCOUNT_ID,
+                current_account_id: null,
+                planned_account_id: null,
+            }));
+
+            await expect(
+                shipmentsService.recordShipmentEvent(SHIPMENT_ID, buildPickedUpPayload(), buildContext(UNRELATED_ACCOUNT_ID)),
+            ).rejects.toThrow('shipment_event_no_standing');
+        });
     });
 
     describe('shipment lookup', () => {

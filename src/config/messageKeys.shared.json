@@ -63,6 +63,7 @@
         "shipmentLifecycleFieldMissing": "validation.shipment_lifecycle_field_missing",
         "shipmentFulfillmentTypeInvalid": "validation.shipment_fulfillment_type_invalid",
         "shipmentPlannedAccountNotFound": "validation.shipment_planned_account_not_found",
+        "shipmentPlannedAccountInactive": "validation.shipment_planned_account_inactive",
         "shipmentPlannedAccountNotLogistics": "validation.shipment_planned_account_not_logistics",
         "shipmentPlannedAccountContextMismatch": "validation.shipment_planned_account_context_mismatch",
         "shipmentOriginAccountContextMismatch": "validation.shipment_origin_account_context_mismatch",
