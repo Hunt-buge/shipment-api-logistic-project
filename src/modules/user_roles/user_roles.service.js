@@ -1,11 +1,11 @@
 const userRolesRepository = require('./user_roles.repository');
 
-async function createUserRole({ user_id, account_id, role }) {
-    return userRolesRepository.createUserRole({
-        user_id,
-        account_id,
-        role,
-    });
+async function createUserRole({ user_id, account_id, role, default_ship_from_city_id }) {
+    const payload = { user_id, account_id, role };
+    if (default_ship_from_city_id !== undefined) {
+        payload.default_ship_from_city_id = default_ship_from_city_id;
+    }
+    return userRolesRepository.createUserRole(payload);
 }
 
 async function getUserRolesByUserId(userId) {

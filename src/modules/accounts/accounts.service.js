@@ -84,7 +84,30 @@ async function updateAccount(id, payload) {
   return accountsRepository.updateById(id, updates);
 }
 
-async function addUserToAccount({ account_id, phone_number, first_name, last_name, email, role }) {
+// Member-role default ship-from city is a destination id constrained to
+// active city-type destinations. Used by both add-member (logistics-account
+// creates) and edit-member (logistics-account edits). undefined and null
+// are treated as "leave it unset" / "clear it"; only a defined non-null id
+// hits the destinations repository.
+async function validateMemberDefaultShipFromCity(default_ship_from_city_id) {
+  if (default_ship_from_city_id === undefined || default_ship_from_city_id === null) {
+    return;
+  }
+  const city = await destinationsRepository.findById(default_ship_from_city_id);
+  if (!city || city.type !== 'city' || !city.is_active) {
+    throw new Error('shipment_member_default_ship_from_city_invalid_or_inactive');
+  }
+}
+
+async function addUserToAccount({
+  account_id,
+  phone_number,
+  first_name,
+  last_name,
+  email,
+  role,
+  default_ship_from_city_id,
+}) {
   const account = await accountsRepository.findById(account_id);
 
   if (!account) {
@@ -96,6 +119,11 @@ async function addUserToAccount({ account_id, phone_number, first_name, last_nam
   if (!isValidPhoneNumber(normalizedPhoneNumber)) {
     throw new Error('invalid_phone_number');
   }
+
+  // Same destination-shape rule as edit. If validation passes we plumb
+  // the field straight through to createUserRole below; the user_roles
+  // schema already accepts it.
+  await validateMemberDefaultShipFromCity(default_ship_from_city_id);
 
   const user = await usersService.findOrCreateUserByPhoneNumber({
     phone_number: normalizedPhoneNumber,
@@ -116,11 +144,20 @@ async function addUserToAccount({ account_id, phone_number, first_name, last_nam
     throw new Error('user_already_has_role_in_account');
   }
 
-  const userRole = await userRolesService.createUserRole({
+  const userRoleInput = {
     user_id: user._id,
     account_id,
     role,
-  });
+  };
+  // Only forward the field when the caller actually supplied something —
+  // including an explicit `null` from a logistics-account create that
+  // wants the role to start with no default city. Omitting on
+  // `undefined` keeps the existing service contract for callers that
+  // never knew about the field.
+  if (default_ship_from_city_id !== undefined) {
+    userRoleInput.default_ship_from_city_id = default_ship_from_city_id;
+  }
+  const userRole = await userRolesService.createUserRole(userRoleInput);
 
   return {
     user,
@@ -188,13 +225,7 @@ async function editAccountMember({
     nextRole: role,
   });
 
-  if (default_ship_from_city_id !== undefined && default_ship_from_city_id !== null) {
-    const city = await destinationsRepository.findById(default_ship_from_city_id);
-
-    if (!city || city.type !== 'city' || !city.is_active) {
-      throw new Error('shipment_member_default_ship_from_city_invalid_or_inactive');
-    }
-  }
+  await validateMemberDefaultShipFromCity(default_ship_from_city_id);
 
   const userId = memberRole.user_id?._id || memberRole.user_id;
 

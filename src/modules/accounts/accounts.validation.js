@@ -40,6 +40,16 @@ const addUserToAccountValidation = [
     body('role')
         .isIn(['admin', 'operations', 'driver'])
         .withMessage('validation.role_invalid'),
+
+    // Optional logistics-account default ship-from city. Same shape rule
+    // as editMemberValidation: must be a MongoId when provided, may be
+    // null/empty to leave the field unset. Cross-field validation
+    // (destination exists, type=city, is_active) lives server-side in
+    // the service so create + edit share the same rule.
+    body('default_ship_from_city_id')
+        .optional({ nullable: true, checkFalsy: true })
+        .isMongoId()
+        .withMessage(messageKeys.validation.destinationIdInvalid),
 ];
 
 const addUserToCurrentAccountValidation = [
@@ -66,6 +76,11 @@ const addUserToCurrentAccountValidation = [
     body('role')
         .isIn(['admin', 'operations', 'driver'])
         .withMessage(messageKeys.validation.roleInvalid),
+
+    body('default_ship_from_city_id')
+        .optional({ nullable: true, checkFalsy: true })
+        .isMongoId()
+        .withMessage(messageKeys.validation.destinationIdInvalid),
 ];
 
 const accountIdParamValidation = [
@@ -108,6 +123,26 @@ const memberActionValidation = [
     param('userRoleId').isMongoId().withMessage('validation.user_role_id_invalid'),
 ];
 
+// Active-account variants — same body shape, no accountId param (it's
+// resolved from req.account on the route).
+const editCurrentAccountMemberValidation = [
+    param('userRoleId').isMongoId().withMessage('validation.user_role_id_invalid'),
+
+    body('first_name').optional().trim().notEmpty().withMessage(messageKeys.validation.nameRequired),
+    body('last_name').optional().trim().notEmpty().withMessage(messageKeys.validation.nameRequired),
+    body('phone_number').optional().trim().notEmpty().withMessage(messageKeys.validation.phoneNumberRequired),
+    body('email').optional({ nullable: true, checkFalsy: true }).isEmail().withMessage('validation.email_invalid'),
+    body('role').isIn(['admin', 'operations', 'driver']).withMessage('validation.role_invalid'),
+    body('default_ship_from_city_id')
+        .optional({ nullable: true })
+        .isMongoId()
+        .withMessage(messageKeys.validation.destinationIdInvalid),
+];
+
+const currentAccountMemberActionValidation = [
+    param('userRoleId').isMongoId().withMessage('validation.user_role_id_invalid'),
+];
+
 module.exports = {
     createAccountValidation,
     addUserToAccountValidation,
@@ -116,4 +151,6 @@ module.exports = {
     updateAccountValidation,
     editMemberValidation,
     memberActionValidation,
+    editCurrentAccountMemberValidation,
+    currentAccountMemberActionValidation,
 };
