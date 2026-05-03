@@ -4,8 +4,14 @@ const CAPABILITY_KEYS = [
     'shipments.track',
     'account.manage',
     'account.members.manage',
+    'contacts.manage',
 ];
 
+// Capability matrix: account_type -> role -> { capability: true }.
+// Anything omitted resolves to false. Operator accounts intentionally never
+// receive 'contacts.manage' — contacts are scoped to customer/logistics
+// accounts only (matches the route-level guard in contacts.routes.js).
+// Drivers never receive 'contacts.manage' regardless of account type.
 const CAPABILITY_MATRIX = {
     logistics: {
         admin: {
@@ -14,11 +20,13 @@ const CAPABILITY_MATRIX = {
             'shipments.track': true,
             'account.manage': true,
             'account.members.manage': true,
+            'contacts.manage': true,
         },
         operations: {
             'shipments.create': true,
             'shipments.scan': true,
             'shipments.track': true,
+            'contacts.manage': true,
         },
         driver: {
             'shipments.scan': true,
@@ -32,11 +40,13 @@ const CAPABILITY_MATRIX = {
             'shipments.track': true,
             'account.manage': true,
             'account.members.manage': true,
+            'contacts.manage': true,
         },
         operations: {
             'shipments.create': true,
             'shipments.scan': true,
             'shipments.track': true,
+            'contacts.manage': true,
         },
         driver: {
             'shipments.scan': true,
