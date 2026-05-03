@@ -123,6 +123,53 @@ function applyAccountResponsibility(next, prev, event) {
     return next;
 }
 
+// The shipment-events `to_holder` schema does NOT carry `acquired_at` —
+// holder rows on event records track who, not when (the event has its
+// own `created_at`). The projection's `current_holder` on the shipment,
+// however, REQUIRES `acquired_at` (currentHolderSchema in
+// shipments.model.js). Bridge the two by stamping the event's
+// `created_at` onto the projected holder so Mongoose's runValidators
+// pass on `updateShipmentProjection`.
+//
+// The projection is a deterministic rebuild from shipment + ordered
+// events. The acquired_at fallback chain reflects that:
+//
+//   1. Holder already carries acquired_at  → preserve it (idempotent).
+//   2. Event has created_at                → use event.created_at.
+//   3. Fallback holder carries acquired_at → preserve it across the
+//                                            transition (rare; only
+//                                            relevant when malformed
+//                                            stored events lack
+//                                            created_at).
+//   4. None of the above                   → leave acquired_at unset
+//                                            and let the caller fail
+//                                            explicitly on its required
+//                                            schema field. NEVER call
+//                                            new Date(): a wall-clock
+//                                            fallback would make
+//                                            repeated rebuilds over the
+//                                            same input non-deterministic.
+function projectedHolderFromEvent(event, fallbackHolder) {
+    if (!event || !event.to_holder) {
+        return fallbackHolder;
+    }
+    const holder = event.to_holder.toObject
+        ? event.to_holder.toObject()
+        : { ...event.to_holder };
+    if (holder.acquired_at) {
+        return holder;
+    }
+    if (event.created_at) {
+        holder.acquired_at = event.created_at;
+        return holder;
+    }
+    if (fallbackHolder && fallbackHolder.acquired_at) {
+        holder.acquired_at = fallbackHolder.acquired_at;
+        return holder;
+    }
+    return holder;
+}
+
 function applyCreated(prev, event) {
     // The shipment-create flow already initializes the projection
     // (current_status, current_holder, current_account_id, AND
@@ -148,7 +195,7 @@ function applyCreated(prev, event) {
     // to_holder.account_id of the created event).
     return {
         ...prev,
-        current_holder: event.to_holder ?? prev.current_holder,
+        current_holder: projectedHolderFromEvent(event, prev.current_holder),
     };
 }
 
@@ -156,7 +203,7 @@ function applyPickedUp(prev, event) {
     const next = {
         ...prev,
         current_status: 'in_transit',
-        current_holder: event.to_holder ?? prev.current_holder,
+        current_holder: projectedHolderFromEvent(event, prev.current_holder),
         last_event_at: nextLastEventAt(event, prev.last_event_at),
     };
     return applyAccountResponsibility(next, prev, event);
@@ -168,7 +215,7 @@ function applyTransferred(prev, event) {
         current_status: PRESERVE_ON_TRANSFERRED.has(prev.current_status)
             ? prev.current_status
             : 'in_transit',
-        current_holder: event.to_holder ?? prev.current_holder,
+        current_holder: projectedHolderFromEvent(event, prev.current_holder),
         last_event_at: nextLastEventAt(event, prev.last_event_at),
     };
     return applyAccountResponsibility(next, prev, event);
@@ -178,7 +225,7 @@ function applyOutForDelivery(prev, event) {
     const next = {
         ...prev,
         current_status: 'out_for_delivery',
-        current_holder: event.to_holder ?? prev.current_holder,
+        current_holder: projectedHolderFromEvent(event, prev.current_holder),
         last_event_at: nextLastEventAt(event, prev.last_event_at),
     };
     return applyAccountResponsibility(next, prev, event);
@@ -191,7 +238,7 @@ function applyDelivered(prev, event) {
     return {
         ...prev,
         current_status: 'delivered',
-        current_holder: event.to_holder ?? prev.current_holder,
+        current_holder: projectedHolderFromEvent(event, prev.current_holder),
         last_event_at: nextLastEventAt(event, prev.last_event_at),
     };
 }

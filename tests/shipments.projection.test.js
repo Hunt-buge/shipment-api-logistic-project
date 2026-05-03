@@ -111,7 +111,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             ];
             expect(projectShipment({ shipment, events })).toEqual({
                 current_status: 'created',
-                current_holder: ORIGIN_ACCOUNT_HOLDER,
+                current_holder: expect.objectContaining(ORIGIN_ACCOUNT_HOLDER),
                 current_account_id: ORIGIN_ACCOUNT_ID,
                 last_event_at: null,
             });
@@ -194,7 +194,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             ];
             const projection = projectShipment({ shipment, events });
             expect(projection.current_status).toBe('in_transit');
-            expect(projection.current_holder).toEqual(DRIVER_HOLDER);
+            expect(projection.current_holder).toMatchObject(DRIVER_HOLDER);
             expect(projection.last_event_at).toBe(T1);
         });
 
@@ -228,7 +228,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             ];
             const projection = projectShipment({ shipment, events });
             expect(projection.current_account_id).toBe(HANDOFF_ACCOUNT_ID);
-            expect(projection.current_holder).toEqual(HANDOFF_ACCOUNT_HOLDER);
+            expect(projection.current_holder).toMatchObject(HANDOFF_ACCOUNT_HOLDER);
         });
     });
 
@@ -248,7 +248,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             ];
             const projection = projectShipment({ shipment, events });
             expect(projection.current_status).toBe('in_transit');
-            expect(projection.current_holder).toEqual(LOCATION_HOLDER);
+            expect(projection.current_holder).toMatchObject(LOCATION_HOLDER);
             expect(projection.last_event_at).toBe(T2);
         });
 
@@ -285,7 +285,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             ];
             const projection = projectShipment({ shipment, events });
             expect(projection.current_account_id).toBe(ORIGIN_ACCOUNT_ID);
-            expect(projection.current_holder).toEqual(PARTNER_HOLDER);
+            expect(projection.current_holder).toMatchObject(PARTNER_HOLDER);
         });
 
         it('does NOT change current_account_id when transferring to a location holder', () => {
@@ -322,7 +322,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             ];
             const projection = projectShipment({ shipment, events });
             expect(projection.current_status).toBe('out_for_delivery');
-            expect(projection.current_holder).toEqual(DRIVER_HOLDER);
+            expect(projection.current_holder).toMatchObject(DRIVER_HOLDER);
             expect(projection.last_event_at).toBe(T3);
         });
 
@@ -359,7 +359,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             ];
             const projection = projectShipment({ shipment, events });
             expect(projection.current_status).toBe('delivered');
-            expect(projection.current_holder).toEqual(RECIPIENT_HOLDER);
+            expect(projection.current_holder).toMatchObject(RECIPIENT_HOLDER);
             expect(projection.last_event_at).toBe(T3);
         });
 
@@ -396,7 +396,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             ];
             expect(projectShipment({ shipment, events })).toEqual({
                 current_status: 'delivered',
-                current_holder: RECIPIENT_HOLDER,
+                current_holder: expect.objectContaining(RECIPIENT_HOLDER),
                 current_account_id: ORIGIN_ACCOUNT_ID,
                 last_event_at: T4,
             });
@@ -417,7 +417,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             const fromShuffled = projectShipment({ shipment, events: shuffled });
             expect(fromShuffled).toEqual(fromOrdered);
             expect(fromShuffled.current_status).toBe('delivered');
-            expect(fromShuffled.current_holder).toEqual(RECIPIENT_HOLDER);
+            expect(fromShuffled.current_holder).toMatchObject(RECIPIENT_HOLDER);
             expect(fromShuffled.last_event_at).toBe(T2);
         });
 
@@ -447,7 +447,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             const projection = projectShipment({ shipment, events });
             expect(projection).toEqual({
                 current_status: 'delivered',
-                current_holder: RECIPIENT_HOLDER,
+                current_holder: expect.objectContaining(RECIPIENT_HOLDER),
                 current_account_id: ORIGIN_ACCOUNT_ID,
                 last_event_at: T2,
             });
@@ -470,7 +470,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             const projection = projectShipment({ shipment, events });
             // Projection landed on the picked_up state and stayed there.
             expect(projection.current_status).toBe('in_transit');
-            expect(projection.current_holder).toEqual(DRIVER_HOLDER);
+            expect(projection.current_holder).toMatchObject(DRIVER_HOLDER);
             expect(projection.last_event_at).toBe(T1);
         });
     });
@@ -512,7 +512,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             ];
             const projection = projectShipment({ shipment: baselineShipment(), events });
             expect(projection.current_status).toBe('created');
-            expect(projection.current_holder).toEqual(ORIGIN_ACCOUNT_HOLDER);
+            expect(projection.current_holder).toMatchObject(ORIGIN_ACCOUNT_HOLDER);
             expect(projection.last_event_at).toBeNull();
         });
 
@@ -545,7 +545,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             ];
             const projection = projectShipment({ shipment, events });
             expect(projection.current_status).toBe('in_transit');
-            expect(projection.current_holder).toEqual(DRIVER_HOLDER);
+            expect(projection.current_holder).toMatchObject(DRIVER_HOLDER);
             expect(projection.last_event_at).toBe(T1);
         });
 
@@ -573,7 +573,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             ];
             const projection = projectShipment({ shipment, events });
             expect(projection.current_status).toBe('out_for_delivery');
-            expect(projection.current_holder).toEqual(DRIVER_HOLDER);
+            expect(projection.current_holder).toMatchObject(DRIVER_HOLDER);
             expect(projection.last_event_at).toBe(T2);
         });
 
@@ -597,7 +597,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
                 ];
                 const projection = projectShipment({ shipment: baselineShipment(), events });
                 expect(projection.current_status).toBe('in_transit');
-                expect(projection.current_holder).toEqual(DRIVER_HOLDER);
+                expect(projection.current_holder).toMatchObject(DRIVER_HOLDER);
                 expect(projection.last_event_at).toBe(T1);
             },
         );
@@ -636,7 +636,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             // at DRIVER_HOLDER from picked_up — NOT PARTNER_HOLDER —
             // and out_for_delivery then advances correctly.
             expect(projection.current_status).toBe('out_for_delivery');
-            expect(projection.current_holder).toEqual(DRIVER_HOLDER);
+            expect(projection.current_holder).toMatchObject(DRIVER_HOLDER);
             expect(projection.last_event_at).toBe(T3);
         });
     });
@@ -669,8 +669,170 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             const projection = projectShipment({ shipment, events });
             expect(projection.current_status).toBe('out_for_delivery');
             // Holder preserved from the prior accepted event.
-            expect(projection.current_holder).toEqual(DRIVER_HOLDER);
+            expect(projection.current_holder).toMatchObject(DRIVER_HOLDER);
             expect(projection.last_event_at).toBe(T2);
+        });
+    });
+
+    describe('current_holder.acquired_at stamping (Phase 2B contract)', () => {
+        // The shipments collection's currentHolderSchema requires
+        // acquired_at on every persisted holder. The shipment_events
+        // holder rows do not carry that field (their schema is intentionally
+        // smaller). The projection bridges the two by stamping the holder
+        // with the event's created_at when projecting it onto the shipment.
+        it('stamps acquired_at = event.created_at on the projected current_holder', () => {
+            const shipment = buildShipment({ current_status: 'created' });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({
+                    sequence_no: 2,
+                    event_type: 'picked_up',
+                    from_holder: ORIGIN_ACCOUNT_HOLDER,
+                    to_holder: DRIVER_HOLDER,
+                    created_at: T1,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_holder.acquired_at).toEqual(T1);
+        });
+
+        it('stamps acquired_at on each transition (handover then out_for_delivery then delivered)', () => {
+            const shipment = buildShipment({ current_status: 'in_transit', current_holder: DRIVER_HOLDER });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'transferred', to_holder: LOCATION_HOLDER, created_at: T2 }),
+                buildEvent({ sequence_no: 3, event_type: 'out_for_delivery', to_holder: DRIVER_HOLDER, created_at: T3 }),
+                buildEvent({ sequence_no: 4, event_type: 'delivered', to_holder: RECIPIENT_HOLDER, created_at: T4 }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_holder.holder_type).toBe('recipient');
+            expect(projection.current_holder.acquired_at).toEqual(T4);
+        });
+
+        it('preserves a holder-supplied acquired_at over event.created_at (idempotent)', () => {
+            // If the event holder already carries acquired_at (e.g.
+            // an internal flow stamped it), the projection MUST NOT
+            // overwrite it from event.created_at — that's the
+            // baseline-init invariant.
+            const shipment = buildShipment({ current_status: 'created' });
+            const PRE_STAMPED = { ...DRIVER_HOLDER, acquired_at: T0 };
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({
+                    sequence_no: 2,
+                    event_type: 'picked_up',
+                    from_holder: ORIGIN_ACCOUNT_HOLDER,
+                    to_holder: PRE_STAMPED,
+                    created_at: T1,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_holder.acquired_at).toEqual(T0);
+        });
+
+        it('falls back to fallbackHolder.acquired_at when event.created_at is missing (deterministic, no wall clock)', () => {
+            // Malformed/legacy stored event without created_at. The
+            // projection MUST stay deterministic — it walks the chain
+            // (event.created_at → fallback holder.acquired_at) without
+            // ever reaching for `new Date()`.
+            const shipment = buildShipment({
+                current_status: 'created',
+                current_holder: { ...ORIGIN_ACCOUNT_HOLDER, acquired_at: T0 },
+            });
+            const events = [
+                {
+                    _id: 'event-1',
+                    shipment_id: SHIPMENT_ID,
+                    sequence_no: 1,
+                    event_type: 'created',
+                    from_holder: null,
+                    to_holder: ORIGIN_ACCOUNT_HOLDER,
+                    confirmation_state: 'reported',
+                    corrects_event_id: null,
+                    // created_at intentionally absent
+                },
+                {
+                    _id: 'event-2',
+                    shipment_id: SHIPMENT_ID,
+                    sequence_no: 2,
+                    event_type: 'picked_up',
+                    from_holder: ORIGIN_ACCOUNT_HOLDER,
+                    to_holder: DRIVER_HOLDER,
+                    confirmation_state: 'reported',
+                    corrects_event_id: null,
+                    // created_at intentionally absent
+                },
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_holder.holder_type).toBe('driver');
+            // Falls back to the prior holder's acquired_at (T0), not to
+            // wall-clock time.
+            expect(projection.current_holder.acquired_at).toEqual(T0);
+        });
+
+        it('repeated projection over the same inputs returns the same acquired_at (no wall-clock drift)', () => {
+            // Deterministic rebuild contract: running projectShipment
+            // multiple times against the same shipment + events must
+            // produce structurally identical projections — including the
+            // current_holder.acquired_at value. Even when the chain
+            // resolves to the fallback holder branch, repeated calls
+            // observe the same value because there is no wall-clock
+            // call anywhere in the helper.
+            const shipment = buildShipment({
+                current_status: 'created',
+                current_holder: { ...ORIGIN_ACCOUNT_HOLDER, acquired_at: T0 },
+            });
+            const eventsWithCreatedAt = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({
+                    sequence_no: 2,
+                    event_type: 'picked_up',
+                    from_holder: ORIGIN_ACCOUNT_HOLDER,
+                    to_holder: DRIVER_HOLDER,
+                    created_at: T1,
+                }),
+            ];
+            const a = projectShipment({ shipment, events: eventsWithCreatedAt });
+            const b = projectShipment({ shipment, events: eventsWithCreatedAt });
+            expect(a.current_holder.acquired_at).toEqual(b.current_holder.acquired_at);
+            expect(a.current_holder.acquired_at).toEqual(T1);
+
+            // Same property holds when events lack created_at and the
+            // fallback chain runs.
+            const eventsWithoutCreatedAt = eventsWithCreatedAt.map(({ created_at: _omit, ...rest }) => rest);
+            const c = projectShipment({ shipment, events: eventsWithoutCreatedAt });
+            const d = projectShipment({ shipment, events: eventsWithoutCreatedAt });
+            expect(c.current_holder.acquired_at).toEqual(d.current_holder.acquired_at);
+            expect(c.current_holder.acquired_at).toEqual(T0);
+        });
+
+        it('handles a Mongoose-document-like to_holder with toObject()', () => {
+            const shipment = buildShipment({ current_status: 'created' });
+            const toHolderDoc = {
+                holder_type: 'driver',
+                user_id: DRIVER_USER_ID,
+                toObject() {
+                    return { holder_type: 'driver', user_id: DRIVER_USER_ID };
+                },
+            };
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({
+                    sequence_no: 2,
+                    event_type: 'picked_up',
+                    from_holder: ORIGIN_ACCOUNT_HOLDER,
+                    to_holder: toHolderDoc,
+                    created_at: T1,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_holder.holder_type).toBe('driver');
+            expect(projection.current_holder.user_id).toBe(DRIVER_USER_ID);
+            expect(projection.current_holder.acquired_at).toEqual(T1);
+            // toObject() returned a plain copy — the toObject method
+            // itself MUST NOT have been carried into the projected
+            // holder.
+            expect(typeof projection.current_holder.toObject).toBe('undefined');
         });
     });
 });
