@@ -261,6 +261,7 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             'shipments.track': true,
             'account.manage': true,
             'account.members.manage': true,
+            'contacts.manage': false,
         });
     });
 
@@ -294,6 +295,43 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             'shipments.create': true,
             'shipments.scan': true,
             'shipments.track': true,
+            'contacts.manage': true,
+        });
+    });
+
+    describe('GET /accounts/context/current — contacts.manage matrix', () => {
+        // Each row asserts the contacts.manage flag on the response for the
+        // (account_type, role) combination. Drivers and operator accounts must
+        // resolve to false, matching the route-level guard on /contacts.
+        test.each([
+            ['customer', 'admin', true],
+            ['customer', 'operations', true],
+            ['customer', 'driver', false],
+            ['logistics', 'admin', true],
+            ['logistics', 'operations', true],
+            ['logistics', 'driver', false],
+            ['operator', 'admin', false],
+            ['operator', 'operations', false],
+            ['operator', 'driver', false],
+        ])('%s/%s -> contacts.manage=%s', async (account_type, role, expected) => {
+            mockAccountContext = {
+                account: {
+                    _id: '69e3fe91f104639da44ca2bf',
+                    name: `${account_type} test account`,
+                    account_type,
+                    is_active: true,
+                },
+                activeMembership: {
+                    _id: '69e3fe91f104639da44ca310',
+                    role,
+                    default_ship_from_city_id: null,
+                },
+            };
+
+            const response = await request(app).get('/accounts/context/current');
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.capabilities['contacts.manage']).toBe(expected);
         });
     });
 

@@ -13,6 +13,7 @@ describe('capabilities.service', () => {
             'shipments.track': true,
             'account.manage': true,
             'account.members.manage': true,
+            'contacts.manage': true,
         });
     });
 
@@ -28,6 +29,7 @@ describe('capabilities.service', () => {
             'shipments.track': true,
             'account.manage': false,
             'account.members.manage': false,
+            'contacts.manage': false,
         });
     });
 
@@ -43,10 +45,11 @@ describe('capabilities.service', () => {
             'shipments.track': true,
             'account.manage': true,
             'account.members.manage': true,
+            'contacts.manage': true,
         });
     });
 
-    it('returns create, scan, and track for customer operations', () => {
+    it('returns create, scan, track, and contacts.manage for customer operations', () => {
         expect(
             resolveCapabilities({
                 account: { account_type: 'customer' },
@@ -58,6 +61,7 @@ describe('capabilities.service', () => {
             'shipments.track': true,
             'account.manage': false,
             'account.members.manage': false,
+            'contacts.manage': true,
         });
     });
 
@@ -73,6 +77,27 @@ describe('capabilities.service', () => {
             'shipments.track': true,
             'account.manage': false,
             'account.members.manage': false,
+            'contacts.manage': false,
+        });
+    });
+
+    describe('contacts.manage matrix', () => {
+        test.each([
+            ['customer', 'admin', true],
+            ['customer', 'operations', true],
+            ['customer', 'driver', false],
+            ['logistics', 'admin', true],
+            ['logistics', 'operations', true],
+            ['logistics', 'driver', false],
+            ['operator', 'admin', false],
+            ['operator', 'operations', false],
+            ['operator', 'driver', false],
+        ])('%s/%s -> contacts.manage=%s', (account_type, role, expected) => {
+            const caps = resolveCapabilities({
+                account: { account_type },
+                membership: { role },
+            });
+            expect(caps['contacts.manage']).toBe(expected);
         });
     });
 
@@ -88,6 +113,7 @@ describe('capabilities.service', () => {
             'shipments.track': false,
             'account.manage': false,
             'account.members.manage': false,
+            'contacts.manage': false,
         });
 
         expect(
@@ -101,6 +127,7 @@ describe('capabilities.service', () => {
             'shipments.track': false,
             'account.manage': false,
             'account.members.manage': false,
+            'contacts.manage': false,
         });
 
         expect(
@@ -114,6 +141,7 @@ describe('capabilities.service', () => {
             'shipments.track': false,
             'account.manage': false,
             'account.members.manage': false,
+            'contacts.manage': false,
         });
     });
 });
