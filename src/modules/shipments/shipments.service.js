@@ -1641,6 +1641,206 @@ function resolveScannerAction() {
 }
 
 // ------------------------------------------------------------------
+// Phase 1 — single `next_action` resolver for the portal Shipment Detail
+// page. See docs/architecture/shipment-actions-button-plan.md.
+// ------------------------------------------------------------------
+//
+// Returns either a pickup-action descriptor or null. Only `pickup` is
+// implemented in Phase 1; later actions are deliberately not exposed here.
+// `available_actions` (full action matrix) is intentionally NOT introduced.
+//
+// Eligibility (must ALL hold):
+//   - active account has standing (origin/current/planned)
+//   - shipment.current_status === 'created'
+//   - resolvePickupFromSenderControllingAccount succeeds
+//   - role-specific check:
+//       * admin/operations    → always eligible (driver_user_id required at submit)
+//       * driver              → only if hasActiveDriverRoleInAccount on the controlling account
+//
+// `current_holder.account_id` alone never grants action eligibility — the
+// standing check above is the only authority source. Terminal / non-pickup
+// states return null.
+function resolveShipmentNextAction({ shipment, account, user, userRoles, activeMembership } = {}) {
+    if (!shipment || !account || !account._id) return null;
+    if (shipment.current_status !== 'created') return null;
+    if (!hasAccountStanding(shipment, account._id)) return null;
+
+    let controllingAccountId;
+    try {
+        controllingAccountId = resolvePickupFromSenderControllingAccount(shipment, account);
+    } catch (_) {
+        return null;
+    }
+    if (!controllingAccountId) return null;
+
+    const role = activeMembership?.role;
+    const shipmentId = shipment._id ? String(shipment._id) : null;
+    if (!shipmentId) return null;
+    const endpoint = `/shipments/${shipmentId}/actions/pickup`;
+
+    if (role === 'admin' || role === 'operations') {
+        return {
+            key: 'pickup',
+            label: 'Record Pickup',
+            endpoint,
+            method: 'POST',
+            requires: [
+                {
+                    key: 'driver_user_id',
+                    type: 'driver_select',
+                    label: 'Picked up by',
+                    required: true,
+                },
+            ],
+        };
+    }
+
+    if (role === 'driver') {
+        if (!user || !user.user_id) return null;
+        if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, controllingAccountId)) {
+            return null;
+        }
+        return {
+            key: 'pickup',
+            label: 'Confirm Pickup',
+            endpoint,
+            method: 'POST',
+            requires: [],
+        };
+    }
+
+    return null;
+}
+
+// ------------------------------------------------------------------
+// Phase 1 — POST /shipments/:id/actions/pickup orchestrator
+// ------------------------------------------------------------------
+//
+// Loads the shipment, enforces standing + pickup eligibility, picks the
+// effective driver_user_id (admin/operations supply it; drivers use
+// req.user.user_id), validates that driver belongs to the controlling
+// account, builds the v3 event command, and delegates to recordShipmentEvent
+// so the existing confirmation-derivation path stays the single source of
+// reported/confirmed truth.
+//
+// This function does NOT decide reported vs confirmed — that's
+// recordShipmentEvent's deriveConfirmationState. The driver-acting-on-self
+// case naturally derives `confirmed`; admin/operations recording for a
+// driver derives `reported` because the authenticated user is not the
+// receiving-side driver.
+async function performPickupAction(shipmentId, payload, context = {}) {
+    if (!shipmentId) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+    const account = context.account;
+    const user = context.user;
+    const userRoles = context.userRoles;
+    const activeMembership = context.activeMembership;
+    const initiated_by_user_id = context.initiated_by_user_id || user?.user_id;
+
+    if (!account || !account._id) {
+        throw new Error('shipment_event_no_standing');
+    }
+    if (!initiated_by_user_id) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const role = activeMembership?.role;
+    if (role !== 'admin' && role !== 'operations' && role !== 'driver') {
+        throw new Error('shipment_pickup_action_role_invalid');
+    }
+
+    const shipment = await shipmentsRepository.findById(shipmentId);
+    if (!shipment) {
+        throw new Error('shipment_not_found');
+    }
+
+    if (!hasAccountStanding(shipment, account._id)) {
+        throw new Error('shipment_event_no_standing');
+    }
+    if (shipment.current_status !== 'created') {
+        throw new Error('shipment_pickup_action_not_eligible');
+    }
+
+    let controllingAccountId;
+    try {
+        controllingAccountId = resolvePickupFromSenderControllingAccount(shipment, account);
+    } catch (_) {
+        throw new Error('shipment_pickup_action_not_eligible');
+    }
+    if (!controllingAccountId) {
+        throw new Error('shipment_pickup_action_not_eligible');
+    }
+
+    let effectiveDriverUserId;
+    if (role === 'admin' || role === 'operations') {
+        const supplied = payload && typeof payload === 'object' ? payload.driver_user_id : null;
+        if (!supplied) {
+            throw new Error('shipment_pickup_driver_user_id_required');
+        }
+        // findUserRole already enforces is_active=true and is_deleted!=true,
+        // so a single repository check covers the "active and not deleted"
+        // requirement without duplicating it here.
+        const driverMembership = await userRolesRepository.findUserRole({
+            user_id: supplied,
+            account_id: controllingAccountId,
+            role: 'driver',
+        });
+        if (!driverMembership) {
+            throw new Error('shipment_pickup_driver_invalid');
+        }
+        effectiveDriverUserId = supplied;
+    } else {
+        // Drivers cannot pick another driver. Any supplied driver_user_id
+        // is ignored — the authenticated user is always the actor.
+        if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, controllingAccountId)) {
+            throw new Error('shipment_pickup_driver_invalid');
+        }
+        effectiveDriverUserId = user.user_id;
+    }
+
+    // Build the v3 event command server-side. The portal never constructs
+    // raw from_holder / to_holder snapshots — that's a backend trust
+    // boundary.
+    const fromHolderSnapshot = (() => {
+        const ch = shipment.current_holder;
+        if (!ch) {
+            // Defensive: a created shipment always has a holder snapshot,
+            // but if it's missing we cannot record a pickup event.
+            throw new Error('shipment_pickup_action_not_eligible');
+        }
+        const snap = { holder_type: ch.holder_type };
+        if (ch.account_id) snap.account_id = String(ch.account_id);
+        if (ch.location_id) snap.location_id = String(ch.location_id);
+        if (ch.partner_id) snap.partner_id = String(ch.partner_id);
+        if (ch.contact_id) snap.contact_id = String(ch.contact_id);
+        if (ch.user_id) snap.user_id = String(ch.user_id);
+        return snap;
+    })();
+
+    const toHolder = {
+        holder_type: 'driver',
+        user_id: String(effectiveDriverUserId),
+    };
+
+    const eventPayload = {
+        event_type: 'picked_up',
+        from_holder: fromHolderSnapshot,
+        to_holder: toHolder,
+    };
+
+    // Call through module.exports so jest.spyOn(shipmentsService,
+    // 'recordShipmentEvent') intercepts and we don't duplicate the v3
+    // event-recording / confirmation-derivation path. Production callers
+    // see no functional difference — the export is the same function.
+    return module.exports.recordShipmentEvent(shipmentId, eventPayload, {
+        account,
+        user,
+        initiated_by_user_id,
+    });
+}
+
+// ------------------------------------------------------------------
 // V3 Phase 2A — recordShipmentEvent
 // ------------------------------------------------------------------
 //
@@ -2065,6 +2265,8 @@ module.exports = {
     listShipments,
     resolveScannerAction,
     recordShipmentEvent,
+    resolveShipmentNextAction,
+    performPickupAction,
     // exposed for focused testing of v3 Phase 2A1 derivation rules
     deriveConfirmationState,
     actorMatchesHolder,

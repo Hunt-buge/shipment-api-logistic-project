@@ -13,6 +13,7 @@ const {
     listShipmentsValidation,
     generateLabelsValidation,
     unassignShipmentValidation,
+    pickupActionValidation,
     recordShipmentEventValidation,
 } = require('./shipments.validation');
 
@@ -122,6 +123,32 @@ router.post(
 
 /**
  * @swagger
+ * /shipments/{id}/actions/pickup:
+ *   post:
+ *     summary: Phase 1 — record/confirm pickup as the shipment's `next_action`
+ *     description: |
+ *       Single shipment-action submit endpoint backing the portal Detail
+ *       page's `next_action`. Eligibility, controlling-account resolution,
+ *       driver validation, and event payload construction live in the
+ *       service. The endpoint delegates to the existing v3 event-recording
+ *       path, so backend confirmation derivation (reported vs confirmed)
+ *       remains the single source of truth.
+ *     tags: [Shipments]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.post(
+    '/:id/actions/pickup',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations', 'driver']),
+    pickupActionValidation,
+    validateRequest,
+    shipmentsController.performPickupAction
+);
+
+/**
+ * @swagger
  * /shipments/by-tracking/{tracking_id}/scanner-result:
  *   get:
  *     summary: Scanner-result envelope for a tracking ID
@@ -166,13 +193,18 @@ router.get(
  *   get:
  *     summary: Account-scoped read-only Shipment Detail view (portal product page)
  *     description: |
- *       Capability-gated, account-standing scoped detail envelope. Returns a
- *       Context view when the active account matches one of
- *       origin_account_id / current_account_id / planned_account_id;
- *       otherwise a Base view with restriction_message. current_holder.account_id
- *       is intentionally NOT a visibility source for this endpoint, and the
- *       network+request_pickup broad-read exception used by the public tracking
- *       endpoint does NOT apply here.
+ *       Account-standing-scoped detail envelope. Allowed roles match the
+ *       sibling /by-tracking/:tracking_id endpoint (admin / operations /
+ *       driver) so an eligible driver can see the detail page that backs
+ *       their `Confirm Pickup` next_action. The strict-standing check
+ *       inside the controller (origin / current / planned only) is the
+ *       data gate — without standing, every caller including drivers
+ *       receives a 404 with no detail payload. current_holder.account_id
+ *       is intentionally NOT a visibility source, and the
+ *       network+request_pickup broad-read exception used by the public
+ *       tracking endpoint does NOT apply here. The list endpoint keeps
+ *       its `shipments.view` capability gate so drivers cannot enumerate
+ *       shipments.
  *     tags: [Shipments]
  *     security:
  *       - bearerAuth: []
@@ -181,7 +213,7 @@ router.get(
     '/:id/view',
     authMiddleware,
     requireAccountContext,
-    requireCapability('shipments.view'),
+    requireAccountRoles(['admin', 'operations', 'driver']),
     getShipmentByIdValidation,
     validateRequest,
     shipmentsController.getShipmentDetailView

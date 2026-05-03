@@ -428,7 +428,11 @@ async function getShipmentDetailView(req, res) {
         return res.status(200).json({
             message_key: messageKeys.success.shipmentFetched,
             message: mapReadableMessage(messageKeys.success.shipmentFetched, locale),
-            data: formatShipmentDetailView(result, req.account, locale),
+            data: formatShipmentDetailView(result, req.account, locale, {
+                user: req.user,
+                userRoles: req.userRoles,
+                activeMembership: req.activeMembership,
+            }),
         });
     } catch (error) {
         return handleShipmentError(res, error, 400);
@@ -969,7 +973,7 @@ function isShipmentDetailContextVisible(shipment, account) {
 // isShipmentDetailContextVisible, so this builder always returns a
 // Context view — there is no Base path on this endpoint. Non-standing
 // accounts get a 404 from the controller, never partial detail data.
-function formatShipmentDetailView(result, account, locale) {
+function formatShipmentDetailView(result, account, locale, actorContext = {}) {
     const { shipment, packages, holder_display_name } = result;
 
     const base = buildBaseShipmentView(shipment, locale);
@@ -1003,6 +1007,17 @@ function formatShipmentDetailView(result, account, locale) {
         context.reference_number = shipment.reference_number;
     }
     response.context = context;
+
+    // Phase 1 — single backend-derived `next_action`. The portal renders
+    // exactly what the backend says is currently actionable. `null` when
+    // ineligible. No `available_actions` matrix is emitted.
+    response.next_action = shipmentsService.resolveShipmentNextAction({
+        shipment,
+        account,
+        user: actorContext.user,
+        userRoles: actorContext.userRoles,
+        activeMembership: actorContext.activeMembership,
+    });
 
     return response;
 }
@@ -1267,6 +1282,64 @@ function formatShipmentProjectionEnvelope(projection) {
     };
 }
 
+// POST /shipments/:id/actions/pickup
+//
+// Phase 1 single shipment action endpoint. Delegates straight to the
+// service so all eligibility / driver / event-recording / confirmation-
+// derivation logic stays in one place. The route never decides reported
+// vs confirmed — that comes from recordShipmentEvent's deriveConfirmationState.
+async function performPickupAction(req, res) {
+    try {
+        const { id } = req.params;
+        const initiated_by_user_id = req.user?.user_id;
+
+        const { event, projection } = await shipmentsService.performPickupAction(
+            id,
+            { driver_user_id: req.body?.driver_user_id },
+            {
+                account: req.account,
+                user: req.user,
+                userRoles: req.userRoles,
+                activeMembership: req.activeMembership,
+                initiated_by_user_id,
+            }
+        );
+
+        return res.status(201).json({
+            message_key: messageKeys.success.shipmentEventRecorded,
+            message: mapReadableMessage(messageKeys.success.shipmentEventRecorded),
+            data: {
+                event: formatShipmentEventEnvelope(event),
+                shipment_projection: formatShipmentProjectionEnvelope(projection),
+            },
+        });
+    } catch (error) {
+        const mappedKey = SHIPMENT_PICKUP_ACTION_ERROR_KEY_MAP[error.message]
+            || SHIPMENT_EVENT_ERROR_KEY_MAP[error.message]
+            || messageKeys.validation.shipmentOperationFailed;
+        const status = resolvePickupActionStatus(error);
+        return res.status(status).json({
+            message_key: mappedKey,
+            message: mapReadableMessage(mappedKey),
+        });
+    }
+}
+
+const SHIPMENT_PICKUP_ACTION_ERROR_KEY_MAP = {
+    shipment_pickup_action_not_eligible: messageKeys.validation.shipmentPickupActionNotEligible,
+    shipment_pickup_action_role_invalid: messageKeys.validation.shipmentPickupActionRoleInvalid,
+    shipment_pickup_driver_user_id_required: messageKeys.validation.shipmentPickupDriverUserIdRequired,
+    shipment_pickup_driver_invalid: messageKeys.validation.shipmentPickupDriverInvalid,
+};
+
+function resolvePickupActionStatus(error) {
+    if (error.message === 'shipment_not_found') return 404;
+    if (error.message === 'shipment_event_no_standing') return 403;
+    if (error.message === 'shipment_pickup_action_role_invalid') return 403;
+    if (error.message === 'shipment_event_sequence_conflict') return 409;
+    return 400;
+}
+
 async function recordShipmentEvent(req, res) {
     try {
         const { id } = req.params;
@@ -1322,5 +1395,6 @@ module.exports = {
     getShipmentDetailView,
     getShipmentScannerResultByTrackingId,
     listShipments,
+    performPickupAction,
     recordShipmentEvent,
 };

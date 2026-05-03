@@ -1,9 +1,15 @@
 // GET /shipments/:id/view — account-scoped read-only product Shipment
-// Detail view. Locks in the strict-standing visibility rule and capability
-// gate; standing comes from origin_account_id / current_account_id /
+// Detail view. Locks in the strict-standing visibility rule;
+// standing comes from origin_account_id / current_account_id /
 // planned_account_id only. current_holder.account_id is NOT a visibility
 // source for this endpoint, and the network+request_pickup broad-read
 // exception used by the public tracking endpoint does NOT apply here.
+//
+// Route-level role gate is requireAccountRoles(['admin','operations','driver'])
+// (matches /shipments/by-tracking/:tracking_id). Drivers can reach this
+// endpoint when they have account standing — they see Confirm Pickup as
+// their next_action when eligible. Drivers without standing get 404 from
+// the controller, just like any other non-standing caller.
 
 const express = require('express');
 const request = require('supertest');
@@ -38,6 +44,8 @@ jest.mock('../src/modules/shipments/shipments.service', () => ({
     getShipmentByTrackingId: jest.fn(),
     getShipmentViewById: jest.fn(),
     listShipments: jest.fn(),
+    resolveShipmentNextAction: jest.fn(),
+    performPickupAction: jest.fn(),
 }));
 
 const shipmentsRoutes = require('../src/modules/shipments/shipments.routes');
@@ -110,38 +118,54 @@ function setupResolved(shipmentOverrides = {}, holderDisplayName = 'Damascus War
     });
 }
 
-describe('GET /shipments/:id/view — capability gating', () => {
+describe('GET /shipments/:id/view — role and standing gating', () => {
     const app = buildApp();
 
     beforeEach(() => {
         mockAccountContext = null;
         jest.clearAllMocks();
+        // resolveShipmentNextAction is exercised by its own describe block;
+        // here we just need a stable default so the formatter doesn't blow
+        // up while we focus on the route gate.
+        shipmentsService.resolveShipmentNextAction.mockReturnValue(null);
     });
 
     test.each([
         ['customer', 'admin'],
         ['customer', 'operations'],
+        ['customer', 'driver'],
         ['logistics', 'admin'],
         ['logistics', 'operations'],
-    ])('allows %s/%s', async (account_type, role) => {
+        ['logistics', 'driver'],
+    ])('allows standing %s/%s and reaches the service', async (account_type, role) => {
         setAccountContext(account_type, role);
         setupResolved({ origin_account_id: ACTIVE_ACCOUNT });
+
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
         expect(response.status).toBe(200);
         expect(shipmentsService.getShipmentViewById).toHaveBeenCalled();
     });
 
     test.each([
-        ['customer', 'driver'],
-        ['logistics', 'driver'],
+        // Operator accounts cannot have standing on a customer/logistics
+        // shipment by definition; the controller's standing check returns
+        // 404 with no detail payload regardless of role.
         ['operator', 'admin'],
         ['operator', 'operations'],
         ['operator', 'driver'],
-    ])('denies %s/%s', async (account_type, role) => {
+    ])('denies non-standing %s/%s with 404 and no detail payload', async (account_type, role) => {
         setAccountContext(account_type, role);
+        setupResolved({
+            origin_account_id: OTHER_ACCOUNT,
+            current_account_id: OTHER_ACCOUNT,
+            planned_account_id: OTHER_ACCOUNT,
+        });
+
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
-        expect(response.status).toBe(403);
-        expect(shipmentsService.getShipmentViewById).not.toHaveBeenCalled();
+
+        expect(response.status).toBe(404);
+        expect(response.body.data).toBeUndefined();
     });
 
     it('rejects unauthenticated requests (no account context)', async () => {
@@ -165,6 +189,7 @@ describe('GET /shipments/:id/view — strict-standing visibility', () => {
     beforeEach(() => {
         setAccountContext('customer', 'operations');
         jest.clearAllMocks();
+        shipmentsService.resolveShipmentNextAction.mockReturnValue(null);
     });
 
     test.each([
@@ -285,5 +310,135 @@ describe('GET /shipments/:id/view — strict-standing visibility', () => {
         expect(response.body.data.context.current_holder.location_id).toBeUndefined();
         expect(response.body.data.context.current_holder.user_id).toBeUndefined();
         expect(response.body.data.context.current_holder.partner_id).toBeUndefined();
+    });
+});
+
+describe('GET /shipments/:id/view — next_action wiring', () => {
+    // Phase 1: the detail response always carries `next_action`. The
+    // resolver itself is service-level and tested in isolation; these
+    // tests prove the controller passes actor context through and that
+    // the resolver result is surfaced under data.next_action.
+    const app = buildApp();
+    const ADMIN_PICKUP_ACTION = {
+        key: 'pickup',
+        label: 'Record Pickup',
+        endpoint: `/shipments/${SHIPMENT_ID}/actions/pickup`,
+        method: 'POST',
+        requires: [
+            { key: 'driver_user_id', type: 'driver_select', label: 'Picked up by', required: true },
+        ],
+    };
+
+    beforeEach(() => {
+        setAccountContext('customer', 'admin');
+        jest.clearAllMocks();
+        setupResolved({ origin_account_id: ACTIVE_ACCOUNT });
+    });
+
+    it('emits next_action: null by default and never adds available_actions', async () => {
+        shipmentsService.resolveShipmentNextAction.mockReturnValue(null);
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toBeNull();
+        expect(response.body.data.available_actions).toBeUndefined();
+    });
+
+    it('surfaces the resolver-produced pickup action descriptor under data.next_action', async () => {
+        shipmentsService.resolveShipmentNextAction.mockReturnValue(ADMIN_PICKUP_ACTION);
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toEqual(ADMIN_PICKUP_ACTION);
+        // Concrete endpoint URL — never a placeholder template.
+        expect(response.body.data.next_action.endpoint).toBe(
+            `/shipments/${SHIPMENT_ID}/actions/pickup`
+        );
+    });
+
+    it('passes account, user, userRoles, activeMembership to the resolver', async () => {
+        shipmentsService.resolveShipmentNextAction.mockReturnValue(null);
+
+        await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(shipmentsService.resolveShipmentNextAction).toHaveBeenCalledWith(
+            expect.objectContaining({
+                account: expect.objectContaining({ _id: ACTIVE_ACCOUNT }),
+                user: expect.objectContaining({ user_id: expect.any(String) }),
+                activeMembership: expect.objectContaining({ role: 'admin' }),
+            })
+        );
+    });
+});
+
+describe('GET /shipments/:id/view — driver next_action coverage', () => {
+    // These tests prove a standing driver can reach the safe detail
+    // endpoint and receive the Confirm Pickup descriptor, while a
+    // non-standing driver still gets 404 with no detail payload. The
+    // resolver itself is mocked here — its rules are pinned in
+    // shipments.actions.pickup.service.test.js.
+    const app = buildApp();
+    const DRIVER_PICKUP_ACTION = {
+        key: 'pickup',
+        label: 'Confirm Pickup',
+        endpoint: `/shipments/${SHIPMENT_ID}/actions/pickup`,
+        method: 'POST',
+        requires: [],
+    };
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
+    it('eligible standing driver receives next_action.label === "Confirm Pickup" with empty requires', async () => {
+        setAccountContext('customer', 'driver');
+        setupResolved({ origin_account_id: ACTIVE_ACCOUNT });
+        shipmentsService.resolveShipmentNextAction.mockReturnValue(DRIVER_PICKUP_ACTION);
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toMatchObject({
+            key: 'pickup',
+            label: 'Confirm Pickup',
+            requires: [],
+            method: 'POST',
+        });
+    });
+
+    it('non-standing driver gets 404 with no detail payload (matches non-standing contract)', async () => {
+        setAccountContext('customer', 'driver');
+        setupResolved({
+            origin_account_id: OTHER_ACCOUNT,
+            current_account_id: OTHER_ACCOUNT,
+            planned_account_id: OTHER_ACCOUNT,
+        });
+        shipmentsService.resolveShipmentNextAction.mockReturnValue(null);
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(404);
+        expect(response.body.data).toBeUndefined();
+        // The resolver MUST NOT have been consulted because the controller
+        // 404s before formatting the detail envelope when standing fails.
+        expect(shipmentsService.resolveShipmentNextAction).not.toHaveBeenCalled();
+    });
+
+    it('standing driver who is not the controlling-account driver sees next_action: null (visible detail, not actionable)', async () => {
+        // The driver has standing on the shipment (e.g. driver role on
+        // the planned account) but is not eligible to pick up — the
+        // resolver returns null, so the safe detail still loads but
+        // there is no actionable card.
+        setAccountContext('customer', 'driver');
+        setupResolved({ origin_account_id: ACTIVE_ACCOUNT });
+        shipmentsService.resolveShipmentNextAction.mockReturnValue(null);
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toBeNull();
+        expect(shipmentsService.resolveShipmentNextAction).toHaveBeenCalledTimes(1);
     });
 });
