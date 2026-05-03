@@ -229,6 +229,14 @@ When sender or recipient is used as a holder, the holder references the shipment
 
 `confirmation_state` describes the state of an event.
 
+`reported` and `confirmed` are both accepted operational lifecycle events. The difference is evidentiary, not operational.
+
+- `reported` means an actor with shipment standing recorded that the custody event happened.
+- `confirmed` means the receiving or taking-custody side recorded or accepted the custody event.
+- A reported event may later be disputed by the receiving side.
+- A confirmed event generally cannot be disputed by the same receiving side as non-receipt, because that side was the source of the acceptance.
+- Client-supplied holder references are request data only; they are not proof of receiving-side authority.
+
 Use one name only:
 
 ```text
@@ -303,11 +311,11 @@ Reported events may update:
 
 Reported events should not be treated as suspicious by default.
 
-Confirmation strengthens a reported event, but confirmation is not required for every normal movement.
+Confirmation changes the evidentiary source of the event, but confirmation is not required for every normal movement.
 
 ## 7. Confirmation
 
-Confirmation means a relevant party agrees with an event.
+Confirmation means the receiving or taking-custody side recorded or accepted a custody event.
 
 Confirmation is useful for:
 

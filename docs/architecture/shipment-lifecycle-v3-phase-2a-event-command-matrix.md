@@ -115,6 +115,12 @@ Phase 2A1 locks confirmation-state control to the backend.
 
 Rules:
 
+- `reported` and `confirmed` are both accepted operational lifecycle events.
+- The distinction is evidentiary, not operational.
+- `reported` means an actor with shipment standing recorded that the custody event happened.
+- `confirmed` means the receiving or taking-custody side recorded or accepted the custody event.
+- A driver-recorded delivery to a recipient is normally `reported` in Phase 2A because the recipient did not record or accept receipt.
+- A reported event may later be disputed by the receiving side. A confirmed event generally cannot be disputed by the same receiving side as non-receipt, because that side was the source of the acceptance.
 - Client does not control `confirmation_state`.
 - Backend always determines the final recorded `confirmation_state`.
 - The final value must be deterministic from:
@@ -123,17 +129,18 @@ Rules:
   - authenticated actor context: user plus active account
 - Client-provided `confirmation_state`, when accepted in the request shape, is advisory at best.
 - Backend may ignore client-provided `confirmation_state`.
-- Backend must downgrade client-provided or requested `confirmed` to `reported` when direct custody actor context is not strong.
-- Default rule: if actor context is not strong, record `reported`.
+- Backend must downgrade client-provided or requested `confirmed` to `reported` when receiving-side custody acceptance is not proven by server-trusted context.
+- Default rule: if receiving-side acceptance is not strong, record `reported`.
+- Client-supplied holder references are request data only; they are not proof of receiving-side authority.
 
 | `confirmation_state` | Phase 2A result | Reason |
 | --- | --- | --- |
-| `reported` | Accept | Reported events can enter event history. |
-| `confirmed` | Accept | Confirmed events can enter event history with stronger evidence. |
+| `reported` | Accept | Reported events enter operational history when an actor with standing records that the custody event happened. |
+| `confirmed` | Accept | Confirmed events enter operational history when the receiving or taking-custody side records or accepts the event. |
 | `rejected` | Reject | Rejection behavior is deferred. |
 | `corrected` | Reject | Correction behavior is deferred. |
 | `disputed` | Reject | Dispute behavior is deferred. |
-| missing | Reject | Event rows require confirmation state. |
+| missing | Accept | Client input is optional; backend derives and records the final `reported` or `confirmed` value. |
 | any other value | Reject | Not a canonical or Phase 2A-supported state. |
 
 ## 6. Holder Shape Matrix
