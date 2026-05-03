@@ -162,6 +162,33 @@ router.get(
 
 /**
  * @swagger
+ * /shipments/{id}/view:
+ *   get:
+ *     summary: Account-scoped read-only Shipment Detail view (portal product page)
+ *     description: |
+ *       Capability-gated, account-standing scoped detail envelope. Returns a
+ *       Context view when the active account matches one of
+ *       origin_account_id / current_account_id / planned_account_id;
+ *       otherwise a Base view with restriction_message. current_holder.account_id
+ *       is intentionally NOT a visibility source for this endpoint, and the
+ *       network+request_pickup broad-read exception used by the public tracking
+ *       endpoint does NOT apply here.
+ *     tags: [Shipments]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.get(
+    '/:id/view',
+    authMiddleware,
+    requireAccountContext,
+    requireCapability('shipments.view'),
+    getShipmentByIdValidation,
+    validateRequest,
+    shipmentsController.getShipmentDetailView
+);
+
+/**
+ * @swagger
  * /shipments/{id}:
  *   get:
  *     summary: Get shipment by internal ID with packages

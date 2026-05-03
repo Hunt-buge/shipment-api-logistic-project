@@ -395,6 +395,46 @@ async function getShipmentByTrackingId(req, res) {
     }
 }
 
+// Read-only product Shipment Detail handler. Account-scoped, capability-
+// gated, strict standing-only access.
+//
+// Standing means active account matches one of:
+//   origin_account_id, current_account_id, planned_account_id
+//
+// Non-standing requests are rejected with 404 (same response as a missing
+// shipment) so this endpoint does not become an existence/progress oracle:
+// the public tracking endpoint is the only surface that returns a Base
+// view, and it requires a tracking_id (not an internal id).
+//
+// current_holder.account_id is intentionally NOT a visibility source for
+// this endpoint, and the tracking endpoint's network+request_pickup
+// broad-read exception does NOT apply here.
+async function getShipmentDetailView(req, res) {
+    try {
+        const { id } = req.params;
+        const locale = resolveLocale(req);
+        const result = await shipmentsService.getShipmentViewById(id, { locale });
+
+        if (!result || !isShipmentDetailContextVisible(result.shipment, req.account)) {
+            // Same response shape whether the shipment is missing or the
+            // active account simply has no standing. The portal cannot
+            // tell the two cases apart, so it cannot probe for shipments.
+            return res.status(404).json({
+                message_key: messageKeys.validation.shipmentNotFound,
+                message: mapReadableMessage(messageKeys.validation.shipmentNotFound, locale),
+            });
+        }
+
+        return res.status(200).json({
+            message_key: messageKeys.success.shipmentFetched,
+            message: mapReadableMessage(messageKeys.success.shipmentFetched, locale),
+            data: formatShipmentDetailView(result, req.account, locale),
+        });
+    } catch (error) {
+        return handleShipmentError(res, error, 400);
+    }
+}
+
 async function getShipmentScannerResultByTrackingId(req, res) {
     try {
         const { tracking_id } = req.params;
@@ -906,6 +946,67 @@ function buildContextSection(shipment, packages, locale, holderDisplayName) {
     return context;
 }
 
+// Strict standing-only visibility for the product Shipment Detail page.
+// A shipment is in "context" only when the active account matches one of
+// origin / current / planned. Custody (current_holder.account_id) is NOT
+// a visibility source here, and the network+request_pickup broad-read
+// exception used by the public tracking endpoint does NOT apply.
+function isShipmentDetailContextVisible(shipment, account) {
+    if (!shipment || !account || !account._id) return false;
+    const activeAccountId = String(account._id);
+    const candidates = [
+        shipment.origin_account_id,
+        shipment.planned_account_id,
+        shipment.current_account_id,
+    ];
+    return candidates.some((value) => {
+        if (value === null || value === undefined) return false;
+        return String(value) === activeAccountId;
+    });
+}
+
+// Detail-page envelope. The controller already gates on
+// isShipmentDetailContextVisible, so this builder always returns a
+// Context view — there is no Base path on this endpoint. Non-standing
+// accounts get a 404 from the controller, never partial detail data.
+function formatShipmentDetailView(result, account, locale) {
+    const { shipment, packages, holder_display_name } = result;
+
+    const base = buildBaseShipmentView(shipment, locale);
+    const reasonCode = resolveReadOnlyReasonCode(shipment, account, 'context');
+
+    const response = {
+        visibility: 'context',
+        ...base,
+        last_event_at: shipment.last_event_at || null,
+    };
+
+    const reason = formatReadOnlyReason(reasonCode, locale);
+    if (reason) {
+        response.read_only_reason = reason;
+    }
+
+    const context = buildContextSection(shipment, packages, locale, holder_display_name);
+    // Detail page never exposes the per-package list — the list view
+    // and the detail page both show package_count only.
+    delete context.packages;
+    // Sender snapshot for the Sender card. Only safe person-layer fields
+    // are surfaced; account_id / location_id are intentionally omitted.
+    if (shipment.sender) {
+        const sender = {};
+        if (shipment.sender.name) sender.name = shipment.sender.name;
+        if (shipment.sender.phone) sender.phone = shipment.sender.phone;
+        if (shipment.sender.company_name) sender.company_name = shipment.sender.company_name;
+        if (Object.keys(sender).length > 0) context.sender = sender;
+    }
+    if (shipment.reference_number) {
+        context.reference_number = shipment.reference_number;
+    }
+    response.context = context;
+
+    return response;
+}
+
 function formatShipmentView(result, account, locale) {
     const { shipment, packages, holder_display_name } = result;
     const visibility = isShipmentContextVisibleToActiveAccount(shipment, account)
@@ -1218,6 +1319,7 @@ module.exports = {
     generateLabels,
     getShipmentById,
     getShipmentByTrackingId,
+    getShipmentDetailView,
     getShipmentScannerResultByTrackingId,
     listShipments,
     recordShipmentEvent,

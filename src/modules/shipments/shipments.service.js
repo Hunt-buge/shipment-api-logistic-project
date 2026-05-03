@@ -1274,6 +1274,26 @@ async function getShipmentByTrackingId(tracking_id, options = {}) {
     return { shipment, packages, holder_display_name };
 }
 
+// Read-only product detail view loader. Mirrors getShipmentByTrackingId in
+// what it loads (shipment + city names + holder display name + packages)
+// but resolves by internal id. The controller wraps the result in a
+// strict-standing view envelope (origin/current/planned only).
+async function getShipmentViewById(id, options = {}) {
+    const shipment = await shipmentsRepository.findById(id);
+
+    if (!shipment) {
+        return null;
+    }
+
+    const [packages, , holder_display_name] = await Promise.all([
+        shipmentPackagesRepository.findByShipmentId(shipment._id),
+        attachCityNames(shipment),
+        resolveHolderDisplayName(shipment.current_holder, options.locale),
+    ]);
+
+    return { shipment, packages, holder_display_name };
+}
+
 // Resolve a safe, user-facing display name for the shipment's current holder
 // without leaking any internal identifiers. Returns undefined when the
 // underlying record is missing or has no usable name; callers should omit
@@ -2039,6 +2059,7 @@ module.exports = {
     generateLabels,
     getShipmentById,
     getShipmentByTrackingId,
+    getShipmentViewById,
     assignShipment,
     unassignShipment,
     listShipments,
