@@ -147,6 +147,7 @@ function mapReadableMessage(key, locale) {
         'validation.shipment_lifecycle_field_missing': 'Shipment lifecycle fields are missing for assignment planning',
         'validation.shipment_fulfillment_type_invalid': 'Invalid fulfillment_type value',
         'validation.shipment_planned_account_not_found': 'Planned account not found',
+        'validation.shipment_planned_account_inactive': 'Selected planned_account_id is not active',
         'validation.shipment_planned_account_not_logistics': 'Selected planned_account_id must be a logistics account',
         'validation.shipment_planned_account_context_mismatch': 'planned_account_id must match active account context',
         'validation.shipment_origin_account_context_mismatch': 'origin_account_id must match active account context',

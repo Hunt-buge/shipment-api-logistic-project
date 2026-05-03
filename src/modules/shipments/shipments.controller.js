@@ -80,6 +80,7 @@ function mapCreateErrors(error) {
         shipment_origin_account_context_mismatch: messageKeys.validation.shipmentOriginAccountContextMismatch,
         shipment_fulfillment_private_mismatch: messageKeys.validation.shipmentPlannedAccountContextMismatch,
         shipment_planned_account_not_found: messageKeys.validation.shipmentPlannedAccountNotFound,
+        shipment_planned_account_inactive: messageKeys.validation.shipmentPlannedAccountInactive,
         shipment_planned_account_not_logistics: messageKeys.validation.shipmentPlannedAccountNotLogistics,
         shipment_planned_account_context_mismatch: messageKeys.validation.shipmentPlannedAccountContextMismatch,
         shipment_member_default_ship_from_city_required: messageKeys.validation.shipmentMemberDefaultShipFromCityRequired,

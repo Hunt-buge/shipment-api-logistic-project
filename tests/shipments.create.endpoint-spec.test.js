@@ -107,7 +107,10 @@ describe('POST /shipments create Phase 2 contract', () => {
                 fulfillment_type: 'private',
                 origin_account_id: '507f1f77bcf86cd799439012',
                 current_account_id: null,
-                planned_account_id: '507f1f77bcf86cd799439012',
+                // V3: customer private fulfillment persists null planned
+                // by default; the service no longer mirrors origin into
+                // planned. Mock matches that contract.
+                planned_account_id: null,
                 current_status: 'created',
                 current_holder: {
                     holder_type: 'account',
@@ -144,7 +147,9 @@ describe('POST /shipments create Phase 2 contract', () => {
             fulfillment_type: 'private',
             origin_account_id: '507f1f77bcf86cd799439012',
             current_account_id: null,
-            planned_account_id: '507f1f77bcf86cd799439012',
+            // V3: planned_account_id is null for customer private
+            // shipments unless an explicit planning decision is made.
+            planned_account_id: null,
             current_status: 'created',
             active_assignment: null,
             status_reason_code: null,
@@ -258,7 +263,7 @@ describe('POST /shipments create Phase 2 contract', () => {
         expect(calledPayload.planned_account_id).toEqual(fulfillmentAccountId);
     });
 
-    it('accepts private create without planned_account_id (backend defaults to owner)', async () => {
+    it('accepts private create without planned_account_id (validator passes; backend persists null)', async () => {
         const payload = buildPayload();
 
         expect(payload.planned_account_id).toBeUndefined();
@@ -269,6 +274,9 @@ describe('POST /shipments create Phase 2 contract', () => {
         expect(shipmentsService.createShipment).toHaveBeenCalledTimes(1);
         const calledPayload = shipmentsService.createShipment.mock.calls[0][0];
         expect(calledPayload.fulfillment_type).toBe('private');
+        // Validator does not strip the field; payload reaches the
+        // service unchanged. The service then persists planned as null
+        // for customer private (covered by service tests).
         expect(calledPayload.planned_account_id).toBeUndefined();
     });
 
@@ -364,7 +372,47 @@ describe('POST /shipments create logistics context', () => {
         );
     });
 
-    it('logistics admin can create a network shipment WITHOUT ownership/fulfillment fields and receives 201', async () => {
+    it('logistics admin can create a network shipment WITHOUT ownership/fulfillment fields and receives 201 (planned defaults to null)', async () => {
+        // V3: omitted planned_account_id persists as null. Service mock
+        // is overridden here so the response shape reflects the new
+        // contract (origin populated, planned null).
+        shipmentsService.createShipment.mockResolvedValueOnce({
+            shipment: {
+                _id: '507f1f77bcf86cd799439030',
+                tracking_id: '123456789012',
+                sender: { name: 'Sender', phone: '0931234567' },
+                recipient: { name: 'Recipient', phone: '0937654321' },
+                from_city_id: '507f1f77bcf86cd799439020',
+                to_city_id: '507f1f77bcf86cd799439021',
+                delivery_type: 'to_address',
+                handover_method: 'drop_off',
+                pickup_location_id: null,
+                package_type_id: '507f1f77bcf86cd799439022',
+                package_count: 1,
+                is_cod: false,
+                cod_amount: 0,
+                fulfillment_type: 'network',
+                origin_account_id: '507f1f77bcf86cd799439055',
+                current_account_id: null,
+                planned_account_id: null,
+                current_status: 'created',
+                current_holder: {
+                    holder_type: 'account',
+                    account_id: '507f1f77bcf86cd799439055',
+                    location_id: null,
+                    user_id: null,
+                    acquired_at: new Date('2026-01-01T00:00:00.000Z'),
+                },
+                active_assignment: null,
+                status_reason_code: null,
+                last_event_at: null,
+                created_by: '507f1f77bcf86cd799439011',
+                created_at: new Date('2026-01-01T00:00:00.000Z'),
+                updated_at: new Date('2026-01-01T00:00:00.000Z'),
+            },
+            packages: [{ package_tracking_id: '123456789012-01', package_index: 1 }],
+        });
+
         const payload = buildPayload();
         delete payload.fulfillment_type;
         delete payload.origin_account_id;
@@ -383,7 +431,7 @@ describe('POST /shipments create logistics context', () => {
         expect(response.body.data).toMatchObject({
             fulfillment_type: 'network',
             origin_account_id: '507f1f77bcf86cd799439055',
-            planned_account_id: '507f1f77bcf86cd799439055',
+            planned_account_id: null,
         });
     });
 

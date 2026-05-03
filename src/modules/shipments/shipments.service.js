@@ -115,7 +115,6 @@ function resolveCreateShipmentContext(payload, { account }) {
     if (String(account.account_type) === 'logistics') {
         const derivedFulfillmentType = 'network';
         const derivedOwnerAccountId = activeAccountId;
-        const derivedFulfillmentAccountId = activeAccountId;
 
         if (
             payload.fulfillment_type !== undefined
@@ -133,17 +132,26 @@ function resolveCreateShipmentContext(payload, { account }) {
             throw new Error('shipment_logistics_origin_account_mismatch');
         }
 
-        if (
-            payload.planned_account_id !== undefined
-            && payload.planned_account_id !== null
-            && String(payload.planned_account_id) !== derivedFulfillmentAccountId
-        ) {
-            throw new Error('shipment_logistics_planned_account_mismatch');
-        }
+        // V3 semantics: planned_account_id is an explicit planning/routing
+        // decision, not a always-present executor field. For logistics
+        // create:
+        //   * omitted / null  → persist null (no planned-account standing
+        //                       yet; origin_account_id alone gives the
+        //                       creator Phase 2A standing)
+        //   * supplied        → accept any logistics account id; identity
+        //                       with the active logistics account is NOT
+        //                       required. Existence + active + logistics
+        //                       type are validated server-side in
+        //                       validateCreateAccounts.
+        const resolvedPlannedAccountId = (
+            payload.planned_account_id !== undefined && payload.planned_account_id !== null
+                ? String(payload.planned_account_id)
+                : null
+        );
 
         return {
             origin_account_id: derivedOwnerAccountId,
-            planned_account_id: derivedFulfillmentAccountId,
+            planned_account_id: resolvedPlannedAccountId,
             fulfillment_type: derivedFulfillmentType,
             current_account_id: payload.current_account_id ? String(payload.current_account_id) : null,
             from_city_id: String(payload.from_city_id),
@@ -168,9 +176,12 @@ function resolveCreateShipmentContext(payload, { account }) {
             throw new Error('shipment_customer_planned_account_not_allowed');
         }
 
+        // V3 semantics: customer private fulfillment does not create a
+        // planned-account standing by default. Persist null instead of
+        // mirroring the customer/origin account.
         return {
             origin_account_id: activeAccountId,
-            planned_account_id: activeAccountId,
+            planned_account_id: null,
             current_account_id: payload.current_account_id ? String(payload.current_account_id) : null,
             from_city_id: String(payload.from_city_id),
             _is_logistics_context: false,
@@ -247,12 +258,38 @@ async function validateCreateAccounts(payload, context) {
 
     const effectiveFulfillmentType = context.fulfillment_type ?? payload.fulfillment_type;
 
-    if (effectiveFulfillmentType === 'network') {
-        const fulfillmentAccount = await accountsService.getAccountById(context.planned_account_id);
+    // Planned account validation. V3 semantics: planned_account_id is an
+    // explicit planning/routing decision and is NOT always populated at
+    // create time. Skip lookup when null (logistics creator omitted it,
+    // customer private, or customer network request_pickup before the
+    // operator routing resolver supplies one). When non-null, validate
+    // that the planned account exists, is active, and is a logistics
+    // account.
+    if (effectiveFulfillmentType !== 'network') {
+        return;
+    }
 
-        if (!fulfillmentAccount) {
-            throw new Error('shipment_planned_account_not_found');
-        }
+    if (context.planned_account_id == null) {
+        // Network drop_off / non-request_pickup flows already required a
+        // supplied planned_account_id in resolveCreateShipmentContext, so
+        // a null here means the resolver has intentionally deferred
+        // planning (network request_pickup before provider resolution).
+        // Do not call getAccountById(null).
+        return;
+    }
+
+    const fulfillmentAccount = await accountsService.getAccountById(context.planned_account_id);
+
+    if (!fulfillmentAccount) {
+        throw new Error('shipment_planned_account_not_found');
+    }
+
+    if (String(fulfillmentAccount.account_type) !== 'logistics') {
+        throw new Error('shipment_planned_account_not_logistics');
+    }
+
+    if (fulfillmentAccount.is_active !== true) {
+        throw new Error('shipment_planned_account_inactive');
     }
 }
 

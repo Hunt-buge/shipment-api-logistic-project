@@ -189,7 +189,7 @@ describe('shipments.service.createShipment Phase 2 create refactor', () => {
         jest.restoreAllMocks();
     });
 
-    it('creates a private shipment when owner and fulfillment match the active customer account', async () => {
+    it('creates a private shipment when origin matches the active customer account', async () => {
         const result = await shipmentsService.createShipment(buildBasePayload(), buildContext());
         const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
         const shipmentEvent = shipmentEventsRepository.createShipmentEvent.mock.calls[0][0];
@@ -198,7 +198,11 @@ describe('shipments.service.createShipment Phase 2 create refactor', () => {
         expect(persistedShipment).toEqual(
             expect.objectContaining({
                 origin_account_id: ACTIVE_ACCOUNT_ID,
-                planned_account_id: ACTIVE_ACCOUNT_ID,
+                // V3: customer private fulfillment does not create
+                // planned-account standing by default. planned is null
+                // unless the operator routing/provider resolution
+                // explicitly sets it later.
+                planned_account_id: null,
                 fulfillment_type: 'private',
                 from_city_id: FROM_CITY_ID,
                 to_city_id: TO_CITY_ID,
@@ -262,13 +266,13 @@ describe('shipments.service.createShipment Phase 2 create refactor', () => {
         ).rejects.toThrow('shipment_customer_planned_account_not_allowed');
     });
 
-    it('defaults planned_account_id to origin_account_id for private shipments when omitted', async () => {
+    it('persists null planned_account_id for private shipments when omitted (origin alone gives standing)', async () => {
         await shipmentsService.createShipment(buildBasePayload(), buildContext());
         const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
 
         expect(persistedShipment.fulfillment_type).toBe('private');
         expect(persistedShipment.origin_account_id).toBe(ACTIVE_ACCOUNT_ID);
-        expect(persistedShipment.planned_account_id).toBe(ACTIVE_ACCOUNT_ID);
+        expect(persistedShipment.planned_account_id).toBeNull();
     });
 
     it('fails create when origin_account_id does not match the active customer account', async () => {
@@ -429,7 +433,7 @@ describe('shipments.service.createShipment Phase 2 create refactor', () => {
         );
 
         const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
-        expect(persistedShipment.planned_account_id).toBe(ACTIVE_ACCOUNT_ID);
+        expect(persistedShipment.planned_account_id).toBeNull();
         expect(persistedShipment.pickup_location_id).toBe('507f1f77bcf86cd799439023');
         expect(persistedShipment.current_status).toBe('created');
         expect(Object.prototype.hasOwnProperty.call(persistedShipment, 'logistics_account_id')).toBe(false);
@@ -707,7 +711,7 @@ describe('shipments.service.createShipment Phase 2 create refactor', () => {
             ).rejects.toThrow('shipment_planned_account_required');
         });
 
-        it('preserves private shipment behavior (planned_account_id required and equal to active account)', async () => {
+        it('preserves private shipment behavior (planned_account_id is null when not supplied)', async () => {
             const result = await shipmentsService.createShipment(
                 buildBasePayload(),
                 buildContext()
@@ -717,7 +721,10 @@ describe('shipments.service.createShipment Phase 2 create refactor', () => {
             expect(result.shipment).toBeTruthy();
             expect(persistedShipment.fulfillment_type).toBe('private');
             expect(persistedShipment.origin_account_id).toBe(ACTIVE_ACCOUNT_ID);
-            expect(persistedShipment.planned_account_id).toBe(ACTIVE_ACCOUNT_ID);
+            // V3: planned-account standing is not auto-granted to the
+            // private creator. origin_account_id alone gives Phase 2A
+            // standing.
+            expect(persistedShipment.planned_account_id).toBeNull();
             expect(accountsService.getOperatorAccount).not.toHaveBeenCalled();
         });
     });
@@ -812,7 +819,7 @@ describe('shipments.service.createShipment logistics context', () => {
         jest.restoreAllMocks();
     });
 
-    it('creates a network shipment for a logistics account when ownership/fulfillment fields are omitted', async () => {
+    it('creates a network shipment for a logistics account when ownership/fulfillment fields are omitted (planned defaults to null)', async () => {
         const result = await shipmentsService.createShipment(
             buildLogisticsPayload(),
             buildLogisticsContext()
@@ -822,7 +829,11 @@ describe('shipments.service.createShipment logistics context', () => {
 
         const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
         expect(persistedShipment.origin_account_id).toBe(LOGISTICS_ACCOUNT_ID);
-        expect(persistedShipment.planned_account_id).toBe(LOGISTICS_ACCOUNT_ID);
+        // V3: omitted planned_account_id persists as null. The creating
+        // logistics account has Phase 2A standing through
+        // origin_account_id; planned standing is reserved for an
+        // explicit planning decision (e.g. routing to a partner).
+        expect(persistedShipment.planned_account_id).toBeNull();
         expect(persistedShipment.fulfillment_type).toBe('network');
         expect(persistedShipment.current_status).toBe('created');
         expect(persistedShipment.active_assignment).toBeNull();
@@ -839,13 +850,72 @@ describe('shipments.service.createShipment logistics context', () => {
         ).rejects.toThrow('shipment_logistics_fulfillment_type_must_be_network');
     });
 
-    it('rejects when planned_account_id does not match active logistics account', async () => {
+    it('accepts an explicit DIFFERENT logistics planned_account_id (no equality with active logistics account required)', async () => {
+        // V3 semantics: planned_account_id is an explicit planning/routing
+        // decision. A logistics creator can plan fulfillment with a
+        // partner logistics account other than themselves. As long as the
+        // supplied id resolves to an active logistics account, it is
+        // accepted.
+        const PARTNER_LOGISTICS_ACCOUNT_ID = '507f1f77bcf86cd799439066';
+        accountsService.getAccountById.mockImplementation(async (id) => {
+            const accountId = String(id);
+            if (accountId === LOGISTICS_ACCOUNT_ID) {
+                return { _id: LOGISTICS_ACCOUNT_ID, account_type: 'logistics', is_active: true };
+            }
+            if (accountId === PARTNER_LOGISTICS_ACCOUNT_ID) {
+                return { _id: PARTNER_LOGISTICS_ACCOUNT_ID, account_type: 'logistics', is_active: true };
+            }
+            return null;
+        });
+
+        const result = await shipmentsService.createShipment(
+            buildLogisticsPayload({ planned_account_id: PARTNER_LOGISTICS_ACCOUNT_ID }),
+            buildLogisticsContext()
+        );
+
+        expect(result.shipment).toBeTruthy();
+        const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persistedShipment.origin_account_id).toBe(LOGISTICS_ACCOUNT_ID);
+        expect(persistedShipment.planned_account_id).toBe(PARTNER_LOGISTICS_ACCOUNT_ID);
+    });
+
+    it('rejects an explicit planned_account_id that resolves to a non-logistics account (e.g. customer)', async () => {
         await expect(
             shipmentsService.createShipment(
                 buildLogisticsPayload({ planned_account_id: CUSTOMER_OWNER_ACCOUNT_ID }),
                 buildLogisticsContext()
             )
-        ).rejects.toThrow('shipment_logistics_planned_account_mismatch');
+        ).rejects.toThrow('shipment_planned_account_not_logistics');
+    });
+
+    it('rejects an explicit planned_account_id that does not resolve to any account', async () => {
+        await expect(
+            shipmentsService.createShipment(
+                buildLogisticsPayload({ planned_account_id: '507f1f77bcf86cd799439ffff' }),
+                buildLogisticsContext()
+            )
+        ).rejects.toThrow('shipment_planned_account_not_found');
+    });
+
+    it('rejects an explicit logistics planned_account_id that is inactive', async () => {
+        const INACTIVE_LOGISTICS_ID = '507f1f77bcf86cd799439077';
+        accountsService.getAccountById.mockImplementation(async (id) => {
+            const accountId = String(id);
+            if (accountId === LOGISTICS_ACCOUNT_ID) {
+                return { _id: LOGISTICS_ACCOUNT_ID, account_type: 'logistics', is_active: true };
+            }
+            if (accountId === INACTIVE_LOGISTICS_ID) {
+                return { _id: INACTIVE_LOGISTICS_ID, account_type: 'logistics', is_active: false };
+            }
+            return null;
+        });
+
+        await expect(
+            shipmentsService.createShipment(
+                buildLogisticsPayload({ planned_account_id: INACTIVE_LOGISTICS_ID }),
+                buildLogisticsContext()
+            )
+        ).rejects.toThrow('shipment_planned_account_inactive');
     });
 
     it('rejects when origin_account_id does not match active logistics account', async () => {
@@ -857,7 +927,7 @@ describe('shipments.service.createShipment logistics context', () => {
         ).rejects.toThrow('shipment_logistics_origin_account_mismatch');
     });
 
-    it('accepts client-supplied ownership/fulfillment fields when they exactly match derived values', async () => {
+    it('accepts client-supplied ownership/fulfillment fields that match the active logistics account (planned = same is allowed too)', async () => {
         const result = await shipmentsService.createShipment(
             buildLogisticsPayload({
                 fulfillment_type: 'network',
@@ -871,6 +941,10 @@ describe('shipments.service.createShipment logistics context', () => {
 
         const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
         expect(persistedShipment.origin_account_id).toBe(LOGISTICS_ACCOUNT_ID);
+        // Equality with active logistics account is allowed but no
+        // longer required by resolveCreateShipmentContext. The supplied
+        // id is accepted as an explicit planning decision after passing
+        // exists/active/logistics validation.
         expect(persistedShipment.planned_account_id).toBe(LOGISTICS_ACCOUNT_ID);
         expect(persistedShipment.fulfillment_type).toBe('network');
     });
