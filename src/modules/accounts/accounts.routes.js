@@ -14,6 +14,8 @@ const {
     updateAccountValidation,
     editMemberValidation,
     memberActionValidation,
+    editCurrentAccountMemberValidation,
+    currentAccountMemberActionValidation,
 } = require('./accounts.validation');
 const validateRequest = require('../../middleware/validateRequest');
 
@@ -124,6 +126,51 @@ router.get(
     requireAccountContext,
     requireAccountRoles(['admin']),
     accountsController.getCurrentAccountMembers
+);
+
+// Active-account-scoped member management. Mirrors the operator-admin
+// /:accountId/members/:userRoleId tools, but scoped to the active account
+// and gated by requireAccountRoles(['admin']) so logistics / customer
+// admins can manage their own account's members directly. The service
+// validates that the user_role belongs to the active account.
+router.patch(
+    '/users/:userRoleId',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin']),
+    editCurrentAccountMemberValidation,
+    validateRequest,
+    accountsController.editCurrentAccountMember
+);
+
+router.patch(
+    '/users/:userRoleId/activate',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin']),
+    currentAccountMemberActionValidation,
+    validateRequest,
+    accountsController.activateCurrentAccountMember
+);
+
+router.patch(
+    '/users/:userRoleId/inactivate',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin']),
+    currentAccountMemberActionValidation,
+    validateRequest,
+    accountsController.inactivateCurrentAccountMember
+);
+
+router.delete(
+    '/users/:userRoleId',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin']),
+    currentAccountMemberActionValidation,
+    validateRequest,
+    accountsController.removeCurrentAccountMember
 );
 
 /**

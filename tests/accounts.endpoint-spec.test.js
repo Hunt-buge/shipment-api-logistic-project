@@ -6,7 +6,11 @@ jest.mock('../src/middleware/auth.middleware', () => (req, res, next) => {
     next();
 });
 
-jest.mock('../src/middleware/requireOperatorAdmin', () => (req, res, next) => next());
+let mockOperatorAdminDeny = false;
+jest.mock('../src/middleware/requireOperatorAdmin', () => (req, res, next) => {
+    if (mockOperatorAdminDeny) return res.status(403).json({ message: 'forbidden' });
+    next();
+});
 
 let mockAccountContext;
 
@@ -16,7 +20,11 @@ jest.mock('../src/middleware/requireAccountContext', () => (req, res, next) => {
     next();
 });
 
-jest.mock('../src/middleware/requireAccountRoles', () => () => (req, res, next) => next());
+let mockAccountRolesDeny = false;
+jest.mock('../src/middleware/requireAccountRoles', () => () => (req, res, next) => {
+    if (mockAccountRolesDeny) return res.status(403).json({ message: 'forbidden' });
+    next();
+});
 
 jest.mock('../src/modules/accounts/accounts.service', () => ({
     listAccounts: jest.fn(),
@@ -46,6 +54,8 @@ describe('Accounts endpoint requirements (spec suite)', () => {
     beforeEach(() => {
         app = buildApp();
         jest.clearAllMocks();
+        mockOperatorAdminDeny = false;
+        mockAccountRolesDeny = false;
 
         accountsService.listAccounts.mockResolvedValue([]);
         mockAccountContext = {
@@ -495,6 +505,326 @@ describe('Accounts endpoint requirements (spec suite)', () => {
         expect(accountsService.removeAccountMember).toHaveBeenCalledWith({
             account_id: '69e3fe91f104639da44ca2af',
             user_role_id: '69e50ac60f0fe9a7a51c6968',
+        });
+    });
+
+    describe('Member create — default_ship_from_city_id forwarding', () => {
+        it('POST /accounts/users forwards default_ship_from_city_id to the service', async () => {
+            const response = await request(app)
+                .post('/accounts/users')
+                .send({
+                    first_name: 'Layla',
+                    last_name: 'Khalil',
+                    phone_number: '+963900005611',
+                    role: 'driver',
+                    default_ship_from_city_id: '69e3fe91f104639da44ca301',
+                });
+
+            expect(response.status).toBe(201);
+            expect(accountsService.addUserToAccount).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    account_id: '69e3fe91f104639da44ca2af',
+                    role: 'driver',
+                    default_ship_from_city_id: '69e3fe91f104639da44ca301',
+                })
+            );
+        });
+
+        it('POST /accounts/users still works without default_ship_from_city_id', async () => {
+            const response = await request(app)
+                .post('/accounts/users')
+                .send({
+                    first_name: 'Omar',
+                    last_name: 'Hassan',
+                    phone_number: '+963900005612',
+                    role: 'admin',
+                });
+
+            expect(response.status).toBe(201);
+            const callArg = accountsService.addUserToAccount.mock.calls[0][0];
+            // The controller passes undefined through; the service is the
+            // single place that decides whether to plumb it forward.
+            expect(callArg.default_ship_from_city_id).toBeUndefined();
+        });
+
+        it('POST /accounts/:accountId/members forwards default_ship_from_city_id (operator-admin path)', async () => {
+            const response = await request(app)
+                .post('/accounts/69e3fe91f104639da44ca2af/members')
+                .send({
+                    first_name: 'Yara',
+                    last_name: 'Saleh',
+                    phone_number: '+963900005613',
+                    role: 'operations',
+                    default_ship_from_city_id: '69e3fe91f104639da44ca301',
+                });
+
+            expect(response.status).toBe(201);
+            expect(accountsService.addUserToAccount).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    default_ship_from_city_id: '69e3fe91f104639da44ca301',
+                })
+            );
+        });
+
+        it('POST /accounts/users rejects a malformed default_ship_from_city_id at the validator', async () => {
+            const response = await request(app)
+                .post('/accounts/users')
+                .send({
+                    first_name: 'Bad',
+                    last_name: 'City',
+                    phone_number: '+963900005614',
+                    role: 'admin',
+                    default_ship_from_city_id: 'not-an-id',
+                });
+
+            expect(response.status).toBe(400);
+            expect(response.body.message).toBe('validation_failed');
+            expect(response.body.errors.some((err) => err.message_key === 'validation.destination_id_invalid')).toBe(true);
+            expect(accountsService.addUserToAccount).not.toHaveBeenCalled();
+        });
+
+        it('POST /accounts/users surfaces the city-invalid-or-inactive service error', async () => {
+            accountsService.addUserToAccount.mockRejectedValueOnce(
+                new Error('shipment_member_default_ship_from_city_invalid_or_inactive')
+            );
+
+            const response = await request(app)
+                .post('/accounts/users')
+                .send({
+                    first_name: 'Inactive',
+                    last_name: 'City',
+                    phone_number: '+963900005615',
+                    role: 'admin',
+                    default_ship_from_city_id: '69e3fe91f104639da44ca301',
+                });
+
+            expect(response.status).toBe(400);
+            expect(response.body.message_key).toBe(
+                'validation.shipment_member_default_ship_from_city_invalid_or_inactive'
+            );
+        });
+    });
+
+    describe('Member management is admin-only on the active-account path', () => {
+        // /accounts/users (POST + GET + member management) is gated by
+        // requireAccountRoles(['admin']). Operations, drivers, and
+        // unrelated roles must not be able to manage members through it.
+        // The mock is deny-aware via mockAccountRolesDeny so we prove the
+        // gate is in the chain without resolving real roles.
+        it('POST /accounts/users denies non-admin (operations) callers with 403', async () => {
+            mockAccountRolesDeny = true;
+            const response = await request(app)
+                .post('/accounts/users')
+                .send({ first_name: 'O', last_name: 'U', phone_number: '+963900005617', role: 'admin' });
+            expect(response.status).toBe(403);
+            expect(accountsService.addUserToAccount).not.toHaveBeenCalled();
+        });
+
+        it('GET /accounts/users denies non-admin (operations) callers with 403', async () => {
+            mockAccountRolesDeny = true;
+            const response = await request(app).get('/accounts/users');
+            expect(response.status).toBe(403);
+        });
+
+        it('PATCH /accounts/users/:userRoleId denies non-admin with 403', async () => {
+            mockAccountRolesDeny = true;
+            const response = await request(app)
+                .patch('/accounts/users/69e50ac60f0fe9a7a51c6968')
+                .send({ role: 'operations' });
+            expect(response.status).toBe(403);
+            expect(accountsService.editAccountMember).not.toHaveBeenCalled();
+        });
+
+        it('PATCH /accounts/users/:userRoleId/activate denies non-admin with 403', async () => {
+            mockAccountRolesDeny = true;
+            const response = await request(app)
+                .patch('/accounts/users/69e50ac60f0fe9a7a51c6968/activate');
+            expect(response.status).toBe(403);
+            expect(accountsService.activateAccountMember).not.toHaveBeenCalled();
+        });
+
+        it('PATCH /accounts/users/:userRoleId/inactivate denies non-admin with 403', async () => {
+            mockAccountRolesDeny = true;
+            const response = await request(app)
+                .patch('/accounts/users/69e50ac60f0fe9a7a51c6968/inactivate');
+            expect(response.status).toBe(403);
+            expect(accountsService.inactivateAccountMember).not.toHaveBeenCalled();
+        });
+
+        it('DELETE /accounts/users/:userRoleId denies non-admin with 403', async () => {
+            mockAccountRolesDeny = true;
+            const response = await request(app)
+                .delete('/accounts/users/69e50ac60f0fe9a7a51c6968');
+            expect(response.status).toBe(403);
+            expect(accountsService.removeAccountMember).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('Active-account member management — admin happy path', () => {
+        // The new /accounts/users/:userRoleId* routes resolve account_id
+        // from req.account so a customer/logistics admin can manage their
+        // own account's members without the operator-admin tool. They
+        // forward to the same service methods used by the operator-admin
+        // path.
+        it('PATCH /accounts/users/:userRoleId forwards active account id to editAccountMember', async () => {
+            accountsService.editAccountMember.mockResolvedValueOnce(undefined);
+            const response = await request(app)
+                .patch('/accounts/users/69e50ac60f0fe9a7a51c6968')
+                .send({
+                    first_name: 'Layla',
+                    last_name: 'Khalil',
+                    role: 'driver',
+                    default_ship_from_city_id: '69e3fe91f104639da44ca301',
+                });
+
+            expect(response.status).toBe(200);
+            expect(response.body.message).toBe('Member updated successfully');
+            expect(accountsService.editAccountMember).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    account_id: '69e3fe91f104639da44ca2af',
+                    user_role_id: '69e50ac60f0fe9a7a51c6968',
+                    role: 'driver',
+                    default_ship_from_city_id: '69e3fe91f104639da44ca301',
+                })
+            );
+        });
+
+        it('PATCH /accounts/users/:userRoleId rejects malformed default_ship_from_city_id', async () => {
+            const response = await request(app)
+                .patch('/accounts/users/69e50ac60f0fe9a7a51c6968')
+                .send({ role: 'driver', default_ship_from_city_id: 'not-an-id' });
+
+            expect(response.status).toBe(400);
+            expect(response.body.message).toBe('validation_failed');
+            expect(accountsService.editAccountMember).not.toHaveBeenCalled();
+        });
+
+        it('PATCH /accounts/users/:userRoleId/activate forwards active account id', async () => {
+            accountsService.activateAccountMember.mockResolvedValueOnce(undefined);
+            const response = await request(app)
+                .patch('/accounts/users/69e50ac60f0fe9a7a51c6968/activate');
+
+            expect(response.status).toBe(200);
+            expect(accountsService.activateAccountMember).toHaveBeenCalledWith({
+                account_id: '69e3fe91f104639da44ca2af',
+                user_role_id: '69e50ac60f0fe9a7a51c6968',
+            });
+        });
+
+        it('PATCH /accounts/users/:userRoleId/inactivate forwards active account id', async () => {
+            accountsService.inactivateAccountMember.mockResolvedValueOnce(undefined);
+            const response = await request(app)
+                .patch('/accounts/users/69e50ac60f0fe9a7a51c6968/inactivate');
+
+            expect(response.status).toBe(200);
+            expect(accountsService.inactivateAccountMember).toHaveBeenCalledWith({
+                account_id: '69e3fe91f104639da44ca2af',
+                user_role_id: '69e50ac60f0fe9a7a51c6968',
+            });
+        });
+
+        it('DELETE /accounts/users/:userRoleId forwards active account id', async () => {
+            accountsService.removeAccountMember.mockResolvedValueOnce(undefined);
+            const response = await request(app)
+                .delete('/accounts/users/69e50ac60f0fe9a7a51c6968');
+
+            expect(response.status).toBe(200);
+            expect(accountsService.removeAccountMember).toHaveBeenCalledWith({
+                account_id: '69e3fe91f104639da44ca2af',
+                user_role_id: '69e50ac60f0fe9a7a51c6968',
+            });
+        });
+
+        // last_active_admin_required must surface as a controlled 400
+        // with message_key = account.last_active_admin_required, not as a
+        // generic error. This regression-locks the
+        // messageKeys.accounts.lastActiveAdminRequired (vs the typo
+        // messageKeys.account.lastActiveAdminRequired) used to throw a
+        // generic 500-style payload here.
+        it('PATCH /accounts/users/:userRoleId surfaces last_active_admin_required as 400 with the expected message_key', async () => {
+            accountsService.editAccountMember.mockRejectedValueOnce(new Error('last_active_admin_required'));
+
+            const response = await request(app)
+                .patch('/accounts/users/69e50ac60f0fe9a7a51c6968')
+                .send({ role: 'driver' });
+
+            expect(response.status).toBe(400);
+            expect(response.body.message_key).toBe('account.last_active_admin_required');
+            expect(response.body.message).toBeTruthy();
+        });
+
+        it('PATCH /accounts/users/:userRoleId/inactivate surfaces last_active_admin_required as 400 with the expected message_key', async () => {
+            accountsService.inactivateAccountMember.mockRejectedValueOnce(new Error('last_active_admin_required'));
+
+            const response = await request(app)
+                .patch('/accounts/users/69e50ac60f0fe9a7a51c6968/inactivate');
+
+            expect(response.status).toBe(400);
+            expect(response.body.message_key).toBe('account.last_active_admin_required');
+            expect(response.body.message).toBeTruthy();
+        });
+
+        it('DELETE /accounts/users/:userRoleId surfaces last_active_admin_required as 400 with the expected message_key', async () => {
+            accountsService.removeAccountMember.mockRejectedValueOnce(new Error('last_active_admin_required'));
+
+            const response = await request(app)
+                .delete('/accounts/users/69e50ac60f0fe9a7a51c6968');
+
+            expect(response.status).toBe(400);
+            expect(response.body.message_key).toBe('account.last_active_admin_required');
+            expect(response.body.message).toBeTruthy();
+        });
+    });
+
+    describe('Member management is operator-admin-only on the account-id path', () => {
+        // /accounts/:accountId/members{,/:userRoleId{,/inactivate,/activate}}
+        // remain operator-admin tools (create/edit/activate/inactivate/remove).
+        // Non-operator-admin callers must be denied at the route gate.
+        it('POST /accounts/:accountId/members denies non-operator-admin with 403', async () => {
+            mockOperatorAdminDeny = true;
+            const response = await request(app)
+                .post('/accounts/69e3fe91f104639da44ca2af/members')
+                .send({
+                    first_name: 'Op',
+                    last_name: 'User',
+                    phone_number: '+963900005621',
+                    role: 'admin',
+                });
+            expect(response.status).toBe(403);
+            expect(accountsService.addUserToAccount).not.toHaveBeenCalled();
+        });
+
+        it('PATCH /accounts/:accountId/members/:userRoleId denies non-operator-admin with 403', async () => {
+            mockOperatorAdminDeny = true;
+            const response = await request(app)
+                .patch('/accounts/69e3fe91f104639da44ca2af/members/69e50ac60f0fe9a7a51c6968')
+                .send({ role: 'operations' });
+            expect(response.status).toBe(403);
+            expect(accountsService.editAccountMember).not.toHaveBeenCalled();
+        });
+
+        it('PATCH .../activate denies non-operator-admin with 403', async () => {
+            mockOperatorAdminDeny = true;
+            const response = await request(app)
+                .patch('/accounts/69e3fe91f104639da44ca2af/members/69e50ac60f0fe9a7a51c6968/activate');
+            expect(response.status).toBe(403);
+            expect(accountsService.activateAccountMember).not.toHaveBeenCalled();
+        });
+
+        it('PATCH .../inactivate denies non-operator-admin with 403', async () => {
+            mockOperatorAdminDeny = true;
+            const response = await request(app)
+                .patch('/accounts/69e3fe91f104639da44ca2af/members/69e50ac60f0fe9a7a51c6968/inactivate');
+            expect(response.status).toBe(403);
+            expect(accountsService.inactivateAccountMember).not.toHaveBeenCalled();
+        });
+
+        it('DELETE /accounts/:accountId/members/:userRoleId denies non-operator-admin with 403', async () => {
+            mockOperatorAdminDeny = true;
+            const response = await request(app)
+                .delete('/accounts/69e3fe91f104639da44ca2af/members/69e50ac60f0fe9a7a51c6968');
+            expect(response.status).toBe(403);
+            expect(accountsService.removeAccountMember).not.toHaveBeenCalled();
         });
     });
 });
