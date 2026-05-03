@@ -4,7 +4,13 @@ const contactsController = require('./contacts.controller');
 const authMiddleware = require('../../middleware/auth.middleware');
 const requireAccountContext = require('../../middleware/requireAccountContext');
 const requireAccountRoles = require('../../middleware/requireAccountRoles');
+const requireAccountTypes = require('../../middleware/requireAccountTypes');
 const validateRequest = require('../../middleware/validateRequest');
+
+// Contacts are scoped to customer/logistics accounts only. Operator accounts
+// are explicitly denied for v1 — a contacts surface only makes sense in
+// customer/logistics contexts.
+const CONTACTS_ACCOUNT_TYPES = ['customer', 'logistics'];
 
 const {
     createContactValidation,
@@ -55,6 +61,7 @@ router.post(
     '/',
     authMiddleware,
     requireAccountContext,
+    requireAccountTypes(CONTACTS_ACCOUNT_TYPES),
     requireAccountRoles(['admin', 'operations']),
     createContactValidation,
     validateRequest,
@@ -87,6 +94,7 @@ router.get(
     '/',
     authMiddleware,
     requireAccountContext,
+    requireAccountTypes(CONTACTS_ACCOUNT_TYPES),
     requireAccountRoles(['admin', 'operations']),
     listContactsValidation,
     validateRequest,
@@ -97,6 +105,7 @@ router.patch(
     '/:id',
     authMiddleware,
     requireAccountContext,
+    requireAccountTypes(CONTACTS_ACCOUNT_TYPES),
     requireAccountRoles(['admin', 'operations']),
     contactIdValidation,
     updateContactValidation,
@@ -108,6 +117,7 @@ router.delete(
     '/:id',
     authMiddleware,
     requireAccountContext,
+    requireAccountTypes(CONTACTS_ACCOUNT_TYPES),
     requireAccountRoles(['admin', 'operations']),
     contactIdValidation,
     validateRequest,
