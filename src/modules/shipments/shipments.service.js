@@ -1557,9 +1557,57 @@ const PHASE_2A_HOLDER_TYPES_SET = new Set([
 
 const MAX_EVENT_SEQUENCE_RETRIES = 5;
 
+// Top-level command field allowlist. Mirrors the route validator so direct
+// service callers (internal flows / tests) cannot smuggle fields like
+// `status_before`, `occurred_at`, `action`, etc. into the event store.
+const SHIPMENT_EVENT_COMMAND_FIELDS_SET = new Set([
+    'event_type',
+    'confirmation_state',
+    'from_holder',
+    'to_holder',
+    'corrects_event_id',
+]);
+
+// Holder snapshot field allowlist. Mirrors the route validator. Unknown
+// holder keys are rejected at the service layer too, so internal callers
+// cannot bypass it.
+const HOLDER_SNAPSHOT_ALLOWED_FIELDS_SET = new Set([
+    'holder_type',
+    'account_id',
+    'location_id',
+    'partner_id',
+    'contact_id',
+    'user_id',
+    'acquired_at',
+]);
+
+// Allowed reference id fields per holder type. Mirrors the validator-level
+// trust boundary so direct service callers (tests, internal flows) can't
+// bypass it. account_id on a non-account holder, location_id on a
+// non-location holder, etc. — all rejected. Sender/recipient authority
+// fields collapse to the existing person-holder error key for backward
+// compat.
+const ALLOWED_HOLDER_REFS_BY_TYPE = {
+    account:   new Set(['account_id', 'contact_id']),
+    driver:    new Set(['user_id', 'contact_id']),
+    location:  new Set(['location_id', 'contact_id']),
+    partner:   new Set(['partner_id', 'contact_id']),
+    sender:    new Set(['contact_id']),
+    recipient: new Set(['contact_id']),
+};
+const HOLDER_REF_FIELDS_LIST = ['account_id', 'location_id', 'partner_id', 'user_id', 'contact_id'];
+
 function defensiveValidateHolder(holder, label) {
     if (!holder || typeof holder !== 'object') {
         throw new Error(`shipment_event_${label}_required`);
+    }
+    // Defensive holder-snapshot field allowlist. Mirrors the route
+    // validator so direct service callers can't smuggle arbitrary keys
+    // (e.g. `action`, `status`, `note`) into the holder snapshot.
+    for (const key of Object.keys(holder)) {
+        if (!HOLDER_SNAPSHOT_ALLOWED_FIELDS_SET.has(key)) {
+            throw new Error(`shipment_event_${label}_unknown_field`);
+        }
     }
     if (!PHASE_2A_HOLDER_TYPES_SET.has(holder.holder_type)) {
         throw new Error(`shipment_event_${label}_holder_type_invalid`);
@@ -1576,11 +1624,21 @@ function defensiveValidateHolder(holder, label) {
     if (holder.holder_type === 'partner' && !holder.partner_id) {
         throw new Error(`shipment_event_${label}_partner_id_required`);
     }
-    if (
-        (holder.holder_type === 'sender' || holder.holder_type === 'recipient')
-        && (holder.account_id || holder.location_id || holder.partner_id)
-    ) {
-        throw new Error(`shipment_event_${label}_person_holder_authority_forbidden`);
+
+    // Phase 2A1 trust boundary: reject cross-refs. Defends against direct
+    // callers / internal flows / tests that bypass the route validator —
+    // a smuggled to_holder.account_id on a location/partner holder cannot
+    // reach derivation, and the location/partner ownership check stays
+    // server-side.
+    const allowedRefs = ALLOWED_HOLDER_REFS_BY_TYPE[holder.holder_type];
+    for (const refField of HOLDER_REF_FIELDS_LIST) {
+        if (allowedRefs.has(refField)) continue;
+        if (holder[refField] == null) continue;
+
+        if (holder.holder_type === 'sender' || holder.holder_type === 'recipient') {
+            throw new Error(`shipment_event_${label}_person_holder_authority_forbidden`);
+        }
+        throw new Error(`shipment_event_${label}_holder_ref_not_allowed`);
     }
 }
 
@@ -1607,7 +1665,119 @@ function hasAccountStanding(shipment, accountId) {
     ].some((id) => id != null && String(id) === target);
 }
 
-async function recordShipmentEvent(shipmentId, payload, { account, initiated_by_user_id } = {}) {
+// V3 Phase 2A1 confirmation-state derivation — RECEIVING-SIDE rule.
+//
+// `confirmed` is recorded ONLY when the backend can prove the active
+// authenticated account/user is the side TAKING CUSTODY (the to_holder
+// receiving side) for this event. Everything else is `reported`.
+//
+//   A reports handoff to B → reported
+//   B records receipt from A → confirmed
+//
+// Account standing alone is NOT enough. Admin/operator role is NOT enough.
+// from_holder match is NOT enough. Client-supplied confirmation_state is
+// NOT enough. Client-supplied holder.account_id on location/partner is NOT
+// enough — location ownership is resolved server-side; partner ownership
+// is not provable in Phase 2A.
+//
+// Receiving-side proof, by to_holder.holder_type:
+//   - account   → confirmed iff to_holder.account_id === active account
+//   - location  → confirmed iff server-resolved location.account_id ===
+//                 active account (client-supplied to_holder.account_id is
+//                 ignored)
+//   - partner   → reported (no authoritative partner-account receiving
+//                 relationship exists in Phase 2A; Shanoo partners are
+//                 typically not Shanoo accounts)
+//   - driver    → confirmed iff authenticated user.user_id ===
+//                 to_holder.user_id (admin/operator recording for someone
+//                 else does NOT count)
+//   - sender    → reported (no sender auth in Phase 2A)
+//   - recipient → reported (no OTP/signature/proof/recipient-auth in
+//                 Phase 2A)
+//
+// Per-event receiving-side anchor:
+//   - picked_up        → to_holder
+//   - transferred      → to_holder (B accepts from A)
+//   - out_for_delivery → to_holder
+//   - delivered        → ALWAYS reported (no recipient-side auth in
+//                        Phase 2A; do NOT mark delivered confirmed just
+//                        because driver/admin/account reports it)
+//
+// `actorMatchesHolder` remains as a thin sync helper for in-process
+// matching that does NOT require I/O (account/driver/sender/recipient).
+// Location resolution lives in `activeActorIsReceivingSide` because it
+// requires a server-side lookup.
+function actorMatchesHolder(holder, { user, account }) {
+    if (!holder) return false;
+    const holderType = holder.holder_type;
+
+    if (holderType === 'driver') {
+        const userId = user && user.user_id;
+        return Boolean(userId && holder.user_id && String(holder.user_id) === String(userId));
+    }
+
+    if (holderType === 'account') {
+        const activeAccountId = account && account._id;
+        return Boolean(
+            activeAccountId
+            && holder.account_id
+            && String(holder.account_id) === String(activeAccountId)
+        );
+    }
+
+    // location, partner, sender, recipient — no in-process matching for
+    // Phase 2A1. location ownership requires server-side resolution;
+    // partner / sender / recipient never anchor confirmed.
+    return false;
+}
+
+async function activeActorIsReceivingSide(to_holder, { user, account }, deps = {}) {
+    if (!to_holder || typeof to_holder !== 'object') return false;
+    const holderType = to_holder.holder_type;
+
+    if (holderType === 'account' || holderType === 'driver') {
+        return actorMatchesHolder(to_holder, { user, account });
+    }
+
+    if (holderType === 'location') {
+        // Trust boundary: ignore any client-supplied to_holder.account_id.
+        // Resolve the location server-side and check ownership.
+        if (!to_holder.location_id || !account || !account._id) return false;
+        const locationsRepo = deps.locationsRepository || locationsRepository;
+        try {
+            const location = await locationsRepo.findById(to_holder.location_id);
+            return Boolean(
+                location
+                && location.account_id
+                && String(location.account_id) === String(account._id)
+            );
+        } catch (_) {
+            return false;
+        }
+    }
+
+    // partner, sender, recipient — Phase 2A has no authoritative
+    // receiving-side proof for these holder types. Always reported.
+    return false;
+}
+
+async function deriveConfirmationState({ event_type, to_holder, user, account }, deps = {}) {
+    // Phase 2A: delivered is always reported. There is no recipient-side
+    // auth/proof system, and a driver/admin/account "I delivered it"
+    // report is not receiving-side proof.
+    if (event_type === 'delivered') {
+        return 'reported';
+    }
+
+    if (!['picked_up', 'transferred', 'out_for_delivery'].includes(event_type)) {
+        return 'reported';
+    }
+
+    const isReceivingSide = await activeActorIsReceivingSide(to_holder, { user, account }, deps);
+    return isReceivingSide ? 'confirmed' : 'reported';
+}
+
+async function recordShipmentEvent(shipmentId, payload, { account, user, initiated_by_user_id } = {}) {
     if (!shipmentId) {
         throw new Error('shipment_event_payload_invalid');
     }
@@ -1615,7 +1785,16 @@ async function recordShipmentEvent(shipmentId, payload, { account, initiated_by_
         throw new Error('shipment_event_payload_invalid');
     }
 
-    const { event_type, confirmation_state, from_holder, to_holder, corrects_event_id } = payload;
+    // Defensive top-level command field allowlist. Mirrors the route
+    // validator. Direct service callers (internal flows / tests) cannot
+    // smuggle fields like `status_before`, `occurred_at`, `action`, etc.
+    for (const key of Object.keys(payload)) {
+        if (!SHIPMENT_EVENT_COMMAND_FIELDS_SET.has(key)) {
+            throw new Error('shipment_event_field_not_allowed');
+        }
+    }
+
+    const { event_type, confirmation_state: clientConfirmationState, from_holder, to_holder, corrects_event_id } = payload;
 
     // Defensive command-shape validation. The route validator catches this
     // first, but the service must independently enforce v3 contract limits
@@ -1623,7 +1802,16 @@ async function recordShipmentEvent(shipmentId, payload, { account, initiated_by_
     if (!PHASE_2A_EVENT_TYPES_SET.has(event_type)) {
         throw new Error('shipment_event_event_type_invalid');
     }
-    if (!PHASE_2A_CONFIRMATION_STATES_SET.has(confirmation_state)) {
+    // V3 Phase 2A1: client `confirmation_state` is ADVISORY only. The final
+    // recorded value is always derived below. We still reject deferred /
+    // unsupported values when the client *does* send something — so a
+    // hostile client cannot smuggle `rejected` / `corrected` / `disputed`
+    // through the service. Missing / null is allowed.
+    if (
+        clientConfirmationState !== undefined
+        && clientConfirmationState !== null
+        && !PHASE_2A_CONFIRMATION_STATES_SET.has(clientConfirmationState)
+    ) {
         throw new Error('shipment_event_confirmation_state_invalid');
     }
     if (corrects_event_id !== undefined && corrects_event_id !== null) {
@@ -1649,6 +1837,21 @@ async function recordShipmentEvent(shipmentId, payload, { account, initiated_by_
     }
 
     const reportedByAccountId = String(account._id);
+
+    // V3 Phase 2A1: derive the final confirmation_state from event_type +
+    // to_holder + authenticated actor context. The client-supplied value
+    // (if any) is intentionally NOT used. A "confirmed" claim from a
+    // client whose actor context does not prove receiving-side custody is
+    // silently downgraded to "reported". Location ownership is resolved
+    // server-side via locationsRepository so a client cannot smuggle
+    // confirmation through a fabricated `to_holder.account_id`.
+    const derivedConfirmationState = await deriveConfirmationState({
+        event_type,
+        to_holder,
+        user: user || (initiated_by_user_id ? { user_id: initiated_by_user_id } : null),
+        account,
+    });
+
     const session = await mongoose.startSession();
     let recordedEvent = null;
 
@@ -1668,7 +1871,7 @@ async function recordShipmentEvent(shipmentId, payload, { account, initiated_by_
                             event_type,
                             from_holder: buildHolderSnapshot(from_holder),
                             to_holder: buildHolderSnapshot(to_holder),
-                            confirmation_state,
+                            confirmation_state: derivedConfirmationState,
                             corrects_event_id: null,
                             initiated_by_user_id,
                             reported_by_account_id: reportedByAccountId,
@@ -1718,4 +1921,8 @@ module.exports = {
     listShipments,
     resolveScannerAction,
     recordShipmentEvent,
+    // exposed for focused testing of v3 Phase 2A1 derivation rules
+    deriveConfirmationState,
+    actorMatchesHolder,
+    activeActorIsReceivingSide,
 };

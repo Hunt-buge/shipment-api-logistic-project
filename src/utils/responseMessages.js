@@ -208,6 +208,8 @@ function mapReadableMessage(key, locale) {
         'validation.shipment_event_to_holder_partner_id_required': 'to_holder.partner_id is required for a partner holder',
         'validation.shipment_event_from_holder_person_holder_authority_forbidden': 'sender/recipient from_holder must not carry account_id, location_id, or partner_id',
         'validation.shipment_event_to_holder_person_holder_authority_forbidden': 'sender/recipient to_holder must not carry account_id, location_id, or partner_id',
+        'validation.shipment_event_from_holder_holder_ref_not_allowed': 'from_holder carries a reference id that is not allowed for this holder_type',
+        'validation.shipment_event_to_holder_holder_ref_not_allowed': 'to_holder carries a reference id that is not allowed for this holder_type',
         'validation.shipment_event_no_standing': 'Active account does not have standing to record events on this shipment',
         'validation.shipment_event_sequence_conflict': 'Could not allocate a unique event sequence_no after multiple attempts',
         'success.shipment_event_recorded': 'Shipment event recorded',

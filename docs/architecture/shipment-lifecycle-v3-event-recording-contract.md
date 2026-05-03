@@ -184,7 +184,7 @@ This is the first implementation matrix. It intentionally excludes cancellation,
 | `picked_up` | First operational pickup | `awaiting_pickup`, `created` | `from_holder` expected; `to_holder` required | `origin_account_id`, `current_account_id`, or `planned_account_id` | Yes | Yes | Deferred |
 | `transferred` | Generic custody movement | `in_transit` or another active happy-path movement state | `from_holder` expected; `to_holder` required | `origin_account_id`, `current_account_id`, or `planned_account_id` | Yes | Yes | Deferred |
 | `out_for_delivery` | Last-mile dispatch | `in_transit`, optionally after a valid `transferred` chain | `from_holder` expected; `to_holder` required if holder changes | `origin_account_id`, `current_account_id`, or `planned_account_id` | Yes | Yes | Deferred |
-| `delivered` | Successful delivery | `out_for_delivery` | `from_holder` expected; `to_holder` required, usually recipient | `origin_account_id`, `current_account_id`, or `planned_account_id` | Yes | Yes | Deferred |
+| `delivered` | Successful delivery | `out_for_delivery` | `from_holder` expected; `to_holder` required, usually recipient | `origin_account_id`, `current_account_id`, or `planned_account_id` | Yes (always in Phase 2A) | Deferred (no recipient-side auth/proof in Phase 2A) | Deferred |
 
 ## 8. Phase 2A/2B Detailed Event Recording Rules
 
@@ -271,11 +271,11 @@ Recording rules:
 - `from_holder` should be the current delivery holder.
 - `to_holder` is required and is normally `recipient`.
 - Recipient remains a person-backed holder and cannot carry account/location/partner authority.
-- `reported` delivery can be recorded; `confirmed` delivery strengthens evidence.
+- In Phase 2A, backend-derived `confirmation_state` is **always `reported`** for `delivered`. There is no recipient-side authentication, acceptance, signature, OTP, or proof system in Phase 2A, so a driver, admin, or account reporting "I delivered it" is not receiving-side proof and must not be promoted to `confirmed`. Recipient-side acceptance / authentication / proof is later-phase work.
 
 Dependencies before complete:
 
-- Need decision on where delivery proof/evidence lives, because current v3 event schema intentionally removed `proof_ref` and confirmation-method fields.
+- Need decision on where delivery proof/evidence lives, because current v3 event schema intentionally removed `proof_ref` and confirmation-method fields. This is the same dependency that gates `delivered` ever being recorded as `confirmed`.
 
 ## 9. Dependencies To Cover Before Phase 2A/2B Can Ship
 

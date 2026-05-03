@@ -125,8 +125,15 @@ Rules:
 - Backend always determines the final recorded `confirmation_state`.
 - The final value must be deterministic from:
   - `event_type`
-  - `from_holder` / `to_holder`
+  - `to_holder`, as the receiving-side anchor; `from_holder` does not establish `confirmed`
   - authenticated actor context: user plus active account
+- Receiving-side proof is determined by `to_holder.holder_type`:
+  - `account`: record `confirmed` only when `to_holder.account_id` is the active authenticated account.
+  - `location`: record `confirmed` only when the server-resolved owning account for `to_holder.location_id` is the active account. Client-supplied account references on location holders are not receiving-side proof.
+  - `partner`: record `reported` in Phase 2A because there is no authoritative partner-account receiving relationship yet.
+  - `driver`: record `confirmed` only when the authenticated user is the `to_holder` driver.
+  - `sender` and `recipient`: record `reported` in Phase 2A because sender/recipient authentication is deferred.
+- `delivered` records `reported` in Phase 2A regardless of holder match because recipient-side authentication or proof is deferred.
 - Client-provided `confirmation_state`, when accepted in the request shape, is advisory at best.
 - Backend may ignore client-provided `confirmation_state`.
 - Backend must downgrade client-provided or requested `confirmed` to `reported` when receiving-side custody acceptance is not proven by server-trusted context.
@@ -191,7 +198,7 @@ For Phase 2A, recognized relationship means exactly one of `origin_account_id`, 
 | `picked_up` | Yes | Yes | Backend-derived `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, required holders, standing, sequence allocation | Full lifecycle transition state machine, projection outcome, correction/dispute behavior |
 | `transferred` | Yes | Yes | Backend-derived `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, required holders, standing, sequence allocation | Full route logic, transfer reason, projection outcome, partner settlement behavior |
 | `out_for_delivery` | Yes | Required if custody changes | Backend-derived `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, standing, recipient not used as dispatch holder, sequence allocation | Delivery attempt/failure paths, scanner action behavior, projection outcome |
-| `delivered` | Yes | Yes, normally `recipient` | Backend-derived `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, recipient authority restrictions, standing, sequence allocation | Delivery proof, recipient dispute, failed delivery, projection outcome |
+| `delivered` | Yes | Yes, normally `recipient` | Backend-derived `reported` in Phase 2A; `confirmed` requires recipient-side acceptance or approved delivery proof | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, recipient authority restrictions, standing, sequence allocation | Delivery proof, recipient dispute, failed delivery, projection outcome |
 
 ## 9. Sequence Allocation Matrix
 

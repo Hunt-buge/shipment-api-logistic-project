@@ -54,6 +54,8 @@
         "shipmentEventToHolderPartnerIdRequired": "validation.shipment_event_to_holder_partner_id_required",
         "shipmentEventFromHolderPersonAuthorityForbidden": "validation.shipment_event_from_holder_person_holder_authority_forbidden",
         "shipmentEventToHolderPersonAuthorityForbidden": "validation.shipment_event_to_holder_person_holder_authority_forbidden",
+        "shipmentEventFromHolderRefNotAllowed": "validation.shipment_event_from_holder_holder_ref_not_allowed",
+        "shipmentEventToHolderRefNotAllowed": "validation.shipment_event_to_holder_holder_ref_not_allowed",
         "shipmentEventNoStanding": "validation.shipment_event_no_standing",
         "shipmentEventSequenceConflict": "validation.shipment_event_sequence_conflict",
         "shipmentCurrentStatusInvalid": "validation.shipment_current_status_invalid",

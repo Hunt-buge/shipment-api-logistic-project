@@ -126,7 +126,7 @@ describe('POST /shipments/:id/events — V3 Phase 2A', () => {
             expect(response.body.data.event.to_holder).toEqual(expect.objectContaining({ holder_type: 'driver' }));
         });
 
-        it('forwards account + initiated_by_user_id to the service', async () => {
+        it('forwards account + user + initiated_by_user_id to the service', async () => {
             await request(app)
                 .post(`/shipments/${SHIPMENT_ID}/events`)
                 .send(buildBody());
@@ -138,10 +138,26 @@ describe('POST /shipments/:id/events — V3 Phase 2A', () => {
                 event_type: 'picked_up',
                 confirmation_state: 'reported',
             }));
+            // V3 Phase 2A1: the controller MUST forward the authenticated
+            // user object so the service can derive confirmation_state.
             expect(contextArg).toEqual(expect.objectContaining({
                 account: expect.objectContaining({ _id: mockAccountId }),
+                user: expect.objectContaining({ user_id: '507f1f77bcf86cd799439010' }),
                 initiated_by_user_id: '507f1f77bcf86cd799439010',
             }));
+        });
+
+        it('forwards client confirmation_state as advisory only (controller does not pre-derive)', async () => {
+            // The controller must NOT pre-resolve or strip the client value;
+            // it forwards whatever the body has and lets the service derive.
+            // (The service mock captures it; in production the service ignores
+            // it and uses deriveConfirmationState.)
+            await request(app)
+                .post(`/shipments/${SHIPMENT_ID}/events`)
+                .send(buildBody({ confirmation_state: 'confirmed' }));
+
+            const [, payloadArg] = shipmentsService.recordShipmentEvent.mock.calls[0];
+            expect(payloadArg.confirmation_state).toBe('confirmed');
         });
 
         it('does NOT return shipment projection (no current_status / current_holder)', async () => {
@@ -226,7 +242,11 @@ describe('POST /shipments/:id/events — V3 Phase 2A', () => {
             expect(response.status).toBe(400);
         });
 
-        it('rejects missing confirmation_state', async () => {
+        // V3 Phase 2A1: confirmation_state is server-derived. Missing /
+        // null in the request body is allowed; the service derives the
+        // final value from event_type + holders + actor context. The
+        // controller still surfaces 201 with the recorded event.
+        it('accepts missing confirmation_state (server derives final value)', async () => {
             const response = await request(app)
                 .post(`/shipments/${SHIPMENT_ID}/events`)
                 .send({
@@ -234,7 +254,17 @@ describe('POST /shipments/:id/events — V3 Phase 2A', () => {
                     from_holder: { holder_type: 'sender', contact_id: CONTACT_ID },
                     to_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
                 });
-            expect(response.status).toBe(400);
+            expect(response.status).toBe(201);
+            // The service mock returns confirmation_state = 'reported' in the
+            // recorded envelope; the request body did NOT supply one.
+            expect(response.body.data.event.confirmation_state).toBe('reported');
+        });
+
+        it('accepts null confirmation_state (server derives final value)', async () => {
+            const response = await request(app)
+                .post(`/shipments/${SHIPMENT_ID}/events`)
+                .send(buildBody({ confirmation_state: null }));
+            expect(response.status).toBe(201);
         });
 
         it('rejects missing from_holder', async () => {
@@ -341,6 +371,56 @@ describe('POST /shipments/:id/events — V3 Phase 2A', () => {
                 }));
             expect(response.status).toBe(400);
             expect(response.body.errors?.[0]?.message_key).toBe('validation.shipment_event_from_holder_unknown_field');
+        });
+
+        // V3 Phase 2A1 trust boundary: client cannot smuggle a fabricated
+        // account_id on a location/partner holder. Validation rejects at
+        // the wire layer before the service runs.
+        it('rejects to_holder.location with smuggled account_id (Phase 2A1 trust boundary)', async () => {
+            const response = await request(app)
+                .post(`/shipments/${SHIPMENT_ID}/events`)
+                .send(buildBody({
+                    event_type: 'transferred',
+                    from_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                    to_holder: {
+                        holder_type: 'location',
+                        location_id: LOCATION_ID,
+                        account_id: '507f1f77bcf86cd799439001',
+                    },
+                }));
+            expect(response.status).toBe(400);
+            expect(response.body.errors?.[0]?.message_key).toBe('validation.shipment_event_to_holder_holder_ref_not_allowed');
+            expect(shipmentsService.recordShipmentEvent).not.toHaveBeenCalled();
+        });
+
+        it('rejects to_holder.partner with smuggled account_id (Phase 2A1 trust boundary)', async () => {
+            const response = await request(app)
+                .post(`/shipments/${SHIPMENT_ID}/events`)
+                .send(buildBody({
+                    event_type: 'transferred',
+                    from_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                    to_holder: {
+                        holder_type: 'partner',
+                        partner_id: PARTNER_ID,
+                        account_id: '507f1f77bcf86cd799439001',
+                    },
+                }));
+            expect(response.status).toBe(400);
+            expect(response.body.errors?.[0]?.message_key).toBe('validation.shipment_event_to_holder_holder_ref_not_allowed');
+        });
+
+        it('rejects driver holder carrying smuggled account_id (Phase 2A1 trust boundary)', async () => {
+            const response = await request(app)
+                .post(`/shipments/${SHIPMENT_ID}/events`)
+                .send(buildBody({
+                    to_holder: {
+                        holder_type: 'driver',
+                        user_id: DRIVER_USER_ID,
+                        account_id: '507f1f77bcf86cd799439001',
+                    },
+                }));
+            expect(response.status).toBe(400);
+            expect(response.body.errors?.[0]?.message_key).toBe('validation.shipment_event_to_holder_holder_ref_not_allowed');
         });
     });
 

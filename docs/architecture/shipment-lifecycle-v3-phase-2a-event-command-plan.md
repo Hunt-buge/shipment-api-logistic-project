@@ -294,7 +294,7 @@ Minimal validation:
 - `to_holder` required
 - `to_holder.holder_type` should normally be `recipient`
 - recipient holder must not carry `account_id`, `location_id`, or `partner_id`
-- backend-derived `confirmation_state` must record `reported` or `confirmed`
+- backend-derived `confirmation_state` is **always `reported`** in Phase 2A — recipient-side acceptance / authentication / proof is deferred to a later phase, so a driver, admin, or account reporting "I delivered it" is not receiving-side proof and must not be promoted to `confirmed`
 - reporting account must be `origin_account_id`, `current_account_id`, or `planned_account_id`
 
 Do not implement delivery proof, failed delivery, delivery attempt, or dispute behavior in Phase 2A.
