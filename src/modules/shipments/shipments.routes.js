@@ -3,6 +3,7 @@ const shipmentsController = require('./shipments.controller');
 const authMiddleware = require('../../middleware/auth.middleware');
 const requireAccountContext = require('../../middleware/requireAccountContext');
 const requireAccountRoles = require('../../middleware/requireAccountRoles');
+const requireCapability = require('../../middleware/requireCapability');
 const validateRequest = require('../../middleware/validateRequest');
 const {
     createShipmentValidation,
@@ -189,7 +190,8 @@ router.get(
 router.get(
     '/',
     authMiddleware,
-    require('../../middleware/requireOperatorAdmin'),
+    requireAccountContext,
+    requireCapability('shipments.view'),
     listShipmentsValidation,
     validateRequest,
     shipmentsController.listShipments

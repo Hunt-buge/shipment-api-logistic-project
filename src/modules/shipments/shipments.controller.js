@@ -939,6 +939,89 @@ function formatShipmentView(result, account, locale) {
     return response;
 }
 
+// Build a {id,name,name_ar} ref from a populated city subdocument so the
+// portal list does not need a per-row /shipments/:id round-trip just to
+// resolve city names.
+function buildCityRef(populatedCity) {
+    if (!populatedCity) {
+        return null;
+    }
+    if (typeof populatedCity === 'string') {
+        return { id: populatedCity, name: null, name_ar: null };
+    }
+    if (populatedCity._id && (populatedCity.name || populatedCity.name_ar)) {
+        return {
+            id: String(populatedCity._id),
+            name: populatedCity.name || null,
+            name_ar: populatedCity.name_ar || null,
+        };
+    }
+    return { id: String(populatedCity._id || populatedCity), name: null, name_ar: null };
+}
+
+function buildPersonSnapshot(person) {
+    if (!person) {
+        return null;
+    }
+    return {
+        name: person.name || null,
+        phone: person.phone || null,
+        company_name: person.company_name || null,
+    };
+}
+
+// Resolve a single human display name for the current holder so the portal
+// can render "Holder: Lawazim", "Holder: Damascus Warehouse", "Holder:
+// Ahmed" instead of generic vocabulary like "Account". Falls back to null
+// when nothing useful is populated; the portal then renders an em-dash.
+function resolveHolderDisplayName(holder, sender, recipient) {
+    if (!holder) return null;
+    switch (holder.holder_type) {
+        case 'account': {
+            const account = holder.account_id;
+            return (account && typeof account === 'object' && account.name) || null;
+        }
+        case 'location': {
+            const location = holder.location_id;
+            if (!location || typeof location !== 'object') return null;
+            return location.name || location.name_ar || location.contact_name || null;
+        }
+        case 'partner': {
+            const partner = holder.partner_id;
+            return (partner && typeof partner === 'object' && partner.name) || null;
+        }
+        case 'driver': {
+            const user = holder.user_id;
+            if (!user || typeof user !== 'object') return null;
+            const parts = [user.first_name, user.last_name].filter(Boolean);
+            return parts.length > 0 ? parts.join(' ') : null;
+        }
+        case 'sender':
+            return sender?.company_name || sender?.name || null;
+        case 'recipient':
+            return recipient?.company_name || recipient?.name || null;
+        default:
+            return null;
+    }
+}
+
+// Strip populated subdocuments back to plain ObjectId strings so the
+// list response does not leak unrelated fields (and so existing consumers
+// that expect string IDs do not break).
+function flattenHolderRefs(holder) {
+    if (!holder) return null;
+    const flat = { ...holder };
+    for (const key of ['account_id', 'location_id', 'partner_id', 'user_id', 'contact_id']) {
+        const value = holder[key];
+        if (value && typeof value === 'object' && value._id) {
+            flat[key] = String(value._id);
+        } else if (value) {
+            flat[key] = String(value);
+        }
+    }
+    return flat;
+}
+
 async function listShipments(req, res) {
     try {
         const result = await shipmentsService.listShipments(req.query);
@@ -951,7 +1034,16 @@ async function listShipments(req, res) {
                 tracking_id: shipment.tracking_id,
                 package_count: shipment.package_count,
                 current_status: shipment.current_status || null,
-                current_holder: shipment.current_holder || null,
+                current_holder: shipment.current_holder
+                    ? {
+                        ...flattenHolderRefs(shipment.current_holder),
+                        display_name: resolveHolderDisplayName(
+                            shipment.current_holder,
+                            shipment.sender,
+                            shipment.recipient
+                        ),
+                    }
+                    : null,
                 active_assignment: shipment.active_assignment || null,
                 fulfillment_type: shipment.fulfillment_type || null,
                 planned_account_id: shipment.planned_account_id || null,
@@ -960,8 +1052,20 @@ async function listShipments(req, res) {
                 pickup_location_id: shipment.pickup_location_id || null,
                 status_reason_code: shipment.status_reason_code || null,
                 last_event_at: shipment.last_event_at || null,
-                from_city_id: shipment.from_city_id,
-                to_city_id: shipment.to_city_id,
+                // Display fields. Cities are returned as {id,name,name_ar}
+                // refs so the portal list can render names without a per-row
+                // detail fetch. sender/recipient include only the snapshot
+                // fields the list view shows (no account_id/location_id).
+                sender: buildPersonSnapshot(shipment.sender),
+                recipient: buildPersonSnapshot(shipment.recipient),
+                from_city: buildCityRef(shipment.from_city_id),
+                to_city: buildCityRef(shipment.to_city_id),
+                from_city_id: shipment.from_city_id?._id
+                    ? String(shipment.from_city_id._id)
+                    : (shipment.from_city_id ? String(shipment.from_city_id) : null),
+                to_city_id: shipment.to_city_id?._id
+                    ? String(shipment.to_city_id._id)
+                    : (shipment.to_city_id ? String(shipment.to_city_id) : null),
                 created_at: shipment.created_at,
             })),
             pagination: result.pagination,

@@ -257,6 +257,7 @@ describe('Accounts endpoint requirements (spec suite)', () => {
         });
         expect(response.body.data.capabilities).toEqual({
             'shipments.create': false,
+            'shipments.view': false,
             'shipments.scan': true,
             'shipments.track': true,
             'account.manage': true,
@@ -296,6 +297,42 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             'shipments.scan': true,
             'shipments.track': true,
             'contacts.manage': true,
+        });
+    });
+
+    describe('GET /accounts/context/current — shipments.view matrix', () => {
+        // Production Shipments List page is gated on this capability. Only
+        // admin/operations on customer or logistics accounts should be
+        // allowed; drivers and any operator role must be denied.
+        test.each([
+            ['customer', 'admin', true],
+            ['customer', 'operations', true],
+            ['customer', 'driver', false],
+            ['logistics', 'admin', true],
+            ['logistics', 'operations', true],
+            ['logistics', 'driver', false],
+            ['operator', 'admin', false],
+            ['operator', 'operations', false],
+            ['operator', 'driver', false],
+        ])('%s/%s -> shipments.view=%s', async (account_type, role, expected) => {
+            mockAccountContext = {
+                account: {
+                    _id: '69e3fe91f104639da44ca2bf',
+                    name: `${account_type} test account`,
+                    account_type,
+                    is_active: true,
+                },
+                activeMembership: {
+                    _id: '69e3fe91f104639da44ca310',
+                    role,
+                    default_ship_from_city_id: null,
+                },
+            };
+
+            const response = await request(app).get('/accounts/context/current');
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.capabilities['shipments.view']).toBe(expected);
         });
     });
 

@@ -2,6 +2,7 @@ const express = require('express');
 const destinationsController = require('./destinations.controller');
 
 const authMiddleware = require('../../middleware/auth.middleware');
+const requireAccountContext = require('../../middleware/requireAccountContext');
 const requireOperatorAdmin = require('../../middleware/requireOperatorAdmin');
 const validateRequest = require('../../middleware/validateRequest');
 
@@ -92,10 +93,13 @@ router.post(
  *       200:
  *         description: List of destinations
  */
+// Listing destinations is read-only metadata used by anyone with an active
+// account context (filter dropdowns, ship-from-city pickers, etc.). Write
+// endpoints below remain operator-admin-only.
 router.get(
     '/',
     authMiddleware,
-    requireOperatorAdmin,
+    requireAccountContext,
     listDestinationsValidation,
     validateRequest,
     destinationsController.listDestinations

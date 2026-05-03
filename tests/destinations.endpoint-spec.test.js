@@ -16,6 +16,20 @@ jest.mock('../src/middleware/requireOperatorAdmin', () => (req, res, next) => {
     next();
 });
 
+// GET /destinations is now gated on requireAccountContext (any authenticated
+// account holder can read destinations metadata for filter dropdowns). Write
+// endpoints still go through requireOperatorAdmin above.
+jest.mock('../src/middleware/requireAccountContext', () => (req, res, next) => {
+    req.account = {
+        _id: '507f1f77bcf86cd799439500',
+        name: 'Test Account',
+        account_type: 'operator',
+        is_active: true,
+    };
+    req.activeMembership = { _id: '507f1f77bcf86cd799439501', role: 'admin' };
+    next();
+});
+
 jest.mock('../src/modules/destinations/destinations.service', () => ({
     createDestination: jest.fn(),
     listDestinations: jest.fn(),
@@ -96,13 +110,15 @@ describe('Destinations endpoint requirements (spec suite)', () => {
             expect(res.body.data[0]).toMatchObject({ name: 'Damascus', type: 'governorate' });
         });
 
-        it('REQ: blocks non-operator access to list endpoint', async () => {
-            mockDenyOperatorAdmin = true;
-
+        // Listing destinations is read-only metadata used by every account
+        // workspace (filter dropdowns, ship-from-city pickers). It is no
+        // longer gated on operator-admin. Write endpoints below remain
+        // operator-admin only — covered by the create/update/deactivate
+        // tests further down.
+        it('REQ: list endpoint is reachable from any authenticated account context', async () => {
             const res = await request(app).get('/destinations');
-
-            expect(res.status).toBe(403);
-            expect(destinationsService.listDestinations).not.toHaveBeenCalled();
+            expect(res.status).toBe(200);
+            expect(destinationsService.listDestinations).toHaveBeenCalled();
         });
 
         it('REQ: forwards type and parent_id query filters to service', async () => {

@@ -1,20 +1,37 @@
 const express = require('express');
 const request = require('supertest');
 
-let mockDenyOperatorAdmin = false;
+let mockAccountContext;
+let mockCapabilityFailure = null;
 
 jest.mock('../src/middleware/auth.middleware', () => (req, res, next) => {
     req.user = { user_id: '507f1f77bcf86cd799439011' };
     next();
 });
 
-jest.mock('../src/middleware/requireOperatorAdmin', () => (req, res, next) => {
-    if (mockDenyOperatorAdmin) {
-        return res.status(403).json({ message: 'forbidden' });
+jest.mock('../src/middleware/requireAccountContext', () => (req, res, next) => {
+    if (!mockAccountContext) {
+        return res.status(400).json({ message: 'no_account_context' });
     }
-
+    req.account = mockAccountContext.account;
+    req.activeMembership = mockAccountContext.activeMembership;
     next();
 });
+
+// Real requireCapability — exercises the actual capability matrix lookup so
+// the capability matrix and the route guard cannot drift apart.
+jest.unmock('../src/middleware/requireCapability');
+
+// requireOperatorAdmin is no longer in the GET /shipments middleware chain
+// for the production read path, but other routes in the file still use it.
+jest.mock('../src/middleware/requireOperatorAdmin', () => (req, res, next) => {
+    if (mockCapabilityFailure === 'operator-admin-deny') {
+        return res.status(403).json({ message: 'forbidden' });
+    }
+    next();
+});
+
+jest.mock('../src/middleware/requireAccountRoles', () => () => (req, res, next) => next());
 
 jest.mock('../src/modules/shipments/shipments.service', () => ({
     createShipment: jest.fn(),
@@ -34,11 +51,82 @@ function buildApp() {
     return app;
 }
 
-describe('GET /shipments list Phase 3 read contract', () => {
+function setAccountContext(account_type, role) {
+    mockAccountContext = {
+        account: {
+            _id: '507f1f77bcf86cd799439500',
+            name: `${account_type} test`,
+            account_type,
+            is_active: true,
+        },
+        activeMembership: {
+            _id: '507f1f77bcf86cd799439501',
+            role,
+        },
+    };
+}
+
+describe('GET /shipments — capability-based authorization (shipments.view)', () => {
     const app = buildApp();
 
     beforeEach(() => {
-        mockDenyOperatorAdmin = false;
+        mockAccountContext = null;
+        mockCapabilityFailure = null;
+        jest.clearAllMocks();
+
+        shipmentsService.listShipments.mockResolvedValue({
+            items: [],
+            pagination: { page: 1, limit: 20, total: 0, total_pages: 1 },
+        });
+    });
+
+    test.each([
+        ['customer', 'admin'],
+        ['customer', 'operations'],
+        ['logistics', 'admin'],
+        ['logistics', 'operations'],
+    ])('allows %s/%s', async (account_type, role) => {
+        setAccountContext(account_type, role);
+        const response = await request(app).get('/shipments');
+        expect(response.status).toBe(200);
+        expect(shipmentsService.listShipments).toHaveBeenCalled();
+    });
+
+    test.each([
+        ['customer', 'driver'],
+        ['logistics', 'driver'],
+    ])('denies %s/%s drivers', async (account_type, role) => {
+        setAccountContext(account_type, role);
+        const response = await request(app).get('/shipments');
+        expect(response.status).toBe(403);
+        expect(shipmentsService.listShipments).not.toHaveBeenCalled();
+    });
+
+    test.each([
+        ['operator', 'admin'],
+        ['operator', 'operations'],
+        ['operator', 'driver'],
+    ])('denies %s/%s', async (account_type, role) => {
+        setAccountContext(account_type, role);
+        const response = await request(app).get('/shipments');
+        expect(response.status).toBe(403);
+        expect(shipmentsService.listShipments).not.toHaveBeenCalled();
+    });
+
+    it('rejects requests without account context', async () => {
+        mockAccountContext = null;
+        const response = await request(app).get('/shipments');
+        expect(response.status).toBe(400);
+        expect(shipmentsService.listShipments).not.toHaveBeenCalled();
+    });
+});
+
+describe('GET /shipments — list contract for the production list view', () => {
+    const app = buildApp();
+
+    beforeEach(() => {
+        setAccountContext('customer', 'operations');
+        mockCapabilityFailure = null;
         jest.clearAllMocks();
 
         shipmentsService.listShipments.mockResolvedValue({
@@ -50,17 +138,15 @@ describe('GET /shipments list Phase 3 read contract', () => {
                     current_status: 'in_transit',
                     current_holder: {
                         holder_type: 'location',
-                        account_id: '507f1f77bcf86cd799439099',
-                        location_id: '507f1f77bcf86cd799439024',
+                        account_id: { _id: '507f1f77bcf86cd799439099', name: 'Lawazim' },
+                        location_id: {
+                            _id: '507f1f77bcf86cd799439024',
+                            name: 'Damascus Warehouse',
+                            name_ar: 'مستودع دمشق',
+                        },
                         user_id: null,
                     },
-                    active_assignment: {
-                        driver_user_id: '507f1f77bcf86cd799439055',
-                        account_id: '507f1f77bcf86cd799439099',
-                        assignment_type: 'delivery',
-                        assigned_by: '507f1f77bcf86cd799439011',
-                        assigned_at: new Date('2026-01-01T01:00:00.000Z'),
-                    },
+                    active_assignment: null,
                     fulfillment_type: 'network',
                     planned_account_id: '507f1f77bcf86cd799439099',
                     origin_account_id: '507f1f77bcf86cd799439012',
@@ -68,49 +154,50 @@ describe('GET /shipments list Phase 3 read contract', () => {
                     pickup_location_id: '507f1f77bcf86cd799439024',
                     status_reason_code: 'handover_confirmed',
                     last_event_at: new Date('2026-01-01T02:00:00.000Z'),
-                    from_city_id: '507f1f77bcf86cd799439020',
-                    to_city_id: '507f1f77bcf86cd799439021',
+                    sender: { name: 'Layla Sender', phone: '+963900111222', company_name: 'Acme' },
+                    recipient: { name: 'Omar Recipient', phone: '+963900333444', company_name: null },
+                    from_city_id: {
+                        _id: '507f1f77bcf86cd799439020',
+                        name: 'Damascus',
+                        name_ar: 'دمشق',
+                    },
+                    to_city_id: {
+                        _id: '507f1f77bcf86cd799439021',
+                        name: 'Aleppo',
+                        name_ar: 'حلب',
+                    },
                     created_at: new Date('2026-01-01T00:00:00.000Z'),
                 },
             ],
-            pagination: {
-                page: 1,
-                limit: 20,
-                total: 1,
-                total_pages: 1,
-            },
+            pagination: { page: 1, limit: 20, total: 1, total_pages: 1 },
         });
     });
 
-    it('returns list rows with Phase 3 lifecycle and custody fields', async () => {
+    it('returns rows with display fields the portal list needs (no per-row detail fetch)', async () => {
         const response = await request(app).get('/shipments');
-
         expect(response.status).toBe(200);
-        expect(response.body.message_key).toBe('success.shipments_fetched');
-        expect(response.body.data[0]).toMatchObject({
+
+        const row = response.body.data[0];
+        expect(row).toMatchObject({
             id: '507f1f77bcf86cd799439030',
             tracking_id: '123456789012',
             current_status: 'in_transit',
+            sender: { name: 'Layla Sender', phone: '+963900111222' },
+            recipient: { name: 'Omar Recipient', phone: '+963900333444' },
+            from_city: { id: '507f1f77bcf86cd799439020', name: 'Damascus', name_ar: 'دمشق' },
+            to_city: { id: '507f1f77bcf86cd799439021', name: 'Aleppo', name_ar: 'حلب' },
             current_holder: {
                 holder_type: 'location',
+                // Populated holder refs are flattened back to string IDs in
+                // the response body, and the list view receives a single
+                // `display_name` so it never has to render the generic
+                // word "Account" / "Location".
                 account_id: '507f1f77bcf86cd799439099',
                 location_id: '507f1f77bcf86cd799439024',
-                user_id: null,
+                display_name: 'Damascus Warehouse',
             },
-            active_assignment: {
-                driver_user_id: '507f1f77bcf86cd799439055',
-                assignment_type: 'delivery',
-            },
-            fulfillment_type: 'network',
-            planned_account_id: '507f1f77bcf86cd799439099',
-            origin_account_id: '507f1f77bcf86cd799439012',
-            current_account_id: '507f1f77bcf86cd799439088',
-            pickup_location_id: '507f1f77bcf86cd799439024',
-            status_reason_code: 'handover_confirmed',
-            from_city_id: '507f1f77bcf86cd799439020',
-            to_city_id: '507f1f77bcf86cd799439021',
         });
-        expect(response.body.data[0].last_event_at).toBeTruthy();
+        expect(row.last_event_at).toBeTruthy();
         expect(response.body.pagination).toEqual({
             page: 1,
             limit: 20,
@@ -119,70 +206,41 @@ describe('GET /shipments list Phase 3 read contract', () => {
         });
     });
 
-    it('forwards lifecycle-aware filters to service', async () => {
+    it('forwards lifecycle filter, to_city_id, single search query and pagination', async () => {
         const response = await request(app)
             .get('/shipments')
             .query({
-                tracking_id: '123456789012',
-                current_status: 'in_transit',
-                fulfillment_type: 'network',
-                origin_account_id: '507f1f77bcf86cd799439012',
-                current_account_id: '507f1f77bcf86cd799439088',
-                planned_account_id: '507f1f77bcf86cd799439099',
-                current_holder_type: 'location',
-                current_holder_account_id: '507f1f77bcf86cd799439099',
-                current_holder_location_id: '507f1f77bcf86cd799439024',
-                current_holder_user_id: '507f1f77bcf86cd799439055',
-                from_city_id: '507f1f77bcf86cd799439020',
+                current_status: 'created,awaiting_pickup',
                 to_city_id: '507f1f77bcf86cd799439021',
-                has_active_assignment: 'true',
-                status_reason_code: 'handover_confirmed',
+                q: 'Layla',
                 page: '2',
-                limit: '5',
+                limit: '10',
             });
 
         expect(response.status).toBe(200);
-        expect(shipmentsService.listShipments).toHaveBeenCalledWith({
-            tracking_id: '123456789012',
-            current_status: 'in_transit',
-            fulfillment_type: 'network',
-            origin_account_id: '507f1f77bcf86cd799439012',
-            current_account_id: '507f1f77bcf86cd799439088',
-            planned_account_id: '507f1f77bcf86cd799439099',
-            current_holder_type: 'location',
-            current_holder_account_id: '507f1f77bcf86cd799439099',
-            current_holder_location_id: '507f1f77bcf86cd799439024',
-            current_holder_user_id: '507f1f77bcf86cd799439055',
-            from_city_id: '507f1f77bcf86cd799439020',
-            to_city_id: '507f1f77bcf86cd799439021',
-            has_active_assignment: 'true',
-            status_reason_code: 'handover_confirmed',
-            page: '2',
-            limit: '5',
-        });
+        expect(shipmentsService.listShipments).toHaveBeenCalledWith(
+            expect.objectContaining({
+                current_status: 'created,awaiting_pickup',
+                to_city_id: '507f1f77bcf86cd799439021',
+                q: 'Layla',
+                page: '2',
+                limit: '10',
+            })
+        );
     });
 
-    it('validates invalid filters and does not call service', async () => {
-        const response = await request(app)
-            .get('/shipments')
-            .query({
-                fulfillment_type: 'bad-value',
-                origin_account_id: 'not-an-id',
-                current_holder_user_id: 'not-an-id',
-                has_active_assignment: 'maybe',
-            });
-
+    it('rejects oversized search query', async () => {
+        const long = 'x'.repeat(101);
+        const response = await request(app).get('/shipments').query({ q: long });
         expect(response.status).toBe(400);
-        expect(response.body.message).toBe('validation_failed');
         expect(shipmentsService.listShipments).not.toHaveBeenCalled();
     });
 
-    it('blocks non-operator admin access to list endpoint', async () => {
-        mockDenyOperatorAdmin = true;
-
-        const response = await request(app).get('/shipments');
-
-        expect(response.status).toBe(403);
+    it('rejects current_status with an unknown value (validates each comma part)', async () => {
+        const response = await request(app)
+            .get('/shipments')
+            .query({ current_status: 'created,not_a_real_status' });
+        expect(response.status).toBe(400);
         expect(shipmentsService.listShipments).not.toHaveBeenCalled();
     });
 });

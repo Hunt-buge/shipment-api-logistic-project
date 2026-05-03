@@ -31,6 +31,49 @@ async function updateShipmentAssignment(id, active_assignment) {
     );
 }
 
+// Escape regex metacharacters in user-supplied search input. Without this,
+// a stray `.` or `(` would change query semantics or throw inside Mongo.
+function escapeRegex(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Resolve a single freeform search input into a Mongo $or clause list.
+//
+// Rules (mirrored in the portal docs):
+//   • If the input contains any letter (Latin or Arabic) → name-only match
+//     against sender.name / recipient.name. Tracking and phone are skipped
+//     entirely (a name with stray digits is still a name).
+//   • Otherwise the input is treated as numeric. Non-digits are stripped,
+//     and the remaining digit substring is required to be ≥ 4 chars before
+//     either phone or tracking matches fire. This avoids spamming results
+//     for trivial inputs like "12".
+//
+// Returns [] when the input shouldn't filter anything — caller then omits
+// the $or entirely.
+function buildSearchOrClauses(rawInput) {
+    const value = String(rawInput || '').trim();
+    if (!value) return [];
+
+    const hasLetters = /\p{L}/u.test(value);
+    if (hasLetters) {
+        const partial = new RegExp(escapeRegex(value), 'i');
+        return [
+            { 'sender.name': partial },
+            { 'recipient.name': partial },
+        ];
+    }
+
+    const digits = value.replace(/\D/g, '');
+    if (digits.length < 4) return [];
+
+    const partial = new RegExp(escapeRegex(digits), 'i');
+    return [
+        { 'sender.phone': partial },
+        { 'recipient.phone': partial },
+        { tracking_id: partial },
+    ];
+}
+
 async function listShipments({ filters = {}, limit = 20, skip = 0 } = {}) {
     const query = {};
 
@@ -39,7 +82,11 @@ async function listShipments({ filters = {}, limit = 20, skip = 0 } = {}) {
     }
 
     if (filters.current_status) {
-        query.current_status = filters.current_status;
+        const statuses = String(filters.current_status)
+            .split(',')
+            .map((value) => value.trim())
+            .filter(Boolean);
+        query.current_status = statuses.length > 1 ? { $in: statuses } : statuses[0];
     }
 
     if (filters.tracking_id) {
@@ -90,11 +137,29 @@ async function listShipments({ filters = {}, limit = 20, skip = 0 } = {}) {
         query.status_reason_code = filters.status_reason_code;
     }
 
+    if (filters.q) {
+        const orClauses = buildSearchOrClauses(filters.q);
+        if (orClauses.length > 0) {
+            query.$or = orClauses;
+        }
+    }
+
     const [items, total] = await Promise.all([
         ShipmentsModel.find(query)
             .sort({ created_at: -1 })
             .skip(skip)
-            .limit(limit),
+            .limit(limit)
+            .populate('from_city_id', 'name name_ar')
+            .populate('to_city_id', 'name name_ar')
+            // Holder display names. Populated here (not on every read path)
+            // so the production list view can render "Holder: Lawazim",
+            // "Holder: Damascus Warehouse", "Holder: Ahmed" without each
+            // row firing a follow-up detail fetch.
+            .populate('current_holder.account_id', 'name')
+            .populate('current_holder.location_id', 'name name_ar contact_name')
+            .populate('current_holder.partner_id', 'name')
+            .populate('current_holder.user_id', 'first_name last_name')
+            .lean(),
         ShipmentsModel.countDocuments(query),
     ]);
 
@@ -158,4 +223,6 @@ module.exports = {
     updateShipmentCustodyTransfer,
     updateShipmentProjection,
     listShipments,
+    // Exported for unit testing of the search-rule contract.
+    buildSearchOrClauses,
 };

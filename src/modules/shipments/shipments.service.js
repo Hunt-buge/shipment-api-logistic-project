@@ -1479,6 +1479,7 @@ async function listShipments({
     to_city_id,
     has_active_assignment,
     status_reason_code,
+    q,
     page,
     limit,
 }) {
@@ -1487,6 +1488,7 @@ async function listShipments({
     const parsedHasActiveAssignment = has_active_assignment === undefined
         ? undefined
         : String(has_active_assignment) === 'true';
+    const trimmedSearch = typeof q === 'string' ? q.trim() : '';
 
     const { items, total } = await shipmentsRepository.listShipments({
         filters: {
@@ -1504,6 +1506,7 @@ async function listShipments({
             to_city_id,
             has_active_assignment: parsedHasActiveAssignment,
             status_reason_code,
+            q: trimmedSearch || undefined,
         },
         limit: parsedLimit,
         skip: (parsedPage - 1) * parsedLimit,
