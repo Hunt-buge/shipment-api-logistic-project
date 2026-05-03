@@ -129,6 +129,8 @@ The shipment model includes these logical fields.
 - `request_pickup`
 - `drop_off`
 
+For v3 create behavior, `handover_method` is customer intake intent. It is required for customer-created shipments and may be null/omitted for logistics-created shipments.
+
 `fulfillment_type`
 - `network`
 - `private`

@@ -62,7 +62,7 @@ V1 Phase 1 was a contract-foundation phase only. It existed to lock the shipment
   - `fulfillment_account_id`
   - `pickup_location_id`
   - `delivery_type = to_address | pickup_location`
-  - `handover_method = request_pickup | drop_off`
+  - `handover_method = request_pickup | drop_off` when present
 - Validation uses only the new contract and rejects retired values.
 - Shared message keys and readable messages are aligned with the new contract.
 - `shipment_events` model and repository exist as a foundation only.

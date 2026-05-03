@@ -43,7 +43,7 @@ Used by:
     "to_city_name": "City name or null",
     "to_city_name_ar": "Arabic city name or null",
     "delivery_type": "pickup_location | to_address",
-    "handover_method": "request_pickup | drop_off",
+    "handover_method": "request_pickup | drop_off | null",
     "pickup_location_id": "location_id_or_null",
     "area": "area or null",
     "address": "address or null",
@@ -231,6 +231,7 @@ Notes:
 
 - `context` appears only when the active account can see contextual shipment data.
 - `restriction_message` appears only for base visibility.
+- `delivery_type` is required for every shipment. `handover_method` is customer intake intent and may be omitted when null, such as on logistics-created shipments.
 - This response is more public/read-oriented than the full internal shipment response.
 
 ## 4. Scanner Result Response

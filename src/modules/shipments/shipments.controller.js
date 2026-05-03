@@ -115,6 +115,13 @@ function mapCreateErrors(error) {
         shipment_package_type_not_found: messageKeys.validation.shipmentPackageTypeNotFound,
         shipment_package_type_inactive: messageKeys.validation.shipmentPackageTypeInactive,
         shipment_pickup_location_required: messageKeys.validation.shipmentPickupLocationRequired,
+        // delivery_type / handover_method service-level guards reuse the
+        // existing validator-layer message keys. No new wire-facing keys
+        // are introduced — the bare-string `validation.delivery_type_invalid`
+        // already exists in responseMessages and the
+        // shipmentHandoverMethodInvalid key is shared with the validator.
+        shipment_delivery_type_required: 'validation.delivery_type_invalid',
+        shipment_handover_method_required: messageKeys.validation.shipmentHandoverMethodInvalid,
         shipment_pickup_location_not_found: messageKeys.validation.shipmentPickupLocationNotFound,
         shipment_pickup_location_account_mismatch: messageKeys.validation.shipmentPickupLocationAccountMismatch,
         shipment_pickup_location_inactive: messageKeys.validation.shipmentPickupLocationInactive,
