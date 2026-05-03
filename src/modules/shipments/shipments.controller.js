@@ -1024,7 +1024,15 @@ function flattenHolderRefs(holder) {
 
 async function listShipments(req, res) {
     try {
-        const result = await shipmentsService.listShipments(req.query);
+        // Strip any client-supplied visibility_account_id and inject the
+        // active account id from req.account._id. This is the only way for
+        // the list endpoint to learn whose data to return — the client
+        // never controls list visibility.
+        const { visibility_account_id: _ignored, ...clientFilters } = req.query;
+        const result = await shipmentsService.listShipments({
+            ...clientFilters,
+            visibility_account_id: req.account._id,
+        });
 
         return res.status(200).json({
             message_key: messageKeys.success.shipmentsFetched,

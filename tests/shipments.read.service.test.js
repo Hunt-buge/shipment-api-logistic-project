@@ -194,6 +194,12 @@ describe('shipments.service read APIs Phase 3', () => {
         expect(destinationsRepository.findById).toHaveBeenCalledTimes(2);
     });
 
+    it('listShipments refuses calls without visibility_account_id (fail-closed)', async () => {
+        await expect(shipmentsService.listShipments({})).rejects.toThrow(
+            /visibility_account_id is required/
+        );
+    });
+
     it('listShipments forwards lifecycle-aware filters and pagination to repository', async () => {
         shipmentsRepository.listShipments.mockResolvedValue({
             items: [{ _id: '507f1f77bcf86cd799439030', tracking_id: '123456789012' }],
@@ -201,6 +207,7 @@ describe('shipments.service read APIs Phase 3', () => {
         });
 
         const result = await shipmentsService.listShipments({
+            visibility_account_id: '507f1f77bcf86cd799439500',
             tracking_id: '123456789012',
             current_status: 'in_transit',
             fulfillment_type: 'network',
@@ -221,6 +228,7 @@ describe('shipments.service read APIs Phase 3', () => {
 
         expect(shipmentsRepository.listShipments).toHaveBeenCalledWith({
             filters: {
+                visibility_account_id: '507f1f77bcf86cd799439500',
                 tracking_id: '123456789012',
                 current_status: 'in_transit',
                 fulfillment_type: 'network',
@@ -235,6 +243,7 @@ describe('shipments.service read APIs Phase 3', () => {
                 to_city_id: '507f1f77bcf86cd799439021',
                 has_active_assignment: true,
                 status_reason_code: 'handover_confirmed',
+                q: undefined,
             },
             limit: 5,
             skip: 5,
@@ -254,10 +263,13 @@ describe('shipments.service read APIs Phase 3', () => {
             total: 0,
         });
 
-        const result = await shipmentsService.listShipments({});
+        const result = await shipmentsService.listShipments({
+            visibility_account_id: '507f1f77bcf86cd799439500',
+        });
 
         expect(shipmentsRepository.listShipments).toHaveBeenCalledWith({
             filters: {
+                visibility_account_id: '507f1f77bcf86cd799439500',
                 planned_account_id: undefined,
                 current_status: undefined,
                 tracking_id: undefined,
@@ -272,6 +284,7 @@ describe('shipments.service read APIs Phase 3', () => {
                 to_city_id: undefined,
                 has_active_assignment: undefined,
                 status_reason_code: undefined,
+                q: undefined,
             },
             limit: 20,
             skip: 0,
@@ -297,7 +310,9 @@ describe('shipments.service read APIs Phase 3', () => {
             total: 1,
         });
 
-        await shipmentsService.listShipments({});
+        await shipmentsService.listShipments({
+            visibility_account_id: '507f1f77bcf86cd799439500',
+        });
 
         expect(destinationsRepository.findById).not.toHaveBeenCalled();
     });
