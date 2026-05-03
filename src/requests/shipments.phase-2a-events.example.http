@@ -254,7 +254,7 @@ Content-Type: application/json
   "delivery_type":    "to_address",
   "handover_method":  "request_pickup",
   "fulfillment_type": "network",
-  "planned_account_id": "{{logisticsAccountId}}",
+  "planned_account_id": "{{logisticsAccountId2}}",
   "area":    "Phase 2A Manual Area",
   "address": "Phase 2A Manual Address",
   "package_type_id": "{{createPackageTypeId}}",
