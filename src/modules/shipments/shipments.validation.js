@@ -145,8 +145,22 @@ const createShipmentValidation = [
     body('from_city_id').isMongoId().withMessage('validation.from_city_id_invalid'),
     body('to_city_id').isMongoId().withMessage('validation.to_city_id_invalid'),
 
-    body('delivery_type').isIn(DELIVERY_TYPES).withMessage('validation.delivery_type_invalid'),
-    body('handover_method').isIn(HANDOVER_METHODS).withMessage(messageKeys.validation.shipmentHandoverMethodInvalid),
+    // delivery_type is required for ALL shipments (customer + logistics).
+    // Explicit existence check first so a missing value surfaces as
+    // delivery_type_invalid before the enum check runs.
+    body('delivery_type')
+        .exists({ values: 'falsy' }).withMessage('validation.delivery_type_invalid')
+        .bail()
+        .isIn(DELIVERY_TYPES).withMessage('validation.delivery_type_invalid'),
+    // handover_method is customer-facing intake behavior. Required for
+    // customer-created shipments only. Logistics-created shipments must
+    // not be forced to send a fake `request_pickup` / `drop_off`; the
+    // service layer normalizes any logistics-supplied value to null.
+    body('handover_method')
+        .if((value, { req }) => String(req.account?.account_type || '') === 'customer')
+        .exists({ values: 'falsy' }).withMessage(messageKeys.validation.shipmentHandoverMethodInvalid)
+        .bail()
+        .isIn(HANDOVER_METHODS).withMessage(messageKeys.validation.shipmentHandoverMethodInvalid),
     body('fulfillment_type').optional().isIn(FULFILLMENT_TYPES).withMessage(messageKeys.validation.shipmentFulfillmentTypeInvalid),
     // V3 Phase 1 account responsibility fields. The service constrains
     // origin_account_id to the active account context (e.g. logistics admin
@@ -162,13 +176,23 @@ const createShipmentValidation = [
             && req.body?.fulfillment_type === 'network'
             && req.body?.handover_method === 'request_pickup'
         ))
-        .optional()
+        // V3 semantics: planned_account_id is an explicit planning
+        // decision. Accept undefined AND null at the route layer so the
+        // service can persist null. .optional() alone in
+        // express-validator 7 skips undefined but still runs .isMongoId()
+        // on null, which would fail.
+        .optional({ nullable: true })
         .isMongoId()
         .withMessage(messageKeys.validation.accountIdInvalid),
     body('planned_account_id')
         .if(body('fulfillment_type').equals('private'))
+        // Reject only DEFINED non-null values for private fulfillment.
+        // null is treated the same as omitted (the service persists null
+        // for private regardless). `.exists({ values: 'null' })` returns
+        // false for both undefined and null, so `.not().exists(...)`
+        // passes for both and rejects only when an actual value is sent.
         .not()
-        .exists()
+        .exists({ values: 'null' })
         .withMessage(messageKeys.validation.shipmentCustomerPlannedAccountNotAllowed),
 
     body('pickup_location_id')

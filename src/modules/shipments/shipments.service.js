@@ -24,6 +24,15 @@ const { resolveNetworkFulfillmentProvider } = require('./networkFulfillmentProvi
 
 const MAX_TRACKING_RETRIES = 12;
 const MAX_CREATE_RETRIES = 5;
+
+// V3 enum guards used by the create-shipment service-level
+// hardening. Mirrors the model's DELIVERY_TYPES / HANDOVER_METHODS so
+// direct service callers (internal flows / tests) cannot bypass the
+// route validator and rely on Mongoose to catch invalid enum values.
+// Kept inline (not imported from the model) so the service-layer
+// contract is self-evident at the throw site.
+const CREATE_DELIVERY_TYPES = ['pickup_location', 'to_address'];
+const CREATE_HANDOVER_METHODS = ['request_pickup', 'drop_off'];
 const LOCK_TTL_MS = Number(process.env.SHIPMENT_LABEL_LOCK_TTL_MS || 60000);
 const LOCK_EXTEND_INTERVAL_MS = Number(process.env.SHIPMENT_LABEL_LOCK_EXTEND_INTERVAL_MS || 25000);
 const STORAGE_MAX_ATTEMPTS = 3;
@@ -387,6 +396,37 @@ async function createShipment(payload, { created_by, account }) {
     }
 
     const effectivePayload = buildEffectiveCreatePayload(payload, { account });
+
+    // delivery_type is required for ALL shipments (customer + logistics)
+    // AND must be a valid enum value. Defensive: route validator catches
+    // this first, but the service must independently enforce it for
+    // direct service callers (internal flows / tests). Both missing and
+    // out-of-enum collapse to the same error → maps to the existing
+    // `validation.delivery_type_invalid` wire key (no new plumbing).
+    if (
+        !effectivePayload.delivery_type
+        || !CREATE_DELIVERY_TYPES.includes(effectivePayload.delivery_type)
+    ) {
+        throw new Error('shipment_delivery_type_required');
+    }
+
+    // handover_method rules (V3):
+    //   * customer creator → required AND must be a valid enum value
+    //     (request_pickup | drop_off). Missing or out-of-enum throws.
+    //   * non-customer creator (logistics, operator) → field is ignored
+    //     entirely. We do NOT validate it. The persist site below
+    //     normalizes whatever was sent to null. This prevents a
+    //     logistics-supplied "request_pickup" from being treated as
+    //     intake/lifecycle state.
+    if (String(account?.account_type || '') === 'customer') {
+        if (
+            !effectivePayload.handover_method
+            || !CREATE_HANDOVER_METHODS.includes(effectivePayload.handover_method)
+        ) {
+            throw new Error('shipment_handover_method_required');
+        }
+    }
+
     const context = resolveCreateShipmentContext(effectivePayload, { account });
     await resolveOperatorAccountForNetworkRequestPickup(context);
 
@@ -486,7 +526,15 @@ async function createShipment(payload, { created_by, account }) {
                             from_city_id: context.from_city_id,
                             to_city_id: effectivePayload.to_city_id,
                             delivery_type: effectivePayload.delivery_type,
-                            handover_method: effectivePayload.handover_method,
+                            // V3: handover_method is customer-facing
+                            // intake behavior. Persist the validated
+                            // value for customer-created shipments;
+                            // normalize to null for any other account
+                            // type (logistics, operator) regardless of
+                            // what the client sent.
+                            handover_method: String(account?.account_type || '') === 'customer'
+                                ? effectivePayload.handover_method
+                                : null,
                             pickup_location_id: effectivePayload.delivery_type === 'pickup_location' ? effectivePayload.pickup_location_id : null,
                             area: effectivePayload.area,
                             address: effectivePayload.address,

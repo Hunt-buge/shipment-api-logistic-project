@@ -746,6 +746,10 @@ function buildLogisticsContext(overrides = {}) {
 }
 
 function buildLogisticsPayload(overrides = {}) {
+    // V3 contract: handover_method is customer-facing intake behavior.
+    // Logistics-created shipments do NOT send it. Tests that need to
+    // exercise "logistics-supplied handover gets normalized to null"
+    // override `handover_method` explicitly.
     return {
         sender: {
             name: 'Sender',
@@ -758,7 +762,6 @@ function buildLogisticsPayload(overrides = {}) {
         from_city_id: FROM_CITY_ID,
         to_city_id: TO_CITY_ID,
         delivery_type: 'to_address',
-        handover_method: 'drop_off',
         package_type_id: PACKAGE_TYPE_ID,
         package_count: 1,
         is_cod: false,
@@ -969,5 +972,228 @@ describe('shipments.service.createShipment logistics context', () => {
         expect(persistedShipment.sender.account_id).toBeUndefined();
         expect(persistedShipment.sender.location_id).toBeUndefined();
         expect(persistedShipment.sender.partner_id).toBeUndefined();
+    });
+
+    // V3 contract: handover_method is customer-facing intake behavior.
+    // Logistics-created shipments are not handed into the network — the
+    // logistics account already creates/owns/operates the shipment — so
+    // handover_method must persist as null. Whether the client sends it
+    // or omits it, the persisted value is null.
+    describe('handover_method (logistics)', () => {
+        it('persists handover_method as null when payload omits it', async () => {
+            const result = await shipmentsService.createShipment(
+                buildLogisticsPayload(),
+                buildLogisticsContext(),
+            );
+
+            expect(result.shipment).toBeTruthy();
+            const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
+            expect(persistedShipment.handover_method).toBeNull();
+            expect(persistedShipment.delivery_type).toBe('to_address');
+        });
+
+        it.each([['drop_off'], ['request_pickup']])(
+            'normalizes a logistics-supplied handover_method=%s to null at persist time',
+            async (suppliedHandover) => {
+                const result = await shipmentsService.createShipment(
+                    buildLogisticsPayload({ handover_method: suppliedHandover }),
+                    buildLogisticsContext(),
+                );
+
+                expect(result.shipment).toBeTruthy();
+                const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
+                expect(persistedShipment.handover_method).toBeNull();
+                expect(persistedShipment.handover_method).not.toBe(suppliedHandover);
+            },
+        );
+
+        // Reviewer hardening: a garbage / out-of-enum handover_method
+        // sent by a logistics account must NOT be treated as
+        // intake/lifecycle state. Logistics handover validation is
+        // intentionally skipped (the field is normalized to null), so
+        // the service must accept and discard whatever was sent rather
+        // than throw. This is the inverse of the customer enum guard.
+        it('accepts and discards an invalid logistics-supplied handover_method (e.g. "banana") — persists null, no branch', async () => {
+            const result = await shipmentsService.createShipment(
+                buildLogisticsPayload({ handover_method: 'banana' }),
+                buildLogisticsContext(),
+            );
+
+            expect(result.shipment).toBeTruthy();
+            const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
+            expect(persistedShipment.handover_method).toBeNull();
+            expect(accountsService.getOperatorAccount).not.toHaveBeenCalled();
+            expect(resolveNetworkFulfillmentProvider).not.toHaveBeenCalled();
+        });
+
+        it('does not branch logistics-create on handover_method (request_pickup does NOT trigger operator routing)', async () => {
+            await shipmentsService.createShipment(
+                buildLogisticsPayload({ handover_method: 'request_pickup' }),
+                buildLogisticsContext(),
+            );
+
+            expect(accountsService.getOperatorAccount).not.toHaveBeenCalled();
+            expect(resolveNetworkFulfillmentProvider).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('delivery_type required (logistics)', () => {
+        it('rejects logistics create when delivery_type is missing', async () => {
+            const payload = buildLogisticsPayload();
+            delete payload.delivery_type;
+
+            await expect(
+                shipmentsService.createShipment(payload, buildLogisticsContext()),
+            ).rejects.toThrow('shipment_delivery_type_required');
+        });
+
+        // Reviewer hardening: out-of-enum delivery_type must be rejected
+        // BEFORE the repository create call so direct service callers
+        // (internal flows / tests) cannot rely on Mongoose enum
+        // enforcement at write time.
+        it.each([['walk_in'], ['banana'], ['']])(
+            'rejects logistics create when delivery_type is invalid (%s) — before repository create',
+            async (invalidDeliveryType) => {
+                await expect(
+                    shipmentsService.createShipment(
+                        buildLogisticsPayload({ delivery_type: invalidDeliveryType }),
+                        buildLogisticsContext(),
+                    ),
+                ).rejects.toThrow('shipment_delivery_type_required');
+
+                expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+            },
+        );
+    });
+
+    describe('planned_account_id explicit null (logistics)', () => {
+        // Reviewer coverage: explicit `planned_account_id: null` on a
+        // logistics create must persist null exactly the same way
+        // omitted does. Locks the service contract independently of
+        // the route validator's null acceptance.
+        it('persists null when planned_account_id is explicitly null', async () => {
+            const result = await shipmentsService.createShipment(
+                buildLogisticsPayload({ planned_account_id: null }),
+                buildLogisticsContext(),
+            );
+
+            expect(result.shipment).toBeTruthy();
+            const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
+            expect(persistedShipment.planned_account_id).toBeNull();
+        });
+    });
+});
+
+// Customer-side regressions for the new V3 delivery_type / handover_method
+// contract live in this separate describe so they can reuse the original
+// customer mock harness. The customer harness sets account_type = 'customer'
+// in buildContext() above.
+describe('shipments.service.createShipment delivery_type + handover_method (customer)', () => {
+    let session;
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+
+        session = {
+            withTransaction: jest.fn(async (fn) => fn()),
+            endSession: jest.fn(async () => { }),
+        };
+        jest.spyOn(mongoose, 'startSession').mockResolvedValue(session);
+
+        shipmentsRepository.existsByTrackingId.mockResolvedValue(false);
+        shipmentsRepository.createShipment.mockImplementation(async (data) => ({
+            _id: '507f1f77bcf86cd799439030',
+            ...data,
+        }));
+        shipmentEventsRepository.createShipmentEvent.mockResolvedValue({
+            _id: '507f1f77bcf86cd799439040',
+        });
+        shipmentPackagesRepository.createMany.mockResolvedValue([
+            { _id: '507f1f77bcf86cd799439031', package_index: 1, package_tracking_id: '123456789012-01' },
+        ]);
+
+        accountsService.getAccountById.mockImplementation(async (id) => {
+            if (String(id) === ACTIVE_ACCOUNT_ID) {
+                return { _id: ACTIVE_ACCOUNT_ID, account_type: 'customer', is_active: true };
+            }
+            return null;
+        });
+        destinationsRepository.findById.mockImplementation(async (id) => ({ _id: id, type: 'city', is_active: true }));
+        packageTypesService.getPackageTypeById.mockResolvedValue({ _id: PACKAGE_TYPE_ID, is_active: true });
+        locationsService.getLocationById.mockResolvedValue(null);
+        contactsService.resolveShipmentContact.mockImplementation(async ({ contact_id }) => ({
+            contact_id: contact_id || '507f1f77bcf86cd799439060',
+        }));
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    it('rejects customer create when handover_method is missing (V3: customer-only required field)', async () => {
+        const payload = buildBasePayload();
+        delete payload.handover_method;
+
+        await expect(
+            shipmentsService.createShipment(payload, buildContext()),
+        ).rejects.toThrow('shipment_handover_method_required');
+
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('rejects customer create when delivery_type is missing', async () => {
+        const payload = buildBasePayload();
+        delete payload.delivery_type;
+
+        await expect(
+            shipmentsService.createShipment(payload, buildContext()),
+        ).rejects.toThrow('shipment_delivery_type_required');
+
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    // Reviewer hardening: out-of-enum delivery_type must be rejected at
+    // the service layer before repository create. Both missing and
+    // invalid collapse to the same wire key (validation.delivery_type_invalid)
+    // via the controller error map.
+    it.each([['walk_in'], ['banana'], ['']])(
+        'rejects customer create when delivery_type is invalid (%s) — before repository create',
+        async (invalidDeliveryType) => {
+            await expect(
+                shipmentsService.createShipment(
+                    buildBasePayload({ delivery_type: invalidDeliveryType }),
+                    buildContext(),
+                ),
+            ).rejects.toThrow('shipment_delivery_type_required');
+
+            expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+        },
+    );
+
+    // Reviewer hardening: out-of-enum handover_method on a customer
+    // create must be rejected at the service layer. Maps to the
+    // existing shipmentHandoverMethodInvalid wire key via the controller.
+    it.each([['walk_in'], ['banana']])(
+        'rejects customer create when handover_method is invalid (%s) — before repository create',
+        async (invalidHandover) => {
+            await expect(
+                shipmentsService.createShipment(
+                    buildBasePayload({ handover_method: invalidHandover }),
+                    buildContext(),
+                ),
+            ).rejects.toThrow('shipment_handover_method_required');
+
+            expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+        },
+    );
+
+    it('persists customer-supplied handover_method (e.g. drop_off) verbatim — only logistics is normalized to null', async () => {
+        await shipmentsService.createShipment(
+            buildBasePayload({ handover_method: 'drop_off' }),
+            buildContext(),
+        );
+
+        const persistedShipment = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persistedShipment.handover_method).toBe('drop_off');
     });
 });
