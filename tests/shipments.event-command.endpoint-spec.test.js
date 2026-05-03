@@ -12,6 +12,11 @@ let mockAccountId = '507f1f77bcf86cd799439001';
 let mockRoleStatus = 'ok'; // 'ok' | 'forbidden'
 let mockAccountContextStatus = 'ok'; // 'ok' | 'missing'
 let mockAuthStatus = 'ok'; // 'ok' | 'unauthenticated'
+// Active user's role on the active account context. The role-allowlist
+// mock honors this: if mockUserRole is not in the route's allowed list,
+// the mock returns 403 — same shape as the real requireAccountRoles
+// middleware. Defaults to 'admin' so existing tests are unaffected.
+let mockUserRole = 'admin'; // 'admin' | 'operations' | 'driver' | other
 
 jest.mock('../src/middleware/auth.middleware', () => (req, res, next) => {
     if (mockAuthStatus === 'unauthenticated') {
@@ -35,7 +40,12 @@ jest.mock('../src/middleware/requireAccountRoles', () => (allowed) => (req, res,
     if (mockRoleStatus === 'forbidden') {
         return res.status(403).json({ message_key: 'auth.forbidden' });
     }
-    void allowed;
+    // Mirror the real middleware: 403 when the active user's role on the
+    // active account context isn't in the route's allowed list. This is
+    // what catches the "drivers blocked from POST /:id/events" regression.
+    if (Array.isArray(allowed) && !allowed.includes(mockUserRole)) {
+        return res.status(403).json({ message_key: 'auth.forbidden' });
+    }
     next();
 });
 
@@ -87,6 +97,7 @@ describe('POST /shipments/:id/events — V3 Phase 2A', () => {
         mockRoleStatus = 'ok';
         mockAccountContextStatus = 'ok';
         mockAuthStatus = 'ok';
+        mockUserRole = 'admin';
 
         shipmentsService.recordShipmentEvent.mockResolvedValue({
             _id: '507f1f77bcf86cd799439040',
@@ -196,6 +207,49 @@ describe('POST /shipments/:id/events — V3 Phase 2A', () => {
                 .post(`/shipments/${SHIPMENT_ID}/events`)
                 .send(buildBody());
             expect(response.status).toBe(403);
+            expect(shipmentsService.recordShipmentEvent).not.toHaveBeenCalled();
+        });
+
+        // Phase 2A1 receiving-side rule depends on drivers being able to
+        // record `picked_up` and `out_for_delivery` (where to_holder.user_id
+        // matches the active user). The events route must therefore allow
+        // the driver role under a standing account context. Regression
+        // guard: locking this back to admin/operations only would silently
+        // collapse Phase 2A1 driver-anchored confirmed events to 403.
+        it('allows admin role to record events', async () => {
+            mockUserRole = 'admin';
+            const response = await request(app)
+                .post(`/shipments/${SHIPMENT_ID}/events`)
+                .send(buildBody());
+            expect(response.status).toBe(201);
+            expect(shipmentsService.recordShipmentEvent).toHaveBeenCalledTimes(1);
+        });
+
+        it('allows operations role to record events', async () => {
+            mockUserRole = 'operations';
+            const response = await request(app)
+                .post(`/shipments/${SHIPMENT_ID}/events`)
+                .send(buildBody());
+            expect(response.status).toBe(201);
+            expect(shipmentsService.recordShipmentEvent).toHaveBeenCalledTimes(1);
+        });
+
+        it('allows driver role to record events (Phase 2A1 receiving-side)', async () => {
+            mockUserRole = 'driver';
+            const response = await request(app)
+                .post(`/shipments/${SHIPMENT_ID}/events`)
+                .send(buildBody());
+            expect(response.status).toBe(201);
+            expect(shipmentsService.recordShipmentEvent).toHaveBeenCalledTimes(1);
+        });
+
+        it('rejects unrelated role (e.g. accountant) with 403', async () => {
+            mockUserRole = 'accountant';
+            const response = await request(app)
+                .post(`/shipments/${SHIPMENT_ID}/events`)
+                .send(buildBody());
+            expect(response.status).toBe(403);
+            expect(response.body.message_key).toBe('auth.forbidden');
             expect(shipmentsService.recordShipmentEvent).not.toHaveBeenCalled();
         });
     });

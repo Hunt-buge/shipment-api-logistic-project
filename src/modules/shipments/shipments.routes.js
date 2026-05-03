@@ -87,6 +87,13 @@ router.delete(
  *       Active account standing is enforced through `origin_account_id`,
  *       `current_account_id`, or `planned_account_id`. The endpoint does
  *       NOT mutate shipment projection fields.
+ *
+ *       Allowed account roles: `admin`, `operations`, `driver`.
+ *       `driver` is required so that Phase 2A1 receiving-side proof works:
+ *       a driver acting under a standing account is the receiving side for
+ *       `picked_up` and `out_for_delivery` (`to_holder.user_id` matches the
+ *       active user) and must be able to record those events directly to
+ *       earn the backend-derived `confirmed` state.
  *     tags: [Shipments]
  *     security:
  *       - bearerAuth: []
@@ -106,7 +113,7 @@ router.post(
     '/:id/events',
     authMiddleware,
     requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
+    requireAccountRoles(['admin', 'operations', 'driver']),
     recordShipmentEventValidation,
     validateRequest,
     shipmentsController.recordShipmentEvent
