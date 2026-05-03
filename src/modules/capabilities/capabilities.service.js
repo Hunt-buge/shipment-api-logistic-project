@@ -1,5 +1,6 @@
 const CAPABILITY_KEYS = [
     'shipments.create',
+    'shipments.view',
     'shipments.scan',
     'shipments.track',
     'account.manage',
@@ -8,14 +9,21 @@ const CAPABILITY_KEYS = [
 ];
 
 // Capability matrix: account_type -> role -> { capability: true }.
-// Anything omitted resolves to false. Operator accounts intentionally never
-// receive 'contacts.manage' — contacts are scoped to customer/logistics
-// accounts only (matches the route-level guard in contacts.routes.js).
-// Drivers never receive 'contacts.manage' regardless of account type.
+// Anything omitted resolves to false.
+//
+// 'shipments.view' gates the portal Shipments List page (read-only). It is
+// granted to admin/operations on customer and logistics accounts. Drivers
+// never receive it (their workflow is the scanner, not the list view).
+// Operator accounts never receive it — operator workspace is not the
+// product surface for the customer/logistics shipments list.
+//
+// 'contacts.manage' continues to be denied for operator accounts and for
+// driver roles regardless of account type.
 const CAPABILITY_MATRIX = {
     logistics: {
         admin: {
             'shipments.create': true,
+            'shipments.view': true,
             'shipments.scan': true,
             'shipments.track': true,
             'account.manage': true,
@@ -24,6 +32,7 @@ const CAPABILITY_MATRIX = {
         },
         operations: {
             'shipments.create': true,
+            'shipments.view': true,
             'shipments.scan': true,
             'shipments.track': true,
             'contacts.manage': true,
@@ -36,6 +45,7 @@ const CAPABILITY_MATRIX = {
     customer: {
         admin: {
             'shipments.create': true,
+            'shipments.view': true,
             'shipments.scan': true,
             'shipments.track': true,
             'account.manage': true,
@@ -44,6 +54,7 @@ const CAPABILITY_MATRIX = {
         },
         operations: {
             'shipments.create': true,
+            'shipments.view': true,
             'shipments.scan': true,
             'shipments.track': true,
             'contacts.manage': true,

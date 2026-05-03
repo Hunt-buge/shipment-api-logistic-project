@@ -273,7 +273,20 @@ const assignShipmentValidation = [
 
 const listShipmentsValidation = [
     query('planned_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
-    query('current_status').optional().isIn(SHIPMENT_STATUSES).withMessage(messageKeys.validation.shipmentCurrentStatusInvalid),
+    // Accepts a single status or a comma-separated list of statuses (e.g.
+    // `created,awaiting_pickup`). Comma form is used by the portal lifecycle
+    // tabs that bucket multiple backend statuses under one product label.
+    query('current_status')
+        .optional()
+        .isString()
+        .custom((value) => {
+            const parts = String(value).split(',').map((entry) => entry.trim()).filter(Boolean);
+            if (parts.length === 0) {
+                return false;
+            }
+            return parts.every((entry) => SHIPMENT_STATUSES.includes(entry));
+        })
+        .withMessage(messageKeys.validation.shipmentCurrentStatusInvalid),
     query('tracking_id').optional().matches(/^\d{12}$/).withMessage('validation.shipment_tracking_id_invalid'),
     query('fulfillment_type').optional().isIn(FULFILLMENT_TYPES).withMessage(messageKeys.validation.shipmentFulfillmentTypeInvalid),
     query('origin_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
@@ -286,6 +299,9 @@ const listShipmentsValidation = [
     query('to_city_id').optional().isMongoId().withMessage('validation.to_city_id_invalid'),
     query('has_active_assignment').optional().isBoolean().withMessage('validation.has_active_assignment_invalid'),
     query('status_reason_code').optional().isString().withMessage('validation.status_reason_code_invalid'),
+    // Single combined search input. Backed by an OR over tracking_id,
+    // sender.name, recipient.name, sender.phone and recipient.phone.
+    query('q').optional().isString().isLength({ max: 100 }).withMessage('validation.search_query_invalid'),
     query('limit').optional().isInt({ min: 1, max: 100 }).withMessage('validation.limit_invalid'),
     query('page').optional().isInt({ min: 1 }).withMessage('validation.page_invalid'),
 ];
