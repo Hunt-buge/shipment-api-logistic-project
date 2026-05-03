@@ -81,95 +81,188 @@
 #   x-account-id:  <account context for the test>
 #   Content-Type:  application/json
 # ============================================================
+@logisticsAccountId = 69e436733ddc30bd642704f0
+@logisticsAdminToken = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoiNjllNDM3MjEzZGRjMzBiZDY0MjcwNGYxIiwiaWF0IjoxNzc3NjY1NTI3LCJleHAiOjE3NzgyNzAzMjd9.NRLj9RFdqCqkzhcIMeOg7zJxgoa2fUpzeSBZHDGAy_4
 
+
+
+@logisticsAccountId2 = 69e567271900b7a05b9057c1
+@logisticsAdminToken2 = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoiNjlmNTA0NDY0NWZmMzUxNmYzYzVjM2FiIiwiaWF0IjoxNzc3NjY1MTYwLCJleHAiOjE3NzgyNjk5NjB9.FqA9YnRlC0pEHn-_sYm-IkaBMgTglxHzZ2sfStf_S68
+
+
+@driverToken = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoiNjllNDM4MjQzZGRjMzBiZDY0MjcwNGY1IiwiaWF0IjoxNzc3NzcyNjIxLCJleHAiOjE3NzgzNzc0MjF9.S03u_LUNs_4EJmpp2SOy9GrX8vXXAFE6a0BOsRu3Z4Y
+@driverPhone = +963900005602
+@logisticsDriverUserId = 69e438243ddc30bd642704f5
+
+@damascusId = 69e45b8ca67bcf9dd55a7a39
+@packageTypeId = 69e45eb3a80bf5a16d937eff
+@hamaId = 69e4cc528d805ea2811fb38c
 
 # ============================================================
-# REQUIRED VARIABLES — fill these in before running anything
+# REQUIRED INPUTS — fill these in before running anything
 # ============================================================
 
 # Bearer token for a user with admin OR operations role in the active
-# account context used per request. The same token may carry roles across
-# multiple accounts — the active context is determined by `x-account-id`.
-@authToken = PASTE_AUTH_TOKEN_HERE
+# account context. The same token may carry roles across multiple
+# accounts — the active context is determined by `x-account-id`.
+@authToken = {{logisticsAdminToken}}
 
-# Default x-account-id sent on most requests. For the standing matrix
-# section you will swap this to {{originAccountId}}, {{currentAccountId}},
-# {{plannedAccountId}}, or {{unrelatedAccountId}} depending on the test.
-@accountId = {{originAccountId}}
+# Default x-account-id sent on most requests. Section 6 swaps this per
+# test to drive the account standing matrix.
+@accountId = {{logisticsAccountId}}
 
-# Target shipment for every command in this file.
-# Create a shipment first via the existing create flow
-# (see src/requests/shipment-lifecycle-manual-test.http) and paste its
-# ObjectId here. For Phase 2A1 derivation tests the shipment's
-# origin_account_id / current_account_id / planned_account_id need to be
-# known so you can drive standing and direct-actor matching deliberately.
-@shipmentId = PASTE_SHIPMENT_ID_HERE
+# ----- create-shipment seed inputs (used by section 1 only) -----
+# These feed the createShipment call below. Section 1 is what makes the
+# rest of the file runnable top-to-bottom.
+@fromCityId     = {{damascusId}}
+@toCityId       = {{hamaId}}
+@createPackageTypeId = {{packageTypeId}}
+@senderPhone    = +963938558722
+@recipientPhone = +963938998725
 
-# ----- account responsibility fields on the shipment -----
-# Use these for the Phase 2A account standing matrix (section 6) and for
-# Phase 2A1 confirmed/reported derivation (section 3). Each must be a
-# valid Mongo ObjectId.
-@originAccountId  = PASTE_ORIGIN_ACCOUNT_ID
-@currentAccountId = PASTE_CURRENT_ACCOUNT_ID
-@plannedAccountId = PASTE_PLANNED_ACCOUNT_ID
+# ----- holder reference inputs (cannot be auto-captured) -----
+# These are independent objects that already exist in the active account
+# and are NOT created by the createShipment call. Provide once and reuse.
 
-# An account that has NO standing on this shipment. Used to prove the
-# command rejects unrelated accounts even when the user has a valid token.
-@unrelatedAccountId = PASTE_UNRELATED_ACCOUNT_ID
-
-# ----- holder reference variables -----
 # A driver user (Shanoo user) used as the canonical driver holder. For
 # Phase 2A1 "confirmed" tests this user_id must match the user_id the
 # `authToken` decodes to.
-@driverUserId = PASTE_DRIVER_USER_ID
+@driverUserId = {{logisticsDriverUserId}}
 
-# An active location belonging to one of the standing accounts (typically
-# `currentAccountId`). For Phase 2A1 "location accepting custody →
-# confirmed" tests, the location holder snapshot below carries
-# `account_id = {{currentAccountId}}` to make matching explicit.
+# An active location belonging to one of the shipment's standing accounts
+# (typically {{originAccountId}} below, after section 1 runs). For Phase
+# 2A1 location-receiving-side tests, this location's owning account must
+# match the active {{accountId}}.
 @locationId = PASTE_LOCATION_ID
 
-# A partner (org-actor reference) belonging to one of the standing accounts.
-# Same reasoning as @locationId for Phase 2A1 partner-acceptance tests.
+# A partner (org-actor reference) belonging to one of the standing
+# accounts. Used by transferred (location → partner) and partner-anchor
+# Phase 2A1 tests.
 @partnerId = PASTE_PARTNER_ID
 
-# Optional contact_id for sender / recipient person snapshots. Sender /
-# recipient holders may reference these via `contact_id` only — never
-# account_id / location_id / partner_id.
-@senderContactId    = PASTE_SENDER_CONTACT_ID
-@recipientContactId = PASTE_RECIPIENT_CONTACT_ID
+# An account that has NO standing on the created shipment. Used by the
+# section 6 negative test to prove unrelated accounts are rejected even
+# with a valid token.
+@unrelatedAccountId = PASTE_UNRELATED_ACCOUNT_ID
 
 
 # ============================================================
-# 1 — SETUP NOTES (read me before running anything)
+# AUTO-CAPTURED CONTEXT — bound by section 1's createShipment response
 # ============================================================
+# After running section 1 (`@name createShipment`) once, every variable
+# below resolves from that response body. Sections 2 → 10 then run
+# against the freshly-created shipment with no manual paste needed.
 #
-# Step 0. Create or pick an existing shipment.
-#   The Phase 2A endpoint records events against an existing shipment;
-#   it does NOT create one. Use the create flow in
-#   src/requests/shipment-lifecycle-manual-test.http to seed
-#   {{shipmentId}}, then paste the resulting ObjectId above.
+# To target a pre-existing shipment instead, replace any line below
+# with a hard-coded value, e.g.:
+#   @shipmentId = 65f0...ab12
+# That manual override wins because variable definition order is
+# top-to-bottom.
 #
-# Step 1. Set @authToken and the four account responsibility variables.
-#   {{originAccountId}}, {{currentAccountId}}, {{plannedAccountId}} must
-#   match what was persisted on the shipment at create time. Swap
-#   {{accountId}} per request to drive the account standing matrix.
+# Notes on which fields are returned and which may be null:
+#   * id                     — always present after 201
+#   * origin_account_id      — always set (derived server-side for
+#                              logistics accounts; mirrors the customer
+#                              account id for customer flows)
+#   * current_account_id     — may be null right after creation (no
+#                              custody movement yet); section 6B falls
+#                              back to its manual reference if so
+#   * planned_account_id     — may be null in some customer-network
+#                              flows where it's resolved later by
+#                              operator settings
+#   * sender.contact_id      — populated when the sender phone resolves
+#                              or auto-creates a contact; null otherwise
+#   * recipient.contact_id   — same behavior as sender.contact_id
+
+@shipmentId         = {{createShipment.response.body.$.data.id}}
+@originAccountId    = {{createShipment.response.body.$.data.origin_account_id}}
+@currentAccountId   = {{createShipment.response.body.$.data.current_account_id}}
+@plannedAccountId   = {{createShipment.response.body.$.data.planned_account_id}}
+@senderContactId    = {{createShipment.response.body.$.data.sender.contact_id}}
+@recipientContactId = {{createShipment.response.body.$.data.recipient.contact_id}}
+
+
+# ============================================================
+# Manual fallbacks (debug only — not the primary flow)
+# ============================================================
+# If you need to bypass section 1 and target a known shipment without
+# running create, uncomment + edit any of the lines below AFTER the
+# auto-capture block above. Last assignment wins.
 #
-# Step 2. Expected status codes:
+# @shipmentId         = PASTE_SHIPMENT_ID
+# @originAccountId    = PASTE_ORIGIN_ACCOUNT_ID
+# @currentAccountId   = PASTE_CURRENT_ACCOUNT_ID
+# @plannedAccountId   = PASTE_PLANNED_ACCOUNT_ID
+# @senderContactId    = PASTE_SENDER_CONTACT_ID
+# @recipientContactId = PASTE_RECIPIENT_CONTACT_ID
+
+
+# ============================================================
+# 1 — STEP 0: CREATE SHIPMENT (runnable; produces all context)
+# ============================================================
+# Run this first. The auto-capture block above binds {{shipmentId}},
+# {{originAccountId}}, {{currentAccountId}}, {{plannedAccountId}},
+# {{senderContactId}}, {{recipientContactId}} from this response, so the
+# rest of the file (sections 2 → 10) can run top-to-bottom and walk a
+# single shipment through:
+#   created → picked_up → transferred → out_for_delivery → delivered
+#
+# Expected:
+#   * 201
+#   * data.id                        — captured as {{shipmentId}}
+#   * data.origin_account_id         — captured as {{originAccountId}}
+#   * data.current_account_id        — captured (may be null)
+#   * data.planned_account_id        — captured (may be null)
+#   * data.sender.contact_id         — captured (may be null)
+#   * data.recipient.contact_id      — captured (may be null)
+#   * data.tracking_id               — present
+#
+# Expected status codes for the rest of the file:
 #   201 — accepted, exactly one shipment_events row appended
-#   400 — invalid command payload (event_type / holder shape / etc.)
+#   400 — invalid command payload (event_type / holder shape / unknown
+#         field / unsupported confirmation_state)
 #   403 — active account has no standing on this shipment
 #   404 — shipment not found
 #   409 — sequence_no allocation conflict could not be resolved
 #   401 — missing / invalid token (auth middleware)
 #
-# Step 3. The endpoint is a thin command boundary:
+# The Phase 2A event endpoint is a thin command boundary:
 #   * It returns ONLY the recorded event envelope:
 #       { "data": { "event": { ... } } }
 #   * It does NOT return a recomputed shipment projection.
 #   * It does NOT mutate current_status / current_holder /
 #     current_account_id / planned_account_id.
 #   * Verify those properties via the GET shipment requests in section 8.
+
+# @name createShipment
+POST {{baseUrl}}/shipments
+Authorization: Bearer {{authToken}}
+x-account-id: {{accountId}}
+Content-Type: application/json
+
+{
+  "sender": {
+    "name":  "Phase 2A Manual Test Sender",
+    "phone": "{{senderPhone}}"
+  },
+  "recipient": {
+    "name":  "Phase 2A Manual Test Recipient",
+    "phone": "{{recipientPhone}}"
+  },
+  "from_city_id": "{{fromCityId}}",
+  "to_city_id":   "{{toCityId}}",
+  "delivery_type":    "to_address",
+  "handover_method":  "request_pickup",
+  "fulfillment_type": "network",
+  "planned_account_id": "{{logisticsAccountId}}",
+  "area":    "Phase 2A Manual Area",
+  "address": "Phase 2A Manual Address",
+  "package_type_id": "{{createPackageTypeId}}",
+  "package_count": 1,
+  "is_cod":     true,
+  "cod_amount": 20,
+  "reference_number": "phase-2a-events-{{$timestamp}}"
+}
 
 
 # ============================================================
@@ -189,21 +282,49 @@
 # ============================================================
 
 
-### 2A — picked_up (sender → driver)
-# @name happyPickedUp
+
+### 2A-1 — picked_up by admin/operator (sender → driver) — REPORTED
+# @name happyPickedUpAdminReported
 # Phase 2A1 derivation:
-#   anchor = to_holder. Backend records `confirmed` if {{driverUserId}}
-#   equals the user_id encoded in {{authToken}}. Otherwise `reported`.
+#   Admin/operator is recording that the driver picked up the shipment.
+#   The admin is not the direct custody actor, so backend should record
+#   confirmation_state = reported.
 POST {{baseUrl}}/shipments/{{shipmentId}}/events
-Authorization: Bearer {{authToken}}
+Authorization: Bearer {{logisticsAdminToken}}
 x-account-id: {{accountId}}
 Content-Type: application/json
 
 {
   "event_type": "picked_up",
+"from_holder": {
+  "holder_type": "account",
+  "account_id": "{{originAccountId}}"
+},
+
+"to_holder": {
+  "holder_type": "driver",
+  "user_id": "{{driverUserId}}"
+}
+}
+
+
+### 2A-2 — picked_up by driver (sender → driver) — CONFIRMED
+# @name happyPickedUpDriverConfirmed
+# Phase 2A1 derivation:
+#   Driver is the direct custody actor and the authenticated user matches
+#   to_holder.user_id, so backend should record confirmation_state = confirmed.
+#   This requires {{driverToken}} to decode to {{driverUserId}} and the active
+#   x-account-id to have standing on the shipment.
+POST {{baseUrl}}/shipments/{{shipmentId}}/events
+Authorization: Bearer {{driverToken}}
+x-account-id: {{logisticsAccountId}}
+Content-Type: application/json
+
+{
+  "event_type": "picked_up",
   "from_holder": {
-    "holder_type": "sender",
-    "contact_id": "{{senderContactId}}"
+    "holder_type": "account",
+    "account_id": "{{originAccountId}}"
   },
   "to_holder": {
     "holder_type": "driver",
@@ -221,7 +342,7 @@ Content-Type: application/json
 #   The client must NOT send `account_id` on the location holder
 #   (validator rejects it as a holder-ref-not-allowed 400).
 POST {{baseUrl}}/shipments/{{shipmentId}}/events
-Authorization: Bearer {{authToken}}
+Authorization: Bearer {{driverToken}}
 x-account-id: {{accountId}}
 Content-Type: application/json
 
