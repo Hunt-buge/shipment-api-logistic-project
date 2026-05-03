@@ -6,6 +6,7 @@ const CONTACT_ID = '507f1f77bcf86cd799439010';
 
 let mockAccountRoles;
 let mockSkipAccountContext;
+let mockAccountType;
 
 jest.mock('../src/middleware/auth.middleware', () => (req, res, next) => {
     req.user = { user_id: '507f1f77bcf86cd799439001' };
@@ -16,7 +17,7 @@ jest.mock('../src/middleware/requireAccountContext', () => (req, res, next) => {
     if (mockSkipAccountContext) {
         return res.status(400).json({ message_key: 'account_context.missing_account_id' });
     }
-    req.account = { _id: ACTIVE_ACCOUNT_ID, account_type: 'customer', is_active: true };
+    req.account = { _id: ACTIVE_ACCOUNT_ID, account_type: mockAccountType, is_active: true };
     req.activeMembership = { _id: '507f1f77bcf86cd799439013', role: 'admin' };
     req.userRoles = [{ account_id: { _id: ACTIVE_ACCOUNT_ID }, role: mockAccountRoles[0] }];
     next();
@@ -66,6 +67,7 @@ describe('Contacts endpoint requirements (spec suite)', () => {
         jest.clearAllMocks();
         mockAccountRoles = ['admin'];
         mockSkipAccountContext = false;
+        mockAccountType = 'customer';
         contactsService.createContact.mockResolvedValue(MOCK_CONTACT);
         contactsService.listContacts.mockResolvedValue([MOCK_CONTACT]);
         contactsService.updateContact.mockResolvedValue({ ...MOCK_CONTACT, name: 'Ali Updated' });
@@ -89,6 +91,55 @@ describe('Contacts endpoint requirements (spec suite)', () => {
             mockAccountRoles = ['operations'];
             const res = await request(app).get('/contacts');
             expect(res.status).toBe(200);
+        });
+    });
+
+    describe('account type enforcement', () => {
+        it('REQ: customer accounts can list contacts', async () => {
+            mockAccountType = 'customer';
+            const res = await request(app).get('/contacts');
+            expect(res.status).toBe(200);
+        });
+
+        it('REQ: logistics accounts can list contacts', async () => {
+            mockAccountType = 'logistics';
+            const res = await request(app).get('/contacts');
+            expect(res.status).toBe(200);
+        });
+
+        it('REQ: operator accounts are denied on GET /contacts even with admin role', async () => {
+            mockAccountType = 'operator';
+            mockAccountRoles = ['admin'];
+            const res = await request(app).get('/contacts');
+            expect(res.status).toBe(403);
+            expect(res.body.message_key).toBe('auth.forbidden');
+        });
+
+        it('REQ: operator accounts are denied on POST /contacts even with operations role', async () => {
+            mockAccountType = 'operator';
+            mockAccountRoles = ['operations'];
+            const res = await request(app)
+                .post('/contacts')
+                .send({ name: 'Ali', phone_number: '0991234567' });
+            expect(res.status).toBe(403);
+            expect(res.body.message_key).toBe('auth.forbidden');
+            expect(contactsService.createContact).not.toHaveBeenCalled();
+        });
+
+        it('REQ: operator accounts are denied on PATCH /contacts/:id', async () => {
+            mockAccountType = 'operator';
+            const res = await request(app)
+                .patch(`/contacts/${CONTACT_ID}`)
+                .send({ name: 'Ali Updated' });
+            expect(res.status).toBe(403);
+            expect(contactsService.updateContact).not.toHaveBeenCalled();
+        });
+
+        it('REQ: operator accounts are denied on DELETE /contacts/:id', async () => {
+            mockAccountType = 'operator';
+            const res = await request(app).delete(`/contacts/${CONTACT_ID}`);
+            expect(res.status).toBe(403);
+            expect(contactsService.deleteContact).not.toHaveBeenCalled();
         });
     });
 
