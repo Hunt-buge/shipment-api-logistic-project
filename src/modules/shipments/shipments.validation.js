@@ -317,6 +317,15 @@ const unassignShipmentValidation = [
     param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
 ];
 
+// POST /shipments/:id/actions/pickup. driver_user_id is optional at the
+// shape level (drivers omit it, admin/operations supply it). The role-aware
+// "required for admin/operations" check lives in the service so the same
+// rule covers internal callers/tests; here we just validate the shape.
+const pickupActionValidation = [
+    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
+    body('driver_user_id').optional().isMongoId().withMessage('validation.shipment_assignment_driver_invalid'),
+];
+
 // ------------------------------------------------------------------
 // V3 Phase 2A — POST /shipments/:id/events validation
 // ------------------------------------------------------------------
@@ -488,6 +497,7 @@ module.exports = {
     listShipmentsValidation,
     generateLabelsValidation,
     unassignShipmentValidation,
+    pickupActionValidation,
     recordShipmentEventValidation,
     // exported for tests / service-side defensive validation
     PHASE_2A_EVENT_TYPES,
