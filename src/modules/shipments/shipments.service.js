@@ -21,6 +21,7 @@ const { buildShipmentLabelHtml } = require('./label/builders/buildShipmentLabelH
 const { renderShipmentLabel } = require('./label/renderers/renderShipmentLabel');
 const labelStorageAdapter = require('./label/storage/labelStorageAdapter');
 const { resolveNetworkFulfillmentProvider } = require('./networkFulfillmentProviderResolver');
+const { projectShipment } = require('./shipment_events.projection');
 
 const MAX_TRACKING_RETRIES = 12;
 const MAX_CREATE_RETRIES = 5;
@@ -1939,6 +1940,7 @@ async function recordShipmentEvent(shipmentId, payload, { account, user, initiat
 
     const session = await mongoose.startSession();
     let recordedEvent = null;
+    let projection = null;
 
     try {
         for (let attempt = 0; attempt < MAX_EVENT_SEQUENCE_RETRIES; attempt += 1) {
@@ -1963,6 +1965,26 @@ async function recordShipmentEvent(shipmentId, payload, { account, user, initiat
                         },
                         { session }
                     );
+
+                    // V3 Phase 2B — recompute and persist the shipment
+                    // projection inside the same transaction as the
+                    // event append. The projection module is pure: we
+                    // pass the current shipment baseline (for
+                    // origin-routing-aware current_account_id) plus the
+                    // full ordered event history. The repository's
+                    // updateShipmentProjection enforces the
+                    // four-field allowlist; nothing else can be
+                    // smuggled through this write path.
+                    const allEvents = await shipmentEventsRepository.findByShipmentId(
+                        shipment._id,
+                        { session }
+                    );
+                    projection = projectShipment({ shipment, events: allEvents });
+                    await shipmentsRepository.updateShipmentProjection(
+                        shipment._id,
+                        projection,
+                        { session }
+                    );
                 });
                 break;
             } catch (error) {
@@ -1970,7 +1992,9 @@ async function recordShipmentEvent(shipmentId, payload, { account, user, initiat
                 // (shipment_id, sequence_no) index. Retry the whole
                 // transaction a small bounded number of times. After the
                 // final attempt, surface a stable sequence-conflict error
-                // so the caller can map to 409.
+                // so the caller can map to 409. The projection write is
+                // inside the transaction body, so a sequence-conflict
+                // abort also rolls projection back automatically.
                 if (
                     isDuplicateKeyError(error)
                     && error.keyPattern
@@ -1980,6 +2004,7 @@ async function recordShipmentEvent(shipmentId, payload, { account, user, initiat
                         throw new Error('shipment_event_sequence_conflict');
                     }
                     recordedEvent = null;
+                    projection = null;
                     continue;
                 }
                 throw error;
@@ -1993,7 +2018,7 @@ async function recordShipmentEvent(shipmentId, payload, { account, user, initiat
         throw new Error('shipment_event_sequence_conflict');
     }
 
-    return recordedEvent;
+    return { event: recordedEvent, projection };
 }
 
 module.exports = {

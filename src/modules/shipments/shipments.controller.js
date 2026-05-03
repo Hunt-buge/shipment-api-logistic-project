@@ -1040,12 +1040,26 @@ function formatShipmentEventEnvelope(event) {
     };
 }
 
+// V3 Phase 2B — projection envelope. Only the four projection fields
+// updated by recordShipmentEvent. The shipment as a whole is NOT
+// returned here; clients fetch it from the read endpoints if they
+// need full shipment context.
+function formatShipmentProjectionEnvelope(projection) {
+    if (!projection) return null;
+    return {
+        current_status: projection.current_status ?? null,
+        current_holder: projection.current_holder ?? null,
+        current_account_id: projection.current_account_id ?? null,
+        last_event_at: projection.last_event_at ?? null,
+    };
+}
+
 async function recordShipmentEvent(req, res) {
     try {
         const { id } = req.params;
         const initiated_by_user_id = req.user?.user_id;
 
-        const event = await shipmentsService.recordShipmentEvent(
+        const { event, projection } = await shipmentsService.recordShipmentEvent(
             id,
             {
                 event_type: req.body?.event_type,
@@ -1064,7 +1078,15 @@ async function recordShipmentEvent(req, res) {
         return res.status(201).json({
             message_key: messageKeys.success.shipmentEventRecorded,
             message: mapReadableMessage(messageKeys.success.shipmentEventRecorded),
-            data: { event: formatShipmentEventEnvelope(event) },
+            data: {
+                event: formatShipmentEventEnvelope(event),
+                // V3 Phase 2B: every accepted event command also
+                // recomputes/persists the shipment projection. Surface
+                // the updated projection fields so clients don't need a
+                // second round-trip just to see the new
+                // current_status / current_holder.
+                shipment_projection: formatShipmentProjectionEnvelope(projection),
+            },
         });
     } catch (error) {
         const mappedKey = SHIPMENT_EVENT_ERROR_KEY_MAP[error.message]

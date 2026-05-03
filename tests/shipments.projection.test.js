@@ -1,0 +1,676 @@
+// V3 Phase 2B — pure projection unit tests.
+//
+// These tests exercise the projection module in isolation: no DB,
+// no service, no Express. They lock in the happy-path projection
+// rules and the explicit non-rules (no account authority from
+// non-account holders, no rewriting of planned_account_id, etc.).
+
+const { projectShipment } = require('../src/modules/shipments/shipment_events.projection');
+
+const SHIPMENT_ID = '507f1f77bcf86cd799439030';
+const ORIGIN_ACCOUNT_ID = '507f1f77bcf86cd799439001';
+const PLANNED_ACCOUNT_ID = '507f1f77bcf86cd799439003';
+const HANDOFF_ACCOUNT_ID = '507f1f77bcf86cd799439007';
+const DRIVER_USER_ID = '507f1f77bcf86cd799439011';
+const LOCATION_ID = '507f1f77bcf86cd799439020';
+const PARTNER_ID = '507f1f77bcf86cd799439021';
+const CONTACT_ID = '507f1f77bcf86cd799439022';
+
+const T0 = new Date('2026-05-01T08:00:00.000Z');
+const T1 = new Date('2026-05-01T09:00:00.000Z');
+const T2 = new Date('2026-05-01T10:00:00.000Z');
+const T3 = new Date('2026-05-01T11:00:00.000Z');
+const T4 = new Date('2026-05-01T12:00:00.000Z');
+
+const ORIGIN_ACCOUNT_HOLDER = { holder_type: 'account', account_id: ORIGIN_ACCOUNT_ID };
+const HANDOFF_ACCOUNT_HOLDER = { holder_type: 'account', account_id: HANDOFF_ACCOUNT_ID };
+const DRIVER_HOLDER = { holder_type: 'driver', user_id: DRIVER_USER_ID };
+const LOCATION_HOLDER = { holder_type: 'location', location_id: LOCATION_ID };
+const PARTNER_HOLDER = { holder_type: 'partner', partner_id: PARTNER_ID };
+const SENDER_HOLDER = { holder_type: 'sender', contact_id: CONTACT_ID };
+const RECIPIENT_HOLDER = { holder_type: 'recipient', contact_id: CONTACT_ID };
+
+function buildShipment(overrides = {}) {
+    return {
+        _id: SHIPMENT_ID,
+        origin_account_id: ORIGIN_ACCOUNT_ID,
+        planned_account_id: PLANNED_ACCOUNT_ID,
+        current_account_id: ORIGIN_ACCOUNT_ID,
+        current_status: 'created',
+        current_holder: ORIGIN_ACCOUNT_HOLDER,
+        last_event_at: null,
+        ...overrides,
+    };
+}
+
+function buildEvent({ sequence_no, event_type, to_holder, from_holder = null, created_at }) {
+    return {
+        _id: `event-${sequence_no}`,
+        shipment_id: SHIPMENT_ID,
+        sequence_no,
+        event_type,
+        from_holder,
+        to_holder,
+        confirmation_state: 'reported',
+        corrects_event_id: null,
+        created_at,
+    };
+}
+
+describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
+    describe('input contract', () => {
+        it('throws when shipment is missing', () => {
+            expect(() => projectShipment({ shipment: null, events: [] }))
+                .toThrow('projection_shipment_required');
+        });
+
+        it('throws when events is not an array', () => {
+            expect(() => projectShipment({ shipment: buildShipment(), events: null }))
+                .toThrow('projection_events_must_be_array');
+        });
+
+        it('returns the shipment baseline when no events are provided', () => {
+            const shipment = buildShipment({
+                current_status: 'created',
+                current_holder: ORIGIN_ACCOUNT_HOLDER,
+                current_account_id: ORIGIN_ACCOUNT_ID,
+                last_event_at: null,
+            });
+            expect(projectShipment({ shipment, events: [] })).toEqual({
+                current_status: 'created',
+                current_holder: ORIGIN_ACCOUNT_HOLDER,
+                current_account_id: ORIGIN_ACCOUNT_ID,
+                last_event_at: null,
+            });
+        });
+    });
+
+    describe('created event', () => {
+        // Phase 2B contract: a created-only projection rebuild must
+        // match the create-time stored projection. Create persists
+        // last_event_at = null, so the projector must NOT overwrite
+        // the baseline last_event_at with event.created_at on the
+        // `created` event. (Post-create lifecycle events DO set
+        // last_event_at — covered by the picked_up / transferred /
+        // out_for_delivery / delivered describes below.)
+        it('initializes current_holder from to_holder; last_event_at preserved from baseline (matches create-time read model)', () => {
+            const shipment = buildShipment({
+                current_status: 'created',
+                current_holder: null,
+                current_account_id: ORIGIN_ACCOUNT_ID,
+                last_event_at: null,
+            });
+            const events = [
+                buildEvent({
+                    sequence_no: 1,
+                    event_type: 'created',
+                    from_holder: null,
+                    to_holder: ORIGIN_ACCOUNT_HOLDER,
+                    created_at: T0,
+                }),
+            ];
+            expect(projectShipment({ shipment, events })).toEqual({
+                current_status: 'created',
+                current_holder: ORIGIN_ACCOUNT_HOLDER,
+                current_account_id: ORIGIN_ACCOUNT_ID,
+                last_event_at: null,
+            });
+        });
+
+        it('preserves a non-null baseline last_event_at across the created event (does not overwrite from event.created_at)', () => {
+            // Defensive: even if some prior write left last_event_at
+            // populated on the shipment record, the created event must
+            // not overwrite it from its own created_at. Only post-create
+            // lifecycle events advance last_event_at.
+            const shipment = buildShipment({
+                current_status: 'created',
+                current_holder: null,
+                last_event_at: T2,
+            });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+            ];
+            expect(projectShipment({ shipment, events }).last_event_at).toBe(T2);
+        });
+
+        it('a later happy-path event sets last_event_at from THAT event\'s created_at (not the created event)', () => {
+            const shipment = buildShipment({
+                current_status: 'created',
+                current_holder: null,
+                last_event_at: null,
+            });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({
+                    sequence_no: 2,
+                    event_type: 'picked_up',
+                    from_holder: SENDER_HOLDER,
+                    to_holder: DRIVER_HOLDER,
+                    created_at: T1,
+                }),
+            ];
+            expect(projectShipment({ shipment, events }).last_event_at).toBe(T1);
+        });
+
+        it('does not invent current_account_id from the created event (operator-routed baseline wins)', () => {
+            // Customer-network-request_pickup creates a shipment whose
+            // operator-routed current_account_id is the operator account
+            // (different from the to_holder.account_id of the created
+            // event, which is the origin account). Projection must NOT
+            // overwrite current_account_id from the created event.
+            const OPERATOR_ACCOUNT_ID = '507f1f77bcf86cd799439088';
+            const shipment = buildShipment({
+                current_account_id: OPERATOR_ACCOUNT_ID,
+            });
+            const events = [
+                buildEvent({
+                    sequence_no: 1,
+                    event_type: 'created',
+                    to_holder: ORIGIN_ACCOUNT_HOLDER,
+                    created_at: T0,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_account_id).toBe(OPERATOR_ACCOUNT_ID);
+        });
+    });
+
+    describe('picked_up event', () => {
+        it('moves projection to in_transit and current_holder = to_holder, last_event_at = event.created_at', () => {
+            const shipment = buildShipment({
+                current_status: 'created',
+                current_holder: ORIGIN_ACCOUNT_HOLDER,
+                last_event_at: T0,
+            });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({
+                    sequence_no: 2,
+                    event_type: 'picked_up',
+                    from_holder: SENDER_HOLDER,
+                    to_holder: DRIVER_HOLDER,
+                    created_at: T1,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_status).toBe('in_transit');
+            expect(projection.current_holder).toEqual(DRIVER_HOLDER);
+            expect(projection.last_event_at).toBe(T1);
+        });
+
+        it('does NOT change current_account_id when to_holder is a driver (driver holders carry no account authority)', () => {
+            const shipment = buildShipment({ current_account_id: ORIGIN_ACCOUNT_ID });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({
+                    sequence_no: 2,
+                    event_type: 'picked_up',
+                    from_holder: SENDER_HOLDER,
+                    to_holder: DRIVER_HOLDER,
+                    created_at: T1,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_account_id).toBe(ORIGIN_ACCOUNT_ID);
+        });
+
+        it('DOES change current_account_id when to_holder is an explicit account holder', () => {
+            const shipment = buildShipment({ current_account_id: ORIGIN_ACCOUNT_ID });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({
+                    sequence_no: 2,
+                    event_type: 'picked_up',
+                    from_holder: SENDER_HOLDER,
+                    to_holder: HANDOFF_ACCOUNT_HOLDER,
+                    created_at: T1,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_account_id).toBe(HANDOFF_ACCOUNT_ID);
+            expect(projection.current_holder).toEqual(HANDOFF_ACCOUNT_HOLDER);
+        });
+    });
+
+    describe('transferred event', () => {
+        it('moves current_holder to to_holder; status = in_transit when not already in last-mile', () => {
+            const shipment = buildShipment({ current_status: 'in_transit', current_holder: DRIVER_HOLDER });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'picked_up', to_holder: DRIVER_HOLDER, created_at: T1 }),
+                buildEvent({
+                    sequence_no: 3,
+                    event_type: 'transferred',
+                    from_holder: DRIVER_HOLDER,
+                    to_holder: LOCATION_HOLDER,
+                    created_at: T2,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_status).toBe('in_transit');
+            expect(projection.current_holder).toEqual(LOCATION_HOLDER);
+            expect(projection.last_event_at).toBe(T2);
+        });
+
+        it('preserves out_for_delivery status when transferring inside last-mile (driver-to-driver handoff)', () => {
+            const shipment = buildShipment({ current_status: 'out_for_delivery', current_holder: DRIVER_HOLDER });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'picked_up', to_holder: DRIVER_HOLDER, created_at: T1 }),
+                buildEvent({ sequence_no: 3, event_type: 'out_for_delivery', to_holder: DRIVER_HOLDER, created_at: T2 }),
+                buildEvent({
+                    sequence_no: 4,
+                    event_type: 'transferred',
+                    from_holder: DRIVER_HOLDER,
+                    to_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439012' },
+                    created_at: T3,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_status).toBe('out_for_delivery');
+        });
+
+        it('does NOT change current_account_id when transferring to a partner holder (partners carry no account authority)', () => {
+            const shipment = buildShipment({ current_account_id: ORIGIN_ACCOUNT_ID });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'picked_up', to_holder: DRIVER_HOLDER, created_at: T1 }),
+                buildEvent({
+                    sequence_no: 3,
+                    event_type: 'transferred',
+                    from_holder: DRIVER_HOLDER,
+                    to_holder: PARTNER_HOLDER,
+                    created_at: T2,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_account_id).toBe(ORIGIN_ACCOUNT_ID);
+            expect(projection.current_holder).toEqual(PARTNER_HOLDER);
+        });
+
+        it('does NOT change current_account_id when transferring to a location holder', () => {
+            const shipment = buildShipment({ current_account_id: ORIGIN_ACCOUNT_ID });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({
+                    sequence_no: 2,
+                    event_type: 'transferred',
+                    from_holder: ORIGIN_ACCOUNT_HOLDER,
+                    to_holder: LOCATION_HOLDER,
+                    created_at: T1,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_account_id).toBe(ORIGIN_ACCOUNT_ID);
+        });
+    });
+
+    describe('out_for_delivery event', () => {
+        it('moves projection to out_for_delivery and current_holder = to_holder', () => {
+            const shipment = buildShipment();
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'picked_up', to_holder: DRIVER_HOLDER, created_at: T1 }),
+                buildEvent({ sequence_no: 3, event_type: 'transferred', to_holder: LOCATION_HOLDER, created_at: T2 }),
+                buildEvent({
+                    sequence_no: 4,
+                    event_type: 'out_for_delivery',
+                    from_holder: LOCATION_HOLDER,
+                    to_holder: DRIVER_HOLDER,
+                    created_at: T3,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_status).toBe('out_for_delivery');
+            expect(projection.current_holder).toEqual(DRIVER_HOLDER);
+            expect(projection.last_event_at).toBe(T3);
+        });
+
+        it('does NOT change current_account_id on out_for_delivery to driver', () => {
+            const shipment = buildShipment({ current_account_id: ORIGIN_ACCOUNT_ID });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({
+                    sequence_no: 2,
+                    event_type: 'out_for_delivery',
+                    to_holder: DRIVER_HOLDER,
+                    created_at: T1,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_account_id).toBe(ORIGIN_ACCOUNT_ID);
+        });
+    });
+
+    describe('delivered event', () => {
+        it('moves projection to delivered and current_holder = recipient (to_holder)', () => {
+            const shipment = buildShipment();
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'picked_up', to_holder: DRIVER_HOLDER, created_at: T1 }),
+                buildEvent({ sequence_no: 3, event_type: 'out_for_delivery', to_holder: DRIVER_HOLDER, created_at: T2 }),
+                buildEvent({
+                    sequence_no: 4,
+                    event_type: 'delivered',
+                    from_holder: DRIVER_HOLDER,
+                    to_holder: RECIPIENT_HOLDER,
+                    created_at: T3,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_status).toBe('delivered');
+            expect(projection.current_holder).toEqual(RECIPIENT_HOLDER);
+            expect(projection.last_event_at).toBe(T3);
+        });
+
+        it('does NOT change current_account_id on delivered (recipient is a person, not an account)', () => {
+            const shipment = buildShipment({ current_account_id: ORIGIN_ACCOUNT_ID });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({
+                    sequence_no: 2,
+                    event_type: 'delivered',
+                    to_holder: RECIPIENT_HOLDER,
+                    created_at: T1,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_account_id).toBe(ORIGIN_ACCOUNT_ID);
+        });
+    });
+
+    describe('full happy-path lifecycle', () => {
+        it('walks created → picked_up → transferred → out_for_delivery → delivered', () => {
+            const shipment = buildShipment({
+                current_status: 'created',
+                current_holder: ORIGIN_ACCOUNT_HOLDER,
+                current_account_id: ORIGIN_ACCOUNT_ID,
+                last_event_at: null,
+            });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'picked_up', to_holder: DRIVER_HOLDER, created_at: T1 }),
+                buildEvent({ sequence_no: 3, event_type: 'transferred', to_holder: LOCATION_HOLDER, created_at: T2 }),
+                buildEvent({ sequence_no: 4, event_type: 'out_for_delivery', to_holder: DRIVER_HOLDER, created_at: T3 }),
+                buildEvent({ sequence_no: 5, event_type: 'delivered', to_holder: RECIPIENT_HOLDER, created_at: T4 }),
+            ];
+            expect(projectShipment({ shipment, events })).toEqual({
+                current_status: 'delivered',
+                current_holder: RECIPIENT_HOLDER,
+                current_account_id: ORIGIN_ACCOUNT_ID,
+                last_event_at: T4,
+            });
+        });
+    });
+
+    describe('determinism + ordering', () => {
+        it('applies events by sequence_no, not array order', () => {
+            const shipment = buildShipment();
+            const orderedExpectation = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'picked_up', to_holder: DRIVER_HOLDER, created_at: T1 }),
+                buildEvent({ sequence_no: 3, event_type: 'delivered', to_holder: RECIPIENT_HOLDER, created_at: T2 }),
+            ];
+            const shuffled = [orderedExpectation[2], orderedExpectation[0], orderedExpectation[1]];
+
+            const fromOrdered = projectShipment({ shipment, events: orderedExpectation });
+            const fromShuffled = projectShipment({ shipment, events: shuffled });
+            expect(fromShuffled).toEqual(fromOrdered);
+            expect(fromShuffled.current_status).toBe('delivered');
+            expect(fromShuffled.current_holder).toEqual(RECIPIENT_HOLDER);
+            expect(fromShuffled.last_event_at).toBe(T2);
+        });
+
+        it('is deterministic: repeated calls with the same input return the same result', () => {
+            const shipment = buildShipment();
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'picked_up', to_holder: DRIVER_HOLDER, created_at: T1 }),
+            ];
+            const a = projectShipment({ shipment, events });
+            const b = projectShipment({ shipment, events });
+            expect(a).toEqual(b);
+        });
+    });
+
+    describe('non-rules — projection does NOT touch these fields', () => {
+        it('never returns origin_account_id or planned_account_id in its output', () => {
+            const shipment = buildShipment({
+                planned_account_id: PLANNED_ACCOUNT_ID,
+                current_account_id: ORIGIN_ACCOUNT_ID,
+            });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'transferred', to_holder: PARTNER_HOLDER, created_at: T1 }),
+                buildEvent({ sequence_no: 3, event_type: 'delivered', to_holder: RECIPIENT_HOLDER, created_at: T2 }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection).toEqual({
+                current_status: 'delivered',
+                current_holder: RECIPIENT_HOLDER,
+                current_account_id: ORIGIN_ACCOUNT_ID,
+                last_event_at: T2,
+            });
+            expect(projection).not.toHaveProperty('planned_account_id');
+            expect(projection).not.toHaveProperty('origin_account_id');
+            expect(projection).not.toHaveProperty('sender');
+            expect(projection).not.toHaveProperty('recipient');
+        });
+
+        it('skips out-of-scope event types (delivery_failed, returned, corrected, disputed) — projection unchanged by them', () => {
+            const shipment = buildShipment({ current_status: 'in_transit', current_holder: DRIVER_HOLDER, last_event_at: T0 });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'picked_up', to_holder: DRIVER_HOLDER, created_at: T1 }),
+                // Each of these is a no-op for Phase 2B.
+                buildEvent({ sequence_no: 3, event_type: 'delivery_failed', to_holder: LOCATION_HOLDER, created_at: T2 }),
+                buildEvent({ sequence_no: 4, event_type: 'returned', to_holder: SENDER_HOLDER, created_at: T3 }),
+                buildEvent({ sequence_no: 5, event_type: 'corrected', to_holder: RECIPIENT_HOLDER, created_at: T4 }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            // Projection landed on the picked_up state and stayed there.
+            expect(projection.current_status).toBe('in_transit');
+            expect(projection.current_holder).toEqual(DRIVER_HOLDER);
+            expect(projection.last_event_at).toBe(T1);
+        });
+    });
+
+    // Phase 2B contract: only events with confirmation_state ∈
+    // { reported, confirmed } advance projection. The command path
+    // already rejects deferred values when recording, but the pure
+    // projection engine defends the event-log contract independently —
+    // a stored event with a deferred state is silently skipped here.
+    describe('confirmation_state — only reported/confirmed advance projection', () => {
+        function buildAdvancingBaselineEvents() {
+            return [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+            ];
+        }
+
+        function baselineShipment() {
+            return buildShipment({
+                current_status: 'created',
+                current_holder: ORIGIN_ACCOUNT_HOLDER,
+                current_account_id: ORIGIN_ACCOUNT_ID,
+                last_event_at: null,
+            });
+        }
+
+        it('rejected picked_up does NOT move status/holder/last_event_at', () => {
+            const events = [
+                ...buildAdvancingBaselineEvents(),
+                {
+                    ...buildEvent({
+                        sequence_no: 2,
+                        event_type: 'picked_up',
+                        from_holder: SENDER_HOLDER,
+                        to_holder: DRIVER_HOLDER,
+                        created_at: T1,
+                    }),
+                    confirmation_state: 'rejected',
+                },
+            ];
+            const projection = projectShipment({ shipment: baselineShipment(), events });
+            expect(projection.current_status).toBe('created');
+            expect(projection.current_holder).toEqual(ORIGIN_ACCOUNT_HOLDER);
+            expect(projection.last_event_at).toBeNull();
+        });
+
+        it('corrected transferred does NOT move status/holder/last_event_at', () => {
+            const shipment = buildShipment({
+                current_status: 'in_transit',
+                current_holder: DRIVER_HOLDER,
+                current_account_id: ORIGIN_ACCOUNT_ID,
+                last_event_at: T1,
+            });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({
+                    sequence_no: 2,
+                    event_type: 'picked_up',
+                    from_holder: SENDER_HOLDER,
+                    to_holder: DRIVER_HOLDER,
+                    created_at: T1,
+                }),
+                {
+                    ...buildEvent({
+                        sequence_no: 3,
+                        event_type: 'transferred',
+                        from_holder: DRIVER_HOLDER,
+                        to_holder: LOCATION_HOLDER,
+                        created_at: T2,
+                    }),
+                    confirmation_state: 'corrected',
+                },
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_status).toBe('in_transit');
+            expect(projection.current_holder).toEqual(DRIVER_HOLDER);
+            expect(projection.last_event_at).toBe(T1);
+        });
+
+        it('disputed delivered does NOT move status/holder/last_event_at', () => {
+            const shipment = buildShipment({
+                current_status: 'out_for_delivery',
+                current_holder: DRIVER_HOLDER,
+                current_account_id: ORIGIN_ACCOUNT_ID,
+                last_event_at: T2,
+            });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'picked_up', to_holder: DRIVER_HOLDER, created_at: T1 }),
+                buildEvent({ sequence_no: 3, event_type: 'out_for_delivery', to_holder: DRIVER_HOLDER, created_at: T2 }),
+                {
+                    ...buildEvent({
+                        sequence_no: 4,
+                        event_type: 'delivered',
+                        from_holder: DRIVER_HOLDER,
+                        to_holder: RECIPIENT_HOLDER,
+                        created_at: T3,
+                    }),
+                    confirmation_state: 'disputed',
+                },
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_status).toBe('out_for_delivery');
+            expect(projection.current_holder).toEqual(DRIVER_HOLDER);
+            expect(projection.last_event_at).toBe(T2);
+        });
+
+        // Positive control — make the matrix complete and prove the
+        // skip rule isn't accidentally over-broad.
+        it.each([['reported'], ['confirmed']])(
+            'positive control: confirmation_state=%s STILL advances projection',
+            (advancingState) => {
+                const events = [
+                    ...buildAdvancingBaselineEvents(),
+                    {
+                        ...buildEvent({
+                            sequence_no: 2,
+                            event_type: 'picked_up',
+                            from_holder: SENDER_HOLDER,
+                            to_holder: DRIVER_HOLDER,
+                            created_at: T1,
+                        }),
+                        confirmation_state: advancingState,
+                    },
+                ];
+                const projection = projectShipment({ shipment: baselineShipment(), events });
+                expect(projection.current_status).toBe('in_transit');
+                expect(projection.current_holder).toEqual(DRIVER_HOLDER);
+                expect(projection.last_event_at).toBe(T1);
+            },
+        );
+
+        it('skips a deferred event in the middle but applies surrounding accepted events deterministically', () => {
+            const events = [
+                ...buildAdvancingBaselineEvents(),
+                buildEvent({
+                    sequence_no: 2,
+                    event_type: 'picked_up',
+                    from_holder: SENDER_HOLDER,
+                    to_holder: DRIVER_HOLDER,
+                    created_at: T1,
+                }),
+                {
+                    // Deferred middle event — must NOT move projection.
+                    ...buildEvent({
+                        sequence_no: 3,
+                        event_type: 'transferred',
+                        from_holder: DRIVER_HOLDER,
+                        to_holder: PARTNER_HOLDER,
+                        created_at: T2,
+                    }),
+                    confirmation_state: 'rejected',
+                },
+                buildEvent({
+                    sequence_no: 4,
+                    event_type: 'out_for_delivery',
+                    from_holder: DRIVER_HOLDER,
+                    to_holder: DRIVER_HOLDER,
+                    created_at: T3,
+                }),
+            ];
+            const projection = projectShipment({ shipment: baselineShipment(), events });
+            // Skipping the rejected transferred means the holder stays
+            // at DRIVER_HOLDER from picked_up — NOT PARTNER_HOLDER —
+            // and out_for_delivery then advances correctly.
+            expect(projection.current_status).toBe('out_for_delivery');
+            expect(projection.current_holder).toEqual(DRIVER_HOLDER);
+            expect(projection.last_event_at).toBe(T3);
+        });
+    });
+
+    // Optional residual coverage: out_for_delivery without to_holder
+    // (Phase 2A validation requires to_holder so this is a defensive
+    // projector test only — it locks the matrix rule "If `to_holder`
+    // exists, current_holder becomes `to_holder`. If no
+    // custody-changing `to_holder` is present ... preserve the
+    // previous holder.")
+    describe('out_for_delivery without to_holder (defensive)', () => {
+        it('preserves the prior current_holder when the event has no to_holder', () => {
+            const shipment = buildShipment({
+                current_status: 'in_transit',
+                current_holder: DRIVER_HOLDER,
+                current_account_id: ORIGIN_ACCOUNT_ID,
+                last_event_at: T1,
+            });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'picked_up', to_holder: DRIVER_HOLDER, created_at: T1 }),
+                buildEvent({
+                    sequence_no: 3,
+                    event_type: 'out_for_delivery',
+                    from_holder: DRIVER_HOLDER,
+                    to_holder: null,
+                    created_at: T2,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_status).toBe('out_for_delivery');
+            // Holder preserved from the prior accepted event.
+            expect(projection.current_holder).toEqual(DRIVER_HOLDER);
+            expect(projection.last_event_at).toBe(T2);
+        });
+    });
+});

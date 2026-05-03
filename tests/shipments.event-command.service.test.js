@@ -1,19 +1,28 @@
-// V3 Phase 2A — service-level tests for recordShipmentEvent.
+// V3 Phase 2A + 2B — service-level tests for recordShipmentEvent.
 //
-// These tests cover the command boundary only:
+// These tests cover the command boundary AND the projection wiring
+// added in Phase 2B:
 //   - account standing via origin / current / planned account ids
 //   - happy-path event types and confirmation states
 //   - holder shape rules (incl. sender/recipient authority rejection)
 //   - exactly one event row appended per accepted command
 //   - sequence allocation + duplicate-key retry
-//   - no shipment projection mutation
+//   - Phase 2B: projection recompute + persist in the same transaction;
+//     return shape is { event, projection }
+//   - Phase 2B: failure paths (validation, no-standing, sequence
+//     conflict) do NOT persist projection.
 
 const mongoose = require('mongoose');
 
 jest.mock('../src/modules/shipments/shipments.repository', () => ({
     findById: jest.fn(),
     updateShipmentAssignment: jest.fn(),
+    // Phase 2A boundary mock — the deprecated custody-transfer helper.
+    // Phase 2B's projection write does NOT go through this method;
+    // existing assertions that it was NOT called still hold.
     updateShipmentCustodyTransfer: jest.fn(),
+    // Phase 2B projection persistence — session-aware allowlist write.
+    updateShipmentProjection: jest.fn(),
     listShipments: jest.fn(),
     createShipment: jest.fn(),
     existsByTrackingId: jest.fn(),
@@ -102,8 +111,22 @@ describe('shipments.service.recordShipmentEvent — V3 Phase 2A', () => {
         shipmentEventsRepository.getNextSequenceNo.mockResolvedValue(2);
         shipmentEventsRepository.createShipmentEvent.mockImplementation(async (data) => ({
             _id: '507f1f77bcf86cd799439040',
+            created_at: new Date('2026-05-01T12:00:00.000Z'),
             ...data,
         }));
+        // Phase 2B: the service calls findByShipmentId after appending
+        // to recompute projection. Default to a single record reflecting
+        // the just-appended event so projection is deterministic; tests
+        // that need full event history override per-test.
+        shipmentEventsRepository.findByShipmentId.mockImplementation(async () => {
+            const lastAppended = shipmentEventsRepository.createShipmentEvent.mock.results
+                .at(-1)?.value;
+            const resolved = lastAppended ? await lastAppended : null;
+            return resolved ? [resolved] : [];
+        });
+        shipmentsRepository.updateShipmentProjection.mockImplementation(
+            async (id, projection) => ({ _id: id, ...projection }),
+        );
         // Default: no location resolves. Tests that need an owned
         // location override this per-test.
         locationsRepository.findById.mockResolvedValue(null);
@@ -115,7 +138,7 @@ describe('shipments.service.recordShipmentEvent — V3 Phase 2A', () => {
 
     describe('happy path', () => {
         it('appends exactly one event row with the recorded fields', async () => {
-            const event = await shipmentsService.recordShipmentEvent(
+            const { event } = await shipmentsService.recordShipmentEvent(
                 SHIPMENT_ID,
                 buildPickedUpPayload(),
                 buildContext(),
@@ -147,11 +170,193 @@ describe('shipments.service.recordShipmentEvent — V3 Phase 2A', () => {
             expect(shipmentEventsRepository.createShipmentEvent.mock.calls[0][1]).toEqual({ session });
         });
 
-        it('does NOT mutate shipment projection (no custody-transfer / assignment update calls)', async () => {
+        // Phase 2A boundary regression: even though Phase 2B now wires
+        // projection (via the new updateShipmentProjection method), the
+        // deprecated updateShipmentCustodyTransfer must NOT be called
+        // and active_assignment must NOT be touched. The event command
+        // path still doesn't drive driver assignment.
+        it('does NOT touch the deprecated custody-transfer helper or active_assignment', async () => {
             await shipmentsService.recordShipmentEvent(SHIPMENT_ID, buildPickedUpPayload(), buildContext());
 
             expect(shipmentsRepository.updateShipmentCustodyTransfer).not.toHaveBeenCalled();
             expect(shipmentsRepository.updateShipmentAssignment).not.toHaveBeenCalled();
+        });
+    });
+
+    // V3 Phase 2B — projection wiring. Each accepted event command must
+    // append its event AND recompute/persist the shipment projection
+    // inside the same transaction. The persisted fields are limited to
+    // the four Phase 2B projection fields by the repository's
+    // updateShipmentProjection allowlist.
+    describe('phase 2b projection wiring', () => {
+        it('returns { event, projection } and persists projection via updateShipmentProjection', async () => {
+            const result = await shipmentsService.recordShipmentEvent(
+                SHIPMENT_ID,
+                buildPickedUpPayload(),
+                buildContext(),
+            );
+
+            expect(result).toEqual(expect.objectContaining({
+                event: expect.objectContaining({ event_type: 'picked_up' }),
+                projection: expect.objectContaining({
+                    current_status: 'in_transit',
+                    current_holder: expect.objectContaining({ holder_type: 'driver', user_id: DRIVER_USER_ID }),
+                    last_event_at: expect.any(Date),
+                }),
+            }));
+            expect(shipmentsRepository.updateShipmentProjection).toHaveBeenCalledTimes(1);
+        });
+
+        it('persists projection inside the same session as the event append', async () => {
+            await shipmentsService.recordShipmentEvent(SHIPMENT_ID, buildPickedUpPayload(), buildContext());
+
+            const [, , options] = shipmentsRepository.updateShipmentProjection.mock.calls[0];
+            expect(options).toEqual({ session });
+            // findByShipmentId is called inside the same transaction
+            // (with the same session) to read back the full ordered
+            // event history for projection recompute.
+            expect(shipmentEventsRepository.findByShipmentId).toHaveBeenCalledWith(
+                SHIPMENT_ID,
+                { session },
+            );
+        });
+
+        it('passes ONLY the four projection fields to updateShipmentProjection (allowlist)', async () => {
+            await shipmentsService.recordShipmentEvent(SHIPMENT_ID, buildPickedUpPayload(), buildContext());
+
+            const [, projection] = shipmentsRepository.updateShipmentProjection.mock.calls[0];
+            expect(Object.keys(projection).sort()).toEqual(
+                ['current_account_id', 'current_holder', 'current_status', 'last_event_at'].sort(),
+            );
+            // Defensive: never leak origin/planned/sender/recipient/etc.
+            expect(projection).not.toHaveProperty('origin_account_id');
+            expect(projection).not.toHaveProperty('planned_account_id');
+            expect(projection).not.toHaveProperty('sender');
+            expect(projection).not.toHaveProperty('recipient');
+        });
+
+        it('uses event.created_at as last_event_at on the persisted projection', async () => {
+            const recordedAt = new Date('2026-05-01T13:30:00.000Z');
+            shipmentEventsRepository.createShipmentEvent.mockImplementationOnce(async (data) => ({
+                _id: '507f1f77bcf86cd799439040',
+                created_at: recordedAt,
+                ...data,
+            }));
+
+            const { projection } = await shipmentsService.recordShipmentEvent(
+                SHIPMENT_ID,
+                buildPickedUpPayload(),
+                buildContext(),
+            );
+
+            expect(projection.last_event_at).toEqual(recordedAt);
+        });
+
+        it('does NOT change current_account_id when to_holder is a driver (no account authority transfer)', async () => {
+            shipmentsRepository.findById.mockResolvedValueOnce(buildShipment({
+                current_account_id: ORIGIN_ACCOUNT_ID,
+            }));
+
+            const { projection } = await shipmentsService.recordShipmentEvent(
+                SHIPMENT_ID,
+                buildPickedUpPayload(), // to_holder = DRIVER_HOLDER
+                buildContext(),
+            );
+
+            expect(projection.current_account_id).toBe(ORIGIN_ACCOUNT_ID);
+        });
+
+        it('DOES change current_account_id when to_holder is an explicit account holder', async () => {
+            const HANDOFF_ACCOUNT_ID = '507f1f77bcf86cd799439007';
+            shipmentsRepository.findById.mockResolvedValueOnce(buildShipment({
+                current_account_id: ORIGIN_ACCOUNT_ID,
+            }));
+
+            const { projection } = await shipmentsService.recordShipmentEvent(
+                SHIPMENT_ID,
+                {
+                    event_type: 'transferred',
+                    from_holder: ACCOUNT_HOLDER,
+                    to_holder: { holder_type: 'account', account_id: HANDOFF_ACCOUNT_ID },
+                },
+                buildContext(),
+            );
+
+            expect(projection.current_account_id).toBe(HANDOFF_ACCOUNT_ID);
+        });
+
+        it.each([
+            ['picked_up', { from_holder: SENDER_HOLDER, to_holder: DRIVER_HOLDER }, 'in_transit'],
+            ['transferred', { from_holder: DRIVER_HOLDER, to_holder: LOCATION_HOLDER }, 'in_transit'],
+            ['out_for_delivery', { from_holder: LOCATION_HOLDER, to_holder: DRIVER_HOLDER }, 'out_for_delivery'],
+            ['delivered', { from_holder: DRIVER_HOLDER, to_holder: RECIPIENT_HOLDER }, 'delivered'],
+        ])('event_type=%s drives projection.current_status to %s', async (event_type, holders, expectedStatus) => {
+            const { projection } = await shipmentsService.recordShipmentEvent(
+                SHIPMENT_ID,
+                { event_type, ...holders },
+                buildContext(),
+            );
+
+            expect(projection.current_status).toBe(expectedStatus);
+            expect(projection.current_holder).toEqual(expect.objectContaining({
+                holder_type: holders.to_holder.holder_type,
+            }));
+        });
+
+        it('does NOT persist projection when validation fails (invalid event_type)', async () => {
+            await expect(
+                shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    buildPickedUpPayload({ event_type: 'mystery' }),
+                    buildContext(),
+                ),
+            ).rejects.toThrow('shipment_event_event_type_invalid');
+
+            expect(shipmentEventsRepository.createShipmentEvent).not.toHaveBeenCalled();
+            expect(shipmentsRepository.updateShipmentProjection).not.toHaveBeenCalled();
+        });
+
+        it('does NOT persist projection when account has no standing', async () => {
+            await expect(
+                shipmentsService.recordShipmentEvent(
+                    SHIPMENT_ID,
+                    buildPickedUpPayload(),
+                    buildContext(UNRELATED_ACCOUNT_ID),
+                ),
+            ).rejects.toThrow('shipment_event_no_standing');
+
+            expect(shipmentEventsRepository.createShipmentEvent).not.toHaveBeenCalled();
+            expect(shipmentsRepository.updateShipmentProjection).not.toHaveBeenCalled();
+        });
+
+        it('does NOT persist projection when shipment is not found', async () => {
+            shipmentsRepository.findById.mockResolvedValueOnce(null);
+
+            await expect(
+                shipmentsService.recordShipmentEvent(SHIPMENT_ID, buildPickedUpPayload(), buildContext()),
+            ).rejects.toThrow('shipment_not_found');
+
+            expect(shipmentEventsRepository.createShipmentEvent).not.toHaveBeenCalled();
+            expect(shipmentsRepository.updateShipmentProjection).not.toHaveBeenCalled();
+        });
+
+        it('does NOT persist projection when sequence allocation exhausts retries (sequence_conflict)', async () => {
+            shipmentEventsRepository.createShipmentEvent.mockImplementation(async () => {
+                const error = Object.assign(new Error('dup'), {
+                    code: 11000,
+                    keyPattern: { shipment_id: 1, sequence_no: 1 },
+                });
+                throw error;
+            });
+
+            await expect(
+                shipmentsService.recordShipmentEvent(SHIPMENT_ID, buildPickedUpPayload(), buildContext()),
+            ).rejects.toThrow('shipment_event_sequence_conflict');
+
+            // Each retry attempt's transaction is aborted before reaching
+            // the projection write — updateShipmentProjection must never
+            // be called when the event append cannot succeed.
+            expect(shipmentsRepository.updateShipmentProjection).not.toHaveBeenCalled();
         });
     });
 
@@ -244,7 +449,7 @@ describe('shipments.service.recordShipmentEvent — V3 Phase 2A', () => {
     describe('event type / confirmation state validation', () => {
         for (const event_type of ['picked_up', 'transferred', 'out_for_delivery', 'delivered']) {
             it(`accepts supported event_type: ${event_type}`, async () => {
-                const event = await shipmentsService.recordShipmentEvent(
+                const { event } = await shipmentsService.recordShipmentEvent(
                     SHIPMENT_ID,
                     buildPickedUpPayload({
                         event_type,
@@ -397,7 +602,7 @@ describe('shipments.service.recordShipmentEvent — V3 Phase 2A', () => {
         });
 
         it('accepts a valid partner-to-location transferred command', async () => {
-            const event = await shipmentsService.recordShipmentEvent(
+            const { event } = await shipmentsService.recordShipmentEvent(
                 SHIPMENT_ID,
                 {
                     event_type: 'transferred',
@@ -427,7 +632,7 @@ describe('shipments.service.recordShipmentEvent — V3 Phase 2A', () => {
                 return { _id: 'evt-final', ...data };
             });
 
-            const event = await shipmentsService.recordShipmentEvent(SHIPMENT_ID, buildPickedUpPayload(), buildContext());
+            const { event } = await shipmentsService.recordShipmentEvent(SHIPMENT_ID, buildPickedUpPayload(), buildContext());
 
             expect(event._id).toBe('evt-final');
             expect(callCount).toBe(3);

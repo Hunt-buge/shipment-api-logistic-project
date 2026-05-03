@@ -99,19 +99,30 @@ describe('POST /shipments/:id/events — V3 Phase 2A', () => {
         mockAuthStatus = 'ok';
         mockUserRole = 'admin';
 
+        // V3 Phase 2B contract: the service returns BOTH the recorded
+        // event AND the recomputed projection delta. The controller
+        // surfaces them under `data.event` and `data.shipment_projection`.
         shipmentsService.recordShipmentEvent.mockResolvedValue({
-            _id: '507f1f77bcf86cd799439040',
-            shipment_id: SHIPMENT_ID,
-            sequence_no: 2,
-            event_type: 'picked_up',
-            from_holder: { holder_type: 'sender', contact_id: CONTACT_ID },
-            to_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
-            confirmation_state: 'reported',
-            corrects_event_id: null,
-            initiated_by_user_id: '507f1f77bcf86cd799439010',
-            reported_by_account_id: '507f1f77bcf86cd799439001',
-            created_at: new Date('2026-05-02T00:00:00.000Z'),
-            updated_at: new Date('2026-05-02T00:00:00.000Z'),
+            event: {
+                _id: '507f1f77bcf86cd799439040',
+                shipment_id: SHIPMENT_ID,
+                sequence_no: 2,
+                event_type: 'picked_up',
+                from_holder: { holder_type: 'sender', contact_id: CONTACT_ID },
+                to_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                confirmation_state: 'reported',
+                corrects_event_id: null,
+                initiated_by_user_id: '507f1f77bcf86cd799439010',
+                reported_by_account_id: '507f1f77bcf86cd799439001',
+                created_at: new Date('2026-05-02T00:00:00.000Z'),
+                updated_at: new Date('2026-05-02T00:00:00.000Z'),
+            },
+            projection: {
+                current_status: 'in_transit',
+                current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                current_account_id: '507f1f77bcf86cd799439001',
+                last_event_at: new Date('2026-05-02T00:00:00.000Z'),
+            },
         });
     });
 
@@ -171,14 +182,63 @@ describe('POST /shipments/:id/events — V3 Phase 2A', () => {
             expect(payloadArg.confirmation_state).toBe('confirmed');
         });
 
-        it('does NOT return shipment projection (no current_status / current_holder)', async () => {
+        // V3 Phase 2B: the response now includes the four updated
+        // projection fields under `data.shipment_projection`. The full
+        // shipment is still NOT returned (clients fetch it from the
+        // read endpoints), and projection fields are NOT promoted to
+        // the top of `data` — they live nested under
+        // `data.shipment_projection`.
+        it('returns the recomputed projection under data.shipment_projection (Phase 2B)', async () => {
             const response = await request(app)
                 .post(`/shipments/${SHIPMENT_ID}/events`)
                 .send(buildBody());
 
+            expect(response.body.data).toHaveProperty('shipment_projection');
+            expect(response.body.data.shipment_projection).toEqual(expect.objectContaining({
+                current_status: 'in_transit',
+                current_holder: expect.objectContaining({
+                    holder_type: 'driver',
+                    user_id: DRIVER_USER_ID,
+                }),
+                current_account_id: '507f1f77bcf86cd799439001',
+            }));
+            expect(response.body.data.shipment_projection.last_event_at).toBeTruthy();
+
+            // The full shipment is intentionally NOT returned from this
+            // endpoint; projection fields are nested under
+            // `data.shipment_projection` and never promoted to the top
+            // of `data`.
             expect(response.body.data).not.toHaveProperty('shipment');
             expect(response.body.data).not.toHaveProperty('current_status');
             expect(response.body.data).not.toHaveProperty('current_holder');
+        });
+
+        it('does not surface shipment_projection when the service returns no projection (defensive)', async () => {
+            shipmentsService.recordShipmentEvent.mockResolvedValueOnce({
+                event: {
+                    _id: '507f1f77bcf86cd799439041',
+                    shipment_id: SHIPMENT_ID,
+                    sequence_no: 3,
+                    event_type: 'transferred',
+                    from_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+                    to_holder: { holder_type: 'location', location_id: '507f1f77bcf86cd799439020' },
+                    confirmation_state: 'reported',
+                    corrects_event_id: null,
+                    initiated_by_user_id: '507f1f77bcf86cd799439010',
+                    reported_by_account_id: '507f1f77bcf86cd799439001',
+                    created_at: new Date('2026-05-02T01:00:00.000Z'),
+                    updated_at: new Date('2026-05-02T01:00:00.000Z'),
+                },
+                projection: null,
+            });
+
+            const response = await request(app)
+                .post(`/shipments/${SHIPMENT_ID}/events`)
+                .send(buildBody());
+
+            expect(response.status).toBe(201);
+            expect(response.body.data).toHaveProperty('event');
+            expect(response.body.data.shipment_projection).toBeNull();
         });
     });
 
