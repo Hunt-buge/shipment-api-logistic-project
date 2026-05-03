@@ -85,7 +85,6 @@
 @logisticsAdminToken = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoiNjllNDM3MjEzZGRjMzBiZDY0MjcwNGYxIiwiaWF0IjoxNzc3NjY1NTI3LCJleHAiOjE3NzgyNzAzMjd9.NRLj9RFdqCqkzhcIMeOg7zJxgoa2fUpzeSBZHDGAy_4
 
 
-
 @logisticsAccountId2 = 69e567271900b7a05b9057c1
 @logisticsAdminToken2 = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoiNjlmNTA0NDY0NWZmMzUxNmYzYzVjM2FiIiwiaWF0IjoxNzc3NjY1MTYwLCJleHAiOjE3NzgyNjk5NjB9.FqA9YnRlC0pEHn-_sYm-IkaBMgTglxHzZ2sfStf_S68
 
@@ -133,12 +132,12 @@
 # (typically {{originAccountId}} below, after section 1 runs). For Phase
 # 2A1 location-receiving-side tests, this location's owning account must
 # match the active {{accountId}}.
-@locationId = PASTE_LOCATION_ID
+@locationId = 69eaa343cd33fc8710ef4815
 
 # A partner (org-actor reference) belonging to one of the standing
 # accounts. Used by transferred (location → partner) and partner-anchor
 # Phase 2A1 tests.
-@partnerId = PASTE_PARTNER_ID
+@partnerId = 69f507d845ff3516f3c5c3b4
 
 # An account that has NO standing on the created shipment. Used by the
 # section 6 negative test to prove unrelated accounts are rejected even
@@ -290,7 +289,7 @@ Content-Type: application/json
 #   confirmation_state = reported.
 POST {{baseUrl}}/shipments/{{shipmentId}}/events
 Authorization: Bearer {{logisticsAdminToken}}
-x-account-id: {{accountId}}
+x-account-id: {{logisticsAccountId}}
 Content-Type: application/json
 
 {
@@ -342,7 +341,7 @@ Content-Type: application/json
 #   (validator rejects it as a holder-ref-not-allowed 400).
 POST {{baseUrl}}/shipments/{{shipmentId}}/events
 Authorization: Bearer {{driverToken}}
-x-account-id: {{accountId}}
+x-account-id: {{logisticsAccountId}}
 Content-Type: application/json
 
 {
