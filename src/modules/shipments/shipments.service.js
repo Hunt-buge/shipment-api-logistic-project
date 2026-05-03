@@ -1465,6 +1465,7 @@ async function unassignShipment(shipmentId, { account }) {
 }
 
 async function listShipments({
+    visibility_account_id,
     planned_account_id,
     current_status,
     tracking_id,
@@ -1483,6 +1484,14 @@ async function listShipments({
     page,
     limit,
 }) {
+    // The list endpoint is account-standing scoped. The controller is the
+    // single source of `visibility_account_id` (req.account._id); this
+    // service refuses the call without it so a missing-context bug can
+    // never widen scope by accident.
+    if (!visibility_account_id) {
+        throw new Error('visibility_account_id is required to list shipments');
+    }
+
     const parsedPage = Number(page) > 0 ? Number(page) : 1;
     const parsedLimit = Number(limit) > 0 ? Number(limit) : 20;
     const parsedHasActiveAssignment = has_active_assignment === undefined
@@ -1492,6 +1501,7 @@ async function listShipments({
 
     const { items, total } = await shipmentsRepository.listShipments({
         filters: {
+            visibility_account_id,
             planned_account_id,
             current_status,
             tracking_id,

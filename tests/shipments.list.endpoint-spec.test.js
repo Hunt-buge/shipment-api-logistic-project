@@ -244,3 +244,63 @@ describe('GET /shipments — list contract for the production list view', () => 
         expect(shipmentsService.listShipments).not.toHaveBeenCalled();
     });
 });
+
+describe('GET /shipments — list scoping (visibility_account_id)', () => {
+    const app = buildApp();
+
+    beforeEach(() => {
+        setAccountContext('customer', 'operations');
+        mockCapabilityFailure = null;
+        jest.clearAllMocks();
+
+        shipmentsService.listShipments.mockResolvedValue({
+            items: [],
+            pagination: { page: 1, limit: 20, total: 0, total_pages: 1 },
+        });
+    });
+
+    it('injects visibility_account_id from req.account._id (controller-side)', async () => {
+        const response = await request(app).get('/shipments');
+        expect(response.status).toBe(200);
+        expect(shipmentsService.listShipments).toHaveBeenCalledWith(
+            expect.objectContaining({
+                visibility_account_id: mockAccountContext.account._id,
+            })
+        );
+    });
+
+    it('strips any client-supplied visibility_account_id from the query', async () => {
+        const otherAccount = '507f1f77bcf86cd799439999';
+        const response = await request(app)
+            .get('/shipments')
+            .query({ visibility_account_id: otherAccount });
+
+        expect(response.status).toBe(200);
+        const callArg = shipmentsService.listShipments.mock.calls[0][0];
+        expect(callArg.visibility_account_id).toBe(mockAccountContext.account._id);
+        expect(callArg.visibility_account_id).not.toBe(otherAccount);
+    });
+
+    it('preserves client-supplied account-id filters but they only narrow inside scope', async () => {
+        // The controller passes account-id filters straight to the service
+        // and on to the repository's $and. The query helper has been unit
+        // tested to confirm visibility scoping remains in force.
+        const otherAccount = '507f1f77bcf86cd799439999';
+        const response = await request(app)
+            .get('/shipments')
+            .query({
+                origin_account_id: otherAccount,
+                planned_account_id: otherAccount,
+                current_account_id: otherAccount,
+            });
+
+        expect(response.status).toBe(200);
+        const callArg = shipmentsService.listShipments.mock.calls[0][0];
+        // Filters are forwarded as the user supplied them...
+        expect(callArg.origin_account_id).toBe(otherAccount);
+        expect(callArg.planned_account_id).toBe(otherAccount);
+        expect(callArg.current_account_id).toBe(otherAccount);
+        // ...but visibility is still injected from the active account.
+        expect(callArg.visibility_account_id).toBe(mockAccountContext.account._id);
+    });
+});

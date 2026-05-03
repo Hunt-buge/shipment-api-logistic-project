@@ -74,7 +74,23 @@ function buildSearchOrClauses(rawInput) {
     ];
 }
 
-async function listShipments({ filters = {}, limit = 20, skip = 0 } = {}) {
+// Build the Mongo query for the shipments list endpoint.
+//
+// Account-standing visibility is non-negotiable for this list: a shipment
+// is visible only when the active account is one of origin_account_id /
+// current_account_id / planned_account_id. The caller (controller) is
+// responsible for resolving `visibility_account_id` from req.account._id —
+// this helper refuses to build a query without it so a missing-context bug
+// can never silently widen scope.
+//
+// Client-supplied filters (origin/current/planned/holder ids, cities,
+// statuses, etc.) only narrow within the visibility scope; they cannot
+// broaden it because they apply alongside the visibility $or via $and.
+function buildListQuery(filters = {}) {
+    if (!filters.visibility_account_id) {
+        throw new Error('visibility_account_id is required to list shipments');
+    }
+
     const query = {};
 
     if (filters.planned_account_id) {
@@ -137,12 +153,30 @@ async function listShipments({ filters = {}, limit = 20, skip = 0 } = {}) {
         query.status_reason_code = filters.status_reason_code;
     }
 
-    if (filters.q) {
-        const orClauses = buildSearchOrClauses(filters.q);
-        if (orClauses.length > 0) {
-            query.$or = orClauses;
-        }
+    // Account-standing visibility $or. Note: current_holder.account_id is
+    // intentionally NOT included — holding custody is not a list visibility
+    // source. List standing comes from origin/current/planned only.
+    const visibilityOr = [
+        { origin_account_id: filters.visibility_account_id },
+        { current_account_id: filters.visibility_account_id },
+        { planned_account_id: filters.visibility_account_id },
+    ];
+
+    const searchOr = filters.q ? buildSearchOrClauses(filters.q) : [];
+
+    if (searchOr.length > 0) {
+        // Two top-level $or sets — combine via $and so search can never
+        // surface shipments outside the visibility scope.
+        query.$and = [{ $or: visibilityOr }, { $or: searchOr }];
+    } else {
+        query.$or = visibilityOr;
     }
+
+    return query;
+}
+
+async function listShipments({ filters = {}, limit = 20, skip = 0 } = {}) {
+    const query = buildListQuery(filters);
 
     const [items, total] = await Promise.all([
         ShipmentsModel.find(query)
@@ -223,6 +257,7 @@ module.exports = {
     updateShipmentCustodyTransfer,
     updateShipmentProjection,
     listShipments,
-    // Exported for unit testing of the search-rule contract.
+    // Exported for unit testing of the search-rule and list-scoping contracts.
     buildSearchOrClauses,
+    buildListQuery,
 };
