@@ -973,7 +973,7 @@ function isShipmentDetailContextVisible(shipment, account) {
 // Context view — there is no Base path on this endpoint. Non-standing
 // accounts get a 404 from the controller, never partial detail data.
 function formatShipmentDetailView(result, account, locale, actorContext = {}) {
-    const { shipment, packages, holder_display_name } = result;
+    const { shipment, packages, holder_display_name, routing_refs } = result;
 
     const base = buildBaseShipmentView(shipment, locale);
     const reasonCode = resolveReadOnlyReasonCode(shipment, account, 'context');
@@ -1005,6 +1005,12 @@ function formatShipmentDetailView(result, account, locale, actorContext = {}) {
     if (shipment.reference_number) {
         context.reference_number = shipment.reference_number;
     }
+    // Detail-only `routing` block. Includes raw routing IDs plus optional
+    // resolved refs (pickup_location, partner, per-hop account). Only
+    // attached on the strict-standing detail view; the public tracking
+    // view (formatShipmentView) and the list (listShipments) intentionally
+    // do NOT receive this block.
+    context.routing = buildDetailRoutingSection(shipment, routing_refs);
     response.context = context;
 
     // Phase 1 — single backend-derived `next_action`. The portal renders
@@ -1019,6 +1025,62 @@ function formatShipmentDetailView(result, account, locale, actorContext = {}) {
     });
 
     return response;
+}
+
+// Detail-only `routing` block builder. Surfaces the raw routing IDs plus
+// optional resolved refs from the service-loaded `routing_refs` bag. Each
+// resolved ref is null when the underlying record could not be loaded so
+// the detail page never breaks because a side reference went missing —
+// the raw IDs stay visible in every case.
+function buildDetailRoutingSection(shipment, routingRefs) {
+    const refs = routingRefs || {};
+    const routeChainAccounts = refs.route_chain_accounts instanceof Map
+        ? refs.route_chain_accounts
+        : new Map();
+
+    const hops = shipment.route_chain && Array.isArray(shipment.route_chain.hops)
+        ? shipment.route_chain.hops
+        : [];
+
+    return {
+        pickup_location_id: shipment.pickup_location_id
+            ? String(shipment.pickup_location_id)
+            : null,
+        pickup_location: refs.pickup_location
+            ? {
+                id: refs.pickup_location.id,
+                name: refs.pickup_location.name ?? null,
+                name_ar: refs.pickup_location.name_ar ?? null,
+                destination_id: refs.pickup_location.destination_id ?? null,
+            }
+            : null,
+        partner_id: shipment.partner_id ? String(shipment.partner_id) : null,
+        partner: refs.partner
+            ? {
+                id: refs.partner.id,
+                name: refs.partner.name ?? null,
+            }
+            : null,
+        route_chain: {
+            hops: hops.map((hop) => {
+                const accountId = hop.account_id ? String(hop.account_id) : null;
+                const resolvedAccount = accountId && routeChainAccounts.has(accountId)
+                    ? routeChainAccounts.get(accountId)
+                    : null;
+                return {
+                    index: hop.index,
+                    account_id: accountId,
+                    account: accountId && resolvedAccount
+                        ? {
+                            id: resolvedAccount.id,
+                            name: resolvedAccount.name ?? null,
+                        }
+                        : null,
+                    status: hop.status,
+                };
+            }),
+        },
+    };
 }
 
 function formatShipmentView(result, account, locale) {

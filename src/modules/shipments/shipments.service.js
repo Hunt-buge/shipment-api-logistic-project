@@ -1364,13 +1364,115 @@ async function getShipmentViewById(id, options = {}) {
         return null;
     }
 
-    const [packages, , holder_display_name] = await Promise.all([
+    const [packages, , holder_display_name, routing_refs] = await Promise.all([
         shipmentPackagesRepository.findByShipmentId(shipment._id),
         attachCityNames(shipment),
         resolveHolderDisplayName(shipment.current_holder, options.locale),
+        loadDetailViewRoutingRefs(shipment),
     ]);
 
-    return { shipment, packages, holder_display_name };
+    return { shipment, packages, holder_display_name, routing_refs };
+}
+
+// Detail-view-only routing reference loader. Resolves the optional pickup
+// location, optional local routing partner, and the names of every distinct
+// route_chain hop account into a small read-only ref bag used by the
+// controller's `formatShipmentDetailView` to attach a `routing` block to
+// the response.
+//
+// Returned shape (all fields are plain values; nothing is attached to the
+// shipment document):
+//   {
+//     pickup_location: { id, name, name_ar, destination_id } | null,
+//     partner: { id, name } | null,
+//     route_chain_accounts: Map<account_id_string, { id, name } | null>,
+//   }
+//
+// Errors loading individual refs are swallowed and surface as null/empty
+// entries — the detail response must never break because a sub-record was
+// renamed/removed. Raw IDs on the shipment stay visible in either case.
+async function loadDetailViewRoutingRefs(shipment) {
+    if (!shipment) {
+        return {
+            pickup_location: null,
+            partner: null,
+            route_chain_accounts: new Map(),
+        };
+    }
+
+    const [pickupLocationDoc, partnerDoc, routeChainAccounts] = await Promise.all([
+        loadDetailPickupLocationDoc(shipment.pickup_location_id),
+        loadDetailPartnerDoc(shipment.partner_id),
+        loadDetailRouteChainAccounts(shipment.route_chain),
+    ]);
+
+    return {
+        pickup_location: pickupLocationDoc
+            ? {
+                id: String(pickupLocationDoc._id),
+                name: pickupLocationDoc.name ?? null,
+                name_ar: pickupLocationDoc.name_ar ?? null,
+                destination_id: pickupLocationDoc.destination_id
+                    ? String(pickupLocationDoc.destination_id)
+                    : null,
+            }
+            : null,
+        partner: partnerDoc
+            ? {
+                id: String(partnerDoc._id),
+                name: partnerDoc.name ?? null,
+            }
+            : null,
+        route_chain_accounts: routeChainAccounts,
+    };
+}
+
+async function loadDetailPickupLocationDoc(pickupLocationId) {
+    if (!pickupLocationId) return null;
+    try {
+        return await locationsRepository.findById(pickupLocationId);
+    } catch (_) {
+        return null;
+    }
+}
+
+async function loadDetailPartnerDoc(partnerId) {
+    if (!partnerId) return null;
+    try {
+        return await partnersService.getPartnerById({ id: String(partnerId) });
+    } catch (_) {
+        // partner_not_found / read errors must not break a read response.
+        return null;
+    }
+}
+
+async function loadDetailRouteChainAccounts(routeChain) {
+    const map = new Map();
+    const hops = routeChain && Array.isArray(routeChain.hops) ? routeChain.hops : [];
+    if (hops.length === 0) return map;
+
+    const seen = new Set();
+    const ids = [];
+    for (const hop of hops) {
+        if (!hop || !hop.account_id) continue;
+        const accountId = String(hop.account_id);
+        if (seen.has(accountId)) continue;
+        seen.add(accountId);
+        ids.push(accountId);
+    }
+
+    await Promise.all(ids.map(async (accountId) => {
+        try {
+            const account = await accountsRepository.findById(accountId);
+            map.set(accountId, account
+                ? { id: accountId, name: account.name ?? null }
+                : null);
+        } catch (_) {
+            map.set(accountId, null);
+        }
+    }));
+
+    return map;
 }
 
 // Resolve a safe, user-facing display name for the shipment's current holder
