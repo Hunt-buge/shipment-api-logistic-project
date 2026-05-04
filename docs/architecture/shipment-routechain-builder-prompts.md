@@ -7,9 +7,10 @@ Use these prompts to take the route-chain implementation all the way through wit
 Authoritative docs:
 
 1. [shipment-routing-plan.md](shipment-routing-plan.md)
-2. [audit-for-routechain.md](audit-for-routechain.md)
-3. [shipment-lifecycle-v3.md](shipment-lifecycle-v3.md)
-4. [shipment-actions-button-plan.md](shipment-actions-button-plan.md)
+2. [shipment-lifecycle-v3.md](shipment-lifecycle-v3.md)
+3. [shipment-actions-button-plan.md](shipment-actions-button-plan.md)
+
+(The temporary `audit-for-routechain.md` was deleted at the end of Phase 4 once the route-chain implementation landed.)
 
 Global rule for every phase: no compatibility shims, no dual-field reads, no planned-account fallback, no hidden operator-default routing.
 
