@@ -2,7 +2,7 @@
 
 Date: May 2, 2026
 
-Scope: review matrix for Phase 2A event command implementation only. This matrix covers `POST /shipments/:id/events` for happy-path event recording. It does not cover projection, shipment state mutation, scanner actions, failure, returns, corrections, disputes, or cancellation.
+Scope: review matrix for Phase 2A event command implementation only. This matrix covers `POST /shipments/:id/events` for operator-admin happy-path event recording. Client-facing movement flows use `/shipments/:id/actions/*`. This matrix does not cover projection, shipment state mutation, scanner actions, failure, returns, corrections, disputes, or cancellation.
 
 ## 1. Phase 2A Summary
 

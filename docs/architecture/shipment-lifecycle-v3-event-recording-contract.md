@@ -23,11 +23,12 @@ The live backend has the Phase 1 event-store foundation:
 
 The backend has the Phase 2A command-recording layer for happy-path non-create events:
 
-- `POST /shipments/:id/events` exists for Phase 2A event commands.
+- `POST /shipments/:id/events` exists for Phase 2A event commands as an operator-admin HTTP surface.
 - Old lifecycle action routes were removed and intentionally 404.
 - Shipment creation appends the `created` lifecycle event.
 - Phase 2A command handling supports `picked_up`, `transferred`, `out_for_delivery`, and `delivered`.
 - Phase 2A validates supported event types, holder shape, account standing, and sequence allocation.
+- Client-facing movement flows must use `/shipments/:id/actions/*`; action endpoints enforce action-specific authority before delegating to event recording.
 - Projection write integration after event append remains Phase 2B/later work and is intentionally not part of Phase 2A.
 
 ## 2. Recording Principles
@@ -169,7 +170,8 @@ Current dependency: `unknown` and `unresolved` are described conceptually in v3 
 
 Minimum standing rule for command implementation:
 
-- For Phase 2A `POST /shipments/:id/events`, the reporting account must be exactly one of `origin_account_id`, `current_account_id`, or an eligible account-backed `route_chain` hop.
+- For Phase 2A `POST /shipments/:id/events`, the active account must be an operator account with active admin membership.
+- The event recording service still requires the reporting account to be exactly one of `origin_account_id`, `current_account_id`, or an eligible account-backed `route_chain` hop before it appends an event.
 - Phase 2A standing does not define or accept a separate non-account authority model.
 - Phase 2A standing only needs to authorize the happy-path delivery events.
 - Correction, dispute, cancellation, failure, and return standing are deferred.

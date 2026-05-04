@@ -28,6 +28,7 @@ const userRolesRepository = require('../src/modules/user_roles/user_roles.reposi
 
 const ACTIVE_ACCOUNT = '507f1f77bcf86cd799439500';
 const OTHER_ACCOUNT = '507f1f77bcf86cd799439999';
+const THIRD_ACCOUNT = '507f1f77bcf86cd799439998';
 const SHIPMENT_ID = '507f1f77bcf86cd799439030';
 const DRIVER_USER_ID = '507f1f77bcf86cd799439040';
 const ADMIN_USER_ID = '507f1f77bcf86cd799439041';
@@ -120,6 +121,58 @@ describe('resolveShipmentNextAction — Phase 1 (pickup-only)', () => {
         expect(result).toBeNull();
     });
 
+    it('returns Confirm Pickup for a driver of the expected first pending hop in a network request-pickup shipment', () => {
+        const result = shipmentsService.resolveShipmentNextAction({
+            shipment: buildShipment({
+                fulfillment_type: 'network',
+                handover_method: 'request_pickup',
+                origin_account_id: OTHER_ACCOUNT,
+                current_account_id: OTHER_ACCOUNT,
+                current_holder: { holder_type: 'account', account_id: OTHER_ACCOUNT },
+                route_chain: {
+                    hops: [
+                        { index: 0, account_id: ACTIVE_ACCOUNT, status: 'pending' },
+                        { index: 1, account_id: THIRD_ACCOUNT, status: 'pending' },
+                    ],
+                },
+            }),
+            account: buildAccount(),
+            user: { user_id: DRIVER_USER_ID },
+            userRoles: [driverRole(DRIVER_USER_ID, ACTIVE_ACCOUNT)],
+            activeMembership: { role: 'driver' },
+        });
+
+        expect(result).toEqual(expect.objectContaining({
+            key: 'pickup',
+            label: 'Confirm Pickup',
+            requires: [],
+        }));
+    });
+
+    it('returns null for a driver of a pending route-chain hop that is not the expected receiver', () => {
+        const result = shipmentsService.resolveShipmentNextAction({
+            shipment: buildShipment({
+                fulfillment_type: 'network',
+                handover_method: 'request_pickup',
+                origin_account_id: OTHER_ACCOUNT,
+                current_account_id: OTHER_ACCOUNT,
+                current_holder: { holder_type: 'account', account_id: OTHER_ACCOUNT },
+                route_chain: {
+                    hops: [
+                        { index: 0, account_id: THIRD_ACCOUNT, status: 'pending' },
+                        { index: 1, account_id: ACTIVE_ACCOUNT, status: 'pending' },
+                    ],
+                },
+            }),
+            account: buildAccount(),
+            user: { user_id: DRIVER_USER_ID },
+            userRoles: [driverRole(DRIVER_USER_ID, ACTIVE_ACCOUNT)],
+            activeMembership: { role: 'driver' },
+        });
+
+        expect(result).toBeNull();
+    });
+
     it('returns null for a driver whose role is not active or has been deleted', () => {
         const inactiveRole = { ...driverRole(DRIVER_USER_ID, ACTIVE_ACCOUNT), is_active: false };
         expect(
@@ -171,6 +224,44 @@ describe('resolveShipmentNextAction — Phase 1 (pickup-only)', () => {
             userRoles: [],
             activeMembership: { role: 'admin' },
         });
+        expect(result).toBeNull();
+    });
+
+    it('returns null for an admin of a completed route-chain hop', () => {
+        const result = shipmentsService.resolveShipmentNextAction({
+            shipment: buildShipment({
+                origin_account_id: OTHER_ACCOUNT,
+                current_account_id: OTHER_ACCOUNT,
+                current_holder: { holder_type: 'account', account_id: OTHER_ACCOUNT },
+                route_chain: {
+                    hops: [{ index: 0, account_id: ACTIVE_ACCOUNT, status: 'completed' }],
+                },
+            }),
+            account: buildAccount(),
+            user: { user_id: ADMIN_USER_ID },
+            userRoles: [],
+            activeMembership: { role: 'admin' },
+        });
+
+        expect(result).toBeNull();
+    });
+
+    it('returns null for an admin of a cancelled route-chain hop', () => {
+        const result = shipmentsService.resolveShipmentNextAction({
+            shipment: buildShipment({
+                origin_account_id: OTHER_ACCOUNT,
+                current_account_id: OTHER_ACCOUNT,
+                current_holder: { holder_type: 'account', account_id: OTHER_ACCOUNT },
+                route_chain: {
+                    hops: [{ index: 0, account_id: ACTIVE_ACCOUNT, status: 'cancelled' }],
+                },
+            }),
+            account: buildAccount(),
+            user: { user_id: ADMIN_USER_ID },
+            userRoles: [],
+            activeMembership: { role: 'admin' },
+        });
+
         expect(result).toBeNull();
     });
 

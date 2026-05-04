@@ -12,6 +12,7 @@ let mockAccountId = '507f1f77bcf86cd799439001';
 let mockRoleStatus = 'ok'; // 'ok' | 'forbidden'
 let mockAccountContextStatus = 'ok'; // 'ok' | 'missing'
 let mockAuthStatus = 'ok'; // 'ok' | 'unauthenticated'
+let mockAccountType = 'operator';
 // Active user's role on the active account context. The role-allowlist
 // mock honors this: if mockUserRole is not in the route's allowed list,
 // the mock returns 403 — same shape as the real requireAccountRoles
@@ -30,9 +31,9 @@ jest.mock('../src/middleware/requireAccountContext', () => (req, res, next) => {
     if (mockAccountContextStatus === 'missing') {
         return res.status(400).json({ message_key: 'account_context.missing_account_id' });
     }
-    req.account = { _id: mockAccountId, account_type: 'logistics', is_active: true };
-    req.activeMembership = { _id: '507f1f77bcf86cd799439013', role: 'admin' };
-    req.userRoles = [{ account_id: { _id: mockAccountId }, role: 'admin' }];
+    req.account = { _id: mockAccountId, account_type: mockAccountType, is_active: true };
+    req.activeMembership = { _id: '507f1f77bcf86cd799439013', role: mockUserRole };
+    req.userRoles = [{ account_id: { _id: mockAccountId }, role: mockUserRole }];
     next();
 });
 
@@ -41,8 +42,9 @@ jest.mock('../src/middleware/requireAccountRoles', () => (allowed) => (req, res,
         return res.status(403).json({ message_key: 'auth.forbidden' });
     }
     // Mirror the real middleware: 403 when the active user's role on the
-    // active account context isn't in the route's allowed list. This is
-    // what catches the "drivers blocked from POST /:id/events" regression.
+    // active account context isn't in the route's allowed list. This mirrors
+    // the current /events contract: operations/drivers are intentionally
+    // blocked and only active operator-admin reaches the service.
     if (Array.isArray(allowed) && !allowed.includes(mockUserRole)) {
         return res.status(403).json({ message_key: 'auth.forbidden' });
     }
@@ -97,6 +99,7 @@ describe('POST /shipments/:id/events — V3 Phase 2A', () => {
         mockRoleStatus = 'ok';
         mockAccountContextStatus = 'ok';
         mockAuthStatus = 'ok';
+        mockAccountType = 'operator';
         mockUserRole = 'admin';
 
         // V3 Phase 2B contract: the service returns BOTH the recorded
@@ -270,13 +273,8 @@ describe('POST /shipments/:id/events — V3 Phase 2A', () => {
             expect(shipmentsService.recordShipmentEvent).not.toHaveBeenCalled();
         });
 
-        // Phase 2A1 receiving-side rule depends on drivers being able to
-        // record `picked_up` and `out_for_delivery` (where to_holder.user_id
-        // matches the active user). The events route must therefore allow
-        // the driver role under a standing account context. Regression
-        // guard: locking this back to admin/operations only would silently
-        // collapse Phase 2A1 driver-anchored confirmed events to 403.
-        it('allows admin role to record events', async () => {
+        it('allows operator admin to record events', async () => {
+            mockAccountType = 'operator';
             mockUserRole = 'admin';
             const response = await request(app)
                 .post(`/shipments/${SHIPMENT_ID}/events`)
@@ -285,22 +283,34 @@ describe('POST /shipments/:id/events — V3 Phase 2A', () => {
             expect(shipmentsService.recordShipmentEvent).toHaveBeenCalledTimes(1);
         });
 
-        it('allows operations role to record events', async () => {
+        it('rejects operator operations role', async () => {
+            mockAccountType = 'operator';
             mockUserRole = 'operations';
             const response = await request(app)
                 .post(`/shipments/${SHIPMENT_ID}/events`)
                 .send(buildBody());
-            expect(response.status).toBe(201);
-            expect(shipmentsService.recordShipmentEvent).toHaveBeenCalledTimes(1);
+            expect(response.status).toBe(403);
+            expect(shipmentsService.recordShipmentEvent).not.toHaveBeenCalled();
         });
 
-        it('allows driver role to record events (Phase 2A1 receiving-side)', async () => {
+        it('rejects operator driver role', async () => {
+            mockAccountType = 'operator';
             mockUserRole = 'driver';
             const response = await request(app)
                 .post(`/shipments/${SHIPMENT_ID}/events`)
                 .send(buildBody());
-            expect(response.status).toBe(201);
-            expect(shipmentsService.recordShipmentEvent).toHaveBeenCalledTimes(1);
+            expect(response.status).toBe(403);
+            expect(shipmentsService.recordShipmentEvent).not.toHaveBeenCalled();
+        });
+
+        it('rejects non-operator admin active account', async () => {
+            mockAccountType = 'logistics';
+            mockUserRole = 'admin';
+            const response = await request(app)
+                .post(`/shipments/${SHIPMENT_ID}/events`)
+                .send(buildBody());
+            expect(response.status).toBe(403);
+            expect(shipmentsService.recordShipmentEvent).not.toHaveBeenCalled();
         });
 
         it('rejects unrelated role (e.g. accountant) with 403', async () => {

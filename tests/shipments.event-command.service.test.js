@@ -2,7 +2,7 @@
 //
 // These tests cover the command boundary AND the projection wiring
 // added in Phase 2B:
-//   - account standing via origin / current / planned account ids
+//   - account standing via origin / current / non-cancelled route-chain hops
 //   - happy-path event types and confirmation states
 //   - holder shape rules (incl. sender/recipient authority rejection)
 //   - exactly one event row appended per accepted command
@@ -82,8 +82,8 @@ function buildShipment(overrides = {}) {
         route_chain: {
             hops: [
                 { index: 0, account_id: HOP_COMPLETED_ID, status: 'completed' },
-                { index: 1, account_id: HOP_ACTIVE_ID,    status: 'active' },
-                { index: 2, account_id: HOP_PENDING_ID,   status: 'pending' },
+                { index: 1, account_id: HOP_ACTIVE_ID, status: 'active' },
+                { index: 2, account_id: HOP_PENDING_ID, status: 'pending' },
                 { index: 3, account_id: HOP_CANCELLED_ID, status: 'cancelled' },
             ],
         },

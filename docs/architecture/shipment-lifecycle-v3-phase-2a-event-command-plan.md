@@ -134,7 +134,10 @@ Authentication and account context should match shipment mutation endpoints:
 
 - authenticated user required
 - active account context required
-- account role required for mutation, initially `admin`, `operations`, or another existing role policy approved by current shipment conventions
+- active account type must be `operator`
+- active membership role must be `admin`
+- portal/mobile movement flows must use `/shipments/:id/actions/*`
+- `recordShipmentEvent()` remains the internal event writer and still enforces service-level shipment standing validation
 
 ### Request Body
 
@@ -441,6 +444,7 @@ Endpoint tests:
 
 - `POST /shipments/:id/events` requires auth
 - requires active account context
+- requires an active operator account with admin membership
 - validates request body
 - returns recorded event envelope for supported command
 - does not mutate shipment `current_status`
@@ -453,6 +457,7 @@ Endpoint tests:
 Phase 2A is complete when:
 
 - `POST /shipments/:id/events` exists.
+- It is gated to active operator-admin context; client-facing shipment movement uses `/shipments/:id/actions/*`.
 - It accepts only `picked_up`, `transferred`, `out_for_delivery`, and `delivered`.
 - It rejects all deferred lifecycle event types.
 - It rejects old endpoint-style event names.

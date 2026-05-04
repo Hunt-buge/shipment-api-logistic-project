@@ -3,6 +3,7 @@ const shipmentsController = require('./shipments.controller');
 const authMiddleware = require('../../middleware/auth.middleware');
 const requireAccountContext = require('../../middleware/requireAccountContext');
 const requireAccountRoles = require('../../middleware/requireAccountRoles');
+const requireAccountTypes = require('../../middleware/requireAccountTypes');
 const requireCapability = require('../../middleware/requireCapability');
 const validateRequest = require('../../middleware/validateRequest');
 const {
@@ -74,28 +75,28 @@ router.delete(
 // Lifecycle action endpoints (POST /:id/pickup-from-sender,
 // /:id/receive-at-location, /:id/handover-to-account,
 // /:id/dispatch-to-driver, /:id/deliver-to-recipient) were removed in v3
-// Phase 1. They are replaced by the v3 event-command surface below.
+// Phase 1. Client-facing movement flows now use /:id/actions/* endpoints;
+// /:id/events is retained as an operator-admin event recording surface.
 
 /**
  * @swagger
  * /shipments/{id}/events:
  *   post:
- *     summary: V3 Phase 2A — record one happy-path shipment event
+ *     summary: V3 Phase 2A — operator-admin record one shipment event
  *     description: |
  *       Appends exactly one row to `shipment_events` for the target shipment.
  *       Phase 2A only accepts the four happy-path event types (`picked_up`,
  *       `transferred`, `out_for_delivery`, `delivered`) and the two
  *       non-resolution confirmation states (`reported`, `confirmed`).
- *       Active account standing is enforced through `origin_account_id`,
- *       `current_account_id`, or a non-cancelled `route_chain.hops[].account_id`.
- *       The endpoint does NOT mutate shipment projection fields.
+ *       This endpoint is an operator-admin event recording surface, not the
+ *       client-facing shipment movement model. Portal/mobile movement flows
+ *       must use `/shipments/{id}/actions/*` endpoints, which enforce
+ *       action-specific current-control / expected-receiver / driver-actor
+ *       predicates before delegating to event recording.
  *
- *       Allowed account roles: `admin`, `operations`, `driver`.
- *       `driver` is required so that Phase 2A1 receiving-side proof works:
- *       a driver acting under a standing account is the receiving side for
- *       `picked_up` and `out_for_delivery` (`to_holder.user_id` matches the
- *       active user) and must be able to record those events directly to
- *       earn the backend-derived `confirmed` state.
+ *       The active account must be an `operator` account and the active
+ *       membership role must be `admin`. The service still validates shipment
+ *       standing before appending the event.
  *     tags: [Shipments]
  *     security:
  *       - bearerAuth: []
@@ -115,7 +116,8 @@ router.post(
     '/:id/events',
     authMiddleware,
     requireAccountContext,
-    requireAccountRoles(['admin', 'operations', 'driver']),
+    requireAccountTypes(['operator']),
+    requireAccountRoles(['admin']),
     recordShipmentEventValidation,
     validateRequest,
     shipmentsController.recordShipmentEvent
