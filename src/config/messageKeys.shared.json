@@ -63,6 +63,7 @@
         "shipmentLifecycleFieldMissing": "validation.shipment_lifecycle_field_missing",
         "shipmentFulfillmentTypeInvalid": "validation.shipment_fulfillment_type_invalid",
         "shipmentRouteChainInvalid": "validation.shipment_route_chain_invalid",
+        "shipmentRoutingRequired": "validation.shipment_routing_required",
         "shipmentRouteChainTooManyHops": "validation.shipment_route_chain_too_many_hops",
         "shipmentRouteChainStatusInvalid": "validation.shipment_route_chain_status_invalid",
         "shipmentRouteChainActiveSingletonViolation": "validation.shipment_route_chain_active_singleton_violation",

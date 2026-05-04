@@ -2,6 +2,22 @@ const shipmentsService = require('./shipments.service');
 const { messageKeys } = require('../../config/messageKeys');
 const { mapReadableMessage } = require('../../utils/responseMessages');
 const { resolveLocale } = require('../../utils/locale');
+const { hasShipmentStanding } = require('./shipment_route_chain.helpers');
+
+// Strip Mongoose-populated subdocs / ObjectIds back to plain values for the
+// response. Returns hop objects with stable shape: { index, account_id,
+// status }. The route_chain hop limit (SHIPMENT_ROUTE_CHAIN_MAX_HOPS) is
+// backend product policy and is intentionally NOT exposed.
+function formatRouteChain(routeChain) {
+    const hops = routeChain && Array.isArray(routeChain.hops) ? routeChain.hops : [];
+    return {
+        hops: hops.map((hop) => ({
+            index: hop.index,
+            account_id: hop.account_id ? String(hop.account_id) : null,
+            status: hop.status,
+        })),
+    };
+}
 
 function formatShipment(shipment) {
     return {
@@ -29,7 +45,10 @@ function formatShipment(shipment) {
         fulfillment_type: shipment.fulfillment_type || null,
         origin_account_id: shipment.origin_account_id || null,
         current_account_id: shipment.current_account_id || null,
-        planned_account_id: shipment.planned_account_id || null,
+        // Account-backed routing chain. Local/off-platform partner is
+        // returned separately as `partner_id` and grants no standing.
+        route_chain: formatRouteChain(shipment.route_chain),
+        partner_id: shipment.partner_id ? String(shipment.partner_id) : null,
         reference_number: shipment.reference_number,
         current_status: shipment.current_status || null,
         current_holder: shipment.current_holder || null,
@@ -78,11 +97,16 @@ function mapCreateErrors(error) {
         shipment_recipient_phone_invalid: messageKeys.validation.phoneNumberInvalid,
         shipment_cod_amount_invalid: messageKeys.validation.shipmentCodAmountInvalid,
         shipment_origin_account_context_mismatch: messageKeys.validation.shipmentOriginAccountContextMismatch,
-        shipment_fulfillment_private_mismatch: messageKeys.validation.shipmentPlannedAccountContextMismatch,
-        shipment_planned_account_not_found: messageKeys.validation.shipmentPlannedAccountNotFound,
-        shipment_planned_account_inactive: messageKeys.validation.shipmentPlannedAccountInactive,
-        shipment_planned_account_not_logistics: messageKeys.validation.shipmentPlannedAccountNotLogistics,
-        shipment_planned_account_context_mismatch: messageKeys.validation.shipmentPlannedAccountContextMismatch,
+        // Route-chain hop and routing-partner service-level errors.
+        shipment_route_chain_hop_account_not_found: messageKeys.validation.shipmentRouteChainHopAccountNotFound,
+        shipment_route_chain_hop_account_inactive: messageKeys.validation.shipmentRouteChainHopAccountInactive,
+        shipment_route_chain_hop_account_not_logistics: messageKeys.validation.shipmentRouteChainHopAccountNotLogistics,
+        shipment_routing_partner_not_found: messageKeys.validation.shipmentRoutingPartnerNotFound,
+        shipment_routing_partner_inactive: messageKeys.validation.shipmentRoutingPartnerInactive,
+        shipment_partner_route_chain_conflict: messageKeys.validation.shipmentPartnerRouteChainConflict,
+        // Customer + network requires explicit account-backed route_chain
+        // or local partner_id; there is no operator-default fallback.
+        shipment_routing_required: messageKeys.validation.shipmentRoutingRequired,
         shipment_member_default_ship_from_city_required: messageKeys.validation.shipmentMemberDefaultShipFromCityRequired,
         shipment_member_default_ship_from_city_invalid_or_inactive: messageKeys.validation.shipmentMemberDefaultShipFromCityInvalidOrInactive,
         shipment_from_city_context_mismatch: messageKeys.validation.shipmentFromCityContextMismatch,
@@ -97,19 +121,10 @@ function mapCreateErrors(error) {
         shipment_fulfillment_type_invalid: messageKeys.validation.shipmentFulfillmentTypeInvalid,
         shipment_legacy_lifecycle_unsupported: messageKeys.validation.shipmentLegacyLifecycleUnsupported,
         shipment_logistics_fulfillment_type_must_be_network: messageKeys.validation.shipmentLogisticsFulfillmentTypeMustBeNetwork,
-        shipment_logistics_planned_account_mismatch: messageKeys.validation.shipmentLogisticsPlannedAccountMismatch,
         shipment_logistics_origin_account_mismatch: messageKeys.validation.shipmentLogisticsOriginAccountMismatch,
         shipment_logistics_origin_account_required: messageKeys.validation.shipmentLogisticsOriginAccountRequired,
         shipment_logistics_origin_account_not_found: messageKeys.validation.shipmentLogisticsOriginAccountNotFound,
         shipment_logistics_origin_account_not_customer: messageKeys.validation.shipmentLogisticsOriginAccountNotCustomer,
-        shipment_planned_account_required: messageKeys.validation.shipmentPlannedAccountRequired,
-        shipment_operator_account_not_configured: messageKeys.validation.shipmentOperatorAccountNotConfigured,
-        shipment_customer_planned_account_not_allowed: messageKeys.validation.shipmentCustomerPlannedAccountNotAllowed,
-        operator_settings_not_configured: messageKeys.validation.operatorSettingsNotConfigured,
-        operator_settings_inactive: messageKeys.validation.operatorSettingsInactive,
-        operator_settings_operator_account_invalid: messageKeys.validation.operatorSettingsOperatorAccountInvalid,
-        operator_settings_preferred_logistics_partner_invalid: messageKeys.validation.operatorSettingsPreferredLogisticsPartnerInvalid,
-        operator_settings_preferred_logistics_partner_inactive: messageKeys.validation.operatorSettingsPreferredLogisticsPartnerInactive,
         shipment_current_status_invalid: messageKeys.validation.shipmentCurrentStatusInvalid,
         shipment_current_holder_invalid: messageKeys.validation.shipmentCurrentHolderInvalid,
         shipment_package_type_not_found: messageKeys.validation.shipmentPackageTypeNotFound,
@@ -339,10 +354,6 @@ async function generateLabels(req, res) {
             return handleShipmentError(res, error, 500);
         }
 
-        if (error.message === 'shipment_planned_account_context_mismatch') {
-            return handleShipmentError(res, error, 403);
-        }
-
         return handleShipmentError(res, error, 400);
     }
 }
@@ -398,8 +409,9 @@ async function getShipmentByTrackingId(req, res) {
 // Read-only product Shipment Detail handler. Account-scoped, capability-
 // gated, strict standing-only access.
 //
-// Standing means active account matches one of:
-//   origin_account_id, current_account_id, planned_account_id
+// Standing means the active account is the origin, the current responsible
+// account, or a non-cancelled route_chain hop account. partner_id never
+// grants standing.
 //
 // Non-standing requests are rejected with 404 (same response as a missing
 // shipment) so this endpoint does not become an existence/progress oracle:
@@ -585,23 +597,18 @@ function isShipmentContextVisibleToActiveAccount(shipment, account) {
         return false;
     }
 
+    // Account standing (origin / current / non-cancelled route_chain hop)
+    // grants full context visibility. partner_id never grants visibility.
+    if (hasShipmentStanding(shipment, account._id)) {
+        return true;
+    }
+
+    // current_holder.account_id grants tracking-endpoint context visibility
+    // for the account currently physically holding the shipment, even when
+    // it is not a standing source.
     const activeAccountId = String(account._id);
-    const candidates = [
-        shipment.origin_account_id,
-        shipment.planned_account_id,
-        shipment.current_account_id,
-        shipment.current_holder && shipment.current_holder.account_id,
-    ];
-
-    const linked = candidates.some((value) => {
-        if (value === null || value === undefined) {
-            return false;
-        }
-
-        return String(value) === activeAccountId;
-    });
-
-    if (linked) {
+    const holderAccountId = shipment.current_holder && shipment.current_holder.account_id;
+    if (holderAccountId && String(holderAccountId) === activeAccountId) {
         return true;
     }
 
@@ -951,22 +958,13 @@ function buildContextSection(shipment, packages, locale, holderDisplayName) {
 }
 
 // Strict standing-only visibility for the product Shipment Detail page.
-// A shipment is in "context" only when the active account matches one of
-// origin / current / planned. Custody (current_holder.account_id) is NOT
-// a visibility source here, and the network+request_pickup broad-read
-// exception used by the public tracking endpoint does NOT apply.
+// A shipment is in "context" only when the active account is a Phase 2
+// standing source: origin, current, or a non-cancelled route_chain hop.
+// Custody (current_holder.account_id), partner_id, and the
+// network+request_pickup broad-read exception used by the public tracking
+// endpoint do NOT apply here.
 function isShipmentDetailContextVisible(shipment, account) {
-    if (!shipment || !account || !account._id) return false;
-    const activeAccountId = String(account._id);
-    const candidates = [
-        shipment.origin_account_id,
-        shipment.planned_account_id,
-        shipment.current_account_id,
-    ];
-    return candidates.some((value) => {
-        if (value === null || value === undefined) return false;
-        return String(value) === activeAccountId;
-    });
+    return hasShipmentStanding(shipment, account && account._id);
 }
 
 // Detail-page envelope. The controller already gates on
@@ -1170,9 +1168,10 @@ async function listShipments(req, res) {
                     : null,
                 active_assignment: shipment.active_assignment || null,
                 fulfillment_type: shipment.fulfillment_type || null,
-                planned_account_id: shipment.planned_account_id || null,
                 origin_account_id: shipment.origin_account_id || null,
                 current_account_id: shipment.current_account_id || null,
+                route_chain: formatRouteChain(shipment.route_chain),
+                partner_id: shipment.partner_id ? String(shipment.partner_id) : null,
                 pickup_location_id: shipment.pickup_location_id || null,
                 status_reason_code: shipment.status_reason_code || null,
                 last_event_at: shipment.last_event_at || null,

@@ -102,7 +102,7 @@ Warnings/flags:
 
 - `ambiguous_initial_holder`
 - `reported_creation_without_confirmed_custody`
-- `missing_planned_account_when_required`
+- `missing_route_chain_when_required`
 - `unresolved_initial_holder`
 
 ### Event: picked_up
@@ -145,7 +145,7 @@ Warnings/flags:
 - `from_holder_mismatch`
 - `reported_unconfirmed_pickup`
 - `unexpected_actor`
-- `planned_account_mismatch`
+- `route_chain_mismatch`
 
 ### Event: transferred
 
@@ -191,7 +191,7 @@ Warnings/flags:
 
 - `from_holder_mismatch`
 - `unexpected_to_holder`
-- `unplanned_partner`
+- `off_route_chain_partner`
 - `unresolved_holder`
 
 ### Event: out_for_delivery
@@ -409,7 +409,7 @@ Warnings/flags:
 
 - `return_reason_missing`
 - `holder_mismatch`
-- `unplanned_return_actor`
+- `off_route_chain_return_actor`
 - `reported_unconfirmed_return`
 
 ### Event: returned
@@ -527,7 +527,7 @@ Correction behavior:
 If the dispute record is corrected or withdrawn through an accepted path, remove its projection effect while preserving the dispute event.
 
 Example:
-A planned logistics account reports delivered, but the origin account disputes because the recipient says it was not received. Projection falls back to the last accepted pre-delivery state.
+A delivering route_chain hop logistics account reports delivered, but the origin account disputes because the recipient says it was not received. Projection falls back to the last accepted pre-delivery state.
 
 Warnings/flags:
 

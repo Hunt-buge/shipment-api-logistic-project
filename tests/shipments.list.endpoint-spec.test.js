@@ -148,9 +148,12 @@ describe('GET /shipments — list contract for the production list view', () => 
                     },
                     active_assignment: null,
                     fulfillment_type: 'network',
-                    planned_account_id: '507f1f77bcf86cd799439099',
                     origin_account_id: '507f1f77bcf86cd799439012',
                     current_account_id: '507f1f77bcf86cd799439088',
+                    route_chain: {
+                        hops: [{ index: 0, account_id: '507f1f77bcf86cd799439099', status: 'pending' }],
+                    },
+                    partner_id: null,
                     pickup_location_id: '507f1f77bcf86cd799439024',
                     status_reason_code: 'handover_confirmed',
                     last_event_at: new Date('2026-01-01T02:00:00.000Z'),
@@ -290,7 +293,6 @@ describe('GET /shipments — list scoping (visibility_account_id)', () => {
             .get('/shipments')
             .query({
                 origin_account_id: otherAccount,
-                planned_account_id: otherAccount,
                 current_account_id: otherAccount,
             });
 
@@ -298,7 +300,6 @@ describe('GET /shipments — list scoping (visibility_account_id)', () => {
         const callArg = shipmentsService.listShipments.mock.calls[0][0];
         // Filters are forwarded as the user supplied them...
         expect(callArg.origin_account_id).toBe(otherAccount);
-        expect(callArg.planned_account_id).toBe(otherAccount);
         expect(callArg.current_account_id).toBe(otherAccount);
         // ...but visibility is still injected from the active account.
         expect(callArg.visibility_account_id).toBe(mockAccountContext.account._id);

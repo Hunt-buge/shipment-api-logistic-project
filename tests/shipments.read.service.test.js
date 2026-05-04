@@ -213,7 +213,6 @@ describe('shipments.service read APIs Phase 3', () => {
             fulfillment_type: 'network',
             origin_account_id: '507f1f77bcf86cd799439012',
             current_account_id: '507f1f77bcf86cd799439088',
-            planned_account_id: '507f1f77bcf86cd799439099',
             current_holder_type: 'location',
             current_holder_account_id: '507f1f77bcf86cd799439099',
             current_holder_location_id: '507f1f77bcf86cd799439024',
@@ -234,7 +233,6 @@ describe('shipments.service read APIs Phase 3', () => {
                 fulfillment_type: 'network',
                 origin_account_id: '507f1f77bcf86cd799439012',
                 current_account_id: '507f1f77bcf86cd799439088',
-                planned_account_id: '507f1f77bcf86cd799439099',
                 current_holder_type: 'location',
                 current_holder_account_id: '507f1f77bcf86cd799439099',
                 current_holder_location_id: '507f1f77bcf86cd799439024',
@@ -270,7 +268,6 @@ describe('shipments.service read APIs Phase 3', () => {
         expect(shipmentsRepository.listShipments).toHaveBeenCalledWith({
             filters: {
                 visibility_account_id: '507f1f77bcf86cd799439500',
-                planned_account_id: undefined,
                 current_status: undefined,
                 tracking_id: undefined,
                 fulfillment_type: undefined,

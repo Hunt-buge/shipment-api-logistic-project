@@ -3,13 +3,14 @@
 // These tests exercise the projection module in isolation: no DB,
 // no service, no Express. They lock in the happy-path projection
 // rules and the explicit non-rules (no account authority from
-// non-account holders, no rewriting of planned_account_id, etc.).
+// non-account holders, no rewriting of route_chain or partner_id,
+// etc.).
 
 const { projectShipment } = require('../src/modules/shipments/shipment_events.projection');
 
 const SHIPMENT_ID = '507f1f77bcf86cd799439030';
 const ORIGIN_ACCOUNT_ID = '507f1f77bcf86cd799439001';
-const PLANNED_ACCOUNT_ID = '507f1f77bcf86cd799439003';
+const ROUTE_HOP_ACCOUNT_ID = '507f1f77bcf86cd799439003';
 const HANDOFF_ACCOUNT_ID = '507f1f77bcf86cd799439007';
 const DRIVER_USER_ID = '507f1f77bcf86cd799439011';
 const LOCATION_ID = '507f1f77bcf86cd799439020';
@@ -34,7 +35,10 @@ function buildShipment(overrides = {}) {
     return {
         _id: SHIPMENT_ID,
         origin_account_id: ORIGIN_ACCOUNT_ID,
-        planned_account_id: PLANNED_ACCOUNT_ID,
+        route_chain: {
+            hops: [{ index: 0, account_id: ROUTE_HOP_ACCOUNT_ID, status: 'pending' }],
+        },
+        partner_id: null,
         current_account_id: ORIGIN_ACCOUNT_ID,
         current_status: 'created',
         current_holder: ORIGIN_ACCOUNT_HOLDER,
@@ -434,9 +438,12 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
     });
 
     describe('non-rules — projection does NOT touch these fields', () => {
-        it('never returns origin_account_id or planned_account_id in its output', () => {
+        it('never returns origin_account_id, route_chain, or partner_id in its output', () => {
             const shipment = buildShipment({
-                planned_account_id: PLANNED_ACCOUNT_ID,
+                route_chain: {
+                    hops: [{ index: 0, account_id: ROUTE_HOP_ACCOUNT_ID, status: 'pending' }],
+                },
+                partner_id: null,
                 current_account_id: ORIGIN_ACCOUNT_ID,
             });
             const events = [
@@ -451,7 +458,12 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
                 current_account_id: ORIGIN_ACCOUNT_ID,
                 last_event_at: T2,
             });
+            // route_chain and partner_id are explicit routing decisions —
+            // generic event projection never derives or rewrites them.
+            // planned_account_id is retired and must never appear.
             expect(projection).not.toHaveProperty('planned_account_id');
+            expect(projection).not.toHaveProperty('route_chain');
+            expect(projection).not.toHaveProperty('partner_id');
             expect(projection).not.toHaveProperty('origin_account_id');
             expect(projection).not.toHaveProperty('sender');
             expect(projection).not.toHaveProperty('recipient');

@@ -18,8 +18,8 @@ jest.mock('../src/modules/accounts/accounts.service', () => ({
     getOperatorAccount: jest.fn(),
 }));
 
-jest.mock('../src/modules/shipments/networkFulfillmentProviderResolver', () => ({
-    resolveNetworkFulfillmentProvider: jest.fn(),
+jest.mock('../src/modules/partners/partners.service', () => ({
+    getPartnerById: jest.fn(),
 }));
 
 jest.mock('../src/modules/destinations/destinations.repository', () => ({

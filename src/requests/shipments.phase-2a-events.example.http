@@ -166,9 +166,14 @@
 #   * current_account_id     — may be null right after creation (no
 #                              custody movement yet); section 6B falls
 #                              back to its manual reference if so
-#   * planned_account_id     — may be null in some customer-network
-#                              flows where it's resolved later by
-#                              operator settings
+#   * route_chain.hops[]     — account-backed routing. Pending/active/
+#                              completed hops grant route standing.
+#                              Cancelled hops grant nothing. The hop
+#                              limit is backend product policy and is
+#                              NOT exposed in responses.
+#   * partner_id             — local/off-platform partner reference
+#                              (may be null). Never grants Shanoo
+#                              account standing.
 #   * sender.contact_id      — populated when the sender phone resolves
 #                              or auto-creates a contact; null otherwise
 #   * recipient.contact_id   — same behavior as sender.contact_id
@@ -176,7 +181,10 @@
 @shipmentId         = {{createShipment.response.body.$.data.id}}
 @originAccountId    = {{createShipment.response.body.$.data.origin_account_id}}
 @currentAccountId   = {{createShipment.response.body.$.data.current_account_id}}
-@plannedAccountId   = {{createShipment.response.body.$.data.planned_account_id}}
+# First non-cancelled route_chain hop account (if any). Use this for
+# sections that need to act as a route-chain participant.
+@routeChainFirstHopAccountId = {{createShipment.response.body.$.data.route_chain.hops[0].account_id}}
+@partnerId          = {{createShipment.response.body.$.data.partner_id}}
 @senderContactId    = {{createShipment.response.body.$.data.sender.contact_id}}
 @recipientContactId = {{createShipment.response.body.$.data.recipient.contact_id}}
 
@@ -188,22 +196,23 @@
 # running create, uncomment + edit any of the lines below AFTER the
 # auto-capture block above. Last assignment wins.
 #
-# @shipmentId         = PASTE_SHIPMENT_ID
-# @originAccountId    = PASTE_ORIGIN_ACCOUNT_ID
-# @currentAccountId   = PASTE_CURRENT_ACCOUNT_ID
-# @plannedAccountId   = PASTE_PLANNED_ACCOUNT_ID
-# @senderContactId    = PASTE_SENDER_CONTACT_ID
-# @recipientContactId = PASTE_RECIPIENT_CONTACT_ID
+# @shipmentId                  = PASTE_SHIPMENT_ID
+# @originAccountId             = PASTE_ORIGIN_ACCOUNT_ID
+# @currentAccountId            = PASTE_CURRENT_ACCOUNT_ID
+# @routeChainFirstHopAccountId = PASTE_ROUTE_CHAIN_HOP_ACCOUNT_ID
+# @partnerId                   = PASTE_PARTNER_ID
+# @senderContactId             = PASTE_SENDER_CONTACT_ID
+# @recipientContactId          = PASTE_RECIPIENT_CONTACT_ID
 
 
 # ============================================================
 # 1 — STEP 0: CREATE SHIPMENT (runnable; produces all context)
 # ============================================================
 # Run this first. The auto-capture block above binds {{shipmentId}},
-# {{originAccountId}}, {{currentAccountId}}, {{plannedAccountId}},
-# {{senderContactId}}, {{recipientContactId}} from this response, so the
-# rest of the file (sections 2 → 10) can run top-to-bottom and walk a
-# single shipment through:
+# {{originAccountId}}, {{currentAccountId}}, {{routeChainFirstHopAccountId}},
+# {{partnerId}}, {{senderContactId}}, {{recipientContactId}} from this
+# response, so the rest of the file (sections 2 → 10) can run top-to-bottom
+# and walk a single shipment through:
 #   created → picked_up → transferred → out_for_delivery → delivered
 #
 # Expected:
@@ -211,7 +220,8 @@
 #   * data.id                        — captured as {{shipmentId}}
 #   * data.origin_account_id         — captured as {{originAccountId}}
 #   * data.current_account_id        — captured (may be null)
-#   * data.planned_account_id        — captured (may be null)
+#   * data.route_chain.hops          — captured (may be empty)
+#   * data.partner_id                — captured (may be null)
 #   * data.sender.contact_id         — captured (may be null)
 #   * data.recipient.contact_id      — captured (may be null)
 #   * data.tracking_id               — present
@@ -230,7 +240,7 @@
 #       { "data": { "event": { ... } } }
 #   * It does NOT return a recomputed shipment projection.
 #   * It does NOT mutate current_status / current_holder /
-#     current_account_id / planned_account_id.
+#     current_account_id / route_chain / partner_id.
 #   * Verify those properties via the GET shipment requests in section 8.
 
 # @name createShipment
@@ -252,7 +262,17 @@ Content-Type: application/json
   "to_city_id":   "{{toCityId}}",
   "delivery_type":    "to_address",
   "fulfillment_type": "network",
-  "planned_account_id": "{{logisticsAccountId2}}",
+  "handover_method":  "request_pickup",
+  // Account-backed routing: the customer selects a Shanoo logistics
+  // partner. Hops list is bounded by backend product policy (not
+  // exposed in responses). Use partner_id instead for a local/off-
+  // platform partner; the two may coexist only when partner_id's
+  // linked_account_id matches a route_chain hop.
+  "route_chain": {
+    "hops": [
+      { "index": 0, "account_id": "{{logisticsAccountId2}}", "status": "pending" }
+    ]
+  },
   "area":    "Phase 2A Manual Area",
   "address": "Phase 2A Manual Address",
   "package_type_id": "{{createPackageTypeId}}",
@@ -1071,13 +1091,15 @@ Content-Type: application/json
 # 6 — ACCOUNT STANDING MATRIX
 #
 # Same valid event command run under different x-account-id values.
-# Phase 2A standing recognizes ONLY:
+# Standing recognizes ONLY:
 #   * origin_account_id
 #   * current_account_id
-#   * planned_account_id
-# Sender / recipient / contact identity / company-name metadata never
-# grant standing — even when the active actor is the sender or recipient
-# in person.
+#   * a non-cancelled route_chain.hops[].account_id (pending / active /
+#     completed)
+# Cancelled hops grant nothing. partner_id grants nothing. Sender /
+# recipient / contact identity / company-name metadata never grant
+# standing — even when the active actor is the sender or recipient in
+# person.
 # ============================================================
 
 
@@ -1109,11 +1131,11 @@ Content-Type: application/json
 }
 
 
-### 6C — Allowed: x-account-id = plannedAccountId
-# Expected: 201, recorded event with reported_by_account_id = plannedAccountId
+### 6C — Allowed: x-account-id = a non-cancelled route_chain hop account
+# Expected: 201, recorded event with reported_by_account_id = the hop account
 POST {{baseUrl}}/shipments/{{shipmentId}}/events
 Authorization: Bearer {{authToken}}
-x-account-id: {{plannedAccountId}}
+x-account-id: {{routeChainFirstHopAccountId}}
 Content-Type: application/json
 
 {
@@ -1227,7 +1249,7 @@ Content-Type: application/json
 #
 # Phase 2A is a thin command boundary:
 #   * It must NOT mutate current_status, current_holder,
-#     current_account_id, or planned_account_id on the shipment.
+#     current_account_id, route_chain, or partner_id on the shipment.
 #   * It must NOT return a recomputed shipment projection.
 #
 # The internal GET /shipments/:id endpoint requires an operator-admin
@@ -1241,8 +1263,8 @@ Content-Type: application/json
 # Expected:
 #   * 200
 #   * Note current_status, current_holder, current_account_id,
-#     planned_account_id, last_event_at — these are the fields that
-#     MUST NOT change after 8B.
+#     route_chain, partner_id, last_event_at — these are the fields
+#     that MUST NOT change after 8B.
 GET {{baseUrl}}/shipments/{{shipmentId}}
 Authorization: Bearer {{authToken}}
 
@@ -1271,7 +1293,8 @@ Content-Type: application/json
 #   * current_status         — IDENTICAL to 8A
 #   * current_holder         — IDENTICAL to 8A
 #   * current_account_id     — IDENTICAL to 8A
-#   * planned_account_id     — IDENTICAL to 8A
+#   * route_chain            — IDENTICAL to 8A
+#   * partner_id             — IDENTICAL to 8A
 #   * origin_account_id      — IDENTICAL to 8A
 #   * last_event_at          — IDENTICAL to 8A (Phase 2A does not touch
 #                              projection fields, including last_event_at)

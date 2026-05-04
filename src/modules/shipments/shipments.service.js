@@ -20,8 +20,12 @@ const { generateQrCodeSvg } = require('./label/helpers/qrcode');
 const { buildShipmentLabelHtml } = require('./label/builders/buildShipmentLabelHtml');
 const { renderShipmentLabel } = require('./label/renderers/renderShipmentLabel');
 const labelStorageAdapter = require('./label/storage/labelStorageAdapter');
-const { resolveNetworkFulfillmentProvider } = require('./networkFulfillmentProviderResolver');
+const partnersService = require('../partners/partners.service');
 const { projectShipment } = require('./shipment_events.projection');
+const {
+    hasShipmentStanding: hasShipmentStandingHelper,
+    isExpectedRouteReceiver,
+} = require('./shipment_route_chain.helpers');
 
 const MAX_TRACKING_RETRIES = 12;
 const MAX_CREATE_RETRIES = 5;
@@ -115,14 +119,35 @@ async function validateCity(cityId, prefix) {
     return city;
 }
 
+// Normalize the optional payload `route_chain` into a plain hop list. The
+// request validator already enforces shape/bounds/ordering; this helper
+// just produces a stable shape the service layer can persist directly.
+function normalizeRouteChainHops(routeChain) {
+    if (!routeChain || typeof routeChain !== 'object' || Array.isArray(routeChain)) {
+        return [];
+    }
+    if (!Array.isArray(routeChain.hops)) {
+        return [];
+    }
+    return routeChain.hops.map((hop) => ({
+        index: Number(hop.index),
+        account_id: String(hop.account_id),
+        status: String(hop.status),
+    }));
+}
+
 function resolveCreateShipmentContext(payload, { account }) {
     if (!account) {
         throw new Error('shipment_legacy_lifecycle_unsupported');
     }
 
     const activeAccountId = String(account._id);
+    const accountType = String(account.account_type);
 
-    if (String(account.account_type) === 'logistics') {
+    const routeChainHops = normalizeRouteChainHops(payload.route_chain);
+    const partnerId = payload.partner_id ? String(payload.partner_id) : null;
+
+    if (accountType === 'logistics') {
         const derivedFulfillmentType = 'network';
         const derivedOwnerAccountId = activeAccountId;
 
@@ -142,34 +167,21 @@ function resolveCreateShipmentContext(payload, { account }) {
             throw new Error('shipment_logistics_origin_account_mismatch');
         }
 
-        // V3 semantics: planned_account_id is an explicit planning/routing
-        // decision, not a always-present executor field. For logistics
-        // create:
-        //   * omitted / null  → persist null (no planned-account standing
-        //                       yet; origin_account_id alone gives the
-        //                       creator Phase 2A standing)
-        //   * supplied        → accept any logistics account id; identity
-        //                       with the active logistics account is NOT
-        //                       required. Existence + active + logistics
-        //                       type are validated server-side in
-        //                       validateCreateAccounts.
-        const resolvedPlannedAccountId = (
-            payload.planned_account_id !== undefined && payload.planned_account_id !== null
-                ? String(payload.planned_account_id)
-                : null
-        );
-
+        // Logistics creator: route_chain may be empty (logistics handles it
+        // itself) or carry account-backed hops. partner_id is optional
+        // local-partner traceability. No hidden operator default.
         return {
             origin_account_id: derivedOwnerAccountId,
-            planned_account_id: resolvedPlannedAccountId,
-            fulfillment_type: derivedFulfillmentType,
             current_account_id: payload.current_account_id ? String(payload.current_account_id) : null,
             from_city_id: String(payload.from_city_id),
+            fulfillment_type: derivedFulfillmentType,
+            route_chain_hops: routeChainHops,
+            partner_id: partnerId,
             _is_logistics_context: true,
         };
     }
 
-    if (String(account.account_type) !== 'customer') {
+    if (accountType !== 'customer') {
         throw new Error('shipment_legacy_lifecycle_unsupported');
     }
 
@@ -182,124 +194,99 @@ function resolveCreateShipmentContext(payload, { account }) {
     }
 
     if (payload.fulfillment_type === 'private') {
-        if (payload.planned_account_id !== undefined && payload.planned_account_id !== null) {
-            throw new Error('shipment_customer_planned_account_not_allowed');
-        }
-
-        // V3 semantics: customer private fulfillment does not create a
-        // planned-account standing by default. Persist null instead of
-        // mirroring the customer/origin account.
+        // Customer private fulfillment: routing is optional. The customer
+        // may carry the shipment themselves with no account-backed
+        // route_chain or local partner.
         return {
             origin_account_id: activeAccountId,
-            planned_account_id: null,
             current_account_id: payload.current_account_id ? String(payload.current_account_id) : null,
             from_city_id: String(payload.from_city_id),
+            fulfillment_type: 'private',
+            route_chain_hops: routeChainHops,
+            partner_id: partnerId,
             _is_logistics_context: false,
         };
     }
 
-    // Customer + network fulfillment.
-    // Network request_pickup is managed by the operator/Shanoo network by default.
-    // Any client-provided planned_account_id is intentionally ignored for this scenario;
-    // operator settings resolve the concrete fulfillment provider downstream.
-    if (payload.handover_method === 'request_pickup') {
-        return {
-            origin_account_id: activeAccountId,
-            planned_account_id: null,
-            current_account_id: null,
-            from_city_id: String(payload.from_city_id),
-            to_city_id: String(payload.to_city_id),
-            delivery_type: payload.delivery_type,
-            handover_method: payload.handover_method,
-            fulfillment_type: payload.fulfillment_type,
-            _is_logistics_context: false,
-            _is_network_request_pickup: true,
-        };
-    }
-
-    if (!payload.planned_account_id) {
-        throw new Error('shipment_planned_account_required');
+    // Customer + network fulfillment requires explicit routing: either an
+    // account-backed `route_chain` with at least one hop, or a local
+    // `partner_id`. There is no hidden operator-default fallback.
+    if (routeChainHops.length === 0 && !partnerId) {
+        throw new Error('shipment_routing_required');
     }
 
     return {
         origin_account_id: activeAccountId,
-        planned_account_id: String(payload.planned_account_id),
         current_account_id: payload.current_account_id ? String(payload.current_account_id) : null,
         from_city_id: String(payload.from_city_id),
+        fulfillment_type: payload.fulfillment_type,
+        route_chain_hops: routeChainHops,
+        partner_id: partnerId,
         _is_logistics_context: false,
     };
 }
 
-async function resolveOperatorAccountForNetworkRequestPickup(context) {
-    if (!context._is_network_request_pickup) {
-        return context;
-    }
-
-    const operatorAccount = await accountsService.getOperatorAccount();
-
-    if (!operatorAccount || !operatorAccount.is_active) {
-        throw new Error('shipment_operator_account_not_configured');
-    }
-
-    const operatorAccountId = String(operatorAccount._id);
-    const resolvedProvider = await resolveNetworkFulfillmentProvider({
-        operatorAccount,
-        originAccount: null,
-        from_city_id: context.from_city_id,
-        to_city_id: context.to_city_id,
-        delivery_type: context.delivery_type,
-        handover_method: context.handover_method,
-        fulfillment_type: context.fulfillment_type,
-    });
-
-    context.current_account_id = operatorAccountId;
-    context.planned_account_id = resolvedProvider.planned_account_id;
-    return context;
-}
-
-async function validateCreateAccounts(payload, context) {
+// Validate route participants at the service layer. The route validator
+// rejects bad shapes; this validates referential integrity and the
+// route_chain × partner_id coexistence rule.
+async function validateCreateRouting(context) {
     if (context._is_logistics_context) {
         const originAccount = await accountsService.getAccountById(context.origin_account_id);
-
         if (!originAccount) {
             throw new Error('shipment_logistics_origin_account_not_found');
         }
     }
 
-    const effectiveFulfillmentType = context.fulfillment_type ?? payload.fulfillment_type;
-
-    // Planned account validation. V3 semantics: planned_account_id is an
-    // explicit planning/routing decision and is NOT always populated at
-    // create time. Skip lookup when null (logistics creator omitted it,
-    // customer private, or customer network request_pickup before the
-    // operator routing resolver supplies one). When non-null, validate
-    // that the planned account exists, is active, and is a logistics
-    // account.
-    if (effectiveFulfillmentType !== 'network') {
-        return;
+    const hops = context.route_chain_hops || [];
+    for (const hop of hops) {
+        const account = await accountsService.getAccountById(hop.account_id);
+        if (!account) {
+            throw new Error('shipment_route_chain_hop_account_not_found');
+        }
+        if (String(account.account_type) !== 'logistics') {
+            throw new Error('shipment_route_chain_hop_account_not_logistics');
+        }
+        if (account.is_active !== true) {
+            throw new Error('shipment_route_chain_hop_account_inactive');
+        }
     }
 
-    if (context.planned_account_id == null) {
-        // Network drop_off / non-request_pickup flows already required a
-        // supplied planned_account_id in resolveCreateShipmentContext, so
-        // a null here means the resolver has intentionally deferred
-        // planning (network request_pickup before provider resolution).
-        // Do not call getAccountById(null).
-        return;
-    }
+    if (context.partner_id) {
+        let partner;
+        try {
+            // Account-scoped: the partner must belong to the origin
+            // account (the creator). Local partners never grant standing
+            // and do not move shipment account responsibility.
+            partner = await partnersService.getPartnerById({
+                id: context.partner_id,
+                account_id: context.origin_account_id,
+            });
+        } catch (err) {
+            if (err && err.message === 'partner_not_found') {
+                throw new Error('shipment_routing_partner_not_found');
+            }
+            throw err;
+        }
 
-    const fulfillmentAccount = await accountsService.getAccountById(context.planned_account_id);
+        if (partner.is_active !== true) {
+            throw new Error('shipment_routing_partner_inactive');
+        }
 
-    if (!fulfillmentAccount) {
-        throw new Error('shipment_planned_account_not_found');
-    }
-
-    if (String(fulfillmentAccount.account_type) !== 'logistics') {
-        throw new Error('shipment_planned_account_not_logistics');
-    }
-
-    if (fulfillmentAccount.is_active !== true) {
-        throw new Error('shipment_planned_account_inactive');
+        // Coexistence rule: when both partner_id and a non-empty
+        // route_chain are supplied, the partner must record traceability
+        // for a local-partner selection that resolved to one of the route
+        // hops. Concretely: partner.linked_account_id must equal the
+        // account_id of one of the supplied hops.
+        if (hops.length > 0) {
+            const linked = partner.linked_account_id ? String(partner.linked_account_id) : null;
+            if (!linked) {
+                throw new Error('shipment_partner_route_chain_conflict');
+            }
+            const matches = hops.some((hop) => String(hop.account_id) === linked);
+            if (!matches) {
+                throw new Error('shipment_partner_route_chain_conflict');
+            }
+        }
     }
 }
 
@@ -376,27 +363,20 @@ function buildInitialCurrentHolder({ origin_account_id, acquired_at }) {
     };
 }
 
-function buildEffectiveCreatePayload(payload, { account }) {
-    const effectivePayload = { ...payload };
-
-    if (
-        String(account?.account_type || '') === 'customer'
-        && effectivePayload.fulfillment_type === 'network'
-        && effectivePayload.handover_method === 'request_pickup'
-        && Object.prototype.hasOwnProperty.call(effectivePayload, 'planned_account_id')
-    ) {
-        delete effectivePayload.planned_account_id;
-    }
-
-    return effectivePayload;
-}
-
 async function createShipment(payload, { created_by, account }) {
     if (!mongoose.isValidObjectId(created_by)) {
         throw new Error('shipment_created_by_invalid');
     }
 
-    const effectivePayload = buildEffectiveCreatePayload(payload, { account });
+    if (!account || !account._id) {
+        // Active account context is required for the create-time reporter
+        // anchor. We do NOT fall back to a planned account or any other
+        // shipment-internal id — every event command path must carry the
+        // active reporter explicitly.
+        throw new Error('shipment_legacy_lifecycle_unsupported');
+    }
+
+    const effectivePayload = payload;
 
     // delivery_type is required for ALL shipments (customer + logistics)
     // AND must be a valid enum value. Defensive: route validator catches
@@ -429,7 +409,6 @@ async function createShipment(payload, { created_by, account }) {
     }
 
     const context = resolveCreateShipmentContext(effectivePayload, { account });
-    await resolveOperatorAccountForNetworkRequestPickup(context);
 
     const senderPhone = ensureValidPhone(effectivePayload.sender.phone, 'shipment_sender_phone_invalid');
     const recipientPhone = ensureValidPhone(effectivePayload.recipient.phone, 'shipment_recipient_phone_invalid');
@@ -445,13 +424,15 @@ async function createShipment(payload, { created_by, account }) {
         }
     }
 
-    if (effectivePayload.delivery_type === 'pickup_location' && !effectivePayload.pickup_location_id) {
-        throw new Error('shipment_pickup_location_required');
-    }
-
+    // Pickup location is concrete-and-optional in v3 (see
+    // docs/architecture/shipment-routing-plan.md). When `partner_id` is
+    // set the local partner is the pickup/delivery party and
+    // pickup_location_id stays null. When a real-account route_chain hop
+    // is selected, downstream service code may auto-resolve a single
+    // city-matched location; that behavior is not in Phase 2 scope.
     await validateCity(context.from_city_id, 'shipment_from_city');
     await validateCity(effectivePayload.to_city_id, 'shipment_to_city');
-    await validateCreateAccounts(effectivePayload, context);
+    await validateCreateRouting(context);
 
     const packageType = await packageTypesService.getPackageTypeById(effectivePayload.package_type_id);
 
@@ -463,11 +444,11 @@ async function createShipment(payload, { created_by, account }) {
         throw new Error('shipment_package_type_inactive');
     }
 
-    // V3 Phase 1: sender is a person snapshot only (name, phone, optional
+    // V3: sender is a person snapshot only (name, phone, optional
     // contact_id / company_name / external_id). Account- and location-based
     // sender authority were retired; lifecycle authority comes from
-    // origin_account_id / current_account_id / planned_account_id and event
-    // reporting rules, not from the sender snapshot.
+    // origin_account_id, current_account_id, route_chain standing, and
+    // event reporting rules, not from the sender snapshot.
 
     const session = await mongoose.startSession();
 
@@ -536,7 +517,11 @@ async function createShipment(payload, { created_by, account }) {
                             handover_method: String(account?.account_type || '') === 'customer'
                                 ? effectivePayload.handover_method
                                 : null,
-                            pickup_location_id: effectivePayload.delivery_type === 'pickup_location' ? effectivePayload.pickup_location_id : null,
+                            // pickup_location_id is a concrete optional
+                            // location reference. Persist whatever the
+                            // payload supplied (validator already enforces
+                            // shape); local-partner pickup persists null.
+                            pickup_location_id: effectivePayload.pickup_location_id || null,
                             area: effectivePayload.area,
                             address: effectivePayload.address,
                             package_type_id: effectivePayload.package_type_id,
@@ -548,7 +533,12 @@ async function createShipment(payload, { created_by, account }) {
                             fulfillment_type: context.fulfillment_type ?? effectivePayload.fulfillment_type,
                             origin_account_id: context.origin_account_id,
                             current_account_id: context.current_account_id,
-                            planned_account_id: context.planned_account_id,
+                            // Account-backed routing: persist the resolved
+                            // hop list. Local/off-platform routing:
+                            // persist the partner reference. partner_id
+                            // grants no standing.
+                            route_chain: { hops: context.route_chain_hops || [] },
+                            partner_id: context.partner_id,
                             reference_number: effectivePayload.reference_number,
                             current_status: 'created',
                             current_holder: currentHolder,
@@ -580,7 +570,10 @@ async function createShipment(payload, { created_by, account }) {
                             to_holder: { ...currentHolder },
                             confirmation_state: 'confirmed',
                             initiated_by_user_id: created_by,
-                            reported_by_account_id: shipment.planned_account_id || null,
+                            // Reporter is the active account creating the
+                            // shipment. NEVER falls back to a planned
+                            // account or any other shipment-internal id.
+                            reported_by_account_id: String(account._id),
                         },
                         { session }
                     );
@@ -1385,14 +1378,25 @@ function resolveReceiveAtLocationControllingAccount(shipment, account) {
     throw new Error('shipment_holder_account_mismatch');
 }
 
-// Pickup-from-sender (Phase 5) controlling-account resolution.
+// Pickup-from-sender controlling-account resolution.
 //
 // Default rule: active account must equal current holder's account.
 //
-// Narrow exception: customer-created network + request_pickup shipments are
-// fulfilled by the configured planned account (operator/Shanoo by default).
-// In that case the active planned account may take custody from the
-// customer holder. Custody transitions to the planned account.
+// Narrow exception: customer-created network + request_pickup shipments
+// transfer custody from the customer (holder + origin) to the next
+// account-backed handler in the route. Per the routing plan, the next
+// handler is the expected route receiver — the first PENDING hop in
+// `route_chain.hops`. Only that hop may take custody at this step.
+//
+// Standing alone is intentionally NOT enough here:
+//   - completed hops keep route standing but never keep current-control.
+//   - active hops align with current_account_id and would already match
+//     the default rule if they were the holder; they don't bypass it
+//     through this exception.
+//   - non-expected pending hops (later in the route) don't get pickup
+//     until a prior hop completes.
+//   - cancelled hops grant nothing.
+//   - partner_id never grants standing or current-control.
 function resolvePickupFromSenderControllingAccount(shipment, account) {
     const activeAccountId = account?._id ? String(account._id) : null;
     const holderAccountId = shipment.current_holder?.account_id
@@ -1411,12 +1415,11 @@ function resolvePickupFromSenderControllingAccount(shipment, account) {
         && holderAccountId
         && shipment.origin_account_id
         && holderAccountId === String(shipment.origin_account_id)
-        && shipment.planned_account_id
         && activeAccountId
-        && activeAccountId === String(shipment.planned_account_id);
+        && isExpectedRouteReceiver(shipment, activeAccountId);
 
     if (isRequestPickupException) {
-        return String(shipment.planned_account_id);
+        return activeAccountId;
     }
 
     throw new Error('shipment_holder_account_mismatch');
@@ -1486,7 +1489,6 @@ async function unassignShipment(shipmentId, { account }) {
 
 async function listShipments({
     visibility_account_id,
-    planned_account_id,
     current_status,
     tracking_id,
     fulfillment_type,
@@ -1522,7 +1524,6 @@ async function listShipments({
     const { items, total } = await shipmentsRepository.listShipments({
         filters: {
             visibility_account_id,
-            planned_account_id,
             current_status,
             tracking_id,
             fulfillment_type,
@@ -1848,13 +1849,12 @@ async function performPickupAction(shipmentId, payload, context = {}) {
 // `docs/architecture/shipment-lifecycle-v3-phase-2a-event-command-plan.md`
 // it appends exactly one `shipment_events` row per accepted command and
 // does NOT compute or persist projection. It must not mutate
-// `current_status`, `current_holder`, `current_account_id`, or
-// `planned_account_id`.
+// `current_status`, `current_holder`, `current_account_id`, or `route_chain`.
 //
-// Account standing in Phase 2A comes ONLY from the shipment's account
-// responsibility fields (origin / current / planned). Sender / recipient
-// custody, contact identity, and company-name metadata never grant
-// command authority.
+// Account standing comes ONLY from origin / current / non-cancelled
+// route_chain hop accounts (see `shipment_route_chain.helpers`). Sender /
+// recipient custody, contact identity, partner_id, and company-name metadata
+// never grant command authority.
 
 const PHASE_2A_EVENT_TYPES_SET = new Set([
     'picked_up',
@@ -1971,17 +1971,14 @@ function buildHolderSnapshot(holder) {
     return snapshot;
 }
 
-// Active account has standing iff it matches one of the shipment's account
-// responsibility fields. Sender, recipient, contact, and company-name
-// references are intentionally not considered.
+// Active account has standing iff it is the origin, the current responsible
+// account, or appears as a non-cancelled hop in the route_chain. Delegates
+// to the centralized helper so every gate uses the same predicate.
+//
+// Sender, recipient, contact, partner_id, and company-name references are
+// intentionally not standing sources.
 function hasAccountStanding(shipment, accountId) {
-    if (!accountId) return false;
-    const target = String(accountId);
-    return [
-        shipment.origin_account_id,
-        shipment.current_account_id,
-        shipment.planned_account_id,
-    ].some((id) => id != null && String(id) === target);
+    return hasShipmentStandingHelper(shipment, accountId);
 }
 
 // V3 Phase 2A1 confirmation-state derivation — RECEIVING-SIDE rule.
@@ -2271,4 +2268,7 @@ module.exports = {
     deriveConfirmationState,
     actorMatchesHolder,
     activeActorIsReceivingSide,
+    // exposed for focused testing of the pickup-from-sender / request_pickup
+    // current-control rule (route_chain expected-receiver semantics).
+    resolvePickupFromSenderControllingAccount,
 };

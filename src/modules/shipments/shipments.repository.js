@@ -78,24 +78,20 @@ function buildSearchOrClauses(rawInput) {
 //
 // Account-standing visibility is non-negotiable for this list: a shipment
 // is visible only when the active account is one of origin_account_id /
-// current_account_id / planned_account_id. The caller (controller) is
-// responsible for resolving `visibility_account_id` from req.account._id —
-// this helper refuses to build a query without it so a missing-context bug
-// can never silently widen scope.
+// current_account_id / a non-cancelled route_chain hop account. The caller
+// (controller) is responsible for resolving `visibility_account_id` from
+// req.account._id — this helper refuses to build a query without it so a
+// missing-context bug can never silently widen scope.
 //
-// Client-supplied filters (origin/current/planned/holder ids, cities,
-// statuses, etc.) only narrow within the visibility scope; they cannot
-// broaden it because they apply alongside the visibility $or via $and.
+// Client-supplied filters (origin/current/holder ids, cities, statuses,
+// etc.) only narrow within the visibility scope; they cannot broaden it
+// because they apply alongside the visibility $or via $and.
 function buildListQuery(filters = {}) {
     if (!filters.visibility_account_id) {
         throw new Error('visibility_account_id is required to list shipments');
     }
 
     const query = {};
-
-    if (filters.planned_account_id) {
-        query.planned_account_id = filters.planned_account_id;
-    }
 
     if (filters.current_status) {
         const statuses = String(filters.current_status)
@@ -153,13 +149,27 @@ function buildListQuery(filters = {}) {
         query.status_reason_code = filters.status_reason_code;
     }
 
-    // Account-standing visibility $or. Note: current_holder.account_id is
-    // intentionally NOT included — holding custody is not a list visibility
-    // source. List standing comes from origin/current/planned only.
+    // Account-standing visibility $or. List standing comes from origin /
+    // current / non-cancelled route_chain hop only. `current_holder.account_id`
+    // is intentionally NOT a list visibility source (holding custody is
+    // not standing). `partner_id` is intentionally NOT a list visibility
+    // source (local/off-platform partners never grant standing).
+    //
+    // The hop clause uses $elemMatch so account_id and status apply to the
+    // SAME hop element — a shipment is not visible to account X just
+    // because some hop matches X and another (different) hop is
+    // non-cancelled.
     const visibilityOr = [
         { origin_account_id: filters.visibility_account_id },
         { current_account_id: filters.visibility_account_id },
-        { planned_account_id: filters.visibility_account_id },
+        {
+            'route_chain.hops': {
+                $elemMatch: {
+                    account_id: filters.visibility_account_id,
+                    status: { $ne: 'cancelled' },
+                },
+            },
+        },
     ];
 
     const searchOr = filters.q ? buildSearchOrClauses(filters.q) : [];
@@ -220,11 +230,11 @@ async function updateShipmentCustodyTransfer(id, { current_status, current_holde
 // V3 Phase 2B — projection persistence for the post-event recompute.
 // Updates ONLY the four projection fields. The $set object is built
 // from the explicit allowlist (PHASE_2B_PROJECTION_FIELDS) so the
-// caller cannot accidentally smuggle origin_account_id /
-// planned_account_id / sender / recipient / pricing / package /
-// fulfillment fields through this method. Session-aware so the
-// projection write happens in the same transaction as the event
-// append in shipments.service.recordShipmentEvent.
+// caller cannot accidentally smuggle origin_account_id / route_chain /
+// partner_id / sender / recipient / pricing / package / fulfillment
+// fields through this method. Session-aware so the projection write
+// happens in the same transaction as the event append in
+// shipments.service.recordShipmentEvent.
 async function updateShipmentProjection(
     id,
     { current_status, current_holder, current_account_id, last_event_at } = {},

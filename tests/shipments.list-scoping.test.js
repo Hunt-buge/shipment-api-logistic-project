@@ -3,11 +3,20 @@ const { buildListQuery } = require('../src/modules/shipments/shipments.repositor
 const ACTIVE_ACCOUNT = '507f1f77bcf86cd799439101';
 const OTHER_ACCOUNT = '507f1f77bcf86cd799439999';
 
+// Phase 2 visibility scope: origin_account_id, current_account_id, or any
+// non-cancelled route_chain.hops account. partner_id never grants standing.
 function visibilityOrFor(accountId) {
     return [
         { origin_account_id: accountId },
         { current_account_id: accountId },
-        { planned_account_id: accountId },
+        {
+            'route_chain.hops': {
+                $elemMatch: {
+                    account_id: accountId,
+                    status: { $ne: 'cancelled' },
+                },
+            },
+        },
     ];
 }
 
@@ -17,18 +26,36 @@ describe('buildListQuery — account-standing visibility scoping', () => {
         expect(() => buildListQuery({ to_city_id: 'whatever' })).toThrow(/visibility_account_id is required/);
     });
 
-    it('applies a top-level $or matching origin/current/planned for the active account', () => {
+    it('applies a top-level $or matching origin/current/non-cancelled route_chain hop for the active account', () => {
         const query = buildListQuery({ visibility_account_id: ACTIVE_ACCOUNT });
         expect(query.$or).toEqual(visibilityOrFor(ACTIVE_ACCOUNT));
         // No leftover $and when there is no search.
         expect(query.$and).toBeUndefined();
     });
 
-    it('does NOT include current_holder.account_id in the visibility set', () => {
+    it('does NOT include current_holder.account_id, partner_id, or planned_account_id in the visibility set', () => {
         const query = buildListQuery({ visibility_account_id: ACTIVE_ACCOUNT });
         const visibilityKeys = query.$or.map((clause) => Object.keys(clause)[0]);
-        expect(visibilityKeys).toEqual(['origin_account_id', 'current_account_id', 'planned_account_id']);
+        expect(visibilityKeys).toEqual([
+            'origin_account_id',
+            'current_account_id',
+            'route_chain.hops',
+        ]);
         expect(visibilityKeys).not.toContain('current_holder.account_id');
+        expect(visibilityKeys).not.toContain('partner_id');
+        expect(visibilityKeys).not.toContain('planned_account_id');
+    });
+
+    it('matches route_chain hops via $elemMatch so account_id and status apply to the SAME hop', () => {
+        const query = buildListQuery({ visibility_account_id: ACTIVE_ACCOUNT });
+        const hopClause = query.$or.find((clause) => 'route_chain.hops' in clause);
+        expect(hopClause).toBeTruthy();
+        expect(hopClause['route_chain.hops']).toEqual({
+            $elemMatch: {
+                account_id: ACTIVE_ACCOUNT,
+                status: { $ne: 'cancelled' },
+            },
+        });
     });
 
     describe('combining with existing exact filters', () => {

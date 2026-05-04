@@ -42,7 +42,6 @@ function buildShipment(overrides = {}) {
         handover_method: 'drop_off',
         origin_account_id: ACTIVE_ACCOUNT,
         current_account_id: ACTIVE_ACCOUNT,
-        planned_account_id: ACTIVE_ACCOUNT,
         current_holder: {
             holder_type: 'account',
             account_id: ACTIVE_ACCOUNT,
@@ -151,7 +150,6 @@ describe('resolveShipmentNextAction — Phase 1 (pickup-only)', () => {
             shipment: buildShipment({
                 origin_account_id: OTHER_ACCOUNT,
                 current_account_id: OTHER_ACCOUNT,
-                planned_account_id: OTHER_ACCOUNT,
             }),
             account: buildAccount(),
             user: { user_id: ADMIN_USER_ID },
@@ -167,7 +165,6 @@ describe('resolveShipmentNextAction — Phase 1 (pickup-only)', () => {
             shipment: buildShipment({
                 origin_account_id: OTHER_ACCOUNT,
                 current_account_id: OTHER_ACCOUNT,
-                planned_account_id: OTHER_ACCOUNT,
                 current_holder: { holder_type: 'account', account_id: ACTIVE_ACCOUNT },
             }),
             account: buildAccount(),
@@ -209,7 +206,6 @@ describe('resolveShipmentNextAction — Phase 1 (pickup-only)', () => {
             shipment: buildShipment({
                 origin_account_id: ACTIVE_ACCOUNT,
                 current_account_id: ACTIVE_ACCOUNT,
-                planned_account_id: ACTIVE_ACCOUNT,
                 current_holder: { holder_type: 'account', account_id: OTHER_ACCOUNT },
             }),
             account: buildAccount(),
@@ -396,7 +392,6 @@ describe('performPickupAction — Phase 1 orchestrator', () => {
             buildShipment({
                 origin_account_id: OTHER_ACCOUNT,
                 current_account_id: OTHER_ACCOUNT,
-                planned_account_id: OTHER_ACCOUNT,
             })
         );
 
@@ -422,7 +417,6 @@ describe('performPickupAction — Phase 1 orchestrator', () => {
             buildShipment({
                 origin_account_id: OTHER_ACCOUNT,
                 current_account_id: OTHER_ACCOUNT,
-                planned_account_id: OTHER_ACCOUNT,
                 current_holder: { holder_type: 'account', account_id: ACTIVE_ACCOUNT },
             })
         );

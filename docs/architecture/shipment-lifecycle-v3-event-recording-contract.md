@@ -223,7 +223,7 @@ Recording rules:
 Dependencies before complete:
 
 - Need v3 event command endpoint/service.
-- Need standing rule for planned account pickup, current account pickup, and origin-account pickup.
+- Need standing rule for pickup recording: origin account, current account, and non-cancelled route_chain hop standing per the route-chain plan.
 - Need decision on whether `unknown`/`unresolved` holders are supported in code.
 
 ### Event: `transferred`
@@ -334,7 +334,7 @@ Deferred event types:
 
 Deferred decisions:
 
-- return-standing rules for origin/current/planned accounts and any later explicitly designed authority model
+- return-standing rules per the route-chain plan (origin account, current account, and non-cancelled route_chain hop accounts) and any later explicitly designed authority model
 - valid return destination holders, including sender, origin account, and origin location
 - direct return behavior and `missing_return_start` warning semantics
 
