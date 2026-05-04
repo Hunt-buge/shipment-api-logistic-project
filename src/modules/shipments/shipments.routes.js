@@ -87,8 +87,8 @@ router.delete(
  *       `transferred`, `out_for_delivery`, `delivered`) and the two
  *       non-resolution confirmation states (`reported`, `confirmed`).
  *       Active account standing is enforced through `origin_account_id`,
- *       `current_account_id`, or `planned_account_id`. The endpoint does
- *       NOT mutate shipment projection fields.
+ *       `current_account_id`, or a non-cancelled `route_chain.hops[].account_id`.
+ *       The endpoint does NOT mutate shipment projection fields.
  *
  *       Allowed account roles: `admin`, `operations`, `driver`.
  *       `driver` is required so that Phase 2A1 receiving-side proof works:

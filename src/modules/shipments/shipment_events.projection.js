@@ -28,11 +28,12 @@
 //   "Holder movement to driver, location, partner, sender, or
 //   recipient does not by itself change account responsibility."
 //
-// planned_account_id is intentionally NOT in the projection — it is
-// an explicit planning decision, not derived from custody movement.
-// Same for origin_account_id, sender/recipient snapshots, pricing,
-// fulfillment, and package fields. The repository persistence layer
-// must enforce that allowlist.
+// route_chain and partner_id are intentionally NOT in the projection —
+// they are explicit routing decisions, not derived from custody movement.
+// Generic event projection must not infer or rewrite route planning. Same
+// for origin_account_id, sender/recipient snapshots, pricing, fulfillment,
+// and package fields. The repository persistence layer enforces that
+// allowlist.
 
 const PHASE_2B_PROJECTION_FIELDS = Object.freeze([
     'current_status',

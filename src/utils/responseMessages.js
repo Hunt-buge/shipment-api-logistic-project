@@ -143,6 +143,7 @@ function mapReadableMessage(key, locale) {
         'validation.shipment_lifecycle_field_missing': 'Shipment lifecycle fields are missing for assignment planning',
         'validation.shipment_fulfillment_type_invalid': 'Invalid fulfillment_type value',
         'validation.shipment_route_chain_invalid': 'route_chain must be an object with a hops array containing only valid hops',
+        'validation.shipment_routing_required': 'Shipment requires explicit account-backed route_chain or local partner_id',
         'validation.shipment_route_chain_too_many_hops': 'route_chain.hops exceeds the maximum supported hop count',
         'validation.shipment_route_chain_status_invalid': 'route_chain hop status must be pending, active, completed, or cancelled',
         'validation.shipment_route_chain_active_singleton_violation': 'route_chain may contain at most one active hop',
