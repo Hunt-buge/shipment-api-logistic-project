@@ -93,7 +93,10 @@ function buildShipment(overrides = {}) {
         fulfillment_type: 'network',
         origin_account_id: '507f1f77bcf86cd799439012',
         current_account_id: '507f1f77bcf86cd799439088',
-        planned_account_id: '507f1f77bcf86cd799439099',
+        // Default to an empty route_chain so each visibility test opts in
+        // explicitly via override. partner_id never grants standing.
+        route_chain: { hops: [] },
+        partner_id: null,
         reference_number: 'REF-1',
         current_status: 'in_transit',
         current_holder: {
@@ -160,7 +163,10 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                 driver_user_id: '507f1f77bcf86cd799439055',
                 assignment_type: 'delivery',
             },
-            planned_account_id: '507f1f77bcf86cd799439099',
+            // route_chain is part of the response shape; partner_id is too.
+            // planned_account_id never appears.
+            route_chain: { hops: [] },
+            partner_id: null,
             origin_account_id: '507f1f77bcf86cd799439012',
             current_account_id: '507f1f77bcf86cd799439088',
             pickup_location_id: '507f1f77bcf86cd799439024',
@@ -320,11 +326,13 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             });
         }
 
-        it('allows operator driver when active account matches planned_account_id', async () => {
+        it('allows account when active matches a non-cancelled route_chain hop', async () => {
             setupShipment({
                 origin_account_id: '507f1f77bcf86cd799439012',
                 current_account_id: '507f1f77bcf86cd799439088',
-                planned_account_id: '507f1f77bcf86cd799439099',
+                route_chain: {
+                    hops: [{ index: 0, account_id: '507f1f77bcf86cd799439099', status: 'pending' }],
+                },
                 current_holder: {
                     holder_type: 'account',
                     account_id: '507f1f77bcf86cd799439012',
@@ -346,7 +354,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             setupShipment({
                 origin_account_id: '507f1f77bcf86cd799439012',
                 current_account_id: '507f1f77bcf86cd799439088',
-                planned_account_id: '507f1f77bcf86cd799439077',
+                route_chain: { hops: [] },
                 current_holder: {
                     holder_type: 'account',
                     account_id: '507f1f77bcf86cd799439012',
@@ -368,7 +376,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             setupShipment({
                 origin_account_id: '507f1f77bcf86cd799439012',
                 current_account_id: '507f1f77bcf86cd799439088',
-                planned_account_id: '507f1f77bcf86cd799439099',
+                route_chain: { hops: [] },
                 current_holder: {
                     holder_type: 'location',
                     account_id: '507f1f77bcf86cd799439099',
@@ -389,7 +397,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             setupShipment({
                 origin_account_id: '507f1f77bcf86cd799439012',
                 current_account_id: '507f1f77bcf86cd799439088',
-                planned_account_id: '507f1f77bcf86cd799439077',
+                route_chain: { hops: [] },
                 current_holder: {
                     holder_type: 'account',
                     account_id: '507f1f77bcf86cd799439066',
@@ -410,7 +418,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             setupShipment({
                 origin_account_id: '507f1f77bcf86cd799439012',
                 current_account_id: '507f1f77bcf86cd799439088',
-                planned_account_id: '507f1f77bcf86cd799439099',
+                route_chain: { hops: [] },
                 current_holder: {
                     holder_type: 'location',
                     account_id: '507f1f77bcf86cd799439099',
@@ -482,7 +490,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                     handover_method: 'request_pickup',
                     origin_account_id: '507f1f77bcf86cd799439012',
                     current_account_id: '507f1f77bcf86cd799439088',
-                    planned_account_id: '507f1f77bcf86cd799439088',
+                    route_chain: { hops: [] },
                     current_holder: {
                         holder_type: 'driver',
                         account_id: '507f1f77bcf86cd799439012',
@@ -507,7 +515,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                     handover_method: 'request_pickup',
                     origin_account_id: '507f1f77bcf86cd799439012',
                     current_account_id: '507f1f77bcf86cd799439088',
-                    planned_account_id: '507f1f77bcf86cd799439088',
+                    route_chain: { hops: [] },
                     current_holder: {
                         holder_type: 'driver',
                         account_id: '507f1f77bcf86cd799439012',
@@ -531,7 +539,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                     handover_method: 'request_pickup',
                     origin_account_id: '507f1f77bcf86cd799439012',
                     current_account_id: '507f1f77bcf86cd799439088',
-                    planned_account_id: '507f1f77bcf86cd799439088',
+                    route_chain: { hops: [] },
                     current_holder: {
                         holder_type: 'driver',
                         account_id: '507f1f77bcf86cd799439012',
@@ -556,7 +564,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                     handover_method: 'request_pickup',
                     origin_account_id: '507f1f77bcf86cd799439012',
                     current_account_id: null,
-                    planned_account_id: '507f1f77bcf86cd799439012',
+                    route_chain: { hops: [] },
                     current_holder: {
                         holder_type: 'account',
                         account_id: '507f1f77bcf86cd799439012',
@@ -580,7 +588,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                     handover_method: 'drop_off',
                     origin_account_id: '507f1f77bcf86cd799439012',
                     current_account_id: '507f1f77bcf86cd799439088',
-                    planned_account_id: '507f1f77bcf86cd799439088',
+                    route_chain: { hops: [] },
                     current_holder: {
                         holder_type: 'account',
                         account_id: '507f1f77bcf86cd799439012',
@@ -604,7 +612,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                     handover_method: 'request_pickup',
                     origin_account_id: '507f1f77bcf86cd799439012',
                     current_account_id: '507f1f77bcf86cd799439088',
-                    planned_account_id: '507f1f77bcf86cd799439088',
+                    route_chain: { hops: [] },
                     current_holder: {
                         holder_type: 'driver',
                         account_id: '507f1f77bcf86cd799439012',
@@ -905,13 +913,17 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                     user_id: holder.user_id || null,
                     acquired_at: new Date('2026-01-01T00:00:00.000Z'),
                 },
-                planned_account_id: HOLDER_ACCOUNT_ID,
+                // Pending route_chain hop on the actor account so visibility
+                // is `context` via non-cancelled hop standing.
+                route_chain: {
+                    hops: [{ index: 0, account_id: HOLDER_ACCOUNT_ID, status: 'pending' }],
+                },
             });
         }
 
         beforeEach(() => {
-            // Active account matches planned_account_id from buildHolderShipment so
-            // visibility is `context`.
+            // Active account matches the route_chain hop in buildHolderShipment
+            // so visibility is `context`.
             mockActiveAccountId = HOLDER_ACCOUNT_ID;
         });
 

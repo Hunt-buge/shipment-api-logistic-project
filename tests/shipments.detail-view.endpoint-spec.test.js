@@ -1,9 +1,9 @@
 // GET /shipments/:id/view — account-scoped read-only product Shipment
 // Detail view. Locks in the strict-standing visibility rule;
-// standing comes from origin_account_id / current_account_id /
-// planned_account_id only. current_holder.account_id is NOT a visibility
-// source for this endpoint, and the network+request_pickup broad-read
-// exception used by the public tracking endpoint does NOT apply here.
+// standing comes from origin_account_id / current_account_id / a
+// non-cancelled `route_chain.hops[].account_id` only. current_holder
+// .account_id, partner_id, and the network+request_pickup broad-read
+// exception used by the public tracking endpoint do NOT apply here.
 //
 // Route-level role gate is requireAccountRoles(['admin','operations','driver'])
 // (matches /shipments/by-tracking/:tracking_id). Drivers can reach this
@@ -99,7 +99,8 @@ function buildShipment(overrides = {}) {
         fulfillment_type: 'network',
         origin_account_id: OTHER_ACCOUNT,
         current_account_id: OTHER_ACCOUNT,
-        planned_account_id: OTHER_ACCOUNT,
+        route_chain: { hops: [] },
+        partner_id: null,
         last_event_at: new Date('2026-01-01T02:00:00Z'),
         current_holder: {
             holder_type: 'location',
@@ -159,7 +160,7 @@ describe('GET /shipments/:id/view — role and standing gating', () => {
         setupResolved({
             origin_account_id: OTHER_ACCOUNT,
             current_account_id: OTHER_ACCOUNT,
-            planned_account_id: OTHER_ACCOUNT,
+            route_chain: { hops: [] },
         });
 
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
@@ -195,7 +196,18 @@ describe('GET /shipments/:id/view — strict-standing visibility', () => {
     test.each([
         ['origin_account_id', { origin_account_id: ACTIVE_ACCOUNT }],
         ['current_account_id', { current_account_id: ACTIVE_ACCOUNT }],
-        ['planned_account_id', { planned_account_id: ACTIVE_ACCOUNT }],
+        // Non-cancelled route_chain hops grant standing per the v3 routing
+        // plan. Pending, active, and completed hops are all valid; cancelled
+        // hops are not (covered separately below).
+        ['route_chain pending hop', {
+            route_chain: { hops: [{ index: 0, account_id: ACTIVE_ACCOUNT, status: 'pending' }] },
+        }],
+        ['route_chain active hop', {
+            route_chain: { hops: [{ index: 0, account_id: ACTIVE_ACCOUNT, status: 'active' }] },
+        }],
+        ['route_chain completed hop', {
+            route_chain: { hops: [{ index: 0, account_id: ACTIVE_ACCOUNT, status: 'completed' }] },
+        }],
     ])('returns Context view when %s matches the active account', async (_field, overrides) => {
         setupResolved(overrides);
 
@@ -224,7 +236,7 @@ describe('GET /shipments/:id/view — strict-standing visibility', () => {
         expect(JSON.stringify(response.body.data)).not.toContain(OTHER_ACCOUNT);
     });
 
-    it('returns 404 with no detail payload when none of origin/current/planned match', async () => {
+    it('returns 404 with no detail payload when no standing source matches', async () => {
         // Non-standing accounts must NOT receive Base View data from the
         // portal detail endpoint. Returning Base View here would turn the
         // endpoint into an existence/progress oracle for any internal id.
@@ -233,7 +245,7 @@ describe('GET /shipments/:id/view — strict-standing visibility', () => {
         setupResolved({
             origin_account_id: OTHER_ACCOUNT,
             current_account_id: OTHER_ACCOUNT,
-            planned_account_id: OTHER_ACCOUNT,
+            route_chain: { hops: [] },
         });
 
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
@@ -248,6 +260,35 @@ describe('GET /shipments/:id/view — strict-standing visibility', () => {
         expect(JSON.stringify(response.body)).not.toContain('Aleppo');
     });
 
+    it('returns 404 when the active account is ONLY a cancelled route_chain hop (cancelled hops grant nothing)', async () => {
+        setupResolved({
+            origin_account_id: OTHER_ACCOUNT,
+            current_account_id: OTHER_ACCOUNT,
+            route_chain: {
+                hops: [{ index: 0, account_id: ACTIVE_ACCOUNT, status: 'cancelled' }],
+            },
+        });
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(404);
+        expect(response.body.data).toBeUndefined();
+    });
+
+    it('returns 404 when partner_id matches but no other standing source does (partner_id never grants standing)', async () => {
+        setupResolved({
+            origin_account_id: OTHER_ACCOUNT,
+            current_account_id: OTHER_ACCOUNT,
+            route_chain: { hops: [] },
+            partner_id: ACTIVE_ACCOUNT,
+        });
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(404);
+        expect(response.body.data).toBeUndefined();
+    });
+
     it('returns 404 when current_holder.account_id matches but no standing field does', async () => {
         // Custody is operational, not list/detail standing. The detail
         // page must NOT grant access just because the active account is
@@ -256,7 +297,7 @@ describe('GET /shipments/:id/view — strict-standing visibility', () => {
         setupResolved({
             origin_account_id: OTHER_ACCOUNT,
             current_account_id: OTHER_ACCOUNT,
-            planned_account_id: OTHER_ACCOUNT,
+            route_chain: { hops: [] },
             current_holder: {
                 holder_type: 'account',
                 account_id: ACTIVE_ACCOUNT,
@@ -279,7 +320,7 @@ describe('GET /shipments/:id/view — strict-standing visibility', () => {
         setupResolved({
             origin_account_id: OTHER_ACCOUNT,
             current_account_id: OTHER_ACCOUNT,
-            planned_account_id: OTHER_ACCOUNT,
+            route_chain: { hops: [] },
             fulfillment_type: 'network',
             handover_method: 'request_pickup',
         });
@@ -413,7 +454,7 @@ describe('GET /shipments/:id/view — driver next_action coverage', () => {
         setupResolved({
             origin_account_id: OTHER_ACCOUNT,
             current_account_id: OTHER_ACCOUNT,
-            planned_account_id: OTHER_ACCOUNT,
+            route_chain: { hops: [] },
         });
         shipmentsService.resolveShipmentNextAction.mockReturnValue(null);
 

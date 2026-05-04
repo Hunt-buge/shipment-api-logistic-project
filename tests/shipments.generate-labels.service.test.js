@@ -129,7 +129,6 @@ describe.skip('shipments.service.generateLabels (Phase 7 label flow alignment)',
     it('rejects cancelled shipments', async () => {
         shipmentsRepository.findById.mockResolvedValue({
             _id: shipmentId,
-            planned_account_id: activeAccount._id,
             current_status: 'cancelled',
             package_count: 1,
         });
@@ -150,21 +149,12 @@ describe.skip('shipments.service.generateLabels (Phase 7 label flow alignment)',
         expect(labelLockRepository.acquireLock).not.toHaveBeenCalled();
     });
 
-    it('rejects shipments outside the active planned account context', async () => {
-        shipmentsRepository.findById.mockResolvedValue({
-            _id: shipmentId,
-            planned_account_id: '507f1f77bcf86cd7994390aa',
-            current_status: 'created',
-            package_count: 1,
-        });
-
-        await expect(
-            shipmentsService.generateLabels(shipmentId, { regenerate: false, generated_by, account: activeAccount })
-        ).rejects.toThrow('shipment_planned_account_context_mismatch');
-
-        expect(shipmentPackagesRepository.findByShipmentId).not.toHaveBeenCalled();
-        expect(labelLockRepository.releaseLock).toHaveBeenCalled();
-    });
+    // Phase 7 TODO: re-introduce a route-chain-era authorization test
+    // for label generation. The previous case rejected non-active-planned
+    // accounts via `shipment_planned_account_context_mismatch`; that key
+    // is retired with the planned-account routing model and the
+    // replacement (origin / current / non-cancelled route_chain hop
+    // standing) belongs in the Phase 7 label flow alignment.
 
     it('keeps label generation successful when preview upload fails', async () => {
         const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => { });
@@ -172,7 +162,6 @@ describe.skip('shipments.service.generateLabels (Phase 7 label flow alignment)',
         shipmentsRepository.findById.mockResolvedValue({
             _id: shipmentId,
             tracking_id: 'TRK-1001',
-            planned_account_id: activeAccount._id,
             current_status: 'created',
             package_count: 1,
             from_city_id: 'from-city',

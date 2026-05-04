@@ -448,7 +448,7 @@ describe('createShipment — reported_by_account_id uses active account, not any
 });
 
 describe('createShipment — logistics creator may persist an empty route_chain', () => {
-    it('logistics + private flow is allowed without route_chain or partner_id', async () => {
+    it('logistics + network with no route_chain or partner_id is allowed (logistics handles itself)', async () => {
         await shipmentsService.createShipment(
             basePayload({ fulfillment_type: 'network', handover_method: undefined }),
             {
@@ -461,5 +461,141 @@ describe('createShipment — logistics creator may persist an empty route_chain'
         expect(persisted.origin_account_id).toBe(ACTIVE_LOGISTICS_ID);
         expect(persisted.route_chain).toEqual({ hops: [] });
         expect(persisted.partner_id).toBeNull();
+    });
+});
+
+// Restored from the deleted shipments.create.service.test.js. These tests
+// pin still-valid create-service contract behavior that lives at the
+// service layer (not only the route validator).
+describe('createShipment — origin_account_id context mismatch', () => {
+    it('rejects when a customer payload supplies an origin_account_id different from the active account', async () => {
+        await expect(
+            shipmentsService.createShipment(
+                basePayload({ origin_account_id: '507f1f77bcf86cd7994390de' }),
+                {
+                    created_by: CREATED_BY_USER_ID,
+                    account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+                    // Use partner_id so the routing-required gate passes
+                    // and we exercise the origin mismatch path.
+                }
+            )
+        ).rejects.toThrow('shipment_origin_account_context_mismatch');
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('rejects when a logistics payload supplies an origin_account_id different from the active logistics account', async () => {
+        await expect(
+            shipmentsService.createShipment(
+                basePayload({
+                    fulfillment_type: 'network',
+                    handover_method: undefined,
+                    origin_account_id: '507f1f77bcf86cd7994390df',
+                }),
+                {
+                    created_by: CREATED_BY_USER_ID,
+                    account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+                }
+            )
+        ).rejects.toThrow('shipment_logistics_origin_account_mismatch');
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+});
+
+describe('createShipment — logistics fulfillment_type contract', () => {
+    it('rejects logistics create with fulfillment_type: private', async () => {
+        await expect(
+            shipmentsService.createShipment(
+                basePayload({ fulfillment_type: 'private', handover_method: undefined }),
+                {
+                    created_by: CREATED_BY_USER_ID,
+                    account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+                }
+            )
+        ).rejects.toThrow('shipment_logistics_fulfillment_type_must_be_network');
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+});
+
+describe('createShipment — delivery_type required at service level', () => {
+    it('rejects when delivery_type is missing (defensive against route validator bypass)', async () => {
+        const payload = basePayload();
+        delete payload.delivery_type;
+        await expect(
+            shipmentsService.createShipment(payload, {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+            })
+        ).rejects.toThrow('shipment_delivery_type_required');
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('rejects when delivery_type is an unsupported enum value', async () => {
+        await expect(
+            shipmentsService.createShipment(
+                basePayload({ delivery_type: 'banana' }),
+                {
+                    created_by: CREATED_BY_USER_ID,
+                    account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+                }
+            )
+        ).rejects.toThrow('shipment_delivery_type_required');
+    });
+});
+
+describe('createShipment — customer handover_method required at service level', () => {
+    it('rejects a customer create when handover_method is missing (defensive)', async () => {
+        const payload = basePayload({ partner_id: PARTNER_ID });
+        delete payload.handover_method;
+        await expect(
+            shipmentsService.createShipment(payload, {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+            })
+        ).rejects.toThrow('shipment_handover_method_required');
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('rejects a customer create when handover_method is an unsupported enum value', async () => {
+        await expect(
+            shipmentsService.createShipment(
+                basePayload({ handover_method: 'teleport', partner_id: PARTNER_ID }),
+                {
+                    created_by: CREATED_BY_USER_ID,
+                    account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+                }
+            )
+        ).rejects.toThrow('shipment_handover_method_required');
+    });
+});
+
+describe('createShipment — logistics handover_method normalization', () => {
+    it('persists handover_method as null for a logistics creator regardless of payload', async () => {
+        await shipmentsService.createShipment(
+            basePayload({
+                fulfillment_type: 'network',
+                handover_method: 'request_pickup',
+            }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+            }
+        );
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.handover_method).toBeNull();
+    });
+
+    it('persists handover_method as null for logistics even if the payload sends a junk value', async () => {
+        await shipmentsService.createShipment(
+            basePayload({
+                fulfillment_type: 'network',
+                handover_method: 'banana',
+            }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+            }
+        );
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.handover_method).toBeNull();
     });
 });

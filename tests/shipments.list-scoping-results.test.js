@@ -8,6 +8,10 @@
 // accidentally moved into a position where search OR widens scope), the
 // tests below would fail because the simulator interprets `$and` / `$or`
 // faithfully.
+//
+// Phase 2/3: visibility scope is origin_account_id, current_account_id,
+// or any non-cancelled `route_chain.hops` account. partner_id never
+// grants standing.
 
 jest.mock('../src/modules/shipments/shipments.model', () => ({
     find: jest.fn(),
@@ -18,8 +22,8 @@ const ShipmentsModel = require('../src/modules/shipments/shipments.model');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
 
 const ACTIVE = 'acct_active';
-const OTHER = 'acct_other';
-const THIRD = 'acct_third';
+const OTHER  = 'acct_other';
+const THIRD  = 'acct_third';
 
 function makeShipment(overrides) {
     return {
@@ -29,7 +33,9 @@ function makeShipment(overrides) {
         current_status: overrides.current_status || 'created',
         origin_account_id: overrides.origin_account_id || OTHER,
         current_account_id: overrides.current_account_id || OTHER,
-        planned_account_id: overrides.planned_account_id || OTHER,
+        // Phase 2: routing fields.
+        route_chain: overrides.route_chain || { hops: [] },
+        partner_id: overrides.partner_id ?? null,
         from_city_id: overrides.from_city_id || 'city_x',
         to_city_id: overrides.to_city_id || 'city_y',
         sender: overrides.sender || { name: 'Default Sender', phone: '+963900000000' },
@@ -41,18 +47,30 @@ function makeShipment(overrides) {
     };
 }
 
+// Convenience: build a hop-bearing route_chain visibility fixture.
+function withHops(hops) {
+    return { route_chain: { hops } };
+}
+
 // --- Minimal Mongo query interpreter -----------------------------------
 //
 // Supports the operators actually used by buildListQuery / buildSearchOrClauses:
 //   $or, $and  (recursive)
 //   $in        (array containment)
-//   $ne        (inequality, used for has_active_assignment)
+//   $ne        (inequality, used for has_active_assignment + hop status)
+//   $elemMatch (used for route_chain.hops visibility — match the SAME hop
+//               element, not "some hop matches account_id and some other hop
+//               matches non-cancelled status")
 //   RegExp values (for partial sender/recipient/phone/tracking matches)
 //   nested dotted paths (e.g. current_holder.holder_type)
 //   plain equality (string-vs-string with cast)
 //
 function getNested(doc, path) {
     return path.split('.').reduce((cur, key) => (cur != null ? cur[key] : undefined), doc);
+}
+
+function matchSubdoc(subdoc, criteria) {
+    return Object.entries(criteria).every(([key, value]) => matchValue(subdoc[key], value));
 }
 
 function matchValue(actual, expected) {
@@ -62,6 +80,9 @@ function matchValue(actual, expected) {
     if (expected !== null && typeof expected === 'object') {
         if ('$in' in expected) return expected.$in.includes(actual);
         if ('$ne' in expected) return actual !== expected.$ne;
+        if ('$elemMatch' in expected) {
+            return Array.isArray(actual) && actual.some((el) => matchSubdoc(el, expected.$elemMatch));
+        }
     }
     if (expected === null || actual === null || actual === undefined) {
         return actual === expected;
@@ -114,10 +135,10 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
         jest.clearAllMocks();
     });
 
-    describe('three account-standing fields each grant visibility', () => {
+    describe('origin_account_id and current_account_id each grant visibility', () => {
         it('returns the shipment when active account matches origin_account_id only', async () => {
             installFixtures([
-                makeShipment({ _id: 'A', origin_account_id: ACTIVE, current_account_id: OTHER, planned_account_id: OTHER }),
+                makeShipment({ _id: 'A', origin_account_id: ACTIVE, current_account_id: OTHER }),
             ]);
             const { items, total } = await shipmentsRepository.listShipments({
                 filters: { visibility_account_id: ACTIVE },
@@ -128,7 +149,7 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
 
         it('returns the shipment when active account matches current_account_id only', async () => {
             installFixtures([
-                makeShipment({ _id: 'B', origin_account_id: OTHER, current_account_id: ACTIVE, planned_account_id: OTHER }),
+                makeShipment({ _id: 'B', origin_account_id: OTHER, current_account_id: ACTIVE }),
             ]);
             const { items, total } = await shipmentsRepository.listShipments({
                 filters: { visibility_account_id: ACTIVE },
@@ -136,23 +157,139 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
             expect(items.map((row) => row._id)).toEqual(['B']);
             expect(total).toBe(1);
         });
+    });
 
-        it('returns the shipment when active account matches planned_account_id only', async () => {
+    describe('non-cancelled route_chain hop accounts grant visibility', () => {
+        it('returns the shipment when active account is a pending hop', async () => {
             installFixtures([
-                makeShipment({ _id: 'C', origin_account_id: OTHER, current_account_id: OTHER, planned_account_id: ACTIVE }),
+                makeShipment({
+                    _id: 'PENDING_HOP',
+                    origin_account_id: OTHER,
+                    current_account_id: OTHER,
+                    ...withHops([{ index: 0, account_id: ACTIVE, status: 'pending' }]),
+                }),
             ]);
             const { items, total } = await shipmentsRepository.listShipments({
                 filters: { visibility_account_id: ACTIVE },
             });
-            expect(items.map((row) => row._id)).toEqual(['C']);
+            expect(items.map((row) => row._id)).toEqual(['PENDING_HOP']);
             expect(total).toBe(1);
+        });
+
+        it('returns the shipment when active account is an active hop', async () => {
+            installFixtures([
+                makeShipment({
+                    _id: 'ACTIVE_HOP',
+                    origin_account_id: OTHER,
+                    current_account_id: OTHER,
+                    ...withHops([{ index: 0, account_id: ACTIVE, status: 'active' }]),
+                }),
+            ]);
+            const { items, total } = await shipmentsRepository.listShipments({
+                filters: { visibility_account_id: ACTIVE },
+            });
+            expect(items.map((row) => row._id)).toEqual(['ACTIVE_HOP']);
+            expect(total).toBe(1);
+        });
+
+        it('returns the shipment when active account is a completed hop (route standing retained)', async () => {
+            installFixtures([
+                makeShipment({
+                    _id: 'COMPLETED_HOP',
+                    origin_account_id: OTHER,
+                    current_account_id: OTHER,
+                    ...withHops([{ index: 0, account_id: ACTIVE, status: 'completed' }]),
+                }),
+            ]);
+            const { items, total } = await shipmentsRepository.listShipments({
+                filters: { visibility_account_id: ACTIVE },
+            });
+            expect(items.map((row) => row._id)).toEqual(['COMPLETED_HOP']);
+            expect(total).toBe(1);
+        });
+
+        it('hides the shipment when active account appears ONLY as a cancelled hop', async () => {
+            installFixtures([
+                makeShipment({
+                    _id: 'CANCELLED_ONLY',
+                    origin_account_id: OTHER,
+                    current_account_id: OTHER,
+                    ...withHops([{ index: 0, account_id: ACTIVE, status: 'cancelled' }]),
+                }),
+            ]);
+            const { items, total } = await shipmentsRepository.listShipments({
+                filters: { visibility_account_id: ACTIVE },
+            });
+            expect(items).toEqual([]);
+            expect(total).toBe(0);
+        });
+
+        it('returns the shipment when active account has both a cancelled hop and a non-cancelled hop ($elemMatch ensures account_id+status apply to the SAME hop)', async () => {
+            installFixtures([
+                makeShipment({
+                    _id: 'BOTH_HOPS',
+                    origin_account_id: OTHER,
+                    current_account_id: OTHER,
+                    ...withHops([
+                        { index: 0, account_id: ACTIVE, status: 'cancelled' },
+                        { index: 1, account_id: ACTIVE, status: 'pending' },
+                    ]),
+                }),
+            ]);
+            const { items, total } = await shipmentsRepository.listShipments({
+                filters: { visibility_account_id: ACTIVE },
+            });
+            expect(items.map((row) => row._id)).toEqual(['BOTH_HOPS']);
+            expect(total).toBe(1);
+        });
+
+        it('hides the shipment when active account is the cancelled hop and ANOTHER account is the pending hop ($elemMatch ensures the SAME hop matches both criteria)', async () => {
+            installFixtures([
+                makeShipment({
+                    _id: 'WRONG_HOP_PAIR',
+                    origin_account_id: OTHER,
+                    current_account_id: OTHER,
+                    ...withHops([
+                        { index: 0, account_id: ACTIVE, status: 'cancelled' },
+                        { index: 1, account_id: OTHER,  status: 'pending' },
+                    ]),
+                }),
+            ]);
+            const { items, total } = await shipmentsRepository.listShipments({
+                filters: { visibility_account_id: ACTIVE },
+            });
+            expect(items).toEqual([]);
+            expect(total).toBe(0);
+        });
+    });
+
+    describe('partner_id never grants visibility (local/off-platform)', () => {
+        it('hides the shipment whose ONLY connection to the active account is partner_id', async () => {
+            installFixtures([
+                makeShipment({
+                    _id: 'PARTNER_ONLY',
+                    origin_account_id: OTHER,
+                    current_account_id: OTHER,
+                    partner_id: ACTIVE,
+                }),
+            ]);
+            const { items, total } = await shipmentsRepository.listShipments({
+                filters: { visibility_account_id: ACTIVE },
+            });
+            expect(items).toEqual([]);
+            expect(total).toBe(0);
         });
     });
 
     describe('out-of-scope shipments must not surface', () => {
-        it('hides a shipment when none of the three account-standing fields match', async () => {
+        it('hides a shipment when none of the visibility sources match', async () => {
             installFixtures([
-                makeShipment({ _id: 'OUT', origin_account_id: OTHER, current_account_id: OTHER, planned_account_id: OTHER }),
+                makeShipment({
+                    _id: 'OUT',
+                    origin_account_id: OTHER,
+                    current_account_id: OTHER,
+                    ...withHops([{ index: 0, account_id: OTHER, status: 'active' }]),
+                }),
             ]);
             const { items, total } = await shipmentsRepository.listShipments({
                 filters: { visibility_account_id: ACTIVE },
@@ -170,7 +307,6 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
                     _id: 'HOLDER_ONLY',
                     origin_account_id: OTHER,
                     current_account_id: OTHER,
-                    planned_account_id: OTHER,
                     current_holder: { holder_type: 'account', account_id: ACTIVE },
                 }),
             ]);
@@ -187,7 +323,6 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
                     _id: 'SEARCH_LEAK',
                     origin_account_id: OTHER,
                     current_account_id: OTHER,
-                    planned_account_id: OTHER,
                     sender: { name: 'Layla Aleppo', phone: '+963900000000' },
                     recipient: { name: 'Layla Damascus', phone: '+963900000001' },
                 }),
@@ -213,7 +348,6 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
                     _id: 'PHONE_LEAK',
                     origin_account_id: OTHER,
                     current_account_id: OTHER,
-                    planned_account_id: OTHER,
                     sender: { name: 'X', phone: '+963900555000' },
                     recipient: { name: 'Y', phone: '+963900555111' },
                 }),
@@ -231,7 +365,6 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
                     _id: 'STATUS_LEAK',
                     origin_account_id: OTHER,
                     current_account_id: OTHER,
-                    planned_account_id: OTHER,
                     current_status: 'in_transit',
                 }),
                 makeShipment({
@@ -253,12 +386,13 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
                     _id: 'CITY_LEAK',
                     origin_account_id: OTHER,
                     current_account_id: OTHER,
-                    planned_account_id: OTHER,
                     to_city_id: 'city_target',
                 }),
                 makeShipment({
                     _id: 'IN_SCOPE',
-                    planned_account_id: ACTIVE,
+                    origin_account_id: OTHER,
+                    current_account_id: OTHER,
+                    ...withHops([{ index: 0, account_id: ACTIVE, status: 'pending' }]),
                     to_city_id: 'city_target',
                 }),
             ]);
@@ -275,20 +409,36 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
             installFixtures([
                 makeShipment({ _id: 'IN_1', origin_account_id: ACTIVE }),
                 makeShipment({ _id: 'IN_2', current_account_id: ACTIVE }),
-                makeShipment({ _id: 'IN_3', planned_account_id: ACTIVE }),
-                // Five out-of-scope shipments, including some whose holder
-                // matches the active account (still must not count).
-                makeShipment({ _id: 'OUT_1', origin_account_id: OTHER, current_account_id: OTHER, planned_account_id: OTHER }),
-                makeShipment({ _id: 'OUT_2', origin_account_id: OTHER, current_account_id: OTHER, planned_account_id: OTHER }),
+                makeShipment({
+                    _id: 'IN_3',
+                    origin_account_id: OTHER,
+                    current_account_id: OTHER,
+                    ...withHops([{ index: 0, account_id: ACTIVE, status: 'pending' }]),
+                }),
+                // Out-of-scope shipments. Includes a holder-only,
+                // partner_id-only, and cancelled-hop-only shipment to lock
+                // in the negative cases.
+                makeShipment({ _id: 'OUT_1', origin_account_id: OTHER, current_account_id: OTHER }),
+                makeShipment({ _id: 'OUT_2', origin_account_id: OTHER, current_account_id: OTHER }),
                 makeShipment({
                     _id: 'OUT_HOLDER',
                     origin_account_id: OTHER,
                     current_account_id: OTHER,
-                    planned_account_id: OTHER,
                     current_holder: { holder_type: 'account', account_id: ACTIVE },
                 }),
-                makeShipment({ _id: 'OUT_3', origin_account_id: THIRD, current_account_id: THIRD, planned_account_id: THIRD }),
-                makeShipment({ _id: 'OUT_4', origin_account_id: THIRD, current_account_id: THIRD, planned_account_id: THIRD }),
+                makeShipment({
+                    _id: 'OUT_PARTNER',
+                    origin_account_id: OTHER,
+                    current_account_id: OTHER,
+                    partner_id: ACTIVE,
+                }),
+                makeShipment({
+                    _id: 'OUT_CANCELLED_HOP',
+                    origin_account_id: OTHER,
+                    current_account_id: OTHER,
+                    ...withHops([{ index: 0, account_id: ACTIVE, status: 'cancelled' }]),
+                }),
+                makeShipment({ _id: 'OUT_3', origin_account_id: THIRD, current_account_id: THIRD }),
             ]);
 
             const { items, total } = await shipmentsRepository.listShipments({
@@ -316,7 +466,6 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
                     _id: 'OUT_HIT',
                     origin_account_id: OTHER,
                     current_account_id: OTHER,
-                    planned_account_id: OTHER,
                     sender: { name: 'Layla', phone: '+963900333000' },
                 }),
             ]);
@@ -337,7 +486,6 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
                     _id: 'TARGET',
                     origin_account_id: OTHER,
                     current_account_id: OTHER,
-                    planned_account_id: OTHER,
                 }),
                 makeShipment({
                     _id: 'IN_SCOPE',
@@ -352,7 +500,7 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
                 },
             });
 
-            // origin=OTHER AND (origin=ACTIVE OR current=ACTIVE OR planned=ACTIVE)
+            // origin=OTHER AND (origin=ACTIVE OR current=ACTIVE OR non-cancelled hop=ACTIVE)
             // No shipment satisfies both → empty result, scoped total.
             expect(items).toEqual([]);
             expect(total).toBe(0);
@@ -364,13 +512,11 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
                     _id: 'BOTH_ACTIVE',
                     origin_account_id: ACTIVE,
                     current_account_id: ACTIVE,
-                    planned_account_id: ACTIVE,
                 }),
                 makeShipment({
                     _id: 'CURRENT_ONLY',
                     origin_account_id: OTHER,
                     current_account_id: ACTIVE,
-                    planned_account_id: OTHER,
                 }),
             ]);
 

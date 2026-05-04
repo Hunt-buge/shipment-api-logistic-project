@@ -51,7 +51,12 @@ const locationsRepository = require('../src/modules/locations/locations.reposito
 const SHIPMENT_ID = '507f1f77bcf86cd799439030';
 const ORIGIN_ACCOUNT_ID = '507f1f77bcf86cd799439001';
 const CURRENT_ACCOUNT_ID = '507f1f77bcf86cd799439002';
-const PLANNED_ACCOUNT_ID = '507f1f77bcf86cd799439003';
+// Route-chain hop accounts. Pending/active/completed hops grant standing;
+// cancelled hops do not. partner_id never grants standing.
+const HOP_PENDING_ID = '507f1f77bcf86cd799439003';
+const HOP_ACTIVE_ID = '507f1f77bcf86cd799439004';
+const HOP_COMPLETED_ID = '507f1f77bcf86cd799439005';
+const HOP_CANCELLED_ID = '507f1f77bcf86cd799439006';
 const UNRELATED_ACCOUNT_ID = '507f1f77bcf86cd799439999';
 const USER_ID = '507f1f77bcf86cd799439010';
 const DRIVER_USER_ID = '507f1f77bcf86cd799439011';
@@ -71,7 +76,18 @@ function buildShipment(overrides = {}) {
         _id: SHIPMENT_ID,
         origin_account_id: ORIGIN_ACCOUNT_ID,
         current_account_id: CURRENT_ACCOUNT_ID,
-        planned_account_id: PLANNED_ACCOUNT_ID,
+        // Default route_chain mixes statuses so standing-source tests
+        // can pick any hop status. partner_id is set but never grants
+        // standing.
+        route_chain: {
+            hops: [
+                { index: 0, account_id: HOP_COMPLETED_ID, status: 'completed' },
+                { index: 1, account_id: HOP_ACTIVE_ID,    status: 'active' },
+                { index: 2, account_id: HOP_PENDING_ID,   status: 'pending' },
+                { index: 3, account_id: HOP_CANCELLED_ID, status: 'cancelled' },
+            ],
+        },
+        partner_id: PARTNER_ID,
         current_status: 'in_transit',
         current_holder: { holder_type: 'account', account_id: ORIGIN_ACCOUNT_ID },
         ...overrides,
@@ -373,13 +389,39 @@ describe('shipments.service.recordShipmentEvent — V3 Phase 2A', () => {
             ).resolves.toBeTruthy();
         });
 
-        it('accepts active account matching planned_account_id', async () => {
+        it('accepts active account matching a pending route_chain hop', async () => {
             await expect(
-                shipmentsService.recordShipmentEvent(SHIPMENT_ID, buildPickedUpPayload(), buildContext(PLANNED_ACCOUNT_ID)),
+                shipmentsService.recordShipmentEvent(SHIPMENT_ID, buildPickedUpPayload(), buildContext(HOP_PENDING_ID)),
             ).resolves.toBeTruthy();
         });
 
-        it('rejects active account that matches none of origin/current/planned', async () => {
+        it('accepts active account matching an active route_chain hop', async () => {
+            await expect(
+                shipmentsService.recordShipmentEvent(SHIPMENT_ID, buildPickedUpPayload(), buildContext(HOP_ACTIVE_ID)),
+            ).resolves.toBeTruthy();
+        });
+
+        it('accepts active account matching a completed route_chain hop (route standing retained for event recording)', async () => {
+            await expect(
+                shipmentsService.recordShipmentEvent(SHIPMENT_ID, buildPickedUpPayload(), buildContext(HOP_COMPLETED_ID)),
+            ).resolves.toBeTruthy();
+        });
+
+        it('rejects active account whose ONLY connection is a cancelled route_chain hop', async () => {
+            await expect(
+                shipmentsService.recordShipmentEvent(SHIPMENT_ID, buildPickedUpPayload(), buildContext(HOP_CANCELLED_ID)),
+            ).rejects.toThrow('shipment_event_no_standing');
+
+            expect(shipmentEventsRepository.createShipmentEvent).not.toHaveBeenCalled();
+        });
+
+        it('rejects active account that matches partner_id only (partner_id never grants standing)', async () => {
+            await expect(
+                shipmentsService.recordShipmentEvent(SHIPMENT_ID, buildPickedUpPayload(), buildContext(PARTNER_ID)),
+            ).rejects.toThrow('shipment_event_no_standing');
+        });
+
+        it('rejects active account that matches no standing source', async () => {
             await expect(
                 shipmentsService.recordShipmentEvent(SHIPMENT_ID, buildPickedUpPayload(), buildContext(UNRELATED_ACCOUNT_ID)),
             ).rejects.toThrow('shipment_event_no_standing');
@@ -391,7 +433,8 @@ describe('shipments.service.recordShipmentEvent — V3 Phase 2A', () => {
             shipmentsRepository.findById.mockResolvedValue(buildShipment({
                 origin_account_id: ORIGIN_ACCOUNT_ID,
                 current_account_id: null,
-                planned_account_id: null,
+                route_chain: { hops: [] },
+                partner_id: null,
                 sender: { name: 'S', phone: '+963900000000', contact_id: CONTACT_ID },
                 recipient: { name: 'R', phone: '+963900000001', contact_id: CONTACT_ID },
             }));
@@ -402,16 +445,16 @@ describe('shipments.service.recordShipmentEvent — V3 Phase 2A', () => {
             ).rejects.toThrow('shipment_event_no_standing');
         });
 
-        // V3 planned-account semantics: planned_account_id is nullable
-        // and only populated by an explicit planning decision. A creator
-        // (origin account) must still have standing when planned_account_id
-        // is null. Locks in that hasAccountStanding correctly skips null
-        // candidates and does not break origin standing.
-        it('grants origin account standing when planned_account_id is null', async () => {
+        // Origin account always has standing even on a shipment with no
+        // current_account_id and no route_chain hops. Locks in that
+        // hasAccountStanding correctly handles the empty-routing case
+        // and does not break origin standing.
+        it('grants origin account standing when route_chain is empty and current_account_id is null', async () => {
             shipmentsRepository.findById.mockResolvedValue(buildShipment({
                 origin_account_id: ORIGIN_ACCOUNT_ID,
                 current_account_id: null,
-                planned_account_id: null,
+                route_chain: { hops: [] },
+                partner_id: null,
             }));
 
             await expect(
@@ -421,11 +464,12 @@ describe('shipments.service.recordShipmentEvent — V3 Phase 2A', () => {
             expect(shipmentEventsRepository.createShipmentEvent).toHaveBeenCalledTimes(1);
         });
 
-        it('rejects unrelated account when planned_account_id is null (null is not a wildcard)', async () => {
+        it('rejects unrelated account when route_chain is empty and current_account_id is null (no wildcard)', async () => {
             shipmentsRepository.findById.mockResolvedValue(buildShipment({
                 origin_account_id: ORIGIN_ACCOUNT_ID,
                 current_account_id: null,
-                planned_account_id: null,
+                route_chain: { hops: [] },
+                partner_id: null,
             }));
 
             await expect(
@@ -849,7 +893,7 @@ describe('shipments.service.recordShipmentEvent — V3 Phase 2A', () => {
                     {
                         event_type: 'picked_up',
                         from_holder: SENDER_HOLDER,
-                        to_holder: { holder_type: 'account', account_id: PLANNED_ACCOUNT_ID },
+                        to_holder: { holder_type: 'account', account_id: HOP_PENDING_ID },
                     },
                     ctx({ accountId: ORIGIN_ACCOUNT_ID }),
                 );

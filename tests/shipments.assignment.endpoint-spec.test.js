@@ -80,7 +80,8 @@ describe('shipment assignment endpoints Phase 4', () => {
         fulfillment_type: 'private',
         origin_account_id: accountId,
         current_account_id: null,
-        planned_account_id: accountId,
+        route_chain: { hops: [] },
+        partner_id: null,
         reference_number: null,
         current_status: 'in_transit',
         current_holder: {

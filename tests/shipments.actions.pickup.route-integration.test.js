@@ -107,7 +107,6 @@ function buildShipmentInPickupState() {
         handover_method: 'drop_off',
         origin_account_id: ACTIVE_ACCOUNT,
         current_account_id: ACTIVE_ACCOUNT,
-        planned_account_id: ACTIVE_ACCOUNT,
         current_holder: {
             holder_type: 'account',
             account_id: ACTIVE_ACCOUNT,

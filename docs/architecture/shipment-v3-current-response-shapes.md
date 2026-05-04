@@ -56,7 +56,16 @@ Used by:
     "fulfillment_type": "network | private",
     "origin_account_id": "account_id",
     "current_account_id": "account_id_or_null",
-    "planned_account_id": "account_id_or_null",
+    "route_chain": {
+      "hops": [
+        {
+          "index": 0,
+          "account_id": "account_id",
+          "status": "pending | active | completed | cancelled"
+        }
+      ]
+    },
+    "partner_id": "partner_id_or_null",
     "reference_number": "reference or null",
     "current_status": "created | awaiting_pickup | in_transit | ready_for_pickup | out_for_delivery | delivery_failed | delivered | returning | returned | cancelled",
     "current_holder": {
@@ -103,6 +112,9 @@ Current details:
 - There is no `owner_account_id`, `operator_account_id`, or `fulfillment_account_id` in this formatted response.
 - `fulfillment_type` still exists as a shipment business mode field.
 - `current_holder` may contain nullable fields that do not apply to its `holder_type`.
+- `route_chain.hops[]` is the account-backed routing chain. Pending / active / completed hops grant route standing; cancelled hops grant nothing. The hop limit is backend product policy and is intentionally NOT exposed (no `route_chain.max_hops`).
+- `partner_id` is a local/off-platform partner reference. It never grants Shanoo account standing.
+- `planned_account_id` is retired — it does not appear in any shipment response.
 
 ## 2. List Shipments Response
 
@@ -135,9 +147,18 @@ Used by list shipments.
         "assigned_at": "ISO date"
       },
       "fulfillment_type": "network | private",
-      "planned_account_id": "account_id_or_null",
       "origin_account_id": "account_id_or_null",
       "current_account_id": "account_id_or_null",
+      "route_chain": {
+        "hops": [
+          {
+            "index": 0,
+            "account_id": "account_id",
+            "status": "pending | active | completed | cancelled"
+          }
+        ]
+      },
+      "partner_id": "partner_id_or_null",
       "pickup_location_id": "location_id_or_null",
       "status_reason_code": "reason_or_null",
       "last_event_at": "ISO date or null",
