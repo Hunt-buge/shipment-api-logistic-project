@@ -141,6 +141,7 @@ function mapCreateErrors(error) {
         shipment_pickup_location_account_mismatch: messageKeys.validation.shipmentPickupLocationAccountMismatch,
         shipment_pickup_location_inactive: messageKeys.validation.shipmentPickupLocationInactive,
         shipment_pickup_location_city_mismatch: messageKeys.validation.shipmentPickupLocationCityMismatch,
+        shipment_pickup_location_local_partner_forbidden: messageKeys.validation.shipmentPickupLocationLocalPartnerForbidden,
         // Sender account/location operational error mappings were retired
         // in v3 Phase 1 along with the sender-as-operational-actor model.
         // Sender is now a person snapshot only; the validator rejects

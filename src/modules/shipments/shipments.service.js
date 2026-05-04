@@ -229,7 +229,7 @@ function resolveCreateShipmentContext(payload, { account }) {
 // Validate route participants at the service layer. The route validator
 // rejects bad shapes; this validates referential integrity and the
 // route_chain × partner_id coexistence rule.
-async function validateCreateRouting(context) {
+async function validateCreateRouting(context, payload) {
     if (context._is_logistics_context) {
         const originAccount = await accountsService.getAccountById(context.origin_account_id);
         if (!originAccount) {
@@ -278,6 +278,20 @@ async function validateCreateRouting(context) {
         // hops. Concretely: partner.linked_account_id must equal the
         // account_id of one of the supplied hops.
         if (hops.length > 0) {
+            // Pickup-location carve-out: cancelled hops grant no routing
+            // eligibility, so partner_id + all-cancelled hops + a supplied
+            // pickup_location_id is local/off-platform partner pickup
+            // routing — surface the specific local_partner_forbidden error
+            // instead of the generic coexistence conflict.
+            const nonCancelledHops = hops.filter((hop) => hop && hop.status !== 'cancelled');
+            if (
+                payload
+                && payload.pickup_location_id
+                && nonCancelledHops.length === 0
+            ) {
+                throw new Error('shipment_pickup_location_local_partner_forbidden');
+            }
+
             const linked = partner.linked_account_id ? String(partner.linked_account_id) : null;
             if (!linked) {
                 throw new Error('shipment_partner_route_chain_conflict');
@@ -287,6 +301,78 @@ async function validateCreateRouting(context) {
                 throw new Error('shipment_partner_route_chain_conflict');
             }
         }
+    }
+
+    if (payload && payload.pickup_location_id) {
+        await validateCreatePickupLocation(context, payload);
+    }
+}
+
+// pickup_location_id business validation (see shipment-routing-plan.md
+// "Pickup Location Rules"). Runs only when the create payload supplied a
+// pickup_location_id; absence is allowed and validated by other rules.
+//
+// Rules:
+//   1. The location must exist.
+//   2. The location must be active.
+//   3. The location's destination/city must match payload.to_city_id.
+//      A missing/null location.destination_id rejects.
+//   4. Local/off-platform partner routing (partner_id only, no
+//      non-cancelled account-backed hops) MUST reject pickup_location_id —
+//      the local partner itself is the pickup party. Cancelled hops never
+//      grant route eligibility, so a partner_id with all-cancelled hops is
+//      treated as local-partner-only routing.
+//   5. The location must belong to a routing-eligible account:
+//        - If route_chain has non-cancelled hops: any of those hop
+//          account_ids may own the location.
+//        - Logistics-origin self-handling (no non-cancelled hops AND no
+//          partner_id, on a logistics-context create): the origin account
+//          may own the location.
+//      Customer-origin self-handling is intentionally NOT permitted here:
+//      a customer account never operates as the logistics handler, so
+//      "no usable routing" must reject rather than silently fall back to
+//      the customer origin.
+async function validateCreatePickupLocation(context, payload) {
+    const location = await locationsRepository.findById(payload.pickup_location_id);
+    if (!location) {
+        throw new Error('shipment_pickup_location_not_found');
+    }
+
+    if (location.is_active !== true) {
+        throw new Error('shipment_pickup_location_inactive');
+    }
+
+    const locationCityId = location.destination_id ? String(location.destination_id) : null;
+    const toCityId = payload.to_city_id ? String(payload.to_city_id) : null;
+    if (!locationCityId || !toCityId || locationCityId !== toCityId) {
+        throw new Error('shipment_pickup_location_city_mismatch');
+    }
+
+    const hops = context.route_chain_hops || [];
+    const accountBackedHopIds = hops
+        .filter((hop) => hop && hop.status !== 'cancelled')
+        .map((hop) => String(hop.account_id));
+
+    // Local/off-platform partner routing: partner_id selected with no
+    // non-cancelled hops. The local partner is the pickup party — a
+    // pickup_location_id makes no sense and is rejected.
+    if (context.partner_id && accountBackedHopIds.length === 0) {
+        throw new Error('shipment_pickup_location_local_partner_forbidden');
+    }
+
+    const allowedAccountIds = new Set(accountBackedHopIds);
+    if (allowedAccountIds.size === 0 && context._is_logistics_context === true) {
+        // Logistics self-handling: no non-cancelled hops, no partner_id, and
+        // the active account creating the shipment is logistics. The origin
+        // account may own the pickup location. Customer-origin contexts
+        // intentionally fall through with an empty allow-set so the final
+        // check below rejects with shipment_pickup_location_account_mismatch.
+        allowedAccountIds.add(String(context.origin_account_id));
+    }
+
+    const locationAccountId = location.account_id ? String(location.account_id) : null;
+    if (!locationAccountId || !allowedAccountIds.has(locationAccountId)) {
+        throw new Error('shipment_pickup_location_account_mismatch');
     }
 }
 
@@ -432,7 +518,7 @@ async function createShipment(payload, { created_by, account }) {
     // city-matched location; that behavior is not in Phase 2 scope.
     await validateCity(context.from_city_id, 'shipment_from_city');
     await validateCity(effectivePayload.to_city_id, 'shipment_to_city');
-    await validateCreateRouting(context);
+    await validateCreateRouting(context, effectivePayload);
 
     const packageType = await packageTypesService.getPackageTypeById(effectivePayload.package_type_id);
 

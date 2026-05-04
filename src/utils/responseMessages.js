@@ -177,6 +177,7 @@ function mapReadableMessage(key, locale) {
         'validation.shipment_pickup_location_account_mismatch': 'Pickup location does not belong to the selected routing account',
         'validation.shipment_pickup_location_inactive': 'Pickup location is inactive',
         'validation.shipment_pickup_location_city_mismatch': 'Pickup location city must match to_city_id',
+        'validation.shipment_pickup_location_local_partner_forbidden': 'pickup_location_id cannot be used with a local/off-platform partner; the local partner is the pickup party',
         'validation.shipment_member_default_ship_from_city_required': 'Default ship-from city is required for this account member',
         'validation.shipment_member_default_ship_from_city_invalid_or_inactive': 'Member default ship-from city is invalid or inactive',
         'validation.shipment_from_city_context_mismatch': 'from_city_id must match member default ship-from city',
