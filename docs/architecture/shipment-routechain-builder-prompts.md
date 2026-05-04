@@ -13,6 +13,8 @@ Authoritative docs:
 
 Global rule for every phase: no compatibility shims, no dual-field reads, no planned-account fallback, no hidden operator-default routing.
 
+Global git workflow rule: before editing implementation files, verify the current branch/status with `git status`, run `git fetch`, create a named feature branch from up-to-date `main` such as `feature/shipment-routechain-phase-1`, and do not commit or push unless explicitly requested.
+
 ## Phase 0 Prompt: Preflight Audit
 
 Use this prompt before editing implementation files.
@@ -45,6 +47,8 @@ Use this prompt to implement constants, helpers, schema, validation, and message
 ```text
 You are implementing Phase 1 of the clean route-chain cut in shanoo-api.
 
+Before editing, verify branch/status, fetch, and create a named feature branch from up-to-date main if you are not already on the correct feature branch.
+
 Read:
 - docs/architecture/shipment-routing-plan.md
 - docs/architecture/audit-for-routechain.md
@@ -69,6 +73,8 @@ Use this prompt after Phase 1 foundation exists.
 
 ```text
 You are implementing Phase 2 of the clean route-chain cut in shanoo-api.
+
+Before editing, verify branch/status, fetch, and create a named feature branch from up-to-date main if you are not already on the correct feature branch.
 
 Read:
 - docs/architecture/shipment-routing-plan.md
@@ -100,6 +106,8 @@ Use this prompt after Phase 2 behavior exists.
 ```text
 You are implementing Phase 3 of the clean route-chain cut in shanoo-api.
 
+Before editing, verify branch/status, fetch, and create a named feature branch from up-to-date main if you are not already on the correct feature branch.
+
 Read:
 - docs/architecture/audit-for-routechain.md
 - docs/architecture/shipment-routing-plan.md
@@ -125,6 +133,8 @@ Use this prompt only after implementation and tests pass.
 ```text
 You are doing final cleanup for the route-chain cut.
 
+Before editing, verify branch/status, fetch, and create a named feature branch from up-to-date main if you are not already on the correct feature branch.
+
 Verify:
 - no planned_account_id in src, tests, or src/requests
 - no planned_account_id in active API responses
@@ -141,4 +151,4 @@ Do not delete the audit doc before implementation is complete.
 
 ## Recommended Execution
 
-Run Phase 0 first. Then implement Phases 1 and 2 in close succession because schema, validation, create, repository, and response shapes are tightly coupled. Phase 3 is the safety net that proves no planned-account behavior survived. Phase 4 is only cleanup after green tests.
+Run Phase 0 first. Before any editing phase, create a named feature branch from up-to-date `main`. Then implement Phases 1 and 2 in close succession because schema, validation, create, repository, and response shapes are tightly coupled. Phase 3 is the safety net that proves no planned-account behavior survived. Phase 4 is only cleanup after green tests.
