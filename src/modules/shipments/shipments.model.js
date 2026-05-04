@@ -2,6 +2,8 @@ const mongoose = require('mongoose');
 const {
     SHIPMENT_STATUSES,
     HOLDER_TYPES,
+    SHIPMENT_ROUTE_CHAIN_HOP_STATUSES,
+    SHIPMENT_ROUTE_CHAIN_MAX_HOPS,
 } = require('./shipment_lifecycle.constants');
 
 const DELIVERY_TYPES = ['pickup_location', 'to_address'];
@@ -11,14 +13,14 @@ const ASSIGNMENT_TYPES = ['pickup', 'linehaul', 'delivery', 'return'];
 
 // Sender / recipient person snapshot.
 //
-// V3 Phase 1 rule: sender and recipient are ALWAYS people. They are human
-// identity snapshots tied to a phone number, even for business deliveries.
-// Company information is metadata only — it does NOT create account
-// authority, location custody, partner participation, or lifecycle
-// permission. Lifecycle permissions come from account responsibility fields
-// (origin_account_id, current_account_id, planned_account_id) and event /
-// reporting rules. See `docs/architecture/shipment-lifecycle-v3.md` §3
-// "Sender And Recipient".
+// V3 rule: sender and recipient are ALWAYS people. They are human identity
+// snapshots tied to a phone number, even for business deliveries. Company
+// information is metadata only — it does NOT create account authority,
+// location custody, partner participation, or lifecycle permission. Lifecycle
+// permissions come from account responsibility fields (origin_account_id,
+// current_account_id) and route_chain hop standing, plus event/reporting
+// rules. See `docs/architecture/shipment-lifecycle-v3.md` §3 "Sender And
+// Recipient".
 //
 // Allowed fields: name, phone, optional contact_id, optional company_name,
 // optional external_id. Forbidden: account_id, location_id, partner_id, or
@@ -123,6 +125,98 @@ function rejectAuthorityFieldsOnPersonHolder(value) {
 currentHolderSchema.path('holder_type').validate(function () {
     return rejectAuthorityFieldsOnPersonHolder(this);
 }, 'Sender/recipient holders must not carry account_id, location_id, or partner_id');
+
+// Route-chain hop. Each hop is a real Shanoo logistics account participating
+// in the account-backed route. Hops carry route standing per their status.
+// Hop count is bounded by SHIPMENT_ROUTE_CHAIN_MAX_HOPS (backend product
+// policy). The bound is NOT stored on the shipment and is NOT exposed in any
+// shipment response.
+const routeChainHopSchema = new mongoose.Schema(
+    {
+        index: {
+            type: Number,
+            required: true,
+            min: 0,
+        },
+        account_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'accounts',
+            required: true,
+        },
+        status: {
+            type: String,
+            enum: SHIPMENT_ROUTE_CHAIN_HOP_STATUSES,
+            required: true,
+        },
+    },
+    {
+        _id: false,
+    }
+);
+
+// route_chain wraps the hops array so callers always see a stable shape.
+// `hops` defaults to an empty array — a shipment with no account-backed
+// routing simply has zero hops.
+const routeChainSchema = new mongoose.Schema(
+    {
+        hops: {
+            type: [routeChainHopSchema],
+            default: () => [],
+        },
+    },
+    {
+        _id: false,
+    }
+);
+
+// Schema-level invariants on route_chain.hops. Defense-in-depth: the request
+// validator rejects bad payloads, the service layer enforces transition
+// rules, and the schema rejects any document that slipped through with a
+// non-array hops field, too many hops, multiple active hops, duplicate hop
+// indexes, or out-of-order/gapped hop indexes.
+//
+// Persisted shape rule: hops is ALWAYS an array. Null and non-array values
+// are rejected. The v1 ordering rule is hop.index === array position, which
+// implies ordered + contiguous from 0 and is stricter than uniqueness alone.
+routeChainSchema.path('hops').validate(function (hops) {
+    return Array.isArray(hops);
+}, 'route_chain.hops must be an array');
+
+routeChainSchema.path('hops').validate(function (hops) {
+    if (!Array.isArray(hops)) return true;
+    return hops.length <= SHIPMENT_ROUTE_CHAIN_MAX_HOPS;
+}, `route_chain.hops length exceeds SHIPMENT_ROUTE_CHAIN_MAX_HOPS (${SHIPMENT_ROUTE_CHAIN_MAX_HOPS})`);
+
+routeChainSchema.path('hops').validate(function (hops) {
+    if (!Array.isArray(hops)) return true;
+    let activeCount = 0;
+    for (const hop of hops) {
+        if (hop && hop.status === 'active') activeCount += 1;
+        if (activeCount > 1) return false;
+    }
+    return true;
+}, 'route_chain.hops may contain at most one active hop');
+
+routeChainSchema.path('hops').validate(function (hops) {
+    if (!Array.isArray(hops)) return true;
+    const seen = new Set();
+    for (const hop of hops) {
+        if (!hop || typeof hop.index !== 'number') continue;
+        if (seen.has(hop.index)) return false;
+        seen.add(hop.index);
+    }
+    return true;
+}, 'route_chain.hops must have unique stable indexes');
+
+routeChainSchema.path('hops').validate(function (hops) {
+    if (!Array.isArray(hops)) return true;
+    for (let i = 0; i < hops.length; i += 1) {
+        const hop = hops[i];
+        if (!hop) return false;
+        if (typeof hop.index !== 'number' || hop.index !== i) return false;
+    }
+    return true;
+}, 'route_chain.hops must use contiguous indexes matching array position');
 
 const activeAssignmentSchema = new mongoose.Schema(
     {
@@ -242,16 +336,22 @@ const shipmentsSchema = new mongoose.Schema(
             enum: FULFILLMENT_TYPES,
             required: true,
         },
-        // V3 Phase 1 account responsibility fields. Locked names from the
-        // builder prompt:
+        // V3 account responsibility and routing fields:
         //   origin_account_id  — account that created the shipment and
-        //                        retains authority
+        //                        retains origin standing.
         //   current_account_id — account currently responsible for operating
-        //                        the shipment
-        //   planned_account_id — account expected/planned to fulfill the
-        //                        shipment
-        // No old account fields (owner_account_id, operator_account_id,
-        // fulfillment_account_id) are allowed in v3.
+        //                        the shipment.
+        //   route_chain        — bounded ordered chain of real Shanoo
+        //                        logistics accounts participating in
+        //                        account-backed routing. Non-cancelled hops
+        //                        carry route standing.
+        //   partner_id         — top-level local/off-platform partner
+        //                        reference. Local partners NEVER grant
+        //                        account standing or current-control and
+        //                        never receive Shanoo account responsibility.
+        //
+        // No retired account fields are allowed (owner_account_id,
+        // operator_account_id, fulfillment_account_id, planned_account_id).
         origin_account_id: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'accounts',
@@ -263,9 +363,13 @@ const shipmentsSchema = new mongoose.Schema(
             ref: 'accounts',
             default: null,
         },
-        planned_account_id: {
+        route_chain: {
+            type: routeChainSchema,
+            default: () => ({ hops: [] }),
+        },
+        partner_id: {
             type: mongoose.Schema.Types.ObjectId,
-            ref: 'accounts',
+            ref: 'partners',
             default: null,
         },
         reference_number: {
@@ -316,7 +420,12 @@ const shipmentsSchema = new mongoose.Schema(
 shipmentsSchema.index({ tracking_id: 1 }, { unique: true });
 shipmentsSchema.index({ origin_account_id: 1, created_at: -1 });
 shipmentsSchema.index({ current_account_id: 1, created_at: -1 });
-shipmentsSchema.index({ planned_account_id: 1, created_at: -1 });
+// Route-chain visibility/scoping. Compound on (account_id, status) supports
+// "shipments visible to account X via a non-cancelled hop" queries.
+shipmentsSchema.index({ 'route_chain.hops.account_id': 1, 'route_chain.hops.status': 1 });
+// Local partner lookup. partner_id grants no standing but is searchable for
+// label/view rendering.
+shipmentsSchema.index({ partner_id: 1 });
 shipmentsSchema.index({ current_status: 1, created_at: -1 });
 shipmentsSchema.index({ from_city_id: 1, to_city_id: 1 });
 shipmentsSchema.index({ 'current_holder.account_id': 1 });

@@ -3,9 +3,11 @@ const {
     SHIPMENT_EVENT_TYPES,
     CONFIRMATION_STATES,
     HOLDER_TYPES,
+    SHIPMENT_ROUTE_CHAIN_HOP_STATUSES,
+    SHIPMENT_ROUTE_CHAIN_MAX_HOPS,
 } = require('../src/modules/shipments/shipment_lifecycle.constants');
 
-describe('shipment_lifecycle.constants — v3 Phase 1 vocabulary', () => {
+describe('shipment_lifecycle.constants — v3 vocabulary', () => {
     it('SHIPMENT_STATUSES is exactly the v3 canonical set', () => {
         expect([...SHIPMENT_STATUSES]).toEqual([
             'created',
@@ -86,5 +88,24 @@ describe('shipment_lifecycle.constants — v3 Phase 1 vocabulary', () => {
         expect(Object.isFrozen(SHIPMENT_EVENT_TYPES)).toBe(true);
         expect(Object.isFrozen(CONFIRMATION_STATES)).toBe(true);
         expect(Object.isFrozen(HOLDER_TYPES)).toBe(true);
+    });
+
+    describe('route-chain vocabulary', () => {
+        it('SHIPMENT_ROUTE_CHAIN_HOP_STATUSES is exactly the canonical set in canonical order', () => {
+            expect([...SHIPMENT_ROUTE_CHAIN_HOP_STATUSES]).toEqual([
+                'pending',
+                'active',
+                'completed',
+                'cancelled',
+            ]);
+        });
+
+        it('SHIPMENT_ROUTE_CHAIN_HOP_STATUSES is frozen', () => {
+            expect(Object.isFrozen(SHIPMENT_ROUTE_CHAIN_HOP_STATUSES)).toBe(true);
+        });
+
+        it('SHIPMENT_ROUTE_CHAIN_MAX_HOPS is the backend product policy of 4', () => {
+            expect(SHIPMENT_ROUTE_CHAIN_MAX_HOPS).toBe(4);
+        });
     });
 });
