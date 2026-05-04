@@ -2,16 +2,51 @@ const ShipmentsModel = require('../src/modules/shipments/shipments.model');
 const {
     SHIPMENT_STATUSES,
     HOLDER_TYPES,
+    SHIPMENT_ROUTE_CHAIN_HOP_STATUSES,
+    SHIPMENT_ROUTE_CHAIN_MAX_HOPS,
 } = require('../src/modules/shipments/shipment_lifecycle.constants');
 
-describe('shipments.model — v3 Phase 1 contract', () => {
+describe('shipments.model — v3 contract', () => {
     const paths = ShipmentsModel.schema.paths;
 
-    describe('account responsibility fields (locked v3 naming)', () => {
-        it('exposes origin_account_id, current_account_id, planned_account_id', () => {
+    describe('account responsibility + routing fields (route_chain era)', () => {
+        it('exposes origin_account_id and current_account_id', () => {
             expect(paths.origin_account_id).toBeTruthy();
             expect(paths.current_account_id).toBeTruthy();
-            expect(paths.planned_account_id).toBeTruthy();
+        });
+
+        it('does not expose planned_account_id (retired by route_chain)', () => {
+            expect(paths.planned_account_id).toBeUndefined();
+        });
+
+        it('exposes top-level partner_id (local/off-platform routing)', () => {
+            expect(paths.partner_id).toBeTruthy();
+            expect(paths.partner_id.options.ref).toBe('partners');
+            expect(paths.partner_id.options.default).toBe(null);
+        });
+
+        it('exposes route_chain with a hops subdoc array', () => {
+            expect(paths.route_chain).toBeTruthy();
+            const routeChainSchema = ShipmentsModel.schema.path('route_chain').schema;
+            expect(routeChainSchema).toBeTruthy();
+            const hopsPath = routeChainSchema.path('hops');
+            expect(hopsPath).toBeTruthy();
+        });
+
+        it('route_chain.hops items declare index, account_id, status', () => {
+            const hopSchema = ShipmentsModel.schema.path('route_chain').schema.path('hops').schema;
+            const hopPaths = hopSchema.paths;
+            expect(Object.keys(hopPaths).sort()).toEqual(['account_id', 'index', 'status']);
+        });
+
+        it('route_chain.hops.status enum matches SHIPMENT_ROUTE_CHAIN_HOP_STATUSES', () => {
+            const hopSchema = ShipmentsModel.schema.path('route_chain').schema.path('hops').schema;
+            expect(hopSchema.path('status').enumValues).toEqual([...SHIPMENT_ROUTE_CHAIN_HOP_STATUSES]);
+        });
+
+        it('does NOT expose route_chain.max_hops (limit is backend product policy)', () => {
+            const routeChainSchema = ShipmentsModel.schema.path('route_chain').schema;
+            expect(routeChainSchema.path('max_hops')).toBeUndefined();
         });
 
         it('origin_account_id is required and immutable', () => {
@@ -27,14 +62,194 @@ describe('shipments.model — v3 Phase 1 contract', () => {
             expect(paths.operational_control_account_id).toBeUndefined();
         });
 
-        it('exposes a created_at-ordered index per v3 account responsibility field', () => {
+        it('exposes a created_at-ordered index per surviving account responsibility field', () => {
             const indexes = ShipmentsModel.schema.indexes();
-            for (const field of ['origin_account_id', 'current_account_id', 'planned_account_id']) {
+            for (const field of ['origin_account_id', 'current_account_id']) {
                 const found = indexes.find(
                     ([fields]) => fields[field] === 1 && fields.created_at === -1
                 );
                 expect(found).toBeTruthy();
             }
+        });
+
+        it('does not expose a planned_account_id index', () => {
+            const indexes = ShipmentsModel.schema.indexes();
+            const found = indexes.find(([fields]) => fields.planned_account_id !== undefined);
+            expect(found).toBeUndefined();
+        });
+
+        it('exposes a (route_chain.hops.account_id, route_chain.hops.status) compound index for visibility', () => {
+            const indexes = ShipmentsModel.schema.indexes();
+            const found = indexes.find(([fields]) =>
+                fields['route_chain.hops.account_id'] === 1
+                && fields['route_chain.hops.status'] === 1
+            );
+            expect(found).toBeTruthy();
+        });
+
+        it('exposes a partner_id index for local-partner lookup', () => {
+            const indexes = ShipmentsModel.schema.indexes();
+            const found = indexes.find(([fields]) =>
+                Object.keys(fields).length === 1 && fields.partner_id === 1
+            );
+            expect(found).toBeTruthy();
+        });
+    });
+
+    describe('route_chain schema invariants (defense-in-depth)', () => {
+        function buildBaseShipment(overrides = {}) {
+            return new ShipmentsModel({
+                tracking_id: '123456789012',
+                sender: { name: 'S', phone: '+963900000001' },
+                recipient: { name: 'R', phone: '+963900000002' },
+                from_city_id: '507f1f77bcf86cd799439001',
+                to_city_id: '507f1f77bcf86cd799439002',
+                delivery_type: 'to_address',
+                handover_method: 'drop_off',
+                package_type_id: '507f1f77bcf86cd799439003',
+                package_count: 1,
+                is_cod: false,
+                fulfillment_type: 'private',
+                origin_account_id: '507f1f77bcf86cd799439004',
+                created_by: '507f1f77bcf86cd799439005',
+                ...overrides,
+            });
+        }
+
+        it('rejects more than SHIPMENT_ROUTE_CHAIN_MAX_HOPS hops', () => {
+            const hops = [];
+            for (let i = 0; i <= SHIPMENT_ROUTE_CHAIN_MAX_HOPS; i += 1) {
+                hops.push({
+                    index: i,
+                    account_id: '507f1f77bcf86cd79943900a',
+                    status: 'pending',
+                });
+            }
+            const doc = buildBaseShipment({ route_chain: { hops } });
+            const err = doc.validateSync();
+            expect(err).toBeTruthy();
+            expect(err.errors['route_chain.hops']).toBeTruthy();
+        });
+
+        it('rejects multiple active hops', () => {
+            const doc = buildBaseShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, account_id: '507f1f77bcf86cd79943900a', status: 'active' },
+                        { index: 1, account_id: '507f1f77bcf86cd79943900b', status: 'active' },
+                    ],
+                },
+            });
+            const err = doc.validateSync();
+            expect(err).toBeTruthy();
+            expect(err.errors['route_chain.hops']).toBeTruthy();
+        });
+
+        it('rejects duplicate hop indexes', () => {
+            const doc = buildBaseShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, account_id: '507f1f77bcf86cd79943900a', status: 'active' },
+                        { index: 0, account_id: '507f1f77bcf86cd79943900b', status: 'pending' },
+                    ],
+                },
+            });
+            const err = doc.validateSync();
+            expect(err).toBeTruthy();
+            expect(err.errors['route_chain.hops']).toBeTruthy();
+        });
+
+        it('rejects an invalid hop status', () => {
+            const doc = buildBaseShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, account_id: '507f1f77bcf86cd79943900a', status: 'bogus' },
+                    ],
+                },
+            });
+            const err = doc.validateSync();
+            expect(err).toBeTruthy();
+            expect(err.errors['route_chain.hops.0.status']).toBeTruthy();
+        });
+
+        it('accepts an empty route_chain.hops by default', () => {
+            const doc = buildBaseShipment({ route_chain: { hops: [] } });
+            expect(doc.validateSync()).toBeUndefined();
+            expect(doc.route_chain.hops).toEqual([]);
+        });
+
+        it('defaults route_chain to { hops: [] } when omitted', () => {
+            const doc = buildBaseShipment();
+            expect(doc.route_chain).toBeTruthy();
+            expect(doc.route_chain.hops).toEqual([]);
+        });
+
+        it('accepts a single active hop with valid pending tail (within hop limit)', () => {
+            const doc = buildBaseShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, account_id: '507f1f77bcf86cd79943900a', status: 'completed' },
+                        { index: 1, account_id: '507f1f77bcf86cd79943900b', status: 'active' },
+                        { index: 2, account_id: '507f1f77bcf86cd79943900c', status: 'pending' },
+                    ],
+                },
+            });
+            expect(doc.validateSync()).toBeUndefined();
+        });
+
+        it('rejects route_chain.hops = null', () => {
+            const doc = buildBaseShipment({ route_chain: { hops: null } });
+            const err = doc.validateSync();
+            expect(err).toBeTruthy();
+            expect(err.errors['route_chain.hops']).toBeTruthy();
+        });
+
+        it('rejects a non-array route_chain.hops value (e.g. "bad" string)', () => {
+            const doc = buildBaseShipment({ route_chain: { hops: 'bad' } });
+            const err = doc.validateSync();
+            expect(err).toBeTruthy();
+            expect(err.errors['route_chain.hops']).toBeTruthy();
+        });
+
+        it('rejects out-of-order hop indexes', () => {
+            const doc = buildBaseShipment({
+                route_chain: {
+                    hops: [
+                        { index: 1, account_id: '507f1f77bcf86cd79943900a', status: 'active' },
+                        { index: 0, account_id: '507f1f77bcf86cd79943900b', status: 'pending' },
+                    ],
+                },
+            });
+            const err = doc.validateSync();
+            expect(err).toBeTruthy();
+            expect(err.errors['route_chain.hops']).toBeTruthy();
+        });
+
+        it('rejects gapped hop indexes', () => {
+            const doc = buildBaseShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, account_id: '507f1f77bcf86cd79943900a', status: 'active' },
+                        { index: 2, account_id: '507f1f77bcf86cd79943900b', status: 'pending' },
+                    ],
+                },
+            });
+            const err = doc.validateSync();
+            expect(err).toBeTruthy();
+            expect(err.errors['route_chain.hops']).toBeTruthy();
+        });
+
+        it('rejects a chain that does not start at index 0', () => {
+            const doc = buildBaseShipment({
+                route_chain: {
+                    hops: [
+                        { index: 1, account_id: '507f1f77bcf86cd79943900a', status: 'active' },
+                    ],
+                },
+            });
+            const err = doc.validateSync();
+            expect(err).toBeTruthy();
+            expect(err.errors['route_chain.hops']).toBeTruthy();
         });
     });
 

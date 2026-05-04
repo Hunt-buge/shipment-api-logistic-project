@@ -1,0 +1,199 @@
+const {
+    HOP_STATUSES,
+    hasShipmentStanding,
+    hasShipmentCurrentControl,
+    hasRouteChainStanding,
+    isExpectedRouteReceiver,
+    getExpectedRouteReceiverAccountId,
+} = require('../src/modules/shipments/shipment_route_chain.helpers');
+
+const ORIGIN_ID = '507f1f77bcf86cd799439001';
+const CURRENT_ID = '507f1f77bcf86cd799439002';
+const HOP_PENDING_ID = '507f1f77bcf86cd799439003';
+const HOP_ACTIVE_ID = '507f1f77bcf86cd799439004';
+const HOP_COMPLETED_ID = '507f1f77bcf86cd799439005';
+const HOP_CANCELLED_ID = '507f1f77bcf86cd799439006';
+const PARTNER_ID = '507f1f77bcf86cd799439007';
+const UNRELATED_ID = '507f1f77bcf86cd7994390ff';
+
+function buildShipment(overrides = {}) {
+    return {
+        origin_account_id: ORIGIN_ID,
+        current_account_id: CURRENT_ID,
+        partner_id: PARTNER_ID,
+        route_chain: {
+            hops: [
+                { index: 0, account_id: HOP_COMPLETED_ID, status: HOP_STATUSES.COMPLETED },
+                { index: 1, account_id: HOP_ACTIVE_ID,    status: HOP_STATUSES.ACTIVE },
+                { index: 2, account_id: HOP_PENDING_ID,   status: HOP_STATUSES.PENDING },
+                { index: 3, account_id: HOP_CANCELLED_ID, status: HOP_STATUSES.CANCELLED },
+            ],
+        },
+        ...overrides,
+    };
+}
+
+describe('shipment_route_chain.helpers — hasShipmentStanding', () => {
+    it('grants standing to origin_account_id', () => {
+        expect(hasShipmentStanding(buildShipment(), ORIGIN_ID)).toBe(true);
+    });
+
+    it('grants standing to current_account_id', () => {
+        expect(hasShipmentStanding(buildShipment(), CURRENT_ID)).toBe(true);
+    });
+
+    it('grants standing to a pending route_chain hop account', () => {
+        expect(hasShipmentStanding(buildShipment(), HOP_PENDING_ID)).toBe(true);
+    });
+
+    it('grants standing to an active route_chain hop account', () => {
+        expect(hasShipmentStanding(buildShipment(), HOP_ACTIVE_ID)).toBe(true);
+    });
+
+    it('grants standing to a completed route_chain hop account', () => {
+        expect(hasShipmentStanding(buildShipment(), HOP_COMPLETED_ID)).toBe(true);
+    });
+
+    it('does NOT grant standing to a cancelled route_chain hop account', () => {
+        expect(hasShipmentStanding(buildShipment(), HOP_CANCELLED_ID)).toBe(false);
+    });
+
+    it('does NOT grant standing to partner_id', () => {
+        expect(hasShipmentStanding(buildShipment(), PARTNER_ID)).toBe(false);
+    });
+
+    it('does NOT grant standing to an unrelated account', () => {
+        expect(hasShipmentStanding(buildShipment(), UNRELATED_ID)).toBe(false);
+    });
+
+    it('returns false for missing/null/undefined accountId', () => {
+        expect(hasShipmentStanding(buildShipment(), null)).toBe(false);
+        expect(hasShipmentStanding(buildShipment(), undefined)).toBe(false);
+        expect(hasShipmentStanding(buildShipment(), '')).toBe(false);
+    });
+
+    it('returns false for missing/null shipment', () => {
+        expect(hasShipmentStanding(null, ORIGIN_ID)).toBe(false);
+        expect(hasShipmentStanding(undefined, ORIGIN_ID)).toBe(false);
+    });
+
+    it('handles shipment with no route_chain (treats as empty hops)', () => {
+        const shipment = buildShipment({ route_chain: undefined });
+        expect(hasShipmentStanding(shipment, ORIGIN_ID)).toBe(true);
+        expect(hasShipmentStanding(shipment, HOP_PENDING_ID)).toBe(false);
+    });
+
+    it('treats Mongoose-style ObjectIds (toHexString) as the same as string IDs', () => {
+        const shipment = buildShipment({
+            origin_account_id: { toHexString: () => ORIGIN_ID },
+        });
+        expect(hasShipmentStanding(shipment, ORIGIN_ID)).toBe(true);
+    });
+});
+
+describe('shipment_route_chain.helpers — hasRouteChainStanding (granular)', () => {
+    it('does NOT include origin/current — only route_chain membership', () => {
+        expect(hasRouteChainStanding(buildShipment(), ORIGIN_ID)).toBe(false);
+        expect(hasRouteChainStanding(buildShipment(), CURRENT_ID)).toBe(false);
+    });
+
+    it('grants for non-cancelled hops, denies for cancelled', () => {
+        expect(hasRouteChainStanding(buildShipment(), HOP_PENDING_ID)).toBe(true);
+        expect(hasRouteChainStanding(buildShipment(), HOP_ACTIVE_ID)).toBe(true);
+        expect(hasRouteChainStanding(buildShipment(), HOP_COMPLETED_ID)).toBe(true);
+        expect(hasRouteChainStanding(buildShipment(), HOP_CANCELLED_ID)).toBe(false);
+    });
+});
+
+describe('shipment_route_chain.helpers — hasShipmentCurrentControl', () => {
+    it('grants current-control to current_account_id', () => {
+        expect(hasShipmentCurrentControl(buildShipment(), CURRENT_ID)).toBe(true);
+    });
+
+    it('does NOT grant current-control to origin_account_id by itself', () => {
+        // Origin keeps STANDING but not current-control unless it equals
+        // current_account_id. Build a shipment where origin !== current.
+        expect(hasShipmentCurrentControl(buildShipment(), ORIGIN_ID)).toBe(false);
+    });
+
+    it('grants current-control when origin equals current (self-handling shipment)', () => {
+        const shipment = buildShipment({ current_account_id: ORIGIN_ID });
+        expect(hasShipmentCurrentControl(shipment, ORIGIN_ID)).toBe(true);
+    });
+
+    it('does NOT grant current-control to a completed hop account', () => {
+        expect(hasShipmentCurrentControl(buildShipment(), HOP_COMPLETED_ID)).toBe(false);
+    });
+
+    it('does NOT grant current-control to a cancelled hop account', () => {
+        expect(hasShipmentCurrentControl(buildShipment(), HOP_CANCELLED_ID)).toBe(false);
+    });
+
+    it('grants current-control to active hop account ONLY when aligned with current_account_id', () => {
+        // Default fixture: active hop is HOP_ACTIVE_ID, current is CURRENT_ID — misaligned.
+        expect(hasShipmentCurrentControl(buildShipment(), HOP_ACTIVE_ID)).toBe(false);
+
+        // Aligned: current_account_id === active hop account_id.
+        const aligned = buildShipment({ current_account_id: HOP_ACTIVE_ID });
+        expect(hasShipmentCurrentControl(aligned, HOP_ACTIVE_ID)).toBe(true);
+    });
+
+    it('does NOT grant current-control to a pending hop account by itself', () => {
+        expect(hasShipmentCurrentControl(buildShipment(), HOP_PENDING_ID)).toBe(false);
+    });
+
+    it('does NOT grant current-control to partner_id', () => {
+        expect(hasShipmentCurrentControl(buildShipment(), PARTNER_ID)).toBe(false);
+    });
+
+    it('returns false for missing accountId or shipment', () => {
+        expect(hasShipmentCurrentControl(buildShipment(), null)).toBe(false);
+        expect(hasShipmentCurrentControl(null, CURRENT_ID)).toBe(false);
+    });
+});
+
+describe('shipment_route_chain.helpers — expected route receiver', () => {
+    it('returns the lowest-index pending hop as the expected receiver', () => {
+        expect(getExpectedRouteReceiverAccountId(buildShipment())).toBe(HOP_PENDING_ID);
+    });
+
+    it('returns null when no pending hop exists', () => {
+        const shipment = buildShipment({
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: HOP_COMPLETED_ID, status: HOP_STATUSES.COMPLETED },
+                    { index: 1, account_id: HOP_ACTIVE_ID,    status: HOP_STATUSES.ACTIVE },
+                ],
+            },
+        });
+        expect(getExpectedRouteReceiverAccountId(shipment)).toBeNull();
+    });
+
+    it('isExpectedRouteReceiver matches the first pending hop only', () => {
+        const shipment = buildShipment({
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: HOP_ACTIVE_ID,  status: HOP_STATUSES.ACTIVE },
+                    { index: 1, account_id: HOP_PENDING_ID, status: HOP_STATUSES.PENDING },
+                    { index: 2, account_id: '507f1f77bcf86cd799439010', status: HOP_STATUSES.PENDING },
+                ],
+            },
+        });
+        expect(isExpectedRouteReceiver(shipment, HOP_PENDING_ID)).toBe(true);
+        expect(isExpectedRouteReceiver(shipment, '507f1f77bcf86cd799439010')).toBe(false);
+        expect(isExpectedRouteReceiver(shipment, HOP_ACTIVE_ID)).toBe(false);
+    });
+
+    it('isExpectedRouteReceiver returns false for missing accountId', () => {
+        expect(isExpectedRouteReceiver(buildShipment(), null)).toBe(false);
+    });
+
+    it('isExpectedRouteReceiver returns false when route_chain has no pending hops', () => {
+        const shipment = buildShipment({
+            route_chain: {
+                hops: [{ index: 0, account_id: HOP_ACTIVE_ID, status: HOP_STATUSES.ACTIVE }],
+            },
+        });
+        expect(isExpectedRouteReceiver(shipment, HOP_PENDING_ID)).toBe(false);
+    });
+});

@@ -4,7 +4,19 @@ const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone'
 const {
     SHIPMENT_STATUSES,
     HOLDER_TYPES,
+    SHIPMENT_ROUTE_CHAIN_HOP_STATUSES,
+    SHIPMENT_ROUTE_CHAIN_MAX_HOPS,
 } = require('./shipment_lifecycle.constants');
+
+// Hex-id shape check used by route_chain hop validation. Mirrors
+// express-validator's isMongoId() rule without re-parsing through ObjectId.
+const MONGO_ID_RE = /^[a-fA-F0-9]{24}$/;
+function isMongoIdString(value) {
+    return typeof value === 'string' && MONGO_ID_RE.test(value);
+}
+
+const ROUTE_CHAIN_HOP_FIELDS = new Set(['index', 'account_id', 'status']);
+const ROUTE_CHAIN_FIELDS = new Set(['hops']);
 
 // Projection vocabulary (current_status, current_holder_type) is shared with
 // the model. Lifecycle action endpoints (and their payload vocabulary —
@@ -17,11 +29,12 @@ const FULFILLMENT_TYPES = ['network', 'private'];
 const ASSIGNMENT_TYPES = ['pickup', 'linehaul', 'delivery', 'return'];
 
 // Forbidden top-level create fields. Includes server-managed projection
-// fields and v3-retired account naming fields (`owner_account_id`,
-// `operator_account_id`, `fulfillment_account_id`) — clients must use
-// `origin_account_id`, `current_account_id`, `planned_account_id`.
-// Top-level `sender_contact_id` / `recipient_contact_id` are also
-// forbidden — contact_id now lives nested under sender/recipient.
+// fields and retired account/routing fields. Real account-backed routing
+// goes through `route_chain`; local/off-platform routing goes through
+// top-level `partner_id`. `planned_account_id` is the retired routing field
+// and is forbidden — clients must not send it.
+// Top-level `sender_contact_id` / `recipient_contact_id` are also forbidden —
+// contact_id now lives nested under sender/recipient.
 const FORBIDDEN_CREATE_FIELDS = [
     'current_status',
     'current_holder',
@@ -36,6 +49,7 @@ const FORBIDDEN_CREATE_FIELDS = [
     'owner_account_id',
     'operator_account_id',
     'fulfillment_account_id',
+    'planned_account_id',
     'sender_contact_id',
     'recipient_contact_id',
 ];
@@ -162,44 +176,102 @@ const createShipmentValidation = [
         .bail()
         .isIn(HANDOVER_METHODS).withMessage(messageKeys.validation.shipmentHandoverMethodInvalid),
     body('fulfillment_type').optional().isIn(FULFILLMENT_TYPES).withMessage(messageKeys.validation.shipmentFulfillmentTypeInvalid),
-    // V3 Phase 1 account responsibility fields. The service constrains
+    // V3 account responsibility fields. The service constrains
     // origin_account_id to the active account context (e.g. logistics admin
     // payloads pass their own account id; customer flows derive it from
-    // auth context). current_account_id and planned_account_id may appear
-    // in payload where the active account context permits (e.g. logistics
-    // workspaces electing a planned partner).
+    // auth context). current_account_id may appear in payload where the
+    // active account context permits.
     body('origin_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
     body('current_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
-    body('planned_account_id')
-        .if((value, { req }) => !(
-            req.account?.account_type === 'customer'
-            && req.body?.fulfillment_type === 'network'
-            && req.body?.handover_method === 'request_pickup'
-        ))
-        // V3 semantics: planned_account_id is an explicit planning
-        // decision. Accept undefined AND null at the route layer so the
-        // service can persist null. .optional() alone in
-        // express-validator 7 skips undefined but still runs .isMongoId()
-        // on null, which would fail.
-        .optional({ nullable: true })
-        .isMongoId()
-        .withMessage(messageKeys.validation.accountIdInvalid),
-    body('planned_account_id')
-        .if(body('fulfillment_type').equals('private'))
-        // Reject only DEFINED non-null values for private fulfillment.
-        // null is treated the same as omitted (the service persists null
-        // for private regardless). `.exists({ values: 'null' })` returns
-        // false for both undefined and null, so `.not().exists(...)`
-        // passes for both and rejects only when an actual value is sent.
-        .not()
-        .exists({ values: 'null' })
-        .withMessage(messageKeys.validation.shipmentCustomerPlannedAccountNotAllowed),
 
+    // route_chain: bounded ordered chain of real Shanoo logistics accounts
+    // participating in account-backed routing. Optional at create time;
+    // when provided, must be a well-formed object with a hops array bounded
+    // by SHIPMENT_ROUTE_CHAIN_MAX_HOPS. v1 rule: hop.index === array
+    // position (ordered + contiguous from 0). At most one active hop.
+    body('route_chain')
+        .optional({ nullable: true })
+        .custom((value) => {
+            if (value === null) return true;
+            if (typeof value !== 'object' || Array.isArray(value)) {
+                throw new Error(messageKeys.validation.shipmentRouteChainInvalid);
+            }
+            const extras = Object.keys(value).filter((key) => !ROUTE_CHAIN_FIELDS.has(key));
+            if (extras.length > 0) {
+                throw new Error(messageKeys.validation.shipmentRouteChainInvalid);
+            }
+            // When route_chain is supplied, hops must be present AND be an
+            // array. {} / { hops: null } / { hops: <non-array> } are all
+            // rejected — callers that don't want any hops must send either
+            // route_chain: null or route_chain: { hops: [] }.
+            const hops = value.hops;
+            if (!Array.isArray(hops)) {
+                throw new Error(messageKeys.validation.shipmentRouteChainInvalid);
+            }
+            if (hops.length > SHIPMENT_ROUTE_CHAIN_MAX_HOPS) {
+                throw new Error(messageKeys.validation.shipmentRouteChainTooManyHops);
+            }
+            const seenIndexes = new Set();
+            let activeCount = 0;
+            for (let i = 0; i < hops.length; i += 1) {
+                const hop = hops[i];
+                if (!hop || typeof hop !== 'object' || Array.isArray(hop)) {
+                    throw new Error(messageKeys.validation.shipmentRouteChainInvalid);
+                }
+                const hopExtras = Object.keys(hop).filter((key) => !ROUTE_CHAIN_HOP_FIELDS.has(key));
+                if (hopExtras.length > 0) {
+                    throw new Error(messageKeys.validation.shipmentRouteChainInvalid);
+                }
+                if (typeof hop.index !== 'number' || !Number.isInteger(hop.index) || hop.index < 0) {
+                    throw new Error(messageKeys.validation.shipmentRouteChainHopIndexInvalid);
+                }
+                if (seenIndexes.has(hop.index)) {
+                    throw new Error(messageKeys.validation.shipmentRouteChainHopIndexInvalid);
+                }
+                seenIndexes.add(hop.index);
+                // v1 ordered + contiguous rule: hop.index must equal its
+                // array position. Catches both out-of-order and gapped
+                // indexes alongside the duplicate/non-negative-integer
+                // checks above.
+                if (hop.index !== i) {
+                    throw new Error(messageKeys.validation.shipmentRouteChainHopIndexInvalid);
+                }
+                if (!isMongoIdString(hop.account_id)) {
+                    throw new Error(messageKeys.validation.shipmentRouteChainHopAccountInvalid);
+                }
+                if (!SHIPMENT_ROUTE_CHAIN_HOP_STATUSES.includes(hop.status)) {
+                    throw new Error(messageKeys.validation.shipmentRouteChainStatusInvalid);
+                }
+                if (hop.status === 'active') activeCount += 1;
+                if (activeCount > 1) {
+                    throw new Error(messageKeys.validation.shipmentRouteChainActiveSingletonViolation);
+                }
+            }
+            return true;
+        }),
+
+    // partner_id: top-level local/off-platform partner reference. Grants
+    // NO account standing or current-control. Optional. Service-layer
+    // validates ownership and the linked-account/route_chain coexistence
+    // semantics.
+    body('partner_id')
+        .optional({ nullable: true })
+        .custom((value) => {
+            if (value === null) return true;
+            if (!isMongoIdString(value)) {
+                throw new Error(messageKeys.validation.shipmentRoutingPartnerInvalid);
+            }
+            return true;
+        }),
+
+    // pickup_location_id is a concrete optional location/branch reference.
+    // The route layer only checks shape — no longer required just because
+    // delivery_type === 'pickup_location'. Real-account location rules
+    // (zero/one/multiple locations in destination city) live in the
+    // service layer. Local/off-platform partner pickup is allowed with
+    // pickup_location_id = null.
     body('pickup_location_id')
-        .if(body('delivery_type').equals('pickup_location'))
-        .notEmpty()
-        .withMessage(messageKeys.validation.shipmentPickupLocationRequired)
-        .bail()
+        .optional({ nullable: true })
         .isMongoId()
         .withMessage(messageKeys.validation.locationIdInvalid),
 
@@ -272,7 +344,6 @@ const assignShipmentValidation = [
 ];
 
 const listShipmentsValidation = [
-    query('planned_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
     // Accepts a single status or a comma-separated list of statuses (e.g.
     // `created,awaiting_pickup`). Comma form is used by the portal lifecycle
     // tabs that bucket multiple backend statuses under one product label.
