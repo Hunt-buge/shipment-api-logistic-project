@@ -349,12 +349,19 @@ function mapReadableMessage(key, locale) {
         'validation.partner_payload_invalid': 'Partner payload must be a valid object',
         'validation.partner_update_field_not_allowed': 'Partner update payload contains unsupported fields',
         'validation.partner_linked_account_invalid': 'Linked account was not found',
+        'validation.partner_linked_account_not_logistics': 'Linked account must be a logistics account',
+        'validation.partner_linked_account_inactive': 'Linked account is inactive',
+        'validation.partner_link_target_account_not_found': 'Target account was not found',
+        'validation.partner_link_target_account_inactive': 'Target account is inactive',
+        'validation.partner_link_target_account_not_logistics': 'Target account must be a logistics account',
 
         'success.partner_created': 'Partner created successfully',
         'success.partners_fetched': 'Partners fetched successfully',
         'success.partner_fetched': 'Partner fetched successfully',
         'success.partner_updated': 'Partner updated successfully',
         'success.partner_deleted': 'Partner deleted successfully',
+        'success.partner_link_candidates_fetched': 'Partner link candidates fetched successfully',
+        'success.partner_account_linked': 'Partner account link updated successfully',
     };
 
     return messages[key] || key;

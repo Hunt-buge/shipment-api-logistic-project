@@ -81,10 +81,46 @@ async function updateById(id, update, options = {}) {
     });
 }
 
+// Operator-admin partner linking: search active, non-deleted partners
+// across ALL owner accounts whose normalized phone_number matches one of
+// the supplied phones. Used to surface candidate partners whose phone
+// numbers match active admins of a target logistics account.
+async function findActiveByPhoneNumbersGlobal(phoneNumbers, options = {}) {
+    if (!Array.isArray(phoneNumbers) || phoneNumbers.length === 0) {
+        return [];
+    }
+
+    return await PartnersModel.find({
+        phone_number: { $in: phoneNumbers },
+        is_active: true,
+        is_deleted: false,
+    })
+        .sort({ name: 1 })
+        .session(options.session || null);
+}
+
+// Operator-admin link/unlink helper. Updates ONLY linked_account_id on the
+// partner. The caller (service layer) is responsible for verifying the
+// partner exists and the linked account is a valid active logistics
+// account when linking. Pass `null` to clear the link.
+async function updateLinkedAccountById(partnerId, linkedAccountId, options = {}) {
+    return await PartnersModel.findByIdAndUpdate(
+        partnerId,
+        { $set: { linked_account_id: linkedAccountId } },
+        {
+            returnDocument: 'after',
+            runValidators: true,
+            session: options.session || null,
+        }
+    );
+}
+
 module.exports = {
     createPartner,
     findById,
     findByAccountAndPhone,
     findActiveByAccount,
+    findActiveByPhoneNumbersGlobal,
     updateById,
+    updateLinkedAccountById,
 };

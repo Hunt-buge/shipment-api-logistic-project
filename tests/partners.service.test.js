@@ -412,56 +412,33 @@ describe('partners.service', () => {
             );
         });
 
-        it('sets linked_account_id after account existence validation', async () => {
-            await partnersService.updatePartner({
-                id: PARTNER_ID,
-                account_id: ACCOUNT_A,
-                update: { linked_account_id: LINKED_ACCOUNT_ID },
-            });
-
-            expect(accountsRepository.findById).toHaveBeenCalledWith(LINKED_ACCOUNT_ID);
-            expect(partnersRepository.updateById).toHaveBeenCalledWith(
-                PARTNER_ID,
-                expect.objectContaining({ $set: expect.objectContaining({ linked_account_id: LINKED_ACCOUNT_ID }) }),
-                expect.any(Object)
-            );
-        });
-
-        it('rejects with partner_linked_account_invalid when linked account does not exist', async () => {
-            accountsRepository.findById.mockResolvedValue(null);
-
-            await expect(
-                partnersService.updatePartner({
-                    id: PARTNER_ID,
-                    account_id: ACCOUNT_A,
-                    update: { linked_account_id: LINKED_ACCOUNT_ID },
-                })
-            ).rejects.toThrow('partner_linked_account_invalid');
-            expect(partnersRepository.updateById).not.toHaveBeenCalled();
-        });
-
-        it('clears linked_account_id with null', async () => {
+        // linked_account_id is intentionally NOT updatable through the
+        // generic account-scoped update path. The operator-admin
+        // setPartnerLinkedAccount helper is the only way to mutate it.
+        // The validator already rejects the field at the route layer; the
+        // service-level guard here catches direct callers / tests that
+        // bypass validation.
+        it('does NOT mutate linked_account_id when supplied through the generic update path', async () => {
             partnersRepository.findById.mockResolvedValue({
                 _id: PARTNER_ID,
                 account_id: ACCOUNT_A,
                 name: 'Old',
                 phone_number: NORMALIZED_PHONE,
-                linked_account_id: LINKED_ACCOUNT_ID,
+                linked_account_id: null,
                 is_deleted: false,
                 is_active: true,
             });
 
-            await partnersService.updatePartner({
+            const result = await partnersService.updatePartner({
                 id: PARTNER_ID,
                 account_id: ACCOUNT_A,
-                update: { linked_account_id: null },
+                update: { linked_account_id: LINKED_ACCOUNT_ID },
             });
 
-            expect(partnersRepository.updateById).toHaveBeenCalledWith(
-                PARTNER_ID,
-                expect.objectContaining({ $set: expect.objectContaining({ linked_account_id: null }) }),
-                expect.any(Object)
-            );
+            // No-op update: nothing to set, returns the existing record.
+            expect(partnersRepository.updateById).not.toHaveBeenCalled();
+            expect(accountsRepository.findById).not.toHaveBeenCalled();
+            expect(result.linked_account_id).toBeNull();
         });
 
         it('sets is_active', async () => {

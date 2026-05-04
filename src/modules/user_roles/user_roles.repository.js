@@ -47,6 +47,26 @@ async function updateUserRoleById(userRoleId, updates) {
   return UserRolesModel.findByIdAndUpdate(userRoleId, updates, { returnDocument: 'after', runValidators: true });
 }
 
+// Returns active, non-deleted user_role rows where role === 'admin' for the
+// given account, with `user_id` populated. Used by the operator-admin
+// partner-link candidate flow to enumerate the admins whose phone numbers
+// are valid match anchors for partner linking.
+//
+// Sorted by `user_id` ascending so duplicate-phone tie-breaking in the
+// service layer is reproducible regardless of underlying Mongo storage
+// order. The service still applies its own deterministic tie-break for
+// safety, but a stable sort here keeps the wire/log surface predictable.
+async function findActiveAdminRolesForAccount(accountId) {
+  return UserRolesModel.find({
+    account_id: accountId,
+    role: 'admin',
+    is_active: true,
+    is_deleted: { $ne: true },
+  })
+    .sort({ user_id: 1 })
+    .populate('user_id');
+}
+
 module.exports = {
   createUserRole,
   findUserRolesByUserId,
@@ -54,4 +74,5 @@ module.exports = {
   findUserRolesByAccountId,
   findUserRoleById,
   updateUserRoleById,
+  findActiveAdminRolesForAccount,
 };

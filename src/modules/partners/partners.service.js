@@ -1,5 +1,6 @@
 const partnersRepository = require('./partners.repository');
 const accountsRepository = require('../accounts/accounts.repository');
+const userRolesRepository = require('../user_roles/user_roles.repository');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
 
 // Normalizes the input through normalizePhoneNumber and validates the result.
@@ -32,14 +33,6 @@ function buildPartnerDuplicateKeyError(error) {
     }
 
     return error;
-}
-
-async function ensureLinkedAccountExists(linked_account_id) {
-    const account = await accountsRepository.findById(linked_account_id);
-    if (!account) {
-        throw new Error('partner_linked_account_invalid');
-    }
-    return account;
 }
 
 async function createPartner(payload, options = {}) {
@@ -224,18 +217,12 @@ async function updatePartner({ id, account_id, update }, options = {}) {
         }
     }
 
-    if (update.linked_account_id !== undefined) {
-        if (update.linked_account_id === null) {
-            if (existing.linked_account_id) {
-                set.linked_account_id = null;
-            }
-        } else {
-            if (String(update.linked_account_id) !== String(existing.linked_account_id || '')) {
-                await ensureLinkedAccountExists(update.linked_account_id);
-                set.linked_account_id = update.linked_account_id;
-            }
-        }
-    }
+    // linked_account_id is intentionally NOT updatable through the generic
+    // account-scoped PATCH /partners/:id route. Partner-account linking is
+    // an operator-admin onboarding action handled by setPartnerLinkedAccount
+    // below. The validator in partners.validation.js already rejects this
+    // field on the generic surface; defensive guard here keeps the service
+    // honest for direct callers / tests.
 
     if (update.is_active !== undefined) {
         if (typeof update.is_active !== 'boolean') {
@@ -278,10 +265,160 @@ async function deletePartner({ id, account_id }, options = {}) {
     );
 }
 
+// -----------------------------------------------------------------------
+// Operator-admin partner-account linking
+// -----------------------------------------------------------------------
+//
+// These helpers back the GET /operator/accounts/:accountId/partner-link-
+// candidates and PATCH /operator/partners/:partnerId/link-account routes.
+// They are operator-admin-only at the route layer (requireOperatorAdmin)
+// and intentionally bypass the active-account constraint that gates the
+// generic /partners surface, because the operator is acting on behalf of
+// the platform during logistics-account onboarding.
+//
+// Linking semantics:
+//   - Target accounts must be active and account_type === 'logistics'.
+//   - Match anchor is the normalized phone_number on active, non-deleted
+//     admin user_roles for the target account; operations / driver roles
+//     are NOT match anchors.
+//   - Candidate partners are active, non-deleted, scanned across ALL owner
+//     accounts (the operator may surface partners owned by other accounts
+//     to be linked to the target logistics account).
+//   - linked_account_id is the only field mutated by the link/unlink flow.
+
+async function findPartnerLinkCandidates({ accountId } = {}) {
+    if (!accountId) {
+        throw new Error('partner_link_target_account_not_found');
+    }
+
+    const account = await accountsRepository.findById(accountId);
+    if (!account) {
+        throw new Error('partner_link_target_account_not_found');
+    }
+    if (!account.is_active) {
+        throw new Error('partner_link_target_account_inactive');
+    }
+    if (String(account.account_type) !== 'logistics') {
+        throw new Error('partner_link_target_account_not_logistics');
+    }
+
+    const adminRoles = await userRolesRepository.findActiveAdminRolesForAccount(accountId);
+
+    // Build a phone → admin-user index. Admin user_role rows always
+    // populate user_id (verified by the repository helper). Skip rows
+    // whose population resolved to null (defensive against orphaned rows).
+    const phoneToAdmins = new Map();
+    for (const role of adminRoles) {
+        const user = role.user_id;
+        if (!user || typeof user !== 'object') continue;
+        const phone = normalizePhoneNumber(user.phone_number);
+        if (!phone || !isValidPhoneNumber(phone)) continue;
+        const list = phoneToAdmins.get(phone) || [];
+        list.push(user);
+        phoneToAdmins.set(phone, list);
+    }
+
+    const phoneNumbers = Array.from(phoneToAdmins.keys());
+    if (phoneNumbers.length === 0) {
+        return [];
+    }
+
+    const partners = await partnersRepository.findActiveByPhoneNumbersGlobal(phoneNumbers);
+
+    // Backend contract: ONE candidate row per matched partner, not per
+    // matched admin. The operator UI is single-select partner linking, so
+    // when two admins on the target logistics account share the same
+    // normalized phone number and a partner matches that phone, we MUST
+    // NOT surface the same partner twice. A deterministic tie-breaker
+    // picks the surfaced `matchedUser` for display:
+    //   1. lowest `_id` (stringified) among matched admins; this is the
+    //      Mongo-creation order and is stable across reads.
+    //   2. fallback to `phone_number` (already normalized) if `_id`
+    //      cannot be stringified.
+    //   3. fallback to '' so the comparator is always total.
+    // The repository helper also applies a `sort({ user_id: 1 })` so the
+    // wire/log surface is predictable, but the service does not rely on
+    // input ordering for correctness.
+    const candidates = [];
+    for (const partner of partners) {
+        const matchedAdmins = phoneToAdmins.get(partner.phone_number) || [];
+        // Defensive: a partner whose phone_number is in the $in list but
+        // somehow has no matching admin index entry should not appear.
+        if (matchedAdmins.length === 0) continue;
+
+        candidates.push({
+            partner,
+            matchedUser: pickDeterministicMatchedAdmin(matchedAdmins),
+        });
+    }
+
+    return candidates;
+}
+
+function adminStableKey(user) {
+    if (user && user._id) {
+        try {
+            return String(user._id);
+        } catch (_err) {
+            // Fall through to phone fallback.
+        }
+    }
+    if (user && typeof user.phone_number === 'string') {
+        return user.phone_number;
+    }
+    return '';
+}
+
+function pickDeterministicMatchedAdmin(matchedAdmins) {
+    if (!Array.isArray(matchedAdmins) || matchedAdmins.length === 0) return null;
+    if (matchedAdmins.length === 1) return matchedAdmins[0];
+    let best = matchedAdmins[0];
+    let bestKey = adminStableKey(best);
+    for (let i = 1; i < matchedAdmins.length; i += 1) {
+        const candidate = matchedAdmins[i];
+        const candidateKey = adminStableKey(candidate);
+        if (candidateKey < bestKey) {
+            best = candidate;
+            bestKey = candidateKey;
+        }
+    }
+    return best;
+}
+
+async function setPartnerLinkedAccount({ partnerId, linkedAccountId } = {}) {
+    if (!partnerId) {
+        throw new Error('partner_not_found');
+    }
+
+    const partner = await partnersRepository.findById(partnerId);
+    if (!partner || partner.is_deleted) {
+        throw new Error('partner_not_found');
+    }
+
+    if (linkedAccountId === null) {
+        return await partnersRepository.updateLinkedAccountById(partner._id, null);
+    }
+
+    const account = await accountsRepository.findById(linkedAccountId);
+    if (!account) {
+        throw new Error('partner_linked_account_invalid');
+    }
+    if (!account.is_active) {
+        throw new Error('partner_linked_account_inactive');
+    }
+    if (String(account.account_type) !== 'logistics') {
+        throw new Error('partner_linked_account_not_logistics');
+    }
+
+    return await partnersRepository.updateLinkedAccountById(partner._id, linkedAccountId);
+}
+
 module.exports = {
     createPartner,
     listPartners,
     getPartnerById,
     updatePartner,
     deletePartner,
+    findPartnerLinkCandidates,
+    setPartnerLinkedAccount,
 };

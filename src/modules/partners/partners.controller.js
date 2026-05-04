@@ -10,10 +10,18 @@ const ERROR_MESSAGE_KEY_MAP = {
     partner_payload_invalid: messageKeys.validation.partnerPayloadInvalid,
     partner_update_field_not_allowed: messageKeys.validation.partnerUpdateFieldNotAllowed,
     partner_linked_account_invalid: messageKeys.validation.partnerLinkedAccountInvalid,
+    partner_linked_account_inactive: messageKeys.validation.partnerLinkedAccountInactive,
+    partner_linked_account_not_logistics: messageKeys.validation.partnerLinkedAccountNotLogistics,
+    partner_link_target_account_not_found: messageKeys.validation.partnerLinkTargetAccountNotFound,
+    partner_link_target_account_inactive: messageKeys.validation.partnerLinkTargetAccountInactive,
+    partner_link_target_account_not_logistics: messageKeys.validation.partnerLinkTargetAccountNotLogistics,
 };
 
 function resolveErrorStatus(error) {
-    if (error.message === 'partner_not_found') {
+    if (
+        error.message === 'partner_not_found'
+        || error.message === 'partner_link_target_account_not_found'
+    ) {
         return 404;
     }
 
@@ -161,10 +169,64 @@ async function deletePartner(req, res) {
     }
 }
 
+// -----------------------------------------------------------------------
+// Operator-admin partner-link surface
+// -----------------------------------------------------------------------
+
+function formatPartnerLinkCandidate({ partner, matchedUser }) {
+    return {
+        partner: formatPartner(partner),
+        matched_user: matchedUser
+            ? {
+                id: matchedUser._id,
+                phone_number: matchedUser.phone_number ?? null,
+                first_name: matchedUser.first_name ?? null,
+                last_name: matchedUser.last_name ?? null,
+            }
+            : null,
+    };
+}
+
+async function getPartnerLinkCandidates(req, res) {
+    try {
+        const { accountId } = req.params;
+        const candidates = await partnersService.findPartnerLinkCandidates({ accountId });
+        return res.status(200).json({
+            message_key: messageKeys.success.partnerLinkCandidatesFetched,
+            message: mapReadableMessage(messageKeys.success.partnerLinkCandidatesFetched),
+            data: candidates.map(formatPartnerLinkCandidate),
+        });
+    } catch (error) {
+        return handleError(res, error);
+    }
+}
+
+async function linkPartnerAccount(req, res) {
+    try {
+        const { partnerId } = req.params;
+        const { linked_account_id: linkedAccountId } = req.body;
+
+        const partner = await partnersService.setPartnerLinkedAccount({
+            partnerId,
+            linkedAccountId: linkedAccountId === null ? null : linkedAccountId,
+        });
+
+        return res.status(200).json({
+            message_key: messageKeys.success.partnerAccountLinked,
+            message: mapReadableMessage(messageKeys.success.partnerAccountLinked),
+            data: formatPartner(partner),
+        });
+    } catch (error) {
+        return handleError(res, error);
+    }
+}
+
 module.exports = {
     createPartner,
     listPartners,
     getPartnerById,
     updatePartner,
     deletePartner,
+    getPartnerLinkCandidates,
+    linkPartnerAccount,
 };

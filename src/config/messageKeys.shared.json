@@ -174,7 +174,12 @@
         "partnerDuplicatePhone": "validation.partner_duplicate_phone",
         "partnerPayloadInvalid": "validation.partner_payload_invalid",
         "partnerUpdateFieldNotAllowed": "validation.partner_update_field_not_allowed",
-        "partnerLinkedAccountInvalid": "validation.partner_linked_account_invalid"
+        "partnerLinkedAccountInvalid": "validation.partner_linked_account_invalid",
+        "partnerLinkedAccountNotLogistics": "validation.partner_linked_account_not_logistics",
+        "partnerLinkedAccountInactive": "validation.partner_linked_account_inactive",
+        "partnerLinkTargetAccountNotFound": "validation.partner_link_target_account_not_found",
+        "partnerLinkTargetAccountInactive": "validation.partner_link_target_account_inactive",
+        "partnerLinkTargetAccountNotLogistics": "validation.partner_link_target_account_not_logistics"
     },
     "success": {
         "accountCreated": "success.account_created",
@@ -226,7 +231,9 @@
         "partnersFetched": "success.partners_fetched",
         "partnerFetched": "success.partner_fetched",
         "partnerUpdated": "success.partner_updated",
-        "partnerDeleted": "success.partner_deleted"
+        "partnerDeleted": "success.partner_deleted",
+        "partnerLinkCandidatesFetched": "success.partner_link_candidates_fetched",
+        "partnerAccountLinked": "success.partner_account_linked"
     },
     "accounts": {
         "userAlreadyHasRole": "account.user_already_has_role",

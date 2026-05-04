@@ -8,11 +8,14 @@ const ALLOWED_CREATE_FIELDS = new Set([
     'city_id',
 ]);
 
+// Generic account-scoped PATCH /partners/:id intentionally does NOT accept
+// linked_account_id. Partner-account linking is an operator-admin
+// onboarding action; see operator-admin routes
+// (PATCH /operator/partners/:partnerId/link-account).
 const ALLOWED_UPDATE_FIELDS = new Set([
     'name',
     'phone_number',
     'city_id',
-    'linked_account_id',
     'is_active',
 ]);
 
@@ -130,14 +133,6 @@ const updatePartnerValidation = [
         })
         .withMessage(messageKeys.validation.partnerPayloadInvalid),
 
-    body('linked_account_id')
-        .optional({ nullable: true })
-        .custom((value) => {
-            if (value === null) return true;
-            return /^[a-fA-F0-9]{24}$/.test(String(value));
-        })
-        .withMessage(messageKeys.validation.partnerLinkedAccountInvalid),
-
     body('is_active')
         .optional()
         .isBoolean()
@@ -150,9 +145,44 @@ const partnerIdValidation = [
         .withMessage(messageKeys.validation.partnerIdInvalid),
 ];
 
+// Operator-admin partner linking. The `:accountId` is the target logistics
+// account; the operator routes do NOT use the active-account context.
+const operatorPartnerLinkCandidatesValidation = [
+    param('accountId')
+        .isMongoId()
+        .withMessage(messageKeys.validation.partnerLinkTargetAccountNotFound),
+];
+
+const operatorPartnerLinkValidation = [
+    param('partnerId')
+        .isMongoId()
+        .withMessage(messageKeys.validation.partnerIdInvalid),
+    body().custom((value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+            throw new Error(messageKeys.validation.partnerPayloadInvalid);
+        }
+        const keys = Object.keys(value);
+        if (keys.length !== 1 || keys[0] !== 'linked_account_id') {
+            throw new Error(messageKeys.validation.partnerPayloadInvalid);
+        }
+        return true;
+    }),
+    body('linked_account_id')
+        .exists({ checkNull: false })
+        .withMessage(messageKeys.validation.partnerLinkedAccountInvalid)
+        .bail()
+        .custom((value) => {
+            if (value === null) return true;
+            return /^[a-fA-F0-9]{24}$/.test(String(value));
+        })
+        .withMessage(messageKeys.validation.partnerLinkedAccountInvalid),
+];
+
 module.exports = {
     createPartnerValidation,
     listPartnersValidation,
     updatePartnerValidation,
     partnerIdValidation,
+    operatorPartnerLinkCandidatesValidation,
+    operatorPartnerLinkValidation,
 };

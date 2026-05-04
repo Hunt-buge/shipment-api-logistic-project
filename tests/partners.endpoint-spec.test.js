@@ -317,28 +317,24 @@ describe('Partners endpoint requirements (spec suite)', () => {
             expect(res.body.data.name).toBe('Acme Updated');
         });
 
-        it('REQ: sets linked_account_id', async () => {
-            await request(app)
+        it('REQ: rejects linked_account_id on the generic account-scoped update', async () => {
+            // linked_account_id is operator-admin-only. The generic
+            // PATCH /partners/:id surface must reject it with a 400.
+            const res = await request(app)
                 .patch(`/partners/${PARTNER_ID}`)
                 .send({ linked_account_id: LINKED_ACCOUNT_ID });
 
-            expect(partnersService.updatePartner).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    update: expect.objectContaining({ linked_account_id: LINKED_ACCOUNT_ID }),
-                })
-            );
+            expect(res.status).toBe(400);
+            expect(partnersService.updatePartner).not.toHaveBeenCalled();
         });
 
-        it('REQ: clears linked_account_id with null', async () => {
-            await request(app)
+        it('REQ: rejects null linked_account_id on the generic account-scoped update', async () => {
+            const res = await request(app)
                 .patch(`/partners/${PARTNER_ID}`)
                 .send({ linked_account_id: null });
 
-            expect(partnersService.updatePartner).toHaveBeenCalledWith(
-                expect.objectContaining({
-                    update: expect.objectContaining({ linked_account_id: null }),
-                })
-            );
+            expect(res.status).toBe(400);
+            expect(partnersService.updatePartner).not.toHaveBeenCalled();
         });
 
         it('REQ: rejects unsupported fields', async () => {
@@ -371,16 +367,6 @@ describe('Partners endpoint requirements (spec suite)', () => {
             expect(res.body.message_key).toBe('validation.partner_not_found');
         });
 
-        it('REQ: returns 400 for partner_linked_account_invalid', async () => {
-            partnersService.updatePartner.mockRejectedValue(new Error('partner_linked_account_invalid'));
-
-            const res = await request(app)
-                .patch(`/partners/${PARTNER_ID}`)
-                .send({ linked_account_id: LINKED_ACCOUNT_ID });
-
-            expect(res.status).toBe(400);
-            expect(res.body.message_key).toBe('validation.partner_linked_account_invalid');
-        });
     });
 
     describe('DELETE /partners/:id', () => {
