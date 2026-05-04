@@ -25,10 +25,9 @@ Projection may update these derived shipment fields:
 - latest dispute summary
 - projection flags and warnings
 
-Projection may initialize or reflect these fields only when explicit context allows it:
+Projection may initialize or reflect responsibility-related interpretation of `current_account_id` only when explicit context allows it.
 
-- `planned_account_id`
-- responsibility-related interpretation of `current_account_id`
+Forward routing note: account-backed route standing belongs to `route_chain`, while `current_account_id` remains the current operational responsibility projection. `planned_account_id` is retired by the route-chain implementation and must not be updated by lifecycle projection rules.
 
 ### What Fields It Never Changes
 
@@ -80,7 +79,7 @@ Result:
 - `current_holder`: Initialized from `to_holder`.
 - `current_account_id`: Initialized, usually to `origin_account_id`, unless explicit valid operating-account context says otherwise.
 - `origin_account_id`: Established and retained permanently.
-- `planned_account_id`: May be initialized from planning context.
+- `route_chain`: May be initialized from explicit account-backed routing context.
 
 Rules:
 
@@ -122,7 +121,7 @@ Result:
 - `current_holder`: Moves to the accepted pickup holder.
 - `current_account_id`: Changes only with explicit responsibility context.
 - `origin_account_id`: Never changes.
-- `planned_account_id`: No ordinary change.
+- `route_chain`: No ordinary change.
 
 Rules:
 
@@ -169,7 +168,7 @@ Result:
 - `current_holder`: Moves to the accepted `to_holder`.
 - `current_account_id`: Changes only with explicit responsibility context.
 - `origin_account_id`: Never changes.
-- `planned_account_id`: No ordinary change.
+- `route_chain`: No ordinary change.
 
 Rules:
 
@@ -212,7 +211,7 @@ Result:
 - `current_holder`: Moves to the delivery actor when `to_holder` is provided; otherwise remains with the current holder.
 - `current_account_id`: Changes only with explicit responsibility context.
 - `origin_account_id`: Never changes.
-- `planned_account_id`: No ordinary change.
+- `route_chain`: No ordinary change.
 
 Rules:
 
@@ -253,7 +252,7 @@ Result:
 - `current_holder`: Usually unchanged; may move to account/location if the package physically returns after the attempt.
 - `current_account_id`: No automatic change.
 - `origin_account_id`: Never changes.
-- `planned_account_id`: No ordinary change.
+- `route_chain`: No ordinary change.
 
 Rules:
 
@@ -298,7 +297,7 @@ Result:
 - `current_holder`: Usually moves to recipient.
 - `current_account_id`: No automatic change.
 - `origin_account_id`: Never changes.
-- `planned_account_id`: No ordinary change.
+- `route_chain`: No ordinary change.
 
 Rules:
 
@@ -343,7 +342,7 @@ Result:
 - `current_holder`: Usually unchanged; may move to account/location if `to_holder` is provided.
 - `current_account_id`: No automatic change.
 - `origin_account_id`: Never changes.
-- `planned_account_id`: No ordinary change.
+- `route_chain`: No ordinary change.
 
 Rules:
 
@@ -387,7 +386,7 @@ Result:
 - `current_holder`: Moves to the return-path holder when `to_holder` is provided; otherwise may remain unchanged.
 - `current_account_id`: Changes only with explicit responsibility context.
 - `origin_account_id`: Never changes.
-- `planned_account_id`: No ordinary change unless explicit re-planning occurs.
+- `route_chain`: No ordinary change unless explicit route re-planning occurs.
 
 Rules:
 
@@ -429,7 +428,7 @@ Result:
 - `current_holder`: Moves to sender, origin account, or origin location depending on physical return destination.
 - `current_account_id`: Changes only with explicit responsibility context.
 - `origin_account_id`: Never changes.
-- `planned_account_id`: No ordinary change.
+- `route_chain`: No ordinary change.
 
 Rules:
 
@@ -470,7 +469,7 @@ Result:
 - `current_holder`: Changes only if the corrected path changes holder interpretation.
 - `current_account_id`: Changes only if correction explicitly changes responsibility.
 - `origin_account_id`: Never changes.
-- `planned_account_id`: Changes only if the corrected path explicitly affects planning.
+- `route_chain`: Changes only if the corrected path explicitly affects account-backed route planning.
 
 Rules:
 
@@ -511,7 +510,7 @@ Result:
 - `current_holder`: No direct holder change; may fall back to the holder before the disputed target.
 - `current_account_id`: No direct account change; may fall back if the disputed target changed responsibility.
 - `origin_account_id`: Never changes.
-- `planned_account_id`: No direct change; unresolved planning dispute is surfaced if relevant.
+- `route_chain`: No direct change; unresolved route-planning dispute is surfaced if relevant.
 
 Rules:
 
@@ -596,9 +595,10 @@ Customer account sender default decision for Phase 2A:
 
 - `origin_account_id` always retains authority.
 - `current_account_id` represents current operational responsibility.
-- `planned_account_id` represents expected/planned fulfillment.
+- `route_chain` represents account-backed logistics route standing.
 - Physical holder changes do not automatically transfer `current_account_id`.
-- Ordinary lifecycle movement does not automatically rewrite `planned_account_id`.
+- Ordinary lifecycle movement does not automatically rewrite route-chain planning; route-chain transitions must be explicit.
+- Local/off-platform `partner_id` does not grant account standing and does not move `current_account_id`. A `partner` holder can record physical custody or attribution, but account responsibility stays with the current Shanoo account unless an event explicitly moves to an `account` holder.
 
 ### Correction Edge Cases
 

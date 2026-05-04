@@ -29,7 +29,7 @@ The system already has these foundations:
 - Active account standing is based on:
   - `origin_account_id`
   - `current_account_id`
-  - `planned_account_id`
+  - eligible account-backed `route_chain` hops
 - `current_holder.account_id` is not account standing.
 - Scanner action infrastructure exists conceptually through `resolveScannerAction`, but it currently returns `null`.
 - Legacy lifecycle endpoints such as `/pickup-from-sender` were removed.
@@ -212,7 +212,7 @@ The pickup endpoint must:
 
 1. Load the shipment.
 2. Require active account context.
-3. Require standing through `origin_account_id`, `current_account_id`, or `planned_account_id`.
+3. Require standing through `origin_account_id`, `current_account_id`, or eligible account-backed `route_chain` hops.
 4. Resolve the controlling account using existing pickup custody rules where applicable.
 5. Validate pickup is the correct current action.
 6. For admin/operations:
@@ -284,6 +284,8 @@ Portal must not:
 - show multiple actions in v1
 
 ## Future Actions
+
+Future actions depend on routing truth. Do not add post-pickup actions until create-time routing clearly distinguishes real Shanoo account route-chain hops (`route_chain`) from local/off-platform partners (`partner_id`). See [shipment-routing-plan.md](shipment-routing-plan.md).
 
 Future actions should be added one at a time:
 
@@ -365,5 +367,13 @@ Add tests for:
 - Add driver select for admin/operations.
 - Submit and refetch.
 - Add portal tests.
+
+### Phase 3: Routing-Aware Next Actions
+
+- Resume post-pickup actions only after the routing plan is implemented.
+- For shipments routed to a real Shanoo account partner, derive next actions from `route_chain`, `current_account_id`, and any concrete `pickup_location_id`.
+- For shipments routed to a local/off-platform partner, derive only actions the current Shanoo account can report, such as reported external transfer/delivery to `partner_id`.
+- Do not allow local `partner_id` to grant account standing or confirmation rights.
+- Do not require a concrete pickup location when the selected local partner itself is the pickup/delivery party.
 
 These phases may ship in one PR if kept focused, but they should be reviewed independently.

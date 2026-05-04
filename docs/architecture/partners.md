@@ -214,6 +214,17 @@ A partner may be used to represent:
 
 Shipment lifecycle rules remain governed by [shipment-lifecycle-v3.md](shipment-lifecycle-v3.md).
 
+Shipment create-time routing rules are defined in [shipment-routing-plan.md](shipment-routing-plan.md).
+
+For routing:
+
+- when the selected partner is linked to a real Shanoo logistics account, future shipments may add that account as an account-backed `route_chain` hop
+- when the selected partner is local/off-platform, shipments use `partner_id` and the current Shanoo account remains responsible
+- `partner_id` does not grant account standing
+- a local partner can be used as a `partner` holder in reported events
+- a local partner does not require a location record
+- a partner location, when used, remains a separate `location` concept
+
 A partner reference does not itself prove participation, confirmation, dispute, or account-level visibility.
 
 If a partner is not linked to a global account, it cannot directly confirm or dispute as a participating account.

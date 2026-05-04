@@ -15,6 +15,8 @@ The model is designed for real logistics networks where:
 
 This document is conceptual. It does not define schemas, endpoints, migrations, or UI flows.
 
+Create-time routing details are defined separately in [shipment-routing-plan.md](shipment-routing-plan.md). That document owns the current decision that real Shanoo logistics partners route through `route_chain`, while local/off-platform partners route through `partner_id` and do not receive account responsibility.
+
 ## 2. Core Rule
 
 Shanoo models shipments as an event-backed operational record.
@@ -158,6 +160,8 @@ Location and partner references have separate meanings:
 - Use a location when custody is at a known facility.
 - Use a partner when custody or control is attributed to an organization.
 - Locations and partners are separate concepts and must not be merged.
+
+Routing fields are separate from holder fields. `route_chain` contains real Shanoo logistics accounts that participate in the account-backed route and retain route standing according to hop state. `partner_id`, when used on a shipment, points to a local/off-platform partner record known to the current account. A local partner can be a physical holder through `holder_type = partner`, but it does not grant account standing and does not move `current_account_id`.
 
 `current_holder` must not carry confirmation state.
 
@@ -444,6 +448,8 @@ The v3 model retires these assumptions:
 - wrong delivery requires cancellation or lifecycle reversal
 - Shanoo/operator staff must resolve normal disagreements
 - branch/location hierarchy controls lifecycle
+- operator settings silently choose the customer shipment's logistics partner
+- every branch-pickup shipment must have a concrete location record
 - one global status explains the whole shipment history
 - manual human reporting is suspicious by default
 
@@ -456,7 +462,26 @@ The v3 model is:
 
 The model must stay useful with one participating account and become more accurate as more participants join.
 
-## 14. Projection Debug Endpoint (Internal)
+## 14. Routing Rule
+
+Routing must be explicit enough to tell the system who is expected to handle the shipment next.
+
+For current routing decisions, see [shipment-routing-plan.md](shipment-routing-plan.md).
+
+Key rules:
+
+- Real Shanoo logistics partners are represented by account-backed `route_chain` hops.
+- A local/off-platform partner is represented by `partner_id`.
+- `partner_id` does not grant account standing.
+- `planned_account_id` is retired by the route-chain implementation and must not be used for new routing or standing.
+- `pickup_location_id` remains an optional concrete location reference.
+- Do not add a generic `pickup_point_type`.
+- Do not create fake locations for local partners.
+- Do not auto-select a logistics partner from operator settings.
+
+If a local partner later links to a global account, old shipments must not be rewritten. Future shipments may add the linked account to `route_chain` while optionally retaining the local `partner_id` for traceability.
+
+## 15. Projection Debug Endpoint (Internal)
 
 For Phase 2 development and validation, an internal/debug projection endpoint must exist.
 

@@ -247,7 +247,7 @@ Minimal validation:
 - `from_holder` required
 - `to_holder` required
 - backend-derived `confirmation_state` must record `reported` or `confirmed`
-- reporting account must be `origin_account_id`, `current_account_id`, or `planned_account_id`
+- reporting account must be `origin_account_id`, `current_account_id`, or an eligible account-backed `route_chain` hop
 - sender/recipient custody does not grant command permission
 
 Keep transition validation minimal:
@@ -266,7 +266,7 @@ Minimal validation:
 - `to_holder` required
 - backend-derived `confirmation_state` must record `reported` or `confirmed`
 - both holders must use supported v3 holder types
-- reporting account must be `origin_account_id`, `current_account_id`, or `planned_account_id`
+- reporting account must be `origin_account_id`, `current_account_id`, or an eligible account-backed `route_chain` hop
 
 Use `transferred` for physical movement that old routes would have named receive/handover/dispatch when the business meaning is custody movement.
 
@@ -280,7 +280,7 @@ Minimal validation:
 - `to_holder` required if custody changes to a delivery actor
 - backend-derived `confirmation_state` must record `reported` or `confirmed`
 - recipient should not be the `to_holder` for this event
-- reporting account must be `origin_account_id`, `current_account_id`, or `planned_account_id`
+- reporting account must be `origin_account_id`, `current_account_id`, or an eligible account-backed `route_chain` hop
 
 Do not implement failed-delivery or attempted-delivery paths.
 
@@ -295,7 +295,7 @@ Minimal validation:
 - `to_holder.holder_type` should normally be `recipient`
 - recipient holder must not carry `account_id`, `location_id`, or `partner_id`
 - backend-derived `confirmation_state` is **always `reported`** in Phase 2A — recipient-side acceptance / authentication / proof is deferred to a later phase, so a driver, admin, or account reporting "I delivered it" is not receiving-side proof and must not be promoted to `confirmed`
-- reporting account must be `origin_account_id`, `current_account_id`, or `planned_account_id`
+- reporting account must be `origin_account_id`, `current_account_id`, or an eligible account-backed `route_chain` hop
 
 Do not implement delivery proof, failed delivery, delivery attempt, or dispute behavior in Phase 2A.
 
@@ -336,14 +336,23 @@ Holder reference rules:
 
 Phase 2A needs a minimal standing resolver, not a full lifecycle authority engine.
 
+Phase 2A event commands use the forward route-chain standing model from [shipment-routing-plan.md](shipment-routing-plan.md). `planned_account_id` is retired by that implementation and must not authorize event commands.
+
 A command may be accepted only when the active account is one of:
 
 - `origin_account_id`
 - `current_account_id`
-- `planned_account_id`
+- eligible account-backed `route_chain` hops
+
+Forward route-chain standing:
+
+- account-backed `route_chain` hops grant route standing unless cancelled before participation
+- completed route-chain hops keep route standing, but do not keep current-control actions
+- local/off-platform `partner_id` still does not grant Shanoo account standing
 
 Do not derive account standing from:
 
+- `partner_id`
 - sender holder
 - recipient holder
 - contact identity

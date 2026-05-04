@@ -178,13 +178,17 @@ Rejected holder types in Phase 2A:
 
 Phase 2A uses minimal account standing. The active account must have a recognized relationship to the shipment.
 
-For Phase 2A, recognized relationship means exactly one of `origin_account_id`, `current_account_id`, or `planned_account_id`. Do not add a separate non-account authority model.
+For Phase 2A, recognized relationship means exactly one of `origin_account_id`, `current_account_id`, or an eligible account-backed `route_chain` hop. Do not add a separate non-account authority model.
+
+Forward routing update: [shipment-routing-plan.md](shipment-routing-plan.md) defines `route_chain` as the account-backed routing and route-standing model. `planned_account_id` is retired by that implementation and must not authorize event commands.
+
+Local/off-platform `partner_id` is not a recognized account relationship. A `partner` holder may describe physical custody or attribution, but it does not grant standing, confirmation rights, or Shanoo account responsibility.
 
 | Account relationship | Phase 2A standing | Notes |
 | --- | --- | --- |
 | `origin_account_id` | Allowed | Origin authority remains valid. |
 | `current_account_id` | Allowed | Current operational responsibility can report happy-path events. |
-| `planned_account_id` | Allowed | Planned fulfillment account can report relevant happy-path events. |
+| account-backed `route_chain` hop | Allowed | Eligible hops retain route standing, but completed hops do not keep current-control actions. |
 | Sender holder | Not allowed by itself | Sender custody is physical custody, not account authority. |
 | Recipient holder | Not allowed by itself | Recipient custody is physical custody, not account authority. |
 | Contact identity | Not allowed by itself | Contacts are person records, not account authority. |
@@ -195,10 +199,10 @@ For Phase 2A, recognized relationship means exactly one of `origin_account_id`, 
 
 | Event | Required `from_holder` | Required `to_holder` | Confirmation state | Account standing | Minimal validation | Explicitly not validated yet |
 | --- | --- | --- | --- | --- | --- | --- |
-| `picked_up` | Yes | Yes | Backend-derived `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, required holders, standing, sequence allocation | Full lifecycle transition state machine, projection outcome, correction/dispute behavior |
-| `transferred` | Yes | Yes | Backend-derived `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, required holders, standing, sequence allocation | Full route logic, transfer reason, projection outcome, partner settlement behavior |
-| `out_for_delivery` | Yes | Required if custody changes | Backend-derived `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, standing, recipient not used as dispatch holder, sequence allocation | Delivery attempt/failure paths, scanner action behavior, projection outcome |
-| `delivered` | Yes | Yes, normally `recipient` | Backend-derived `reported` in Phase 2A; `confirmed` requires recipient-side acceptance or approved delivery proof | `origin_account_id`, `current_account_id`, or `planned_account_id` | Supported event, holder shape, recipient authority restrictions, standing, sequence allocation | Delivery proof, recipient dispute, failed delivery, projection outcome |
+| `picked_up` | Yes | Yes | Backend-derived `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or eligible account-backed `route_chain` hop | Supported event, holder shape, required holders, standing, sequence allocation | Full lifecycle transition state machine, projection outcome, correction/dispute behavior |
+| `transferred` | Yes | Yes | Backend-derived `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or eligible account-backed `route_chain` hop | Supported event, holder shape, required holders, standing, sequence allocation | Full route logic, transfer reason, projection outcome, partner settlement behavior |
+| `out_for_delivery` | Yes | Required if custody changes | Backend-derived `reported` or `confirmed` | `origin_account_id`, `current_account_id`, or eligible account-backed `route_chain` hop | Supported event, holder shape, standing, recipient not used as dispatch holder, sequence allocation | Delivery attempt/failure paths, scanner action behavior, projection outcome |
+| `delivered` | Yes | Yes, normally `recipient` | Backend-derived `reported` in Phase 2A; `confirmed` requires recipient-side acceptance or approved delivery proof | `origin_account_id`, `current_account_id`, or eligible account-backed `route_chain` hop | Supported event, holder shape, recipient authority restrictions, standing, sequence allocation | Delivery proof, recipient dispute, failed delivery, projection outcome |
 
 ## 9. Sequence Allocation Matrix
 

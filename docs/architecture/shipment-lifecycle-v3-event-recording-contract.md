@@ -163,13 +163,13 @@ Current dependency: `unknown` and `unresolved` are described conceptually in v3 
 | --- | --- |
 | `origin_account_id` | Account that created the shipment and retains authority. Event commands must never remove this authority. |
 | `current_account_id` | Account currently responsible for operating the shipment. It may authorize operational reporting, but holder movement alone must not rewrite it. |
-| `planned_account_id` | Account expected/planned to fulfill the shipment. It may authorize planned pickup/fulfillment reporting, but ordinary events do not rewrite it. |
+| account-backed `route_chain` hop | Forward routing model. Eligible hops retain route standing unless cancelled before participation; completed hops keep standing but do not keep current-control actions. |
 | `reported_by_account_id` | The account making or owning the event report. Commands should require this for every non-system event. |
 | sender/recipient holder | Never grants event-command permission. |
 
 Minimum standing rule for command implementation:
 
-- For Phase 2A `POST /shipments/:id/events`, the reporting account must be exactly one of `origin_account_id`, `current_account_id`, or `planned_account_id`.
+- For Phase 2A `POST /shipments/:id/events`, the reporting account must be exactly one of `origin_account_id`, `current_account_id`, or an eligible account-backed `route_chain` hop.
 - Phase 2A standing does not define or accept a separate non-account authority model.
 - Phase 2A standing only needs to authorize the happy-path delivery events.
 - Correction, dispute, cancellation, failure, and return standing are deferred.
@@ -181,10 +181,10 @@ This is the first implementation matrix. It intentionally excludes cancellation,
 | Event | Command purpose | Allowed before | Required holder input | Account standing | Reported allowed? | Confirmed allowed? | Correction/dispute support |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `created` | Initial lifecycle record | No prior event | `to_holder` required; `from_holder` null | Recorded by shipment creation only; not accepted by the Phase 2A command endpoint | Yes, for non-held creation | Yes, when creator physically holds/received shipment | Deferred |
-| `picked_up` | First operational pickup | `awaiting_pickup`, `created` | `from_holder` expected; `to_holder` required | `origin_account_id`, `current_account_id`, or `planned_account_id` | Yes | Yes | Deferred |
-| `transferred` | Generic custody movement | `in_transit` or another active happy-path movement state | `from_holder` expected; `to_holder` required | `origin_account_id`, `current_account_id`, or `planned_account_id` | Yes | Yes | Deferred |
-| `out_for_delivery` | Last-mile dispatch | `in_transit`, optionally after a valid `transferred` chain | `from_holder` expected; `to_holder` required if holder changes | `origin_account_id`, `current_account_id`, or `planned_account_id` | Yes | Yes | Deferred |
-| `delivered` | Successful delivery | `out_for_delivery` | `from_holder` expected; `to_holder` required, usually recipient | `origin_account_id`, `current_account_id`, or `planned_account_id` | Yes (always in Phase 2A) | Deferred (no recipient-side auth/proof in Phase 2A) | Deferred |
+| `picked_up` | First operational pickup | `awaiting_pickup`, `created` | `from_holder` expected; `to_holder` required | `origin_account_id`, `current_account_id`, or eligible account-backed `route_chain` hop | Yes | Yes | Deferred |
+| `transferred` | Generic custody movement | `in_transit` or another active happy-path movement state | `from_holder` expected; `to_holder` required | `origin_account_id`, `current_account_id`, or eligible account-backed `route_chain` hop | Yes | Yes | Deferred |
+| `out_for_delivery` | Last-mile dispatch | `in_transit`, optionally after a valid `transferred` chain | `from_holder` expected; `to_holder` required if holder changes | `origin_account_id`, `current_account_id`, or eligible account-backed `route_chain` hop | Yes | Yes | Deferred |
+| `delivered` | Successful delivery | `out_for_delivery` | `from_holder` expected; `to_holder` required, usually recipient | `origin_account_id`, `current_account_id`, or eligible account-backed `route_chain` hop | Yes (always in Phase 2A) | Deferred (no recipient-side auth/proof in Phase 2A) | Deferred |
 
 ## 8. Phase 2A/2B Detailed Event Recording Rules
 
@@ -241,7 +241,7 @@ Recording rules:
 Dependencies before complete:
 
 - Need holder validation by holder type for account, driver, location, partner, sender, recipient.
-- Need command authorization constrained to `origin_account_id`, `current_account_id`, or `planned_account_id`.
+- Need command authorization constrained to `origin_account_id`, `current_account_id`, or eligible account-backed `route_chain` hops.
 - Need a place to surface mismatch warnings if command accepts a holder mismatch.
 
 ### Event: `out_for_delivery`
@@ -258,7 +258,7 @@ Recording rules:
 
 Dependencies before complete:
 
-- Need delivery authorization constrained to `origin_account_id`, `current_account_id`, or `planned_account_id`.
+- Need delivery authorization constrained to `origin_account_id`, `current_account_id`, or eligible account-backed `route_chain` hops.
 - Need scanner action mapping to v3 event commands if scanner starts delivery workflows.
 
 ### Event: `delivered`
