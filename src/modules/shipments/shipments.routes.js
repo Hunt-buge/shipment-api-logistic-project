@@ -197,7 +197,7 @@ router.get(
  *       sibling /by-tracking/:tracking_id endpoint (admin / operations /
  *       driver) so an eligible driver can see the detail page that backs
  *       their `Confirm Pickup` next_action. The strict-standing check
- *       inside the controller (origin / current / planned only) is the
+ *       inside the controller (origin / current / non-cancelled route-chain hop) is the
  *       data gate — without standing, every caller including drivers
  *       receives a 404 with no detail payload. current_holder.account_id
  *       is intentionally NOT a visibility source, and the

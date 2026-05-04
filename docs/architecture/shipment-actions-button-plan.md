@@ -2,6 +2,8 @@
 
 Date: May 3, 2026
 
+Updated: May 4, 2026 - route-chain actor authority clarified.
+
 Scope: backend-derived shipment detail action availability and the portal action button. This plan introduces `next_action` only. It does not introduce `available_actions`.
 
 ## Goal
@@ -11,8 +13,10 @@ Show the correct next shipment action to the logged-in user on the Shipment Deta
 The portal renders what the backend says is currently actionable. The backend remains responsible for:
 
 - account standing
+- current-control / expected-receiver authority
 - role checks
 - current shipment state checks
+- physical actor checks for driver actions
 - holder snapshot construction
 - action validity
 - event recording
@@ -26,6 +30,7 @@ The system already has these foundations:
 
 - `POST /shipments/:id/events` records v3 shipment events.
 - Backend derives `confirmation_state`.
+- `POST /shipments/:id/events` is the lower-level event recording path. User-facing action endpoints must perform action-specific authority checks before delegating to it; standing-only event authority must not be treated as sufficient for `next_action` eligibility.
 - Active account standing is based on:
   - `origin_account_id`
   - `current_account_id`
@@ -33,7 +38,7 @@ The system already has these foundations:
 - `current_holder.account_id` is not account standing.
 - Scanner action infrastructure exists conceptually through `resolveScannerAction`, but it currently returns `null`.
 - Legacy lifecycle endpoints such as `/pickup-from-sender` were removed.
-- `resolvePickupFromSenderActionEligibility` and `hasActiveDriverRoleInAccount` exist as useful pickup-action foundations, but they are not currently wired into active action responses.
+- Pickup `next_action` is the first implemented action surface. Route-chain actions must extend the same backend-derived model instead of adding frontend inference.
 
 ## Design Decision
 
@@ -68,7 +73,7 @@ or:
 
 Do not add `available_actions` yet.
 
-Reason: for admin/operations portal workflows, only one strict next action should be shown. The portal detail page is not an open action menu.
+Reason: for each viewer, only one strict next action should be shown. The portal detail page is not an open action menu. Historical confirmations, if added later, must be modeled separately from `next_action`.
 
 ## Endpoint Naming
 
@@ -95,7 +100,7 @@ The backend may record the resulting event as `reported` or `confirmed`, but the
 
 Admin and operations users are strict sequential actors in the portal.
 
-They may record operational truth, but they must not skip the lifecycle.
+They are account-level actors. They may record operational truth for the active account when that account has the relevant current-control or expected-receiver authority, but they must not skip the lifecycle.
 
 For the first action:
 
@@ -108,9 +113,30 @@ Admin/operations cannot record pickup without selecting the person who physicall
 
 Admin/operations must not be given delivery or later lifecycle actions while the shipment is still at the pickup step.
 
+For route-chain actions:
+
+- admin/operations of the current/origin/active-hop account may record the next outbound movement when that account currently controls the shipment.
+- admin/operations of the first pending hop may receive or accept the incoming account custody when that hop is the expected receiver.
+- admin/operations of completed hops keep visibility/standing but do not keep current-control actions.
+- admin/operations of local/off-platform `partner_id` records do not gain Shanoo account authority from that partner reference.
+
 ### Driver
 
-Drivers are physical actors.
+Drivers are physical actors. They do not have to be pre-assigned by admin to become actors. A driver can receive `next_action` when the shipment state expects a driver as the next physical actor for the current controlling account, and the authenticated user has an active driver role in that account.
+
+Driver action authority is state-derived and account-scoped:
+
+- the authenticated driver is always the actor; clients cannot submit another `driver_user_id` for driver actions.
+- the driver must belong to the account that currently has movement authority, such as the origin/current account or the active route-chain hop aligned with `current_account_id`.
+- a driver of the next pending hop does not receive action authority merely because that account has route-chain standing.
+- pending-hop driver standing is visibility/route participation only until the shipment reaches a state where that account is the current/active controlling account and the next physical movement expects a driver.
+
+Examples:
+
+- A driver of the origin/current account may perform pickup or outbound transfer when that account controls the next move and the movement expects a driver holder.
+- A driver of `hop[0]` may perform the transfer from `hop[0]` to `hop[1]` when `hop[0]` is the active/current controlling account and the next move expects a driver.
+- A driver of `hop[0]` may perform out-for-delivery or delivery flow when `hop[0]` is the active/current controlling account and delivery is the expected next physical move.
+- A driver of pending `hop[1]` must not get the next action just because `hop[1]` is the expected receiving account.
 
 For pickup:
 
@@ -135,9 +161,39 @@ Admin/operations portal detail:
 Driver/scanner/mobile later:
 
 - may support explicit catch-up actions
+- may allow state-derived driver action without admin assignment when the current movement expects a driver
 - must be backend-controlled
 - must be audited
 - must not be silently treated as normal next-step behavior
+
+## Route-Chain Next-Action Authority
+
+Route-chain standing and route-chain action authority are separate.
+
+Standing grants visibility and participation in the route history. It does not grant every next move.
+
+The normal route-chain action authority rules are:
+
+- origin/current account: may act when it controls the next movement.
+- active route-chain hop: may act when aligned with `current_account_id` and the route state expects that hop to move the shipment onward.
+- first pending route-chain hop: may receive or accept the incoming account custody as the expected receiver.
+- completed route-chain hop: keeps standing, but does not keep current-control actions.
+- cancelled route-chain hop: no standing and no action authority.
+- local/off-platform `partner_id`: no Shanoo account standing and no account action authority.
+
+Role-specific route-chain behavior:
+
+- admin/operations are account-level actors for the current controlling account or expected receiving account.
+- drivers are physical actors for the current controlling account when the state expects a driver; they are not generic account authorities.
+- drivers of a pending receiving hop do not get `next_action` from pending-hop standing alone.
+
+Receiving a route-chain transfer is a business action from the receiving account's perspective. Prefer action names such as `receive` / `Receive Shipment` or `accept_transfer` / `Accept Transfer`, not `transfer to them`.
+
+The underlying event command may still be `transferred`; action endpoint names should describe the business action and the backend should build the event payload.
+
+Route-chain receive/accept-transfer must use route-chain-specific authority. Do not reuse older broad receive/claim helpers unless they have first been narrowed to the expected route receiver. In particular, no off-route operator/logistics account may claim receive authority merely because it is an operator/logistics account.
+
+`POST /shipments/:id/events` remains the event recording primitive, but it is not the product authority model for action buttons. Action endpoints must enforce their own current-control / expected-receiver / driver-actor predicates before calling the event recording path.
 
 ## Pickup Action V1
 
@@ -289,8 +345,8 @@ Future actions depend on routing truth. Do not add post-pickup actions until cre
 
 Future actions should be added one at a time:
 
-1. `receive-at-location`
-2. `handover`
+1. `receive` / `accept-transfer` for the expected route-chain receiver
+2. `transfer` / `handover` for the current controlling account moving to the next account or local partner
 3. `out-for-delivery`
 4. `deliver`
 
@@ -299,6 +355,7 @@ Each action must define:
 - actor eligibility
 - required inputs
 - current state/holder requirements
+- whether the action may delegate to `POST /shipments/:id/events` after stricter action authority passes
 - server-side event payload construction
 - confirmation derivation behavior
 - portal UI requirements
@@ -317,6 +374,8 @@ Do not introduce broad `available_actions` until there is a real product need fo
 - No assignment flow.
 - No label generation.
 - No package table changes.
+- No direct portal/mobile use of `POST /shipments/:id/events` as a substitute for action endpoints.
+- No route-chain receive implementation based on broad off-route operator/logistics claim behavior.
 
 ## Tests
 
@@ -331,6 +390,10 @@ Add tests for:
 - selected driver must be active and not deleted
 - driver sees `Confirm Pickup` when eligible
 - driver pickup uses authenticated user
+- driver next action does not require admin assignment when the current state expects a driver actor
+- driver of a pending route-chain hop does not receive next action from standing alone
+- admin/operations of the expected pending hop can receive/accept incoming account custody
+- completed route-chain hop retains standing but receives no current-control next action
 - non-standing account gets no action and cannot submit pickup
 - `current_holder.account_id` alone does not grant action
 - pickup endpoint calls existing event recording path

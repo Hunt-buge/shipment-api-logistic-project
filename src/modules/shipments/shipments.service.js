@@ -1270,7 +1270,7 @@ async function getShipmentByTrackingId(tracking_id, options = {}) {
 // Read-only product detail view loader. Mirrors getShipmentByTrackingId in
 // what it loads (shipment + city names + holder display name + packages)
 // but resolves by internal id. The controller wraps the result in a
-// strict-standing view envelope (origin/current/planned only).
+// strict-standing view envelope (origin/current/non-cancelled route-chain hop only).
 async function getShipmentViewById(id, options = {}) {
     const shipment = await shipmentsRepository.findById(id);
 
@@ -1651,7 +1651,7 @@ function resolveScannerAction() {
 // `available_actions` (full action matrix) is intentionally NOT introduced.
 //
 // Eligibility (must ALL hold):
-//   - active account has standing (origin/current/planned)
+//   - active account has standing (origin/current/non-cancelled route-chain hop)
 //   - shipment.current_status === 'created'
 //   - resolvePickupFromSenderControllingAccount succeeds
 //   - role-specific check:
@@ -1907,11 +1907,11 @@ const HOLDER_SNAPSHOT_ALLOWED_FIELDS_SET = new Set([
 // fields collapse to the existing person-holder error key for backward
 // compat.
 const ALLOWED_HOLDER_REFS_BY_TYPE = {
-    account:   new Set(['account_id', 'contact_id']),
-    driver:    new Set(['user_id', 'contact_id']),
-    location:  new Set(['location_id', 'contact_id']),
-    partner:   new Set(['partner_id', 'contact_id']),
-    sender:    new Set(['contact_id']),
+    account: new Set(['account_id', 'contact_id']),
+    driver: new Set(['user_id', 'contact_id']),
+    location: new Set(['location_id', 'contact_id']),
+    partner: new Set(['partner_id', 'contact_id']),
+    sender: new Set(['contact_id']),
     recipient: new Set(['contact_id']),
 };
 const HOLDER_REF_FIELDS_LIST = ['account_id', 'location_id', 'partner_id', 'user_id', 'contact_id'];

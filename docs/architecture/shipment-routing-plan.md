@@ -91,12 +91,14 @@ Rules:
 - `current_account_id` remains the current operational responsibility field.
 - Normal next actions are derived from `current_status`, `current_holder`, `current_account_id`, and `route_chain` state.
 - Standing grants visibility and eligibility to record valid events; it does not grant every next action.
+- Pending-hop standing does not grant driver action authority by itself. A driver of a pending receiving hop must not move the shipment merely because that account is the expected receiver.
+- Driver action authority is state-derived for the current controlling account: the driver must belong to the origin/current/active-hop account that controls the next movement, and the next movement must expect a driver as the physical actor.
 - Backward movement is not a normal route-chain action. It must be correction, dispute, return, or exception flow.
 
 Implementation predicates must stay separate:
 
 - `hasShipmentStanding`: `origin_account_id`, `current_account_id`, or a non-cancelled account-backed `route_chain` hop.
-- current-control/action eligibility: action-specific. Completed hops never keep current-control actions. Pending hops may only receive route actions that match the expected receiver; active hops may perform current route actions when aligned with `current_account_id`.
+- current-control/action eligibility: action-specific. Completed hops never keep current-control actions. Pending hops may only receive route actions that match the expected receiver; pending-hop drivers do not get action authority from standing alone. Active hops may perform current route actions when aligned with `current_account_id`, including driver actions when the next movement expects a driver actor.
 
 Implementation note: remove `planned_account_id` as a routing and standing concept. The audit must identify every schema, validation, query, response, test, and authority rule that currently uses it so it can be surgically replaced by `route_chain`, not preserved alongside it.
 
@@ -226,7 +228,7 @@ When that happens:
 
 ### Local Partner Transfer
 
-A driver or account with standing may report an external handoff to a local partner:
+The current controlling Shanoo side may report an external handoff to a local partner. For admin/operations this means the current controlling account records the action. For drivers this means the authenticated driver belongs to the origin/current/active-hop account that controls the next movement and the movement expects a driver actor.
 
 ```json
 {
@@ -270,6 +272,14 @@ route_chain receiving hop becomes active, and the prior active hop becomes compl
 ```
 
 Route-chain transitions are explicit route/account-responsibility behavior. Generic event projection must not infer or rewrite route planning on its own.
+
+Authority is directional:
+
+- the origin/current/active-hop account records the outbound transfer when it controls the shipment.
+- the first pending hop may receive or accept incoming account custody as the expected receiver.
+- admin/operations act as account-level actors for either eligible side.
+- drivers act only as physical actors for the current controlling side when the state expects a driver.
+- drivers of the pending receiving hop do not pull the shipment forward from pending standing alone.
 
 Route-chain standing result:
 

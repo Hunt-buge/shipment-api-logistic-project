@@ -27,7 +27,6 @@ const shipmentsRepository = require('../src/modules/shipments/shipments.reposito
 const userRolesRepository = require('../src/modules/user_roles/user_roles.repository');
 
 const ACTIVE_ACCOUNT = '507f1f77bcf86cd799439500';
-const PLANNED_ACCOUNT = '507f1f77bcf86cd799439501';
 const OTHER_ACCOUNT = '507f1f77bcf86cd799439999';
 const SHIPMENT_ID = '507f1f77bcf86cd799439030';
 const DRIVER_USER_ID = '507f1f77bcf86cd799439040';
@@ -145,7 +144,7 @@ describe('resolveShipmentNextAction — Phase 1 (pickup-only)', () => {
         ).toBeNull();
     });
 
-    it('returns null for a non-standing account (origin/current/planned all OTHER_ACCOUNT)', () => {
+    it('returns null for a non-standing account (origin/current/route-chain all OTHER_ACCOUNT)', () => {
         const result = shipmentsService.resolveShipmentNextAction({
             shipment: buildShipment({
                 origin_account_id: OTHER_ACCOUNT,
@@ -201,7 +200,7 @@ describe('resolveShipmentNextAction — Phase 1 (pickup-only)', () => {
 
     it('returns null when the controlling-account resolution fails', () => {
         // current_holder.account_id is some third party — request_pickup
-        // exception only covers customer-origin / planned-account flips.
+        // exception only covers customer-origin / expected-receiver flips.
         const result = shipmentsService.resolveShipmentNextAction({
             shipment: buildShipment({
                 origin_account_id: ACTIVE_ACCOUNT,
@@ -387,7 +386,7 @@ describe('performPickupAction — Phase 1 orchestrator', () => {
     });
 
     it('rejects non-standing accounts before reading the role/driver — no event recorded, no probing', async () => {
-        // Active account doesn't appear in any of origin/current/planned.
+        // Active account doesn't appear in origin/current/route-chain standing.
         shipmentsRepository.findById.mockResolvedValue(
             buildShipment({
                 origin_account_id: OTHER_ACCOUNT,
