@@ -968,9 +968,13 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by, pa
         console.log('[LABEL_STEP]', { errorId, step: 'version_allocate_start' });
         const version = await shipmentLabelsRepository.allocateNextVersion(shipmentId);
         console.log('[LABEL_STEP]', { errorId, step: 'version_allocated', version });
-        const [fromCity, toCity] = await Promise.all([
+        const [fromCity, toCity, routingRefs] = await Promise.all([
             destinationsRepository.findById(shipment.from_city_id),
             destinationsRepository.findById(shipment.to_city_id),
+            // Reuse the same routing-ref loader the detail view uses so
+            // label template data carries current pickup/partner/route-chain
+            // refs without adding a second pipeline.
+            loadShipmentRoutingRefs(shipment),
         ]);
 
         const resolvedNames = {
@@ -1023,6 +1027,7 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by, pa
                 shipment,
                 shipmentPackage,
                 resolvedNames,
+                routingRefs,
             });
 
             console.log('[LABEL_STEP]', { errorId, step: 'template_data_ready' });
@@ -1368,17 +1373,19 @@ async function getShipmentViewById(id, options = {}) {
         shipmentPackagesRepository.findByShipmentId(shipment._id),
         attachCityNames(shipment),
         resolveHolderDisplayName(shipment.current_holder, options.locale),
-        loadDetailViewRoutingRefs(shipment),
+        loadShipmentRoutingRefs(shipment),
     ]);
 
     return { shipment, packages, holder_display_name, routing_refs };
 }
 
-// Detail-view-only routing reference loader. Resolves the optional pickup
-// location, optional local routing partner, and the names of every distinct
-// route_chain hop account into a small read-only ref bag used by the
-// controller's `formatShipmentDetailView` to attach a `routing` block to
-// the response.
+// Internal shipment routing-ref loader. Resolves the optional pickup
+// location, optional local routing partner, and per-hop route_chain
+// accounts into a small read-only ref bag. Used by:
+//   * formatShipmentDetailView (controller) — attaches `context.routing`
+//     to the GET /shipments/:id/view response.
+//   * generateLabels (this module) — feeds `routing` into label template
+//     data so future label layout work can consume the same shape.
 //
 // Returned shape (all fields are plain values; nothing is attached to the
 // shipment document):
@@ -1389,9 +1396,9 @@ async function getShipmentViewById(id, options = {}) {
 //   }
 //
 // Errors loading individual refs are swallowed and surface as null/empty
-// entries — the detail response must never break because a sub-record was
-// renamed/removed. Raw IDs on the shipment stay visible in either case.
-async function loadDetailViewRoutingRefs(shipment) {
+// entries — the consuming response must never break because a sub-record
+// was renamed/removed. Raw IDs on the shipment stay visible in either case.
+async function loadShipmentRoutingRefs(shipment) {
     if (!shipment) {
         return {
             pickup_location: null,
