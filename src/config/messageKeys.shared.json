@@ -97,6 +97,7 @@
         "shipmentPickupLocationAccountMismatch": "validation.shipment_pickup_location_account_mismatch",
         "shipmentPickupLocationInactive": "validation.shipment_pickup_location_inactive",
         "shipmentPickupLocationCityMismatch": "validation.shipment_pickup_location_city_mismatch",
+        "shipmentPickupLocationLocalPartnerForbidden": "validation.shipment_pickup_location_local_partner_forbidden",
         "shipmentMemberDefaultShipFromCityRequired": "validation.shipment_member_default_ship_from_city_required",
         "shipmentMemberDefaultShipFromCityInvalidOrInactive": "validation.shipment_member_default_ship_from_city_invalid_or_inactive",
         "shipmentFromCityContextMismatch": "validation.shipment_from_city_context_mismatch",

@@ -274,6 +274,24 @@ describe('POST /shipments — customer + network (routing required)', () => {
         expect(response.status).toBe(400);
         expect(firstErrorMessageKey(response.body)).toBe('validation.shipment_partner_route_chain_conflict');
     });
+
+    it('maps shipment_pickup_location_local_partner_forbidden from the service to a 400', async () => {
+        shipmentsService.createShipment.mockRejectedValueOnce(new Error('shipment_pickup_location_local_partner_forbidden'));
+        const response = await request(app)
+            .post('/shipments')
+            .send(buildPayload({
+                fulfillment_type: 'network',
+                handover_method: 'request_pickup',
+                delivery_type: 'pickup_location',
+                area: undefined,
+                partner_id: PARTNER_ID,
+                pickup_location_id: '507f1f77bcf86cd799439601',
+            }));
+
+        expect(response.status).toBe(400);
+        expect(firstErrorMessageKey(response.body))
+            .toBe('validation.shipment_pickup_location_local_partner_forbidden');
+    });
 });
 
 describe('POST /shipments — logistics admin context', () => {
