@@ -25,6 +25,18 @@ const { projectShipment } = require('./shipment_events.projection');
 const {
     hasShipmentStanding: hasShipmentStandingHelper,
     isExpectedRouteReceiver,
+    getExpectedRouteReceiverAccountId,
+    isCurrentControllingAccount,
+    hasUnconfirmedInboundReceipt,
+    hasAcceptedCustodyHistory,
+    findHopForAccount,
+    findActiveHopForAccount,
+    applyTransferToAccountAdvance,
+    applyReceiveFromAccountAdvance,
+    applyReportHandoverAdvance,
+    findReportHandoverDownstreamTarget,
+    hasAnyActiveHop,
+    hasActiveUnresolvedHop,
 } = require('./shipment_route_chain.helpers');
 
 const MAX_TRACKING_RETRIES = 12;
@@ -170,9 +182,23 @@ function resolveCreateShipmentContext(payload, { account }) {
         // Logistics creator: route_chain may be empty (logistics handles it
         // itself) or carry account-backed hops. partner_id is optional
         // local-partner traceability. No hidden operator default.
+        //
+        // current_account_id defaults to the origin (the creating
+        // logistics account) so the V1 next_action cascade can surface
+        // `transfer_to_account` after pickup. The picked_up event has a
+        // driver to_holder, so applyAccountResponsibility leaves
+        // current_account_id where it is — meaning if it starts at null,
+        // the origin loses `isCurrentControllingAccount` after pickup
+        // and `transfer_to_account` is silently suppressed. Defaulting
+        // to the origin matches the documented "logistics A is the
+        // operator until it reports a transfer to the next route_chain
+        // hop" model. An explicit payload value still wins (e.g.
+        // operator-flow tests).
         return {
             origin_account_id: derivedOwnerAccountId,
-            current_account_id: payload.current_account_id ? String(payload.current_account_id) : null,
+            current_account_id: payload.current_account_id
+                ? String(payload.current_account_id)
+                : derivedOwnerAccountId,
             from_city_id: String(payload.from_city_id),
             fulfillment_type: derivedFulfillmentType,
             route_chain_hops: routeChainHops,
@@ -1907,8 +1933,59 @@ function resolveScannerAction(result, context = {}) {
 // states return null.
 function resolveShipmentNextAction({ shipment, account, user, userRoles, activeMembership } = {}) {
     if (!shipment || !account || !account._id) return null;
-    if (shipment.current_status !== 'created') return null;
     if (!hasAccountStanding(shipment, account._id)) return null;
+
+    const shipmentId = shipment._id ? String(shipment._id) : null;
+    if (!shipmentId) return null;
+
+    const role = activeMembership?.role;
+
+    // Cascade order matters and is intentional:
+    //   1. pickup                 (created → first operational handover)
+    //   2. receive_from_account   (Path A: confirm inbound active hop;
+    //                              Path B: pending receiver acceptance)
+    //   3. report_handover        (prior accepted custodian advances the
+    //                              chain past a stuck receiver, downstream
+    //                              hops still pending)
+    //   4. report_delivered       (prior accepted custodian's final-only
+    //                              escape hatch — no downstream hop left)
+    //   5. transfer_to_account    (current controller hands off to next hop)
+    // Only one next_action is emitted. Receive ranks above the report
+    // actions because confirming inbound receipt or accepting a pending hop
+    // is always the receiver's preferred path. Report-handover ranks above
+    // report-delivered because the two predicates are mutually exclusive
+    // (handover requires a pending downstream hop; report_delivered requires
+    // none). Both report actions rank above transfer because their predicate
+    // requires the active account NOT be the current_account_id, so they
+    // never collide with the normal outbound handoff flow.
+
+    const pickup = resolvePickupNextAction({
+        shipment,
+        account,
+        user,
+        userRoles,
+        role,
+        shipmentId,
+    });
+    if (pickup) return pickup;
+
+    const receive = resolveReceiveFromAccountNextAction({ shipment, account, role, shipmentId });
+    if (receive) return receive;
+
+    const handover = resolveReportHandoverNextAction({ shipment, account, role, shipmentId });
+    if (handover) return handover;
+
+    const report = resolveReportDeliveredNextAction({ shipment, account, role, shipmentId });
+    if (report) return report;
+
+    const transfer = resolveTransferToAccountNextAction({ shipment, account, role, shipmentId });
+    if (transfer) return transfer;
+
+    return null;
+}
+
+function resolvePickupNextAction({ shipment, account, user, userRoles, role, shipmentId }) {
+    if (shipment.current_status !== 'created') return null;
 
     let controllingAccountId;
     try {
@@ -1918,9 +1995,6 @@ function resolveShipmentNextAction({ shipment, account, user, userRoles, activeM
     }
     if (!controllingAccountId) return null;
 
-    const role = activeMembership?.role;
-    const shipmentId = shipment._id ? String(shipment._id) : null;
-    if (!shipmentId) return null;
     const endpoint = `/shipments/${shipmentId}/actions/pickup`;
 
     if (role === 'admin' || role === 'operations') {
@@ -1955,6 +2029,227 @@ function resolveShipmentNextAction({ shipment, account, user, userRoles, activeM
     }
 
     return null;
+}
+
+// Predicate: active account can confirm receipt for this shipment. Two
+// disjoint paths, each gated by its own status allow-set:
+//
+//   Path A — accepted-custody confirmation. The route_chain has an active
+//   hop matching the active account that has not yet been received_at-
+//   stamped (the post-state of a reported transfer_to_account). The active
+//   account must also be the current controller so this never fires on a
+//   misaligned route_chain. Allowed statuses:
+//     - 'in_transit'   : normal post-transfer state.
+//     - 'delivered'    : a prior accepted custodian's report_delivered
+//                        flipped status to delivered while this receiver
+//                        hop is still active + received_at=null. The
+//                        receiver MUST still see Confirm Receipt; the
+//                        post-receive event is an audit-safe receipt
+//                        confirmation that preserves `delivered`.
+//
+//   Path B — pending receiver no-reliance. The active account matches the
+//   first non-cancelled pending route_chain hop AND there is no other
+//   active hop in the chain (the chain is "between" hops). This lets a
+//   downstream account accept directly without depending on the previous
+//   account reporting a transfer first. Allowed statuses:
+//     - 'created'      : shipment was created with multi-hop route; the
+//                        next pending receiver may accept directly.
+//     - 'in_transit'   : prior controller already moved status into
+//                        in_transit (e.g. via pickup) but never reported a
+//                        transfer to the next hop.
+//   'delivered' is intentionally NOT in Path B's allow-set — once a
+//   shipment is final-delivered, only Path A confirmation is permitted
+//   (it preserves the delivered status); Path B would imply a still-open
+//   route, which contradicts terminal state.
+//
+// Future statuses (returning, ready_for_pickup, delivery_failed, etc.) are
+// intentionally excluded from both paths until a slice tests and
+// justifies them.
+const RECEIVE_PATH_A_STATUSES = new Set(['in_transit', 'delivered']);
+const RECEIVE_PATH_B_STATUSES = new Set(['created', 'in_transit']);
+
+function isReceiveFromAccountEligible(shipment, accountId) {
+    if (!shipment || !accountId) return false;
+    const status = String(shipment.current_status);
+
+    // Path A
+    if (
+        RECEIVE_PATH_A_STATUSES.has(status)
+        && isCurrentControllingAccount(shipment, accountId)
+        && hasUnconfirmedInboundReceipt(shipment, accountId)
+    ) {
+        return true;
+    }
+
+    // Path B
+    if (
+        RECEIVE_PATH_B_STATUSES.has(status)
+        && isFirstPendingRouteHop(shipment, accountId)
+        && !hasAnyActiveHop(shipment)
+    ) {
+        return true;
+    }
+
+    return false;
+}
+
+// Helper: active account matches the expected route receiver — i.e., the
+// first non-cancelled pending hop. Used by receive Path B to gate which
+// pending hop can accept directly.
+function isFirstPendingRouteHop(shipment, accountId) {
+    const expected = getExpectedRouteReceiverAccountId(shipment);
+    if (expected === null) return false;
+    return expected === String(accountId);
+}
+
+function resolveReceiveFromAccountNextAction({ shipment, account, role, shipmentId }) {
+    // V1: admin/operations only. Driver receive flow is deferred per the
+    // actions-button plan ("Driver physical actions are different ...
+    // remains backend-authorized per action").
+    if (role !== 'admin' && role !== 'operations') return null;
+    if (!isReceiveFromAccountEligible(shipment, account._id)) return null;
+
+    return {
+        key: 'receive_from_account',
+        label: 'Confirm Receipt',
+        endpoint: `/shipments/${shipmentId}/actions/receive-from-account`,
+        method: 'POST',
+        requires: [],
+    };
+}
+
+// Predicate: active account is a prior accepted custodian (origin or a
+// non-cancelled route_chain hop with received_at) AND has already handed
+// off (active account is no longer current_account_id) AND there is NO
+// pending downstream route_chain hop (the route is exhausted — this is
+// the final leg). When all hold, the active account can finalize the
+// shipment as delivered after a stuck receiver. Backend confirmation
+// derivation correctly records the resulting `delivered` event as
+// `reported` because the actor is not the receiving-side party.
+//
+// The "no pending hop" clause is what distinguishes report_delivered from
+// report_handover: report_delivered is final-only. If a downstream pending
+// hop still exists the cascade surfaces report_handover instead. See
+// docs/architecture/report-delivered-action-plan.md §4.
+//
+// Status check is intentionally narrow: 'in_transit' only. After a
+// successful report_delivered, status flips to 'delivered' (terminal for
+// this predicate), so a second report_delivered from any actor is
+// naturally ineligible.
+function isReportDeliveredEligible(shipment, accountId) {
+    if (!shipment || !accountId) return false;
+    if (shipment.current_status !== 'in_transit') return false;
+    if (isCurrentControllingAccount(shipment, accountId)) return false;
+    if (!hasAcceptedCustodyHistory(shipment, accountId)) return false;
+    // Final-only: no pending downstream hop may remain. If the route still
+    // has a pending receiver, the correct escape hatch is report_handover.
+    if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
+    return true;
+}
+
+function resolveReportDeliveredNextAction({ shipment, account, role, shipmentId }) {
+    // V1: admin/operations only. Driver report flow is deferred.
+    if (role !== 'admin' && role !== 'operations') return null;
+    if (!isReportDeliveredEligible(shipment, account._id)) return null;
+
+    return {
+        key: 'report_delivered',
+        label: 'Report Delivered',
+        endpoint: `/shipments/${shipmentId}/actions/report-delivered`,
+        method: 'POST',
+        requires: [],
+    };
+}
+
+// Predicate: active account is a prior accepted custodian (origin or a
+// non-cancelled route_chain hop with received_at) AND has already handed
+// off (active account is no longer current_account_id) AND the
+// route_chain has both an active-unresolved hop (some account holds the
+// active leg without having confirmed receipt) AND a pending hop
+// strictly AFTER it by stable hop.index (the next account in the route
+// the handover advances to).
+//
+// IMPORTANT: the pending hop is the one strictly AFTER the active-
+// unresolved hop, NOT the first pending hop anywhere in the chain. A
+// route with stale pending hops at lower indexes (e.g., [pending, A
+// completed+received, B active+null, D pending]) must surface the hop
+// AFTER B (D), not the stale pending hop at index 0. Both eligibility
+// and orchestration must agree on the same hop, so both go through the
+// shared helper `findReportHandoverDownstreamTarget`. If they
+// disagreed, the recorded `transferred` event could point at one
+// account while route_chain activated another.
+//
+// Status stays 'in_transit' (multi-hop route is still in flight), and
+// the underlying event is a `transferred` event with `from_holder =
+// current_holder`, `to_holder = { holder_type: 'account', account_id:
+// <next pending hop after active-unresolved> }`.
+function isReportHandoverEligible(shipment, accountId) {
+    if (!shipment || !accountId) return false;
+    if (shipment.current_status !== 'in_transit') return false;
+    if (isCurrentControllingAccount(shipment, accountId)) return false;
+    if (!hasAcceptedCustodyHistory(shipment, accountId)) return false;
+    if (findReportHandoverDownstreamTarget(shipment) === null) return false;
+    return true;
+}
+
+function resolveReportHandoverNextAction({ shipment, account, role, shipmentId }) {
+    // V1: admin/operations only. Driver report flow is deferred.
+    if (role !== 'admin' && role !== 'operations') return null;
+    if (!isReportHandoverEligible(shipment, account._id)) return null;
+
+    return {
+        key: 'report_handover',
+        label: 'Report Handover',
+        endpoint: `/shipments/${shipmentId}/actions/report-handover`,
+        method: 'POST',
+        requires: [],
+    };
+}
+
+// Predicate: active account is the current controlling Shanoo account, the
+// shipment is in active transit (post-pickup), and there is a pending
+// non-cancelled hop downstream that can receive the handoff. If the
+// active account itself appears as a hop, its receipt must already be
+// confirmed (received_at != null) — we never let an account hand off
+// before completing its own receipt step. Origin accounts that aren't
+// in the route_chain bypass the received_at check (origin doesn't have
+// a hop to confirm).
+function isTransferToAccountEligible(shipment, accountId) {
+    if (!shipment || !accountId) return false;
+    if (shipment.current_status !== 'in_transit') return false;
+    if (!isCurrentControllingAccount(shipment, accountId)) return false;
+
+    const expectedReceiver = getExpectedRouteReceiverAccountId(shipment);
+    if (!expectedReceiver) return false;
+
+    const actorAccountId = String(accountId);
+    const hasAnyActorHop = Boolean(findHopForAccount(shipment, actorAccountId));
+    if (hasAnyActorHop) {
+        // The active account is a route_chain participant. It must be
+        // mid-transit on the CURRENT matching hop and have confirmed
+        // receipt before transferring outward. Duplicate-account revisit
+        // routes may have earlier completed hops for the same account, so
+        // first-match lookup is not enough here.
+        const activeOwnHop = findActiveHopForAccount(shipment, actorAccountId);
+        if (!activeOwnHop) return false;
+        if (!activeOwnHop.received_at) return false;
+    }
+
+    return true;
+}
+
+function resolveTransferToAccountNextAction({ shipment, account, role, shipmentId }) {
+    // V1: admin/operations only. Driver outbound transfer is deferred.
+    if (role !== 'admin' && role !== 'operations') return null;
+    if (!isTransferToAccountEligible(shipment, account._id)) return null;
+
+    return {
+        key: 'transfer_to_account',
+        label: 'Handover Shipment',
+        endpoint: `/shipments/${shipmentId}/actions/transfer-to-account`,
+        method: 'POST',
+        requires: [],
+    };
 }
 
 // ------------------------------------------------------------------
@@ -2083,6 +2378,420 @@ async function performPickupAction(shipmentId, payload, context = {}) {
         user,
         initiated_by_user_id,
     });
+}
+
+// ------------------------------------------------------------------
+// V1 account-custody action orchestrators
+// ------------------------------------------------------------------
+//
+// transfer_to_account and receive_from_account both delegate to the same
+// `transferred` event command and let recordShipmentEvent's
+// deriveConfirmationState pick the final reported / confirmed value.
+// Sender-side transfer derives `reported`; receiver-side receipt derives
+// `confirmed` because the active actor matches the to_holder.account_id.
+//
+// route_chain.hops advancement is applied AFTER the event commits. The
+// advancement is idempotent (see helpers) so a retried submit produces
+// the same final state and never doubles up.
+
+// Action-neutral holder snapshot helper. Each action passes its own
+// missing-holder error key so a missing current_holder maps to the
+// action's own user-facing error vocabulary instead of leaking another
+// action's error key. Used by performTransferToAccountAction and
+// performReportDeliveredAction.
+function buildHolderSnapshotOrThrow(currentHolder, missingHolderError) {
+    if (!currentHolder) {
+        throw new Error(missingHolderError);
+    }
+    const snap = { holder_type: currentHolder.holder_type };
+    if (currentHolder.account_id) snap.account_id = String(currentHolder.account_id);
+    if (currentHolder.location_id) snap.location_id = String(currentHolder.location_id);
+    if (currentHolder.partner_id) snap.partner_id = String(currentHolder.partner_id);
+    if (currentHolder.contact_id) snap.contact_id = String(currentHolder.contact_id);
+    if (currentHolder.user_id) snap.user_id = String(currentHolder.user_id);
+    return snap;
+}
+
+function rejectIfActionPayloadHasFields(payload, errorCode) {
+    if (payload === undefined || payload === null) return;
+    if (typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new Error('shipment_action_payload_invalid');
+    }
+    if (Object.keys(payload).length > 0) {
+        throw new Error(errorCode);
+    }
+}
+
+async function performTransferToAccountAction(shipmentId, payload, context = {}) {
+    if (!shipmentId) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const account = context.account;
+    const user = context.user;
+    const activeMembership = context.activeMembership;
+    const initiated_by_user_id = context.initiated_by_user_id || user?.user_id;
+
+    if (!account || !account._id) {
+        throw new Error('shipment_event_no_standing');
+    }
+    if (!initiated_by_user_id) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    // V1: admin/operations only. Driver-initiated outbound transfer is
+    // deferred per the actions plan.
+    const role = activeMembership?.role;
+    if (role !== 'admin' && role !== 'operations') {
+        throw new Error('shipment_transfer_to_account_role_invalid');
+    }
+
+    // Server derives the receiver from route_chain. Clients cannot smuggle
+    // a `to_account_id` or any other field through the payload.
+    rejectIfActionPayloadHasFields(payload, 'shipment_action_field_not_allowed');
+
+    const shipment = await shipmentsRepository.findById(shipmentId);
+    if (!shipment) {
+        throw new Error('shipment_not_found');
+    }
+
+    if (!hasAccountStanding(shipment, account._id)) {
+        throw new Error('shipment_event_no_standing');
+    }
+
+    if (!isTransferToAccountEligible(shipment, account._id)) {
+        throw new Error('shipment_transfer_to_account_not_eligible');
+    }
+
+    const expectedReceiverAccountId = getExpectedRouteReceiverAccountId(shipment);
+    if (!expectedReceiverAccountId) {
+        throw new Error('shipment_transfer_to_account_no_receiver');
+    }
+
+    const fromAccountId = String(account._id);
+    const fromHolder = buildHolderSnapshotOrThrow(
+        shipment.current_holder,
+        'shipment_transfer_to_account_not_eligible'
+    );
+    const toHolder = {
+        holder_type: 'account',
+        account_id: String(expectedReceiverAccountId),
+    };
+
+    // Pre-compute the advanced route_chain.hops from the in-memory
+    // shipment we just read. The advancement is idempotent (cancelled
+    // hops never reactivate; re-applying produces the same result), so
+    // a withTransaction retry on sequence-conflict re-runs the same
+    // computation safely. Persisting INSIDE the recordShipmentEvent
+    // transaction guarantees the event/projection/route_chain commit
+    // together — no partial state where current_account_id moved but
+    // the receiver hop is still pending.
+    const advancedRouteChain = applyTransferToAccountAdvance(shipment.route_chain, {
+        fromAccountId,
+        toAccountId: expectedReceiverAccountId,
+    });
+
+    return module.exports.recordShipmentEvent(
+        shipmentId,
+        {
+            event_type: 'transferred',
+            from_holder: fromHolder,
+            to_holder: toHolder,
+        },
+        {
+            account,
+            user,
+            initiated_by_user_id,
+            afterProjectionWrite: async ({ session }) => {
+                await shipmentsRepository.updateShipmentRouteChain(
+                    shipmentId,
+                    advancedRouteChain.hops,
+                    { session }
+                );
+            },
+        }
+    );
+}
+
+async function performReceiveFromAccountAction(shipmentId, payload, context = {}) {
+    if (!shipmentId) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const account = context.account;
+    const user = context.user;
+    const activeMembership = context.activeMembership;
+    const initiated_by_user_id = context.initiated_by_user_id || user?.user_id;
+
+    if (!account || !account._id) {
+        throw new Error('shipment_event_no_standing');
+    }
+    if (!initiated_by_user_id) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const role = activeMembership?.role;
+    if (role !== 'admin' && role !== 'operations') {
+        throw new Error('shipment_receive_from_account_role_invalid');
+    }
+
+    rejectIfActionPayloadHasFields(payload, 'shipment_action_field_not_allowed');
+
+    const shipment = await shipmentsRepository.findById(shipmentId);
+    if (!shipment) {
+        throw new Error('shipment_not_found');
+    }
+
+    if (!hasAccountStanding(shipment, account._id)) {
+        throw new Error('shipment_event_no_standing');
+    }
+
+    if (!isReceiveFromAccountEligible(shipment, account._id)) {
+        // Distinguish "active account is not the expected receiver" from
+        // "already received / wrong status" so the client gets a useful
+        // message. The active hop test below is the practical receiver
+        // predicate: if the active account has an active hop, it IS a
+        // receiver — it's just not currently eligible to confirm again.
+        //
+        // Use `findActiveHopForAccount` — first-match `findHopForAccount`
+        // would mis-classify a duplicate-account revisit (earlier
+        // completed A, later active A) as `not_expected_receiver` because
+        // it returns the earlier completed hop. The active-only matcher
+        // looks past the completed hop to the active one and yields the
+        // correct `not_eligible` classification.
+        const activeOwnHop = findActiveHopForAccount(shipment, String(account._id));
+        if (!activeOwnHop) {
+            throw new Error('shipment_receive_from_account_not_expected_receiver');
+        }
+        throw new Error('shipment_receive_from_account_not_eligible');
+    }
+
+    // V1 receive-after-reported-delivered safety: report_delivered moves
+    // current_holder to a recipient holder via projection's applyDelivered.
+    // If receive_from_account fires after that, we must NOT record a
+    // "recipient → account" transferred event — recipient holders are
+    // people, not custody-transferring entities. When current_holder is
+    // non-account, the action service overrides from_holder to a self-
+    // account snapshot of the receiving account. The resulting event
+    // matches the existing V1 self-transfer pattern (account B → account
+    // B, confirmation_state=confirmed) that receive_from_account already
+    // produces in the normal flow where current_holder is already the
+    // receiving account. The event is audit-safe receipt confirmation
+    // evidence, not a physical movement claim. See
+    // docs/architecture/report-delivered-action-plan.md §6.1 + §6.2.
+    const fromHolder = shipment.current_holder?.holder_type === 'account'
+        ? buildHolderSnapshotOrThrow(
+            shipment.current_holder,
+            'shipment_receive_from_account_not_eligible'
+        )
+        : { holder_type: 'account', account_id: String(account._id) };
+    const toHolder = {
+        holder_type: 'account',
+        account_id: String(account._id),
+    };
+
+    // Pre-compute the route_chain advancement (received_at stamp). Stamps
+    // are idempotent — once received_at is set, the helper preserves it,
+    // so a withTransaction retry produces the same result. Persisting
+    // INSIDE the recordShipmentEvent transaction guarantees that the
+    // confirmation event, projection, and route_chain commit together
+    // (or roll back together).
+    const advancedRouteChain = applyReceiveFromAccountAdvance(shipment.route_chain, {
+        accountId: String(account._id),
+        receivedAt: new Date(),
+    });
+
+    return module.exports.recordShipmentEvent(
+        shipmentId,
+        {
+            event_type: 'transferred',
+            from_holder: fromHolder,
+            to_holder: toHolder,
+        },
+        {
+            account,
+            user,
+            initiated_by_user_id,
+            afterProjectionWrite: async ({ session }) => {
+                await shipmentsRepository.updateShipmentRouteChain(
+                    shipmentId,
+                    advancedRouteChain.hops,
+                    { session }
+                );
+            },
+        }
+    );
+}
+
+// V1 escape hatch: a prior accepted custodian (origin or any non-cancelled
+// route_chain hop with received_at) reports final delivery after a
+// downstream receiver never confirms a reported transfer. Records a
+// `delivered` event whose confirmation_state derives `'reported'` (existing
+// rule for `delivered`). Projection sets current_status = 'delivered';
+// `current_account_id` and route_chain are untouched, preserving the
+// receiver's outstanding receipt cleanup data. See
+// docs/architecture/report-delivered-action-plan.md.
+async function performReportDeliveredAction(shipmentId, payload, context = {}) {
+    if (!shipmentId) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const account = context.account;
+    const user = context.user;
+    const activeMembership = context.activeMembership;
+    const initiated_by_user_id = context.initiated_by_user_id || user?.user_id;
+
+    if (!account || !account._id) {
+        throw new Error('shipment_event_no_standing');
+    }
+    if (!initiated_by_user_id) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const role = activeMembership?.role;
+    if (role !== 'admin' && role !== 'operations') {
+        throw new Error('shipment_report_delivered_role_invalid');
+    }
+
+    rejectIfActionPayloadHasFields(payload, 'shipment_action_field_not_allowed');
+
+    const shipment = await shipmentsRepository.findById(shipmentId);
+    if (!shipment) {
+        throw new Error('shipment_not_found');
+    }
+
+    if (!hasAccountStanding(shipment, account._id)) {
+        throw new Error('shipment_event_no_standing');
+    }
+
+    if (!isReportDeliveredEligible(shipment, account._id)) {
+        throw new Error('shipment_report_delivered_not_eligible');
+    }
+
+    // Action-neutral holder snapshot — passes its own missing-holder error
+    // so we don't leak `shipment_transfer_to_account_not_eligible` from the
+    // shared helper into the report path.
+    const fromHolder = buildHolderSnapshotOrThrow(
+        shipment.current_holder,
+        'shipment_report_delivered_not_eligible'
+    );
+    const toHolder = { holder_type: 'recipient' };
+
+    return module.exports.recordShipmentEvent(
+        shipmentId,
+        {
+            event_type: 'delivered',
+            from_holder: fromHolder,
+            to_holder: toHolder,
+        },
+        { account, user, initiated_by_user_id }
+    );
+}
+
+// V1 escape hatch (multi-hop): a prior accepted custodian advances the
+// route_chain past a stuck receiver while downstream hops are still
+// pending. Records a `transferred` event whose from_holder is the
+// shipment's current_holder snapshot and whose to_holder is the next
+// pending hop's account. Confirmation derivation produces `'reported'`
+// because the active actor is not the receiving-side party. The
+// route_chain advancement is paired atomically via afterProjectionWrite:
+// the active-unresolved hop transitions to `completed` (received_at
+// stays null — audit evidence the account never accepted custody) and
+// the next pending hop transitions to `active`. Status remains
+// `in_transit` (route is not yet final). See
+// docs/architecture/report-delivered-action-plan.md.
+async function performReportHandoverAction(shipmentId, payload, context = {}) {
+    if (!shipmentId) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const account = context.account;
+    const user = context.user;
+    const activeMembership = context.activeMembership;
+    const initiated_by_user_id = context.initiated_by_user_id || user?.user_id;
+
+    if (!account || !account._id) {
+        throw new Error('shipment_event_no_standing');
+    }
+    if (!initiated_by_user_id) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const role = activeMembership?.role;
+    if (role !== 'admin' && role !== 'operations') {
+        throw new Error('shipment_report_handover_role_invalid');
+    }
+
+    rejectIfActionPayloadHasFields(payload, 'shipment_action_field_not_allowed');
+
+    const shipment = await shipmentsRepository.findById(shipmentId);
+    if (!shipment) {
+        throw new Error('shipment_not_found');
+    }
+
+    if (!hasAccountStanding(shipment, account._id)) {
+        throw new Error('shipment_event_no_standing');
+    }
+
+    if (!isReportHandoverEligible(shipment, account._id)) {
+        throw new Error('shipment_report_handover_not_eligible');
+    }
+
+    // Resolve the downstream target from the same helper the route_chain
+    // advancement uses. The event's `to_holder.account_id` MUST be the
+    // exact same hop the route_chain will activate — divergence here
+    // would let the recorded `transferred` event point at one account
+    // while route_chain activates another. (`isReportHandoverEligible`
+    // already requires this target to exist; the throw is defense in
+    // depth and surfaces the action's own error key.)
+    const target = findReportHandoverDownstreamTarget(shipment);
+    if (!target) {
+        throw new Error('shipment_report_handover_not_eligible');
+    }
+    const downstreamAccountId = target.nextPendingHop && target.nextPendingHop.account_id;
+    if (!downstreamAccountId) {
+        throw new Error('shipment_report_handover_not_eligible');
+    }
+
+    const fromHolder = buildHolderSnapshotOrThrow(
+        shipment.current_holder,
+        'shipment_report_handover_not_eligible'
+    );
+    const toHolder = {
+        holder_type: 'account',
+        account_id: String(downstreamAccountId),
+    };
+
+    // Pre-compute the route_chain advancement. The helper is idempotent —
+    // once the active hop is marked completed and the next pending hop is
+    // activated, re-applying produces the same shape. Persisting INSIDE
+    // the recordShipmentEvent transaction guarantees the event/projection/
+    // route_chain commit together. Both the `to_holder` above and the
+    // hop activation below come from `findReportHandoverDownstreamTarget`
+    // — they cannot disagree.
+    const advanced = applyReportHandoverAdvance(shipment.route_chain);
+
+    return module.exports.recordShipmentEvent(
+        shipmentId,
+        {
+            event_type: 'transferred',
+            from_holder: fromHolder,
+            to_holder: toHolder,
+        },
+        {
+            account,
+            user,
+            initiated_by_user_id,
+            afterProjectionWrite: async ({ session }) => {
+                if (!advanced.advanced) return;
+                await shipmentsRepository.updateShipmentRouteChain(
+                    shipmentId,
+                    advanced.hops,
+                    { session }
+                );
+            },
+        }
+    );
 }
 
 // ------------------------------------------------------------------
@@ -2337,7 +3046,13 @@ async function deriveConfirmationState({ event_type, to_holder, user, account },
     return isReceivingSide ? 'confirmed' : 'reported';
 }
 
-async function recordShipmentEvent(shipmentId, payload, { account, user, initiated_by_user_id } = {}) {
+// Optional `afterProjectionWrite({ session, shipment, projection })` hook
+// runs INSIDE the same `session.withTransaction(...)` as the event append
+// and projection write. Action services (e.g. transfer_to_account /
+// receive_from_account) use it to advance route_chain.hops atomically:
+// any error thrown from the hook aborts the whole transaction so the
+// event row, projection, and route_chain stay consistent.
+async function recordShipmentEvent(shipmentId, payload, { account, user, initiated_by_user_id, afterProjectionWrite } = {}) {
     if (!shipmentId) {
         throw new Error('shipment_event_payload_invalid');
     }
@@ -2459,6 +3174,22 @@ async function recordShipmentEvent(shipmentId, payload, { account, user, initiat
                         projection,
                         { session }
                     );
+
+                    // Atomic afterProjectionWrite hook. Action callers
+                    // (account custody, etc.) use it to extend the same
+                    // transaction with their own writes. Any thrown error
+                    // here aborts the transaction along with the event
+                    // append and projection write — projection drift
+                    // (event committed but downstream state stale) is
+                    // therefore impossible at the storage layer.
+                    if (typeof afterProjectionWrite === 'function') {
+                        await afterProjectionWrite({
+                            session,
+                            shipment,
+                            projection,
+                            event: recordedEvent,
+                        });
+                    }
                 });
                 break;
             } catch (error) {
@@ -2508,6 +3239,10 @@ module.exports = {
     recordShipmentEvent,
     resolveShipmentNextAction,
     performPickupAction,
+    performTransferToAccountAction,
+    performReceiveFromAccountAction,
+    performReportDeliveredAction,
+    performReportHandoverAction,
     // exposed for focused testing of v3 Phase 2A1 derivation rules
     deriveConfirmationState,
     actorMatchesHolder,

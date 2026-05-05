@@ -15,6 +15,7 @@ const {
     generateLabelsValidation,
     unassignShipmentValidation,
     pickupActionValidation,
+    accountCustodyActionValidation,
     recordShipmentEventValidation,
 } = require('./shipments.validation');
 
@@ -147,6 +148,117 @@ router.post(
     pickupActionValidation,
     validateRequest,
     shipmentsController.performPickupAction
+);
+
+/**
+ * @swagger
+ * /shipments/{id}/actions/transfer-to-account:
+ *   post:
+ *     summary: Account custody V1 — current controlling account hands off to the next route_chain hop
+ *     description: |
+ *       Server derives the receiver from `route_chain` (first pending non-
+ *       cancelled hop). Empty body required; clients cannot smuggle a
+ *       `to_account_id`. Records a `transferred` event and advances
+ *       `route_chain.hops` (receiver pending → active, prior active →
+ *       completed). Confirmation derives `reported`.
+ *     tags: [Shipments]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.post(
+    '/:id/actions/transfer-to-account',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations']),
+    accountCustodyActionValidation,
+    validateRequest,
+    shipmentsController.performTransferToAccountAction
+);
+
+/**
+ * @swagger
+ * /shipments/{id}/actions/receive-from-account:
+ *   post:
+ *     summary: Account custody V1 — expected receiving account confirms incoming transfer
+ *     description: |
+ *       Records a `transferred` event whose `to_holder` is the active
+ *       account. Confirmation derives `confirmed` (active actor matches
+ *       receiving account). Stamps `received_at` on the matching
+ *       `route_chain` hop. Empty body required.
+ *     tags: [Shipments]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.post(
+    '/:id/actions/receive-from-account',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations']),
+    accountCustodyActionValidation,
+    validateRequest,
+    shipmentsController.performReceiveFromAccountAction
+);
+
+/**
+ * @swagger
+ * /shipments/{id}/actions/report-delivered:
+ *   post:
+ *     summary: Account custody V1 — prior accepted custodian reports final delivery (escape hatch)
+ *     description: |
+ *       For a prior accepted custodian (origin or any non-cancelled
+ *       route_chain hop with received_at) when a downstream receiver
+ *       never confirms a reported transfer. Records a `delivered` event
+ *       whose confirmation_state derives `'reported'`. Projection sets
+ *       `current_status` to `'delivered'`. Does NOT mutate `route_chain`,
+ *       does NOT stamp `received_at`, and does NOT clear receiver
+ *       workflow — the route_chain hop preserves the unresolved-receipt
+ *       state for the receiver, whose `receive_from_account` action
+ *       remains eligible after a successful report_delivered. Empty body
+ *       required.
+ *     tags: [Shipments]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.post(
+    '/:id/actions/report-delivered',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations']),
+    accountCustodyActionValidation,
+    validateRequest,
+    shipmentsController.performReportDeliveredAction
+);
+
+/**
+ * @swagger
+ * /shipments/{id}/actions/report-handover:
+ *   post:
+ *     summary: Account custody V1 — prior accepted custodian reports a handover past a stuck receiver (multi-hop escape hatch)
+ *     description: |
+ *       For a prior accepted custodian (origin or any non-cancelled
+ *       route_chain hop with received_at) when a downstream receiver
+ *       never confirms a reported transfer AND a pending downstream hop
+ *       still exists. Records a `transferred` event whose
+ *       confirmation_state derives `'reported'`, with `to_holder` set to
+ *       the next pending hop's account. Projection moves
+ *       `current_account_id` to that next hop. Atomically advances
+ *       `route_chain`: the active-unresolved hop transitions to
+ *       `completed` (received_at intentionally remains null — audit
+ *       evidence the account never accepted custody) and the next
+ *       pending hop transitions to `active`. Status remains
+ *       `in_transit`. Empty body required.
+ *     tags: [Shipments]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.post(
+    '/:id/actions/report-handover',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations']),
+    accountCustodyActionValidation,
+    validateRequest,
+    shipmentsController.performReportHandoverAction
 );
 
 /**

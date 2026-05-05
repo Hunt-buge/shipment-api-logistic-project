@@ -258,6 +258,26 @@ async function updateShipmentProjection(
     );
 }
 
+// V1 account-custody actions (transfer_to_account / receive_from_account)
+// route_chain advancement. Persists ONLY route_chain.hops — the projection
+// fields (current_status / current_holder / current_account_id /
+// last_event_at) move via the event recording path's own projection write.
+async function updateShipmentRouteChain(id, hops, options = {}) {
+    return await ShipmentsModel.findByIdAndUpdate(
+        id,
+        {
+            $set: {
+                'route_chain.hops': Array.isArray(hops) ? hops : [],
+            },
+        },
+        {
+            returnDocument: 'after',
+            runValidators: true,
+            session: options.session,
+        }
+    );
+}
+
 module.exports = {
     createShipment,
     findById,
@@ -266,6 +286,7 @@ module.exports = {
     updateShipmentAssignment,
     updateShipmentCustodyTransfer,
     updateShipmentProjection,
+    updateShipmentRouteChain,
     listShipments,
     // Exported for unit testing of the search-rule and list-scoping contracts.
     buildSearchOrClauses,

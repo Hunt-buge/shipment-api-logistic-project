@@ -397,6 +397,23 @@ const pickupActionValidation = [
     body('driver_user_id').optional().isMongoId().withMessage('validation.shipment_assignment_driver_invalid'),
 ];
 
+// V1 account-custody actions. The receiver account is derived server-side
+// from route_chain; clients cannot supply ANY body field. The empty-body
+// rule lives here so a hostile body is rejected at the wire layer.
+const accountCustodyActionValidation = [
+    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
+    body().custom((value) => {
+        if (value === undefined || value === null) return true;
+        if (typeof value !== 'object' || Array.isArray(value)) {
+            throw new Error(messageKeys.validation.shipmentActionPayloadInvalid);
+        }
+        if (Object.keys(value).length > 0) {
+            throw new Error(messageKeys.validation.shipmentActionFieldNotAllowed);
+        }
+        return true;
+    }),
+];
+
 // ------------------------------------------------------------------
 // V3 Phase 2A — POST /shipments/:id/events validation
 // ------------------------------------------------------------------
@@ -569,6 +586,7 @@ module.exports = {
     generateLabelsValidation,
     unassignShipmentValidation,
     pickupActionValidation,
+    accountCustodyActionValidation,
     recordShipmentEventValidation,
     // exported for tests / service-side defensive validation
     PHASE_2A_EVENT_TYPES,

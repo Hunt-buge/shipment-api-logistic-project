@@ -1404,6 +1404,226 @@ function resolvePickupActionStatus(error) {
     return 400;
 }
 
+// ------------------------------------------------------------------
+// V1 account-custody action handlers (transfer_to_account /
+// receive_from_account). Both delegate to the service orchestrators and
+// surface the same { event, shipment_projection } envelope as pickup so
+// portal/mobile consumers stay on one shape.
+// ------------------------------------------------------------------
+
+const SHIPMENT_TRANSFER_TO_ACCOUNT_ERROR_KEY_MAP = {
+    shipment_transfer_to_account_not_eligible: messageKeys.validation.shipmentTransferToAccountNotEligible,
+    shipment_transfer_to_account_role_invalid: messageKeys.validation.shipmentTransferToAccountRoleInvalid,
+    shipment_transfer_to_account_no_receiver: messageKeys.validation.shipmentTransferToAccountNoReceiver,
+    shipment_action_payload_invalid: messageKeys.validation.shipmentActionPayloadInvalid,
+    shipment_action_field_not_allowed: messageKeys.validation.shipmentActionFieldNotAllowed,
+};
+
+const SHIPMENT_RECEIVE_FROM_ACCOUNT_ERROR_KEY_MAP = {
+    shipment_receive_from_account_not_eligible: messageKeys.validation.shipmentReceiveFromAccountNotEligible,
+    shipment_receive_from_account_role_invalid: messageKeys.validation.shipmentReceiveFromAccountRoleInvalid,
+    shipment_receive_from_account_not_expected_receiver: messageKeys.validation.shipmentReceiveFromAccountNotExpectedReceiver,
+    shipment_action_payload_invalid: messageKeys.validation.shipmentActionPayloadInvalid,
+    shipment_action_field_not_allowed: messageKeys.validation.shipmentActionFieldNotAllowed,
+};
+
+function resolveAccountCustodyActionStatus(error) {
+    if (error.message === 'shipment_not_found') return 404;
+    if (error.message === 'shipment_event_no_standing') return 403;
+    if (
+        error.message === 'shipment_transfer_to_account_role_invalid'
+        || error.message === 'shipment_receive_from_account_role_invalid'
+    ) {
+        return 403;
+    }
+    if (error.message === 'shipment_event_sequence_conflict') return 409;
+    return 400;
+}
+
+async function performTransferToAccountAction(req, res) {
+    try {
+        const { id } = req.params;
+        const initiated_by_user_id = req.user?.user_id;
+
+        const { event, projection } = await shipmentsService.performTransferToAccountAction(
+            id,
+            req.body || {},
+            {
+                account: req.account,
+                user: req.user,
+                userRoles: req.userRoles,
+                activeMembership: req.activeMembership,
+                initiated_by_user_id,
+            }
+        );
+
+        return res.status(201).json({
+            message_key: messageKeys.success.shipmentEventRecorded,
+            message: mapReadableMessage(messageKeys.success.shipmentEventRecorded),
+            data: {
+                event: formatShipmentEventEnvelope(event),
+                shipment_projection: formatShipmentProjectionEnvelope(projection),
+            },
+        });
+    } catch (error) {
+        const mappedKey = SHIPMENT_TRANSFER_TO_ACCOUNT_ERROR_KEY_MAP[error.message]
+            || SHIPMENT_EVENT_ERROR_KEY_MAP[error.message]
+            || messageKeys.validation.shipmentOperationFailed;
+        const status = resolveAccountCustodyActionStatus(error);
+        return res.status(status).json({
+            message_key: mappedKey,
+            message: mapReadableMessage(mappedKey),
+        });
+    }
+}
+
+async function performReceiveFromAccountAction(req, res) {
+    try {
+        const { id } = req.params;
+        const initiated_by_user_id = req.user?.user_id;
+
+        const { event, projection } = await shipmentsService.performReceiveFromAccountAction(
+            id,
+            req.body || {},
+            {
+                account: req.account,
+                user: req.user,
+                userRoles: req.userRoles,
+                activeMembership: req.activeMembership,
+                initiated_by_user_id,
+            }
+        );
+
+        return res.status(201).json({
+            message_key: messageKeys.success.shipmentEventRecorded,
+            message: mapReadableMessage(messageKeys.success.shipmentEventRecorded),
+            data: {
+                event: formatShipmentEventEnvelope(event),
+                shipment_projection: formatShipmentProjectionEnvelope(projection),
+            },
+        });
+    } catch (error) {
+        const mappedKey = SHIPMENT_RECEIVE_FROM_ACCOUNT_ERROR_KEY_MAP[error.message]
+            || SHIPMENT_EVENT_ERROR_KEY_MAP[error.message]
+            || messageKeys.validation.shipmentOperationFailed;
+        const status = resolveAccountCustodyActionStatus(error);
+        return res.status(status).json({
+            message_key: mappedKey,
+            message: mapReadableMessage(mappedKey),
+        });
+    }
+}
+
+// V1 escape-hatch handler. Server-derived event payload (delivered with
+// recipient to_holder) and the same { event, shipment_projection }
+// envelope as pickup / transfer / receive.
+const SHIPMENT_REPORT_DELIVERED_ERROR_KEY_MAP = {
+    shipment_report_delivered_not_eligible: messageKeys.validation.shipmentReportDeliveredNotEligible,
+    shipment_report_delivered_role_invalid: messageKeys.validation.shipmentReportDeliveredRoleInvalid,
+    shipment_action_payload_invalid: messageKeys.validation.shipmentActionPayloadInvalid,
+    shipment_action_field_not_allowed: messageKeys.validation.shipmentActionFieldNotAllowed,
+};
+
+function resolveReportDeliveredActionStatus(error) {
+    if (error.message === 'shipment_not_found') return 404;
+    if (error.message === 'shipment_event_no_standing') return 403;
+    if (error.message === 'shipment_report_delivered_role_invalid') return 403;
+    if (error.message === 'shipment_event_sequence_conflict') return 409;
+    return 400;
+}
+
+async function performReportDeliveredAction(req, res) {
+    try {
+        const { id } = req.params;
+        const initiated_by_user_id = req.user?.user_id;
+
+        const { event, projection } = await shipmentsService.performReportDeliveredAction(
+            id,
+            req.body || {},
+            {
+                account: req.account,
+                user: req.user,
+                userRoles: req.userRoles,
+                activeMembership: req.activeMembership,
+                initiated_by_user_id,
+            }
+        );
+
+        return res.status(201).json({
+            message_key: messageKeys.success.shipmentEventRecorded,
+            message: mapReadableMessage(messageKeys.success.shipmentEventRecorded),
+            data: {
+                event: formatShipmentEventEnvelope(event),
+                shipment_projection: formatShipmentProjectionEnvelope(projection),
+            },
+        });
+    } catch (error) {
+        const mappedKey = SHIPMENT_REPORT_DELIVERED_ERROR_KEY_MAP[error.message]
+            || SHIPMENT_EVENT_ERROR_KEY_MAP[error.message]
+            || messageKeys.validation.shipmentOperationFailed;
+        const status = resolveReportDeliveredActionStatus(error);
+        return res.status(status).json({
+            message_key: mappedKey,
+            message: mapReadableMessage(mappedKey),
+        });
+    }
+}
+
+// V1 multi-hop escape-hatch handler. Server-derived event payload
+// (transferred to the next pending hop) and the same
+// { event, shipment_projection } envelope as the other action endpoints.
+const SHIPMENT_REPORT_HANDOVER_ERROR_KEY_MAP = {
+    shipment_report_handover_not_eligible: messageKeys.validation.shipmentReportHandoverNotEligible,
+    shipment_report_handover_role_invalid: messageKeys.validation.shipmentReportHandoverRoleInvalid,
+    shipment_action_payload_invalid: messageKeys.validation.shipmentActionPayloadInvalid,
+    shipment_action_field_not_allowed: messageKeys.validation.shipmentActionFieldNotAllowed,
+};
+
+function resolveReportHandoverActionStatus(error) {
+    if (error.message === 'shipment_not_found') return 404;
+    if (error.message === 'shipment_event_no_standing') return 403;
+    if (error.message === 'shipment_report_handover_role_invalid') return 403;
+    if (error.message === 'shipment_event_sequence_conflict') return 409;
+    return 400;
+}
+
+async function performReportHandoverAction(req, res) {
+    try {
+        const { id } = req.params;
+        const initiated_by_user_id = req.user?.user_id;
+
+        const { event, projection } = await shipmentsService.performReportHandoverAction(
+            id,
+            req.body || {},
+            {
+                account: req.account,
+                user: req.user,
+                userRoles: req.userRoles,
+                activeMembership: req.activeMembership,
+                initiated_by_user_id,
+            }
+        );
+
+        return res.status(201).json({
+            message_key: messageKeys.success.shipmentEventRecorded,
+            message: mapReadableMessage(messageKeys.success.shipmentEventRecorded),
+            data: {
+                event: formatShipmentEventEnvelope(event),
+                shipment_projection: formatShipmentProjectionEnvelope(projection),
+            },
+        });
+    } catch (error) {
+        const mappedKey = SHIPMENT_REPORT_HANDOVER_ERROR_KEY_MAP[error.message]
+            || SHIPMENT_EVENT_ERROR_KEY_MAP[error.message]
+            || messageKeys.validation.shipmentOperationFailed;
+        const status = resolveReportHandoverActionStatus(error);
+        return res.status(status).json({
+            message_key: mappedKey,
+            message: mapReadableMessage(mappedKey),
+        });
+    }
+}
+
 async function recordShipmentEvent(req, res) {
     try {
         const { id } = req.params;
@@ -1460,5 +1680,9 @@ module.exports = {
     getShipmentScannerResultByTrackingId,
     listShipments,
     performPickupAction,
+    performTransferToAccountAction,
+    performReceiveFromAccountAction,
+    performReportDeliveredAction,
+    performReportHandoverAction,
     recordShipmentEvent,
 };
