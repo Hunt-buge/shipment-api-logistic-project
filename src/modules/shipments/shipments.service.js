@@ -1827,13 +1827,62 @@ function resolvePickupFromSenderActionEligibility(shipment, context) {
     return hasActiveDriverRoleInAccount(userRoles, user.user_id, controllingAccountId);
 }
 
-// v3 Phase 1: no scanner actions are returned. The previous scanner action
-// dispatched to legacy lifecycle endpoints (POST /pickup-from-sender, etc.)
-// which were removed in Phase 1. v3 event commands and their corresponding
-// scanner actions are introduced in a later phase. Until then, the
-// scanner-result endpoint always returns a Shipment View envelope.
-function resolveScannerAction() {
-    return null;
+// Scanner action resolver. Returns a pickup-action descriptor when the
+// scanning user is an authenticated driver who can actually execute pickup
+// on the shipment they just scanned, otherwise null. Drivers are the only
+// scanner consumers — admin/operations have the portal detail page.
+//
+// Eligibility mirrors the driver branch of `resolveShipmentNextAction` so
+// scanner preflight cannot drift from the submit endpoint:
+//   - shipment.current_status === 'created'
+//   - active account has standing (origin/current/non-cancelled hop)
+//   - resolvePickupFromSenderControllingAccount succeeds
+//   - active membership role is 'driver'
+//   - the authenticated user has an active driver role on the controlling
+//     account (hasActiveDriverRoleInAccount)
+//
+// When all checks pass the resolver returns the descriptor consumed by
+// `buildScannerActionEnvelope`. The submit endpoint
+// (POST /shipments/:id/actions/pickup) re-runs every check on submit, so
+// scanner preflight is informational only — a stale or tampered scanner
+// envelope cannot let an ineligible driver through.
+function resolveScannerAction(result, context = {}) {
+    const shipment = result && result.shipment ? result.shipment : null;
+    if (!shipment) return null;
+
+    const account = context.account;
+    const user = context.user;
+    const userRoles = context.userRoles;
+    const activeMembership = context.activeMembership;
+
+    if (!account || !account._id) return null;
+    if (!user || !user.user_id) return null;
+    if (activeMembership?.role !== 'driver') return null;
+
+    if (shipment.current_status !== 'created') return null;
+    if (!hasAccountStanding(shipment, account._id)) return null;
+
+    let controllingAccountId;
+    try {
+        controllingAccountId = resolvePickupFromSenderControllingAccount(shipment, account);
+    } catch (_) {
+        return null;
+    }
+    if (!controllingAccountId) return null;
+
+    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, controllingAccountId)) {
+        return null;
+    }
+
+    const shipmentId = shipment._id ? String(shipment._id) : null;
+    if (!shipmentId) return null;
+
+    return {
+        key: 'pickup',
+        label: 'Confirm Pickup',
+        endpoint: `/shipments/${shipmentId}/actions/pickup`,
+        method: 'POST',
+    };
 }
 
 // ------------------------------------------------------------------

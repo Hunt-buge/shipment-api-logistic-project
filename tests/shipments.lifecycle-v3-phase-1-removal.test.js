@@ -107,9 +107,21 @@ describe('shipments — v3 Phase 1 legacy lifecycle removal', () => {
         }
     });
 
-    describe('scanner action does not resolve or dispatch legacy lifecycle actions', () => {
-        it('resolveScannerAction returns null regardless of input', () => {
-            const eligibleShipment = {
+    describe('scanner action does not revive legacy v3-removed lifecycle actions', () => {
+        // Pickup scanner preflight is now enabled (see
+        // tests/shipments.scanner-result.pickup.test.js for the eligible-driver
+        // contract). The cases below pin the v3-removal invariant: regardless
+        // of whether the resolver returns a pickup descriptor or null, it
+        // must never re-emit pre-v3 lifecycle keys/endpoints such as
+        // pickup-from-sender / receive-at-location / handover-to-account /
+        // dispatch-to-driver / deliver-to-recipient.
+        it('returns null for a clearly-ineligible scanner context (no standing source)', () => {
+            // The fixture below intentionally omits origin_account_id /
+            // current_account_id and supplies an empty route_chain, so
+            // hasAccountStanding fails. The previous "always null" framing
+            // relied on this same gap implicitly; the assertion is now
+            // explicit about why.
+            const ineligibleShipment = {
                 shipment: {
                     _id: SHIPMENT_ID,
                     current_status: 'created',
@@ -120,7 +132,7 @@ describe('shipments — v3 Phase 1 legacy lifecycle removal', () => {
                     },
                 },
             };
-            const eligibleContext = {
+            const driverContextOnNonStandingAccount = {
                 account: { _id: '507f1f77bcf86cd799439099' },
                 user: { user_id: '507f1f77bcf86cd799439055' },
                 userRoles: [
@@ -134,14 +146,64 @@ describe('shipments — v3 Phase 1 legacy lifecycle removal', () => {
                 activeMembership: { role: 'driver' },
             };
 
-            // Even with a previously-eligible shipment + actor, no legacy
-            // action is dispatched in v3 Phase 1.
-            expect(shipmentsService.resolveScannerAction(eligibleShipment, eligibleContext)).toBeNull();
+            expect(
+                shipmentsService.resolveScannerAction(ineligibleShipment, driverContextOnNonStandingAccount)
+            ).toBeNull();
         });
 
-        it('does not return any legacy lifecycle endpoint or action key', () => {
+        it('does not return any legacy lifecycle endpoint or action key for the empty/null branch', () => {
             const result = shipmentsService.resolveScannerAction({ shipment: {} }, {});
-            // Whatever the service returns must not carry pre-v3 lifecycle wiring.
+            const json = JSON.stringify(result);
+            expect(json).not.toMatch(/pickup-from-sender/);
+            expect(json).not.toMatch(/receive-at-location/);
+            expect(json).not.toMatch(/handover-to-account/);
+            expect(json).not.toMatch(/dispatch-to-driver/);
+            expect(json).not.toMatch(/deliver-to-recipient/);
+            expect(json).not.toMatch(/shipment\.pickup_from_sender/);
+        });
+
+        it('does not return any legacy lifecycle endpoint or action key when the eligible-driver pickup descriptor IS emitted', () => {
+            // Eligible: shipment in `created`, origin matches active account,
+            // current_holder is the same origin account, driver is on that
+            // account. The resolver returns a pickup descriptor — this case
+            // pins that the descriptor contains zero legacy strings even
+            // when it is non-null.
+            const accountId = '507f1f77bcf86cd799439099';
+            const result = shipmentsService.resolveScannerAction(
+                {
+                    shipment: {
+                        _id: SHIPMENT_ID,
+                        current_status: 'created',
+                        origin_account_id: accountId,
+                        current_account_id: accountId,
+                        route_chain: { hops: [] },
+                        partner_id: null,
+                        current_holder: {
+                            holder_type: 'account',
+                            account_id: accountId,
+                        },
+                    },
+                },
+                {
+                    account: { _id: accountId },
+                    user: { user_id: '507f1f77bcf86cd799439055' },
+                    userRoles: [
+                        {
+                            role: 'driver',
+                            is_active: true,
+                            is_deleted: false,
+                            user_id: '507f1f77bcf86cd799439055',
+                            account_id: { _id: accountId },
+                        },
+                    ],
+                    activeMembership: { role: 'driver' },
+                }
+            );
+
+            // Sanity: the resolver actually emitted a pickup descriptor.
+            expect(result).not.toBeNull();
+            expect(result.key).toBe('pickup');
+
             const json = JSON.stringify(result);
             expect(json).not.toMatch(/pickup-from-sender/);
             expect(json).not.toMatch(/receive-at-location/);

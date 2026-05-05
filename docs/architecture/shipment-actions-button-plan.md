@@ -2,7 +2,7 @@
 
 Date: May 3, 2026
 
-Updated: May 4, 2026 - route-chain actor authority clarified.
+Updated: May 4, 2026 - account custody action names and reliance rules clarified.
 
 Scope: backend-derived shipment detail action availability and the portal action button. This plan introduces `next_action` only. It does not introduce `available_actions`.
 
@@ -187,11 +187,25 @@ Role-specific route-chain behavior:
 - drivers are physical actors for the current controlling account when the state expects a driver; they are not generic account authorities.
 - drivers of a pending receiving hop do not get `next_action` from pending-hop standing alone.
 
-Receiving a route-chain transfer is a business action from the receiving account's perspective. Prefer action names such as `receive` / `Receive Shipment` or `accept_transfer` / `Accept Transfer`, not `transfer to them`.
+Account custody action keys use account language, not route-chain implementation language:
+
+- `transfer_to_account`: the current controlling Shanoo account reports handoff to the next account-backed route participant.
+- `receive_from_account`: the expected receiving Shanoo account confirms receipt from another Shanoo account.
+- `transfer_to_partner`: future action for handoff to a local/off-platform partner.
+
+Use `route_chain.hops` only when describing the data structure. Do not use `hop` in action keys. Do not use `dispatch` or `handover` as internal action keys for these account custody actions.
+
+User-facing labels should be operational language:
+
+- `transfer_to_account`: `Handover Shipment` or `Handover to {Account Name}`.
+- `receive_from_account`: `Confirm Receipt`.
+- `transfer_to_partner`: `Handover to Partner`.
+
+A reported inbound account transfer may make the receiving account the `current_account_id` so that account can see and manage the shipment. That reported transfer is not the same as confirmed receipt. Admin/operations for the receiving account should see `receive_from_account` as the next administrative action before outward account-level movement. Driver physical actions are different: if a receiving-account driver is otherwise eligible for a physical next step, lack of a prior admin/operations receipt confirmation must not automatically block the driver. The driver action is its own physical custody claim and remains backend-authorized per action.
 
 The underlying event command may still be `transferred`; action endpoint names should describe the business action and the backend should build the event payload.
 
-Route-chain receive/accept-transfer must use route-chain-specific authority. Do not reuse older broad receive/claim helpers unless they have first been narrowed to the expected route receiver. In particular, no off-route operator/logistics account may claim receive authority merely because it is an operator/logistics account.
+`receive_from_account` must use route-chain-specific authority. Do not reuse older broad receive/claim helpers unless they have first been narrowed to the expected route receiver. In particular, no off-route operator/logistics account may claim receive authority merely because it is an operator/logistics account.
 
 `POST /shipments/:id/events` remains the event recording primitive, but it is not the product authority model for action buttons. Action endpoints must enforce their own current-control / expected-receiver / driver-actor predicates before calling the event recording path.
 
@@ -345,10 +359,11 @@ Future actions depend on routing truth. Do not add post-pickup actions until cre
 
 Future actions should be added one at a time:
 
-1. `receive` / `accept-transfer` for the expected route-chain receiver
-2. `transfer` / `handover` for the current controlling account moving to the next account or local partner
-3. `out-for-delivery`
-4. `deliver`
+1. `transfer_to_account` for the current controlling account reporting handoff to the next account-backed route participant.
+2. `receive_from_account` for the expected receiving account confirming receipt.
+3. `transfer_to_partner` for handoff to a local/off-platform partner.
+4. `out-for-delivery`.
+5. `deliver`.
 
 Each action must define:
 

@@ -493,19 +493,21 @@ async function getShipmentScannerResultByTrackingId(req, res) {
     }
 }
 
-// Legacy scanner action labels (`shipment.pickup_from_sender`, etc.) were
-// removed in v3 Phase 1 along with the legacy lifecycle action endpoints.
-// `resolveScannerAction` returns null in v3 Phase 1, so no labels are
-// looked up. v3 event-command scanner action labels are introduced in a
-// later phase (Phase 6).
+// Localized scanner action labels. Pickup is the first re-enabled action
+// (drivers who scan an eligible shipment receive a pickup descriptor). New
+// keys are added per action as they are wired up.
 const SCANNER_ACTION_LABEL_KEYS = {};
 
 function buildScannerActionEnvelope(action, locale) {
     const labels = SCANNER_ACTION_LABEL_KEYS[action.key] || {};
+    const localizedLabel = labels.labelKey ? mapReadableMessage(labels.labelKey, locale) : null;
 
     return {
         key: action.key,
-        label: labels.labelKey ? mapReadableMessage(labels.labelKey, locale) : '',
+        // Prefer a localized label from the message-key map; fall back to
+        // the resolver-supplied plain label so v3 actions don't have to
+        // introduce a new wire key just to surface a label.
+        label: localizedLabel || action.label || '',
         screen: action.screen,
         method: action.method,
         endpoint: action.endpoint,
