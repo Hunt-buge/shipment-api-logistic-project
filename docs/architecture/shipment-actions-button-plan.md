@@ -299,6 +299,119 @@ The pickup endpoint must:
 
 The portal must not construct raw `from_holder` or `to_holder` event snapshots.
 
+## Reporting Authority vs Current Control
+
+V1 distinguishes three independent capabilities. They must not be conflated.
+
+- **Standing** — authority to *see* the shipment. Granted by `origin_account_id`, `current_account_id`, or any non-cancelled `route_chain.hops[].account_id`.
+- **Accepted-custody history** — authority to *report final outcomes* on the shipment after handoff. Granted by `origin_account_id`, or by a non-cancelled `route_chain.hops[]` entry whose `received_at != null`.
+- **Current control** — authority to perform the *normal next operational step*. Held by the account that equals `current_account_id`.
+
+A reported `transfer_to_account` does NOT prove that the receiver accepted custody. The receiver must still confirm via `receive_from_account` to record accepted custody (`received_at` stamped). A pending or active hop without `received_at` does not gain reporting authority just because reported transfer moved `current_account_id`.
+
+## Action: report_delivered (final-only)
+
+V1 escape hatch for prior accepted custodians (origin or any non-cancelled `route_chain` hop with `received_at`) when a downstream receiver never confirms a reported transfer **and the route is exhausted (no pending downstream hop remains)**. When a pending downstream hop still exists, the cascade surfaces `report_handover` instead — see the next subsection.
+
+```text
+POST /shipments/:id/actions/report-delivered
+```
+
+Empty-body request. Server builds the event payload. Records `event_type: 'delivered'`. Backend confirmation derivation returns `'reported'` (existing rule for `delivered`). Projection sets `current_status` to `'delivered'`. **Does NOT mutate `route_chain`. Does NOT stamp `received_at`. Does NOT clear receiver workflow.**
+
+Eligibility:
+
+- shipment.current_status === 'in_transit' (the V1 happy-path status that produces stuck reported transfers; after a successful `report_delivered` status is `delivered`, so a second submit naturally becomes ineligible).
+- active account is NOT `current_account_id` (the "after handoff" rule).
+- `hasAcceptedCustodyHistory(shipment, accountId)` — origin OR a non-cancelled hop with `received_at`.
+- **`getExpectedRouteReceiverAccountId(shipment) === null`** — no pending downstream hop. This is the final-only narrowing added May 5, 2026.
+- admin / operations role only.
+
+Response shape:
+
+```json
+{
+  "next_action": {
+    "key": "report_delivered",
+    "label": "Report Delivered",
+    "endpoint": "/shipments/123/actions/report-delivered",
+    "method": "POST",
+    "requires": []
+  }
+}
+```
+
+## Action: report_handover (multi-hop escape hatch)
+
+V1 escape hatch for prior accepted custodians when a downstream receiver never confirms a reported transfer **and a pending downstream hop still exists** (e.g., A→B→C, B never confirmed, C still pending). Lets the prior custodian advance the route past the stuck receiver.
+
+```text
+POST /shipments/:id/actions/report-handover
+```
+
+Empty-body request. Server builds the event payload. Records `event_type: 'transferred'` with `to_holder = { holder_type: 'account', account_id: <next pending hop strictly after the active-unresolved hop, by stable hop.index> }`. The downstream target is derived from the same shared helper (`findReportHandoverDownstreamTarget`) used by the `route_chain` advancement, so the recorded event and the activated hop cannot disagree — even when the chain has stale pending hops at lower indexes than the active-unresolved hop. Backend confirmation derivation returns `'reported'`. Projection moves `current_account_id` to the next hop. Atomically advances `route_chain` via `afterProjectionWrite`:
+
+- the active-unresolved hop transitions `active → completed` with `received_at` intentionally **left null** (audit evidence the account never accepted custody is preserved across the handover); and
+- the next pending hop transitions `pending → active`.
+
+Status remains `in_transit` (route is not final).
+
+Eligibility:
+
+- shipment.current_status === 'in_transit'.
+- active account is NOT `current_account_id`.
+- `hasAcceptedCustodyHistory(shipment, accountId)` — origin OR a non-cancelled hop with `received_at`.
+- `findReportHandoverDownstreamTarget(shipment) !== null` — there is BOTH an active-unresolved hop AND a pending hop strictly AFTER it (by stable `hop.index`). Stale pending hops at lower indexes than the active-unresolved hop are NOT candidates and do NOT make the action eligible.
+- admin / operations role only.
+
+Response shape:
+
+```json
+{
+  "next_action": {
+    "key": "report_handover",
+    "label": "Report Handover",
+    "endpoint": "/shipments/123/actions/report-handover",
+    "method": "POST",
+    "requires": []
+  }
+}
+```
+
+There is intentionally no separate B-side cleanup action after `report_handover`. B's hop stays `{ status: completed, received_at: null }` — data preserved for a future correction slice.
+
+## Receive Eligibility Is State-Based, Not Status-Based
+
+The `receive_from_account` action supports two disjoint paths.
+
+**Path A — accepted-custody confirmation.** Active account is `current_account_id` AND its `route_chain` hop is `active` with `received_at: null`. The status allow-set is `{ in_transit, delivered }`. A prior accepted custodian's `report_delivered` does NOT erase the receiver's outstanding receipt cleanup; `delivered` stays in the allow-set so the receiver can still confirm post-report.
+
+**Path B — pending receiver no-reliance acceptance** (added May 5, 2026). Active account matches the first non-cancelled pending hop AND there is no active hop in the chain (single-active invariant). The status allow-set is `{ created, in_transit }`. `delivered` is intentionally NOT in Path B's allow-set — once a shipment is final-delivered, only Path A confirmation is permitted (it preserves the delivered status); Path B would imply a still-open route, which contradicts terminal state. Path B activates the matching pending hop AND stamps `received_at` in one step.
+
+Statuses outside both allow-sets (`returning`, `ready_for_pickup`, `delivery_failed`, `awaiting_pickup`, etc.) are intentionally excluded until a slice tests and justifies them. The route_chain hop is the source of truth for unresolved receipt; `current_status` is the global reported shipment status.
+
+## V1 Receive-After-Reported-Delivered: Audit-Safe Receipt Confirmation Event
+
+After `report_delivered`, projection's `applyDelivered` overwrites `current_holder` with `{ holder_type: 'recipient', acquired_at: <date> }`. If the receiver then submits `receive_from_account`, the action service must NOT record a "recipient → account" `transferred` event — recipient holders are people, not custody-transferring entities.
+
+The action service overrides `from_holder` to a self-account snapshot of the receiving account when `current_holder.holder_type !== 'account'`. The recorded event becomes a receiver-account → receiver-account `transferred` event with `confirmation_state: 'confirmed'`. This is **an audit-safe receipt confirmation event, not a physical movement event** — it confirms accepted custody and stamps `received_at`. It must preserve `current_status = delivered` (mechanical: projection's `applyTransferred` includes `delivered` in `PRESERVE_ON_TRANSFERRED`).
+
+After the post-report receive completes:
+
+- `current_status` is preserved as `delivered`.
+- `current_holder` may become the receiver-account holder (overwriting the recipient holder set by `applyDelivered`). This is accepted V1 cleanup behavior; future `confirm_delivery` / correction work may refine final holder semantics.
+- `route_chain.hops[receiver].received_at` is stamped via the existing `afterProjectionWrite` hook.
+
+## V1 Limitation: Receiver Receipt Cleanup Data Is Preserved, Not Surfaced as Warnings
+
+When `report_delivered` runs before the receiver confirms, route_chain data preserves the unresolved receipt (`active` hop with `received_at: null`). The receiver's `receive_from_account` next_action remains surfaced and resolves the receipt cleanly. After the receiver confirms, all V1 next_action predicates correctly return null because the receipt is then resolved.
+
+V1 does NOT expose any global warning, exception-queue surface, or list filter that says "shipments with reported_delivered AND unresolved receiver receipt." That surface is deferred to a later read-model / exception-queue slice. The data needed to drive it is preserved.
+
+## Future-Action Eligibility Rule (and `confirm_delivery` Deferred)
+
+Backend action eligibility must never use `current_status` alone as a terminal blocker. It must combine status with the relevant event confirmation/reporting context and actor-specific route/custody state. In this V1 slice, `receive_from_account` after reported delivery is allowed because unresolved receipt is visible from `route_chain.hops[].status === 'active'` and `received_at === null`. Future `confirm_delivery` must follow the same rule: a prior custodian's reported delivered event must not block the receiver's own cleanup/confirmation flow. `confirm_delivery` itself is deferred to a later slice that can faithfully derive `from_holder` from event history.
+
 ## Action Resolver
 
 Add a resolver such as:
@@ -314,7 +427,10 @@ resolveShipmentNextAction({
 })
 ```
 
-For v1, this resolver only returns pickup or null.
+For V1, this resolver returns at most one backend-derived action using
+the implemented cascade: `pickup → receive_from_account → report_handover
+→ report_delivered → transfer_to_account`. It returns `null` when no
+action is eligible.
 
 It should reuse existing concepts where possible:
 
@@ -359,11 +475,16 @@ Future actions depend on routing truth. Do not add post-pickup actions until cre
 
 Future actions should be added one at a time:
 
-1. `transfer_to_account` for the current controlling account reporting handoff to the next account-backed route participant.
-2. `receive_from_account` for the expected receiving account confirming receipt.
-3. `transfer_to_partner` for handoff to a local/off-platform partner.
-4. `out-for-delivery`.
-5. `deliver`.
+1. `transfer_to_account` for the current controlling account reporting handoff to the next account-backed route participant. **(Implemented in V1.)**
+2. `receive_from_account` for the expected receiving account confirming receipt. **(Implemented in V1.)**
+3. `report_delivered` — V1 final-only escape hatch for a prior accepted custodian when no pending downstream hop remains. **(Implemented in V1.)**
+4. `report_handover` — V1 multi-hop escape hatch for a prior accepted custodian when a pending downstream hop still exists. **(Implemented in V1.)**
+5. `transfer_to_partner` for handoff to a local/off-platform partner.
+6. `confirm_delivery` — receiver-side delivery confirmation that derives a faithful `from_holder` from event history.
+7. `out-for-delivery`.
+8. `deliver`.
+
+V1 cascade order: `pickup → receive_from_account → report_handover → report_delivered → transfer_to_account`. Only one `next_action` is emitted per actor. Receive ranks above the report actions because confirming inbound receipt or accepting a pending hop is always the receiver's preferred path. `report_handover` ranks above `report_delivered` because the two predicates are mutually exclusive on the pending-downstream-hop clause (`report_handover` requires it; `report_delivered` requires its absence). Both report actions rank above transfer because their predicate requires the active account NOT be the current_account_id, so they never collide with the normal outbound handoff flow.
 
 Each action must define:
 

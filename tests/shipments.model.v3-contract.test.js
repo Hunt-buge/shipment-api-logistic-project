@@ -33,10 +33,14 @@ describe('shipments.model — v3 contract', () => {
             expect(hopsPath).toBeTruthy();
         });
 
-        it('route_chain.hops items declare index, account_id, status', () => {
+        it('route_chain.hops items declare index, account_id, status, received_at', () => {
+            // received_at is a server-managed receipt confirmation marker
+            // for V1 account-custody actions (receive_from_account). The
+            // hop allowlist in shipments.validation rejects clients that
+            // try to set it on the create payload.
             const hopSchema = ShipmentsModel.schema.path('route_chain').schema.path('hops').schema;
             const hopPaths = hopSchema.paths;
-            expect(Object.keys(hopPaths).sort()).toEqual(['account_id', 'index', 'status']);
+            expect(Object.keys(hopPaths).sort()).toEqual(['account_id', 'index', 'received_at', 'status']);
         });
 
         it('route_chain.hops.status enum matches SHIPMENT_ROUTE_CHAIN_HOP_STATUSES', () => {

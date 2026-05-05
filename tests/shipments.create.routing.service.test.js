@@ -464,6 +464,125 @@ describe('createShipment — logistics creator may persist an empty route_chain'
     });
 });
 
+// Regression: logistics A creates a shipment whose route_chain has B as a
+// pending hop. Without defaulting current_account_id to A on logistics
+// create, post-pickup `transfer_to_account` resolution silently fails
+// (current_account_id stays null, isCurrentControllingAccount(A) returns
+// false, the cascade returns null). The fix defaults current_account_id
+// to the origin logistics account on logistics-context create.
+describe('createShipment — logistics creator defaults current_account_id to origin (transfer_to_account regression)', () => {
+    it('persists current_account_id = origin logistics account when payload omits it (route_chain B pending)', async () => {
+        partnersService.getPartnerById.mockImplementationOnce(async () => ({
+            _id: PARTNER_ID,
+            account_id: ACTIVE_LOGISTICS_ID,
+            is_active: true,
+            is_deleted: false,
+            linked_account_id: HOP_ACCOUNT_B_ID,
+        }));
+
+        await shipmentsService.createShipment(
+            basePayload({
+                fulfillment_type: 'network',
+                handover_method: undefined,
+                partner_id: PARTNER_ID,
+                route_chain: {
+                    hops: [{ index: 0, account_id: HOP_ACCOUNT_B_ID, status: 'pending' }],
+                },
+            }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+            }
+        );
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.origin_account_id).toBe(ACTIVE_LOGISTICS_ID);
+        expect(persisted.current_account_id).toBe(ACTIVE_LOGISTICS_ID);
+        expect(persisted.route_chain.hops).toEqual([
+            { index: 0, account_id: HOP_ACCOUNT_B_ID, status: 'pending' },
+        ]);
+    });
+
+    it('explicit payload current_account_id still wins over the origin default', async () => {
+        await shipmentsService.createShipment(
+            basePayload({
+                fulfillment_type: 'network',
+                handover_method: undefined,
+                current_account_id: HOP_ACCOUNT_A_ID,
+            }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+            }
+        );
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.current_account_id).toBe(HOP_ACCOUNT_A_ID);
+    });
+});
+
+// Regression: simulate the post-pickup state of a logistics-A-with-
+// linked-partner-B shipment and assert resolveShipmentNextAction returns
+// transfer_to_account for A admin. This is the resolver-side companion
+// to the create-time current_account_id default above. Together they
+// pin the smoke-tested flow end-to-end at the service layer.
+describe('resolveShipmentNextAction — logistics A post-pickup with B pending hop', () => {
+    function buildPostPickupShipment() {
+        return {
+            _id: '507f1f77bcf86cd799439030',
+            tracking_id: '123456789012',
+            current_status: 'in_transit',
+            origin_account_id: ACTIVE_LOGISTICS_ID,
+            current_account_id: ACTIVE_LOGISTICS_ID,
+            // After pickup, current_holder is the driver who picked up.
+            current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439055' },
+            route_chain: {
+                hops: [{ index: 0, account_id: HOP_ACCOUNT_B_ID, status: 'pending', received_at: null }],
+            },
+            partner_id: PARTNER_ID,
+        };
+    }
+
+    it('returns transfer_to_account for A admin when B is the first pending hop', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPostPickupShipment(),
+            account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+            user: { user_id: '507f1f77bcf86cd799439011' },
+            userRoles: [],
+            activeMembership: { role: 'admin' },
+        });
+        expect(action).toEqual({
+            key: 'transfer_to_account',
+            label: 'Handover Shipment',
+            endpoint: '/shipments/507f1f77bcf86cd799439030/actions/transfer-to-account',
+            method: 'POST',
+            requires: [],
+        });
+    });
+
+    it('returns transfer_to_account for A operations as well', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPostPickupShipment(),
+            account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+            user: { user_id: '507f1f77bcf86cd799439011' },
+            userRoles: [],
+            activeMembership: { role: 'operations' },
+        });
+        expect(action?.key).toBe('transfer_to_account');
+    });
+
+    it('does NOT return report_handover (no active-unresolved hop yet)', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPostPickupShipment(),
+            account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+            user: { user_id: '507f1f77bcf86cd799439011' },
+            userRoles: [],
+            activeMembership: { role: 'admin' },
+        });
+        expect(action?.key).not.toBe('report_handover');
+    });
+});
+
 // Restored from the deleted shipments.create.service.test.js. These tests
 // pin still-valid create-service contract behavior that lives at the
 // service layer (not only the route validator).

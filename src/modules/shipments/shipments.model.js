@@ -148,6 +148,16 @@ const routeChainHopSchema = new mongoose.Schema(
             enum: SHIPMENT_ROUTE_CHAIN_HOP_STATUSES,
             required: true,
         },
+        // Server-managed receipt confirmation marker. Stamped when the hop's
+        // account confirms receipt via POST /shipments/:id/actions/receive-
+        // from-account. Distinguishes "transfer reported but not yet
+        // confirmed" (received_at = null) from "receipt confirmed" (Date)
+        // on an active hop. Clients cannot set this field — the create-
+        // payload validator's hop allowlist rejects it.
+        received_at: {
+            type: Date,
+            default: null,
+        },
     },
     {
         _id: false,
