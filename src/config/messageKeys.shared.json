@@ -98,6 +98,8 @@
         "shipmentReportDeliveredRoleInvalid": "validation.shipment_report_delivered_role_invalid",
         "shipmentReportHandoverNotEligible": "validation.shipment_report_handover_not_eligible",
         "shipmentReportHandoverRoleInvalid": "validation.shipment_report_handover_role_invalid",
+        "shipmentTransferToPartnerNotEligible": "validation.shipment_transfer_to_partner_not_eligible",
+        "shipmentTransferToPartnerRoleInvalid": "validation.shipment_transfer_to_partner_role_invalid",
         "shipmentActionPayloadInvalid": "validation.shipment_action_payload_invalid",
         "shipmentActionFieldNotAllowed": "validation.shipment_action_field_not_allowed",
         "shipmentPickupDriverUserIdRequired": "validation.shipment_pickup_driver_user_id_required",

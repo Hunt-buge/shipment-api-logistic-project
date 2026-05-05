@@ -36,6 +36,11 @@ Only these event types are accepted in Phase 2A:
 | `out_for_delivery` | Last-mile dispatch into delivery activity | In scope |
 | `delivered` | Successful delivery to recipient | In scope |
 
+Clarification: support for raw `event_type = out_for_delivery` on
+`POST /shipments/:id/events` is command-level event support only. It is
+not equivalent to a user-facing `/shipments/:id/actions/*` next-action
+surface, which remains deferred in the action plan.
+
 `created` is recorded by shipment creation. It is part of lifecycle history and may be consumed by Phase 2B/later projection, but it is not accepted by `POST /shipments/:id/events` in Phase 2A.
 
 ## 2A. Customer Account Sender Defaults

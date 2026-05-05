@@ -178,6 +178,8 @@ function mapReadableMessage(key, locale) {
         'validation.shipment_report_delivered_role_invalid': 'This account role cannot report delivery',
         'validation.shipment_report_handover_not_eligible': 'Reporting handover is not the current available action for this shipment',
         'validation.shipment_report_handover_role_invalid': 'This account role cannot report a handover',
+        'validation.shipment_transfer_to_partner_not_eligible': 'Partner handover is not the current available action for this shipment',
+        'validation.shipment_transfer_to_partner_role_invalid': 'This account role cannot record a partner handover',
         'validation.shipment_action_payload_invalid': 'Action payload must be an object',
         'validation.shipment_action_field_not_allowed': 'Action payload contains unsupported fields',
         'validation.shipment_pickup_driver_user_id_required': 'driver_user_id is required to record pickup',

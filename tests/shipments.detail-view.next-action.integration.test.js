@@ -57,6 +57,8 @@ const shipmentsRepository = require('../src/modules/shipments/shipments.reposito
 const shipmentPackagesRepository = require('../src/modules/shipment_packages/shipment_packages.repository');
 const destinationsRepository = require('../src/modules/destinations/destinations.repository');
 const accountsRepository = require('../src/modules/accounts/accounts.repository');
+const partnersService = require('../src/modules/partners/partners.service');
+const usersRepository = require('../src/modules/users/users.repository');
 
 function buildApp() {
     const app = express();
@@ -204,5 +206,205 @@ describe('GET /shipments/:id/view — post-pickup logistics A with B pending hop
             method: 'POST',
             requires: [],
         });
+    });
+});
+
+// Regression: regular/off-platform partner shipment after pickup. The
+// manual smoke shape — partner_id present, route_chain.hops empty,
+// status in_transit, current_holder = driver — must surface
+// transfer_to_partner with the role-appropriate label. Account-route
+// fixtures above remain unchanged.
+const PARTNER_ID = '507f1f77bcf86cd799439701';
+const POST_PICKUP_DRIVER_USER_ID = '507f1f77bcf86cd799439055';
+
+describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partner)', () => {
+    const app = buildApp();
+
+    function buildPartnerHandoffShipment() {
+        return {
+            _id: SHIPMENT_ID,
+            tracking_id: '123456789014',
+            package_count: 1,
+            sender: { name: 'Sender', phone: '+963900111222' },
+            recipient: { name: 'Recipient', phone: '+963900333444' },
+            from_city_id: '507f1f77bcf86cd799439020',
+            to_city_id: '507f1f77bcf86cd799439021',
+            delivery_type: 'to_address',
+            handover_method: null,
+            is_cod: false,
+            cod_amount: 0,
+            fulfillment_type: 'network',
+            current_status: 'in_transit',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_A,
+            current_holder: { holder_type: 'driver', user_id: POST_PICKUP_DRIVER_USER_ID },
+            route_chain: { hops: [] },
+            partner_id: PARTNER_ID,
+            pickup_location_id: null,
+            last_event_at: new Date('2026-05-04T01:00:00Z'),
+            created_at: new Date('2026-05-04T00:00:00Z'),
+            updated_at: new Date('2026-05-04T01:00:00Z'),
+        };
+    }
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        shipmentsRepository.findById.mockResolvedValue(buildPartnerHandoffShipment());
+        shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
+        destinationsRepository.findById.mockResolvedValue({ name: 'City', name_ar: 'City AR' });
+        accountsRepository.findById.mockImplementation(async (id) => ({
+            _id: id,
+            name: `Account ${String(id).slice(-3)}`,
+        }));
+    });
+
+    it('admin sees transfer_to_partner with label "Report Handover"', async () => {
+        setAccountAAdminContext();
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toEqual({
+            key: 'transfer_to_partner',
+            label: 'Report Handover',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-partner`,
+            method: 'POST',
+            requires: [],
+        });
+    });
+
+    it('current driver sees transfer_to_partner with label "Confirm Handover"', async () => {
+        // Mock a current-driver context. The auth middleware mock fixes
+        // req.user.user_id to '507f1f77bcf86cd799439011', and the holder
+        // user_id matches, so the resolver's driver branch fires.
+        mockAccountContext = {
+            account: { _id: ACCOUNT_A, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'driver' },
+            userRoles: [],
+        };
+        // Use a fixture whose current_holder.user_id equals the auth
+        // middleware's fixed user_id so the driver IS the current holder.
+        shipmentsRepository.findById.mockResolvedValue({
+            ...buildPartnerHandoffShipment(),
+            current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439011' },
+        });
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toEqual({
+            key: 'transfer_to_partner',
+            label: 'Confirm Handover',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-partner`,
+            method: 'POST',
+            requires: [],
+        });
+    });
+
+    it('non-current driver sees no next_action', async () => {
+        // Driver context, but current_holder.user_id is a DIFFERENT user.
+        mockAccountContext = {
+            account: { _id: ACCOUNT_A, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'driver' },
+            userRoles: [],
+        };
+        // Holder is a different driver from the auth user.
+        shipmentsRepository.findById.mockResolvedValue({
+            ...buildPartnerHandoffShipment(),
+            current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439999' },
+        });
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toBeNull();
+    });
+
+    it('post-handoff (current_holder = partner) returns next_action: null (out-for-delivery deferred)', async () => {
+        setAccountAAdminContext();
+        shipmentsRepository.findById.mockResolvedValue({
+            ...buildPartnerHandoffShipment(),
+            current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date('2026-05-04T02:00:00Z') },
+        });
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toBeNull();
+    });
+});
+
+// Manual smoke display bug regression: after transfer_to_partner the
+// shipment's current_holder is a partner, and the detail-view response
+// must surface a partner-flavored type AND a populated display_name
+// resolved from the partner record. Before the fix, the holder display-
+// name resolver only handled account/location/driver, so display_name
+// came back undefined and the UI showed "Partner" with no name.
+describe('GET /shipments/:id/view — partner holder display_name', () => {
+    const app = buildApp();
+
+    function buildPartnerHeldShipment() {
+        return {
+            _id: SHIPMENT_ID,
+            tracking_id: '123456789015',
+            package_count: 1,
+            sender: { name: 'Sender', phone: '+963900111222' },
+            recipient: { name: 'Recipient', phone: '+963900333444' },
+            from_city_id: '507f1f77bcf86cd799439020',
+            to_city_id: '507f1f77bcf86cd799439021',
+            delivery_type: 'to_address',
+            handover_method: null,
+            is_cod: false,
+            cod_amount: 0,
+            fulfillment_type: 'network',
+            current_status: 'in_transit',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_A,
+            current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date('2026-05-04T02:00:00Z') },
+            route_chain: { hops: [] },
+            partner_id: PARTNER_ID,
+            pickup_location_id: null,
+            last_event_at: new Date('2026-05-04T02:00:00Z'),
+            created_at: new Date('2026-05-04T00:00:00Z'),
+            updated_at: new Date('2026-05-04T02:00:00Z'),
+        };
+    }
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        setAccountAAdminContext();
+        shipmentsRepository.findById.mockResolvedValue(buildPartnerHeldShipment());
+        shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
+        destinationsRepository.findById.mockResolvedValue({ name: 'City', name_ar: 'City AR' });
+        accountsRepository.findById.mockImplementation(async (id) => ({
+            _id: id,
+            name: `Account ${String(id).slice(-3)}`,
+        }));
+        partnersService.getPartnerById.mockResolvedValue({
+            _id: PARTNER_ID,
+            name: 'Mountain Express Partner',
+        });
+    });
+
+    it('returns partner type + partner name in context.current_holder', async () => {
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.context?.current_holder).toEqual(expect.objectContaining({
+            type: { key: 'holder.partner', label: 'Partner' },
+            display_name: 'Mountain Express Partner',
+        }));
+    });
+
+    it('omits display_name when the partner record cannot be loaded', async () => {
+        partnersService.getPartnerById.mockResolvedValueOnce(null);
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.context?.current_holder?.type).toEqual({
+            key: 'holder.partner',
+            label: 'Partner',
+        });
+        expect(response.body.data.context?.current_holder?.display_name).toBeUndefined();
     });
 });

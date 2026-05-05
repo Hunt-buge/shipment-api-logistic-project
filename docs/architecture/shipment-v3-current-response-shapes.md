@@ -253,11 +253,15 @@ Notes:
 - `context` appears only when the active account can see contextual shipment data.
 - `restriction_message` appears only for base visibility.
 - `delivery_type` is required for every shipment. `handover_method` is customer intake intent and may be omitted when null, such as on logistics-created shipments.
+- For `current_holder.holder_type = partner`, `current_holder.display_name` is resolved from partner data when possible.
+- If partner lookup fails or partner data is unavailable, the response degrades by omitting `current_holder.display_name`.
 - This response is more public/read-oriented than the full internal shipment response.
 
 ## 4. Scanner Result Response
 
 Scanner returns either an action envelope or a shipment view. In current Phase 1, scanner action behavior should be inert unless service code returns an action.
+
+For partner holders, `current_holder.display_name` follows the same best-effort rule as tracking/detail: include when partner lookup succeeds, omit when it does not.
 
 Shipment-view scanner result:
 

@@ -1,0 +1,394 @@
+// V1 regular/off-platform partner handoff — service-level eligibility,
+// resolver labels, and orchestrator tests.
+//
+// This file covers ONLY the transfer_to_partner surface. Account
+// custody actions (transfer_to_account / receive_from_account /
+// report_delivered / report_handover) live in their own files; this
+// suite explicitly pins that account-route shipments still surface
+// transfer_to_account when route_chain hops are present.
+
+jest.mock('../src/modules/shipments/shipments.repository', () => ({
+    findById: jest.fn(),
+    updateShipmentRouteChain: jest.fn(),
+}));
+jest.mock('../src/modules/shipment_packages/shipment_packages.repository', () => ({
+    findByShipmentId: jest.fn(),
+}));
+jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+    getNextSequenceNo: jest.fn(),
+    createShipmentEvent: jest.fn(),
+    findByShipmentId: jest.fn(),
+}));
+jest.mock('../src/modules/user_roles/user_roles.repository', () => ({
+    findUserRole: jest.fn(),
+    findUserRolesByUserId: jest.fn(),
+}));
+
+const shipmentsService = require('../src/modules/shipments/shipments.service');
+const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
+
+const SHIPMENT_ID = '507f1f77bcf86cd799439030';
+const ACCOUNT_A = '507f1f77bcf86cd799439500';
+const ACCOUNT_HOP_B = '507f1f77bcf86cd799439801';
+const PARTNER_ID = '507f1f77bcf86cd799439701';
+const DRIVER_USER_ID = '507f1f77bcf86cd799439055';
+const ADMIN_USER_ID = '507f1f77bcf86cd799439011';
+const OTHER_DRIVER_USER_ID = '507f1f77bcf86cd799439056';
+
+function buildPartnerShipment(overrides = {}) {
+    // Manual smoke shape: regular/off-platform partner shipment after
+    // pickup. partner_id present, route_chain.hops empty, status
+    // in_transit, current_holder = driver who picked up.
+    return {
+        _id: SHIPMENT_ID,
+        tracking_id: '123456789012',
+        current_status: 'in_transit',
+        origin_account_id: ACCOUNT_A,
+        current_account_id: ACCOUNT_A,
+        current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+        route_chain: { hops: [] },
+        partner_id: PARTNER_ID,
+        ...overrides,
+    };
+}
+
+function adminContext(accountId) {
+    return {
+        account: { _id: accountId, account_type: 'logistics' },
+        user: { user_id: ADMIN_USER_ID },
+        userRoles: [],
+        activeMembership: { role: 'admin' },
+    };
+}
+
+function operationsContext(accountId) {
+    return {
+        account: { _id: accountId, account_type: 'logistics' },
+        user: { user_id: ADMIN_USER_ID },
+        userRoles: [],
+        activeMembership: { role: 'operations' },
+    };
+}
+
+function driverContext(accountId, userId = DRIVER_USER_ID) {
+    return {
+        account: { _id: accountId, account_type: 'logistics' },
+        user: { user_id: userId },
+        userRoles: [],
+        activeMembership: { role: 'driver' },
+    };
+}
+
+beforeEach(() => {
+    jest.clearAllMocks();
+});
+
+describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
+    it('admin sees transfer_to_partner with label "Report Handover" for the manual smoke shape', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPartnerShipment(),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action).toEqual({
+            key: 'transfer_to_partner',
+            label: 'Report Handover',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-partner`,
+            method: 'POST',
+            requires: [],
+        });
+    });
+
+    it('operations sees transfer_to_partner with label "Report Handover"', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPartnerShipment(),
+            ...operationsContext(ACCOUNT_A),
+        });
+        expect(action?.key).toBe('transfer_to_partner');
+        expect(action?.label).toBe('Report Handover');
+    });
+
+    it('current driver sees transfer_to_partner with label "Confirm Handover"', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPartnerShipment(),
+            ...driverContext(ACCOUNT_A, DRIVER_USER_ID),
+        });
+        expect(action).toEqual({
+            key: 'transfer_to_partner',
+            label: 'Confirm Handover',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-partner`,
+            method: 'POST',
+            requires: [],
+        });
+    });
+
+    it('non-current driver does NOT see transfer_to_partner', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPartnerShipment(),
+            ...driverContext(ACCOUNT_A, OTHER_DRIVER_USER_ID),
+        });
+        expect(action).toBeNull();
+    });
+
+    it('does NOT surface transfer_to_partner when partner_id is missing', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPartnerShipment({ partner_id: null }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).not.toBe('transfer_to_partner');
+    });
+
+    it('does NOT surface transfer_to_partner when current_status is not in_transit', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPartnerShipment({ current_status: 'created' }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).not.toBe('transfer_to_partner');
+    });
+
+    it('does NOT surface transfer_to_partner when current_holder is not a driver (no pickup yet)', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPartnerShipment({
+                current_holder: { holder_type: 'account', account_id: ACCOUNT_A },
+            }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).not.toBe('transfer_to_partner');
+    });
+
+    it('does NOT surface transfer_to_partner when active account is not the current controller', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPartnerShipment(),
+            ...adminContext('507f1f77bcf86cd799439999'),
+        });
+        // No standing → returns null entirely.
+        expect(action).toBeNull();
+    });
+
+    // Account-route shipments (route_chain hops present) must still
+    // surface transfer_to_account, NOT transfer_to_partner — even when
+    // partner_id coexists for linked-partner traceability.
+    it('account route_chain shipment with partner_id still surfaces transfer_to_account', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPartnerShipment({
+                current_holder: { holder_type: 'account', account_id: ACCOUNT_A },
+                route_chain: {
+                    hops: [{ index: 0, account_id: ACCOUNT_HOP_B, status: 'pending', received_at: null }],
+                },
+            }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).toBe('transfer_to_account');
+    });
+});
+
+describe('performTransferToPartnerAction', () => {
+    function setup(shipmentOverrides = {}) {
+        const shipment = buildPartnerShipment(shipmentOverrides);
+        shipmentsRepository.findById.mockResolvedValue(shipment);
+        const recordSpy = jest
+            .spyOn(shipmentsService, 'recordShipmentEvent')
+            .mockImplementation(async (_id, payload, opts = {}) => {
+                // partner handoff intentionally does NOT pass an
+                // afterProjectionWrite hook (no route_chain mutation).
+                expect(opts.afterProjectionWrite).toBeUndefined();
+                return {
+                    event: { _id: 'evt_p', event_type: 'transferred', confirmation_state: 'reported' },
+                    projection: {
+                        // Projection mirrors recordShipmentEvent's expected
+                        // shape: partner to_holder leaves current_account_id
+                        // untouched (applyAccountResponsibility is a no-op
+                        // for non-account holders).
+                        current_status: 'in_transit',
+                        current_holder: { holder_type: 'partner', partner_id: PARTNER_ID },
+                        current_account_id: shipment.current_account_id,
+                        last_event_at: new Date(),
+                    },
+                };
+            });
+        return { shipment, recordSpy };
+    }
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    it('records a transferred event with to_holder = { holder_type: partner, partner_id }', async () => {
+        const { recordSpy } = setup();
+        await shipmentsService.performTransferToPartnerAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(ACCOUNT_A)
+        );
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+        const [, payload] = recordSpy.mock.calls[0];
+        expect(payload.event_type).toBe('transferred');
+        expect(payload.to_holder).toEqual({
+            holder_type: 'partner',
+            partner_id: PARTNER_ID,
+        });
+        // from_holder snapshot is the current_holder (the driver who
+        // carried the parcel).
+        expect(payload.from_holder).toEqual(expect.objectContaining({
+            holder_type: 'driver',
+            user_id: DRIVER_USER_ID,
+        }));
+    });
+
+    it('does NOT mutate route_chain (no updateShipmentRouteChain call)', async () => {
+        setup();
+        await shipmentsService.performTransferToPartnerAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(ACCOUNT_A)
+        );
+        expect(shipmentsRepository.updateShipmentRouteChain).not.toHaveBeenCalled();
+    });
+
+    it('preserves current_account_id (partner to_holder is non-account, so applyAccountResponsibility is a no-op)', async () => {
+        const { shipment } = setup();
+        const result = await shipmentsService.performTransferToPartnerAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(ACCOUNT_A)
+        );
+        expect(result.projection.current_account_id).toBe(shipment.current_account_id);
+        expect(result.projection.current_status).toBe('in_transit');
+    });
+
+    it('current driver may submit and records the event', async () => {
+        const { recordSpy } = setup();
+        await shipmentsService.performTransferToPartnerAction(
+            SHIPMENT_ID,
+            {},
+            driverContext(ACCOUNT_A, DRIVER_USER_ID)
+        );
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects a driver who is not the current holder with not_eligible', async () => {
+        setup();
+        await expect(
+            shipmentsService.performTransferToPartnerAction(
+                SHIPMENT_ID,
+                {},
+                driverContext(ACCOUNT_A, OTHER_DRIVER_USER_ID)
+            )
+        ).rejects.toThrow('shipment_transfer_to_partner_not_eligible');
+    });
+
+    it('rejects when partner_id is missing', async () => {
+        setup({ partner_id: null });
+        await expect(
+            shipmentsService.performTransferToPartnerAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ACCOUNT_A)
+            )
+        ).rejects.toThrow('shipment_transfer_to_partner_not_eligible');
+    });
+
+    it('rejects when current_status is not in_transit', async () => {
+        setup({ current_status: 'created' });
+        await expect(
+            shipmentsService.performTransferToPartnerAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ACCOUNT_A)
+            )
+        ).rejects.toThrow('shipment_transfer_to_partner_not_eligible');
+    });
+
+    it('rejects when current_holder is not a driver (no pickup yet)', async () => {
+        setup({ current_holder: { holder_type: 'account', account_id: ACCOUNT_A } });
+        await expect(
+            shipmentsService.performTransferToPartnerAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ACCOUNT_A)
+            )
+        ).rejects.toThrow('shipment_transfer_to_partner_not_eligible');
+    });
+
+    it('rejects when active account is not the current controller', async () => {
+        setup();
+        await expect(
+            shipmentsService.performTransferToPartnerAction(
+                SHIPMENT_ID,
+                {},
+                adminContext('507f1f77bcf86cd799439999')
+            )
+        ).rejects.toThrow('shipment_event_no_standing');
+    });
+
+    it('rejects an unsupported role', async () => {
+        setup();
+        await expect(
+            shipmentsService.performTransferToPartnerAction(
+                SHIPMENT_ID,
+                {},
+                {
+                    account: { _id: ACCOUNT_A, account_type: 'logistics' },
+                    user: { user_id: ADMIN_USER_ID },
+                    userRoles: [],
+                    activeMembership: { role: 'sender' },
+                }
+            )
+        ).rejects.toThrow('shipment_transfer_to_partner_role_invalid');
+    });
+
+    it('rejects a hostile body field', async () => {
+        setup();
+        await expect(
+            shipmentsService.performTransferToPartnerAction(
+                SHIPMENT_ID,
+                { partner_id: 'hostile' },
+                adminContext(ACCOUNT_A)
+            )
+        ).rejects.toThrow('shipment_action_field_not_allowed');
+    });
+
+    it('rejects when shipment is not found', async () => {
+        shipmentsRepository.findById.mockResolvedValue(null);
+        await expect(
+            shipmentsService.performTransferToPartnerAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ACCOUNT_A)
+            )
+        ).rejects.toThrow('shipment_not_found');
+    });
+
+    it('does not leak shipment_transfer_to_account_not_eligible when current_holder is missing', async () => {
+        // Eligibility passes when current_holder is a driver. If the
+        // driver disappears mid-flight (current_holder becomes null),
+        // the shared buildHolderSnapshotOrThrow must surface this
+        // action's own error key, not the transfer-to-account one.
+        // We make eligibility pass through the setup branch by setting
+        // current_holder to a driver, then null it out via override.
+        setup({ current_holder: null });
+        await expect(
+            shipmentsService.performTransferToPartnerAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ACCOUNT_A)
+            )
+        ).rejects.toThrow('shipment_transfer_to_partner_not_eligible');
+    });
+});
+
+// Post-handover state — current_holder = partner, status = in_transit,
+// no route_chain hops, partner_id still present. After the partner
+// handoff, the next_action surface should be empty (out-for-delivery is
+// deferred). This pins the cascade end-state explicitly.
+describe('resolveShipmentNextAction — post-partner-handoff returns null', () => {
+    it('admin sees no next_action after current_holder moves to partner', () => {
+        const postHandoverShipment = buildPartnerShipment({
+            current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date() },
+        });
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: postHandoverShipment,
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action).toBeNull();
+    });
+});

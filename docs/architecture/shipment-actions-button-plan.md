@@ -3,6 +3,7 @@
 Date: May 3, 2026
 
 Updated: May 4, 2026 - account custody action names and reliance rules clarified.
+Updated: May 5, 2026 - implemented custody cascade and regular partner handoff status clarified.
 
 Scope: backend-derived shipment detail action availability and the portal action button. This plan introduces `next_action` only. It does not introduce `available_actions`.
 
@@ -38,7 +39,7 @@ The system already has these foundations:
 - `current_holder.account_id` is not account standing.
 - Scanner action infrastructure exists conceptually through `resolveScannerAction`, but it currently returns `null`.
 - Legacy lifecycle endpoints such as `/pickup-from-sender` were removed.
-- Pickup `next_action` is the first implemented action surface. Route-chain actions must extend the same backend-derived model instead of adding frontend inference.
+- Pickup was the first implemented `next_action` surface. V1 now also includes `receive_from_account`, `report_handover`, `report_delivered`, `transfer_to_account`, and `transfer_to_partner` in the same backend-derived model.
 
 ## Design Decision
 
@@ -191,7 +192,8 @@ Account custody action keys use account language, not route-chain implementation
 
 - `transfer_to_account`: the current controlling Shanoo account reports handoff to the next account-backed route participant.
 - `receive_from_account`: the expected receiving Shanoo account confirms receipt from another Shanoo account.
-- `transfer_to_partner`: future action for handoff to a local/off-platform partner.
+- `report_handover`: V1 multi-hop escape hatch for a stuck account receiver. Distinct from `transfer_to_partner`; both are about reporting a handoff but to different recipient types (next account hop vs. regular partner).
+- `transfer_to_partner`: V1 regular/off-platform partner handoff action. Records a `transferred` event with `to_holder = { holder_type: 'partner', partner_id }`. Eligible only when `partner_id` is present, no account route hops remain, status is `in_transit`, and `current_holder` is a driver after pickup. Does not mutate `route_chain` and does not move `current_account_id`. **(Implemented in V1 for regular/off-platform partner handoff.)**
 
 Use `route_chain.hops` only when describing the data structure. Do not use `hop` in action keys. Do not use `dispatch` or `handover` as internal action keys for these account custody actions.
 
@@ -199,7 +201,14 @@ User-facing labels should be operational language:
 
 - `transfer_to_account`: `Handover Shipment` or `Handover to {Account Name}`.
 - `receive_from_account`: `Confirm Receipt`.
-- `transfer_to_partner`: `Handover to Partner`.
+- `report_handover`: `Report Handover` (admin/operations escape hatch).
+- `transfer_to_partner`: admin/operations sees `Report Handover`; the current driver sees `Confirm Handover`. Same key/endpoint; the label varies by role.
+
+Distinct surfaces, not synonyms:
+
+- `transfer_to_partner` = regular/off-platform partner handoff (no account hop downstream; `partner_id` is the recipient).
+- `transfer_to_account` = account route-chain handoff (next pending hop is the recipient).
+- `report_handover` = stuck-account-receiver escape hatch for prior accepted custodians, advancing the route past an unconfirmed account hop.
 
 A reported inbound account transfer may make the receiving account the `current_account_id` so that account can see and manage the shipment. That reported transfer is not the same as confirmed receipt. Admin/operations for the receiving account should see `receive_from_account` as the next administrative action before outward account-level movement. Driver physical actions are different: if a receiving-account driver is otherwise eligible for a physical next step, lack of a prior admin/operations receipt confirmation must not automatically block the driver. The driver action is its own physical custody claim and remains backend-authorized per action.
 
@@ -429,8 +438,8 @@ resolveShipmentNextAction({
 
 For V1, this resolver returns at most one backend-derived action using
 the implemented cascade: `pickup → receive_from_account → report_handover
-→ report_delivered → transfer_to_account`. It returns `null` when no
-action is eligible.
+→ report_delivered → transfer_to_account → transfer_to_partner`. It
+returns `null` when no action is eligible.
 
 It should reuse existing concepts where possible:
 
@@ -471,7 +480,7 @@ Portal must not:
 
 ## Future Actions
 
-Future actions depend on routing truth. Do not add post-pickup actions until create-time routing clearly distinguishes real Shanoo account route-chain hops (`route_chain`) from local/off-platform partners (`partner_id`). See [shipment-routing-plan.md](shipment-routing-plan.md).
+Routing truth now distinguishes real Shanoo account route-chain hops (`route_chain`) from local/off-platform partners (`partner_id`). See [shipment-routing-plan.md](shipment-routing-plan.md). Remaining items below are still deferred and should be added one at a time.
 
 Future actions should be added one at a time:
 
@@ -479,12 +488,13 @@ Future actions should be added one at a time:
 2. `receive_from_account` for the expected receiving account confirming receipt. **(Implemented in V1.)**
 3. `report_delivered` — V1 final-only escape hatch for a prior accepted custodian when no pending downstream hop remains. **(Implemented in V1.)**
 4. `report_handover` — V1 multi-hop escape hatch for a prior accepted custodian when a pending downstream hop still exists. **(Implemented in V1.)**
-5. `transfer_to_partner` for handoff to a local/off-platform partner.
+5. `transfer_to_partner` — regular/off-platform partner handoff (no account hop downstream). **(Implemented in V1.)**
 6. `confirm_delivery` — receiver-side delivery confirmation that derives a faithful `from_holder` from event history.
-7. `out-for-delivery`.
-8. `deliver`.
+7. `out-for-delivery` — deferred. After `transfer_to_partner` completes, `current_holder` is the partner and `next_action` is intentionally null until this slice lands.
+8. `deliver` — deferred (depends on `out-for-delivery`).
+9. `dispatch_to_driver` — deferred. The post-account-receipt → driver dispatch surface is its own slice.
 
-V1 cascade order: `pickup → receive_from_account → report_handover → report_delivered → transfer_to_account`. Only one `next_action` is emitted per actor. Receive ranks above the report actions because confirming inbound receipt or accepting a pending hop is always the receiver's preferred path. `report_handover` ranks above `report_delivered` because the two predicates are mutually exclusive on the pending-downstream-hop clause (`report_handover` requires it; `report_delivered` requires its absence). Both report actions rank above transfer because their predicate requires the active account NOT be the current_account_id, so they never collide with the normal outbound handoff flow.
+V1 cascade order: `pickup → receive_from_account → report_handover → report_delivered → transfer_to_account → transfer_to_partner`. Only one `next_action` is emitted per actor. Receive ranks above the report actions because confirming inbound receipt or accepting a pending hop is always the receiver's preferred path. `report_handover` ranks above `report_delivered` because the two predicates are mutually exclusive on the pending-downstream-hop clause (`report_handover` requires it; `report_delivered` requires its absence). Both report actions rank above transfer because their predicate requires the active account NOT be the current_account_id, so they never collide with the normal outbound handoff flow. `transfer_to_partner` ranks last because it requires `route_chain.hops` to be empty, so the account-handoff branches above always win when account hops are present.
 
 Each action must define:
 

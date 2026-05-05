@@ -1624,6 +1624,61 @@ async function performReportHandoverAction(req, res) {
     }
 }
 
+// V1 regular/off-platform partner handoff handler. Server-derived event
+// payload (transferred to the regular partner) and the same
+// { event, shipment_projection } envelope as the other action endpoints.
+const SHIPMENT_TRANSFER_TO_PARTNER_ERROR_KEY_MAP = {
+    shipment_transfer_to_partner_not_eligible: messageKeys.validation.shipmentTransferToPartnerNotEligible,
+    shipment_transfer_to_partner_role_invalid: messageKeys.validation.shipmentTransferToPartnerRoleInvalid,
+    shipment_action_payload_invalid: messageKeys.validation.shipmentActionPayloadInvalid,
+    shipment_action_field_not_allowed: messageKeys.validation.shipmentActionFieldNotAllowed,
+};
+
+function resolveTransferToPartnerActionStatus(error) {
+    if (error.message === 'shipment_not_found') return 404;
+    if (error.message === 'shipment_event_no_standing') return 403;
+    if (error.message === 'shipment_transfer_to_partner_role_invalid') return 403;
+    if (error.message === 'shipment_event_sequence_conflict') return 409;
+    return 400;
+}
+
+async function performTransferToPartnerAction(req, res) {
+    try {
+        const { id } = req.params;
+        const initiated_by_user_id = req.user?.user_id;
+
+        const { event, projection } = await shipmentsService.performTransferToPartnerAction(
+            id,
+            req.body || {},
+            {
+                account: req.account,
+                user: req.user,
+                userRoles: req.userRoles,
+                activeMembership: req.activeMembership,
+                initiated_by_user_id,
+            }
+        );
+
+        return res.status(201).json({
+            message_key: messageKeys.success.shipmentEventRecorded,
+            message: mapReadableMessage(messageKeys.success.shipmentEventRecorded),
+            data: {
+                event: formatShipmentEventEnvelope(event),
+                shipment_projection: formatShipmentProjectionEnvelope(projection),
+            },
+        });
+    } catch (error) {
+        const mappedKey = SHIPMENT_TRANSFER_TO_PARTNER_ERROR_KEY_MAP[error.message]
+            || SHIPMENT_EVENT_ERROR_KEY_MAP[error.message]
+            || messageKeys.validation.shipmentOperationFailed;
+        const status = resolveTransferToPartnerActionStatus(error);
+        return res.status(status).json({
+            message_key: mappedKey,
+            message: mapReadableMessage(mappedKey),
+        });
+    }
+}
+
 async function recordShipmentEvent(req, res) {
     try {
         const { id } = req.params;
@@ -1684,5 +1739,6 @@ module.exports = {
     performReceiveFromAccountAction,
     performReportDeliveredAction,
     performReportHandoverAction,
+    performTransferToPartnerAction,
     recordShipmentEvent,
 };

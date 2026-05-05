@@ -263,6 +263,36 @@ router.post(
 
 /**
  * @swagger
+ * /shipments/{id}/actions/transfer-to-partner:
+ *   post:
+ *     summary: V1 regular partner handoff — current controller hands off to a regular/off-platform partner
+ *     description: |
+ *       For shipments routed via a regular/off-platform `partner_id` (no
+ *       account-backed route_chain hops) once the shipment is in transit
+ *       and the current_holder is a driver. Records a `transferred`
+ *       event with `to_holder = { holder_type: 'partner', partner_id }`.
+ *       Does NOT mutate `route_chain`. Does NOT move
+ *       `current_account_id` (partner holders never carry account
+ *       authority — applyAccountResponsibility is a no-op for the
+ *       partner to_holder). Status stays `in_transit`. Empty body
+ *       required. Admin/operations may submit; the current driver may
+ *       also submit when `current_holder.user_id === req.user.user_id`.
+ *     tags: [Shipments]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.post(
+    '/:id/actions/transfer-to-partner',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations', 'driver']),
+    accountCustodyActionValidation,
+    validateRequest,
+    shipmentsController.performTransferToPartnerAction
+);
+
+/**
+ * @swagger
  * /shipments/by-tracking/{tracking_id}/scanner-result:
  *   get:
  *     summary: Scanner-result envelope for a tracking ID
