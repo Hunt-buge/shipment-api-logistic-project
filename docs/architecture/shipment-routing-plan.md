@@ -149,12 +149,17 @@ current_account_id remains the customer or current responsible Shanoo account ac
 
 The logistics account creating a label chooses the destination city and the delivery/routing partner available in that city.
 
+Create default rule:
+
+- when logistics create omits `current_account_id`, backend defaults it to `origin_account_id` (the creating logistics account).
+- when logistics create includes explicit `current_account_id`, that explicit value is preserved.
+
 If the selected partner is a real Shanoo logistics account:
 
 ```text
 origin_account_id = creating logistics account
 current_account_id = creating logistics account
-route_chain includes the creating logistics account as active/completed according to create context
+route_chain includes account-backed downstream hops only
 route_chain next pending hop = selected Shanoo logistics account, when different from the creator
 partner_id = optional local partner reference for traceability
 ```
@@ -166,11 +171,16 @@ If the selected partner is local/off-platform:
 ```text
 origin_account_id = creating logistics account
 current_account_id = creating logistics account
-route_chain includes the creating logistics account as active
+route_chain = empty
 partner_id = local partner id
 ```
 
 The creating logistics account remains responsible inside Shanoo for shipments routed to an off-platform partner.
+Current regular partner shape:
+
+- `partner_id` is present.
+- `route_chain.hops` is empty.
+- `current_account_id` remains the current/origin Shanoo account.
 
 ## Pickup Location Rules
 

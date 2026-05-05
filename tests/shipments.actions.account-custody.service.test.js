@@ -215,7 +215,7 @@ describe('resolveShipmentNextAction — V1 account custody cascade', () => {
         expect(action.key).toBe('report_delivered');
     });
 
-    it('partner-only route returns null for the new actions', () => {
+    it('partner-only route does not surface any account-custody action (transfer_to_account / receive_from_account / report_*)', () => {
         const shipment = buildShipment({
             partner_id: '507f1f77bcf86cd799439701',
             route_chain: { hops: [] },
@@ -224,7 +224,13 @@ describe('resolveShipmentNextAction — V1 account custody cascade', () => {
             shipment,
             ...adminContext(ORIGIN_CUSTOMER),
         });
-        expect(action).toBeNull();
+        // Account-custody actions remain off for partner-only routes.
+        // (The partner handoff surface — transfer_to_partner — is its
+        // own action and is asserted in the transfer-to-partner suite.)
+        expect(action?.key).not.toBe('transfer_to_account');
+        expect(action?.key).not.toBe('receive_from_account');
+        expect(action?.key).not.toBe('report_handover');
+        expect(action?.key).not.toBe('report_delivered');
     });
 
     it('no pending account receiver returns null (last hop already active and received)', () => {

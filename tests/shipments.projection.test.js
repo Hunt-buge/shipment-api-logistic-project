@@ -292,6 +292,40 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             expect(projection.current_holder).toMatchObject(PARTNER_HOLDER);
         });
 
+        // V1 regular partner handoff end-state pin: applying the
+        // transfer-to-partner event sequence (created → picked_up →
+        // transferred-to-partner) must move current_holder to the
+        // partner, preserve current_account_id at the origin, and keep
+        // current_status at `in_transit`. Mirrors the manual smoke flow
+        // exercised by performTransferToPartnerAction so a future
+        // projection-level change cannot silently break the action's
+        // expected post-state.
+        it('regular partner handoff end-state: current_holder=partner, current_account_id=origin, current_status=in_transit', () => {
+            const shipment = buildShipment({
+                current_account_id: ORIGIN_ACCOUNT_ID,
+                partner_id: PARTNER_ID,
+                route_chain: { hops: [] },
+            });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'picked_up', to_holder: DRIVER_HOLDER, created_at: T1 }),
+                buildEvent({
+                    sequence_no: 3,
+                    event_type: 'transferred',
+                    from_holder: DRIVER_HOLDER,
+                    to_holder: PARTNER_HOLDER,
+                    created_at: T2,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_holder).toMatchObject({
+                holder_type: 'partner',
+                partner_id: PARTNER_ID,
+            });
+            expect(projection.current_account_id).toBe(ORIGIN_ACCOUNT_ID);
+            expect(projection.current_status).toBe('in_transit');
+        });
+
         it('does NOT change current_account_id when transferring to a location holder', () => {
             const shipment = buildShipment({ current_account_id: ORIGIN_ACCOUNT_ID });
             const events = [

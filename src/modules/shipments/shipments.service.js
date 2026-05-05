@@ -1539,6 +1539,14 @@ async function resolveHolderDisplayName(holder, locale) {
                 .join(' ');
             return fullName || undefined;
         }
+        if (type === 'partner' && holder.partner_id) {
+            // Regular/off-platform partner holder. Reuse the existing
+            // detail-view partner lookup helper so a missing/inaccessible
+            // partner record degrades to "no display name" rather than
+            // breaking the read path. Partners do not have name_ar.
+            const partner = await loadDetailPartnerDoc(holder.partner_id);
+            return partner?.name || undefined;
+        }
     } catch (_) {
         // Holder lookups must never break the read path. Fall through to omit.
         return undefined;
@@ -1950,6 +1958,11 @@ function resolveShipmentNextAction({ shipment, account, user, userRoles, activeM
     //   4. report_delivered       (prior accepted custodian's final-only
     //                              escape hatch — no downstream hop left)
     //   5. transfer_to_account    (current controller hands off to next hop)
+    //   6. transfer_to_partner    (current controller hands off to a
+    //                              regular/off-platform partner — fires
+    //                              ONLY when no account hops remain, so
+    //                              the account-handoff branches above
+    //                              always win when relevant)
     // Only one next_action is emitted. Receive ranks above the report
     // actions because confirming inbound receipt or accepting a pending hop
     // is always the receiver's preferred path. Report-handover ranks above
@@ -1980,6 +1993,15 @@ function resolveShipmentNextAction({ shipment, account, user, userRoles, activeM
 
     const transfer = resolveTransferToAccountNextAction({ shipment, account, role, shipmentId });
     if (transfer) return transfer;
+
+    const partnerHandoff = resolveTransferToPartnerNextAction({
+        shipment,
+        account,
+        user,
+        role,
+        shipmentId,
+    });
+    if (partnerHandoff) return partnerHandoff;
 
     return null;
 }
@@ -2250,6 +2272,71 @@ function resolveTransferToAccountNextAction({ shipment, account, role, shipmentI
         method: 'POST',
         requires: [],
     };
+}
+
+// Predicate: regular/off-platform partner handoff. The shipment carries a
+// `partner_id` (local partner traceability), no account-backed route hops
+// remain, the active account is the current controlling account, status
+// is `in_transit`, and the current_holder is a driver — i.e., the post-
+// pickup state where the shipment must be physically handed off to the
+// regular partner. partner_id grants no Shanoo standing of its own;
+// authority comes from `current_account_id`.
+//
+// The empty-route-chain clause is what keeps this action from colliding
+// with `transfer_to_account`: when account hops are present, the
+// account-cascade owns the next step. partner_id may coexist with hops
+// (linked-partner traceability) but it does NOT surface this action in
+// that case.
+function isTransferToPartnerEligible(shipment, accountId) {
+    if (!shipment || !accountId) return false;
+    if (shipment.current_status !== 'in_transit') return false;
+    if (!shipment.partner_id) return false;
+    if (!isCurrentControllingAccount(shipment, accountId)) return false;
+    const hops = (shipment.route_chain && Array.isArray(shipment.route_chain.hops))
+        ? shipment.route_chain.hops
+        : [];
+    if (hops.length > 0) return false;
+    if (!shipment.current_holder || shipment.current_holder.holder_type !== 'driver') {
+        return false;
+    }
+    return true;
+}
+
+function resolveTransferToPartnerNextAction({ shipment, account, user, role, shipmentId }) {
+    if (!isTransferToPartnerEligible(shipment, account._id)) return null;
+
+    const endpoint = `/shipments/${shipmentId}/actions/transfer-to-partner`;
+
+    if (role === 'admin' || role === 'operations') {
+        return {
+            key: 'transfer_to_partner',
+            label: 'Report Handover',
+            endpoint,
+            method: 'POST',
+            requires: [],
+        };
+    }
+
+    if (role === 'driver') {
+        // Driver may see/perform only when they ARE the current holder —
+        // the post-pickup driver is the one who must hand the parcel off.
+        const holderUserId = shipment.current_holder?.user_id
+            ? String(shipment.current_holder.user_id)
+            : null;
+        const actorUserId = user && user.user_id ? String(user.user_id) : null;
+        if (!holderUserId || !actorUserId || holderUserId !== actorUserId) {
+            return null;
+        }
+        return {
+            key: 'transfer_to_partner',
+            label: 'Confirm Handover',
+            endpoint,
+            method: 'POST',
+            requires: [],
+        };
+    }
+
+    return null;
 }
 
 // ------------------------------------------------------------------
@@ -2794,6 +2881,91 @@ async function performReportHandoverAction(shipmentId, payload, context = {}) {
     );
 }
 
+// V1 regular/off-platform partner handoff action. Records a `transferred`
+// event whose `to_holder` is the regular partner so the operator's
+// detail view (and the driver who carried the parcel) can capture the
+// physical handoff without inventing a new event type. partner_id grants
+// no Shanoo standing of its own; the eligibility predicate enforces
+// admin/operations OR driver-as-current-holder.
+//
+// Strict non-mutation rules:
+//   - route_chain is NOT touched (regular partner is not a hop).
+//   - current_account_id is NOT moved by this action — the partner
+//     to_holder is `partner`, not `account`, so projection's
+//     applyAccountResponsibility is a no-op.
+//   - Status stays `in_transit`. Out-for-delivery / dispatch-to-driver
+//     transitions are deferred.
+async function performTransferToPartnerAction(shipmentId, payload, context = {}) {
+    if (!shipmentId) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const account = context.account;
+    const user = context.user;
+    const activeMembership = context.activeMembership;
+    const initiated_by_user_id = context.initiated_by_user_id || user?.user_id;
+
+    if (!account || !account._id) {
+        throw new Error('shipment_event_no_standing');
+    }
+    if (!initiated_by_user_id) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const role = activeMembership?.role;
+    if (role !== 'admin' && role !== 'operations' && role !== 'driver') {
+        throw new Error('shipment_transfer_to_partner_role_invalid');
+    }
+
+    rejectIfActionPayloadHasFields(payload, 'shipment_action_field_not_allowed');
+
+    const shipment = await shipmentsRepository.findById(shipmentId);
+    if (!shipment) {
+        throw new Error('shipment_not_found');
+    }
+
+    if (!hasAccountStanding(shipment, account._id)) {
+        throw new Error('shipment_event_no_standing');
+    }
+
+    if (!isTransferToPartnerEligible(shipment, account._id)) {
+        throw new Error('shipment_transfer_to_partner_not_eligible');
+    }
+
+    if (role === 'driver') {
+        // Driver may submit only when they ARE the current holder. The
+        // resolver gates visibility, but the orchestrator re-checks so a
+        // crafted submit by a driver who isn't the current holder cannot
+        // sneak past.
+        const holderUserId = shipment.current_holder?.user_id
+            ? String(shipment.current_holder.user_id)
+            : null;
+        const actorUserId = String(user.user_id);
+        if (!holderUserId || holderUserId !== actorUserId) {
+            throw new Error('shipment_transfer_to_partner_not_eligible');
+        }
+    }
+
+    const fromHolder = buildHolderSnapshotOrThrow(
+        shipment.current_holder,
+        'shipment_transfer_to_partner_not_eligible'
+    );
+    const toHolder = {
+        holder_type: 'partner',
+        partner_id: String(shipment.partner_id),
+    };
+
+    return module.exports.recordShipmentEvent(
+        shipmentId,
+        {
+            event_type: 'transferred',
+            from_holder: fromHolder,
+            to_holder: toHolder,
+        },
+        { account, user, initiated_by_user_id }
+    );
+}
+
 // ------------------------------------------------------------------
 // V3 Phase 2A — recordShipmentEvent
 // ------------------------------------------------------------------
@@ -3243,6 +3415,7 @@ module.exports = {
     performReceiveFromAccountAction,
     performReportDeliveredAction,
     performReportHandoverAction,
+    performTransferToPartnerAction,
     // exposed for focused testing of v3 Phase 2A1 derivation rules
     deriveConfirmationState,
     actorMatchesHolder,
