@@ -265,8 +265,13 @@ describe('resolveShipmentNextAction — Phase 1 (pickup-only)', () => {
         expect(result).toBeNull();
     });
 
-    it('returns null for terminal / non-pickup states (no later actions surface from a created-only resolver)', () => {
-        for (const status of ['in_transit', 'out_for_delivery', 'delivered', 'returned', 'cancelled']) {
+    it('returns null for terminal / non-in-transit states (pickup is created-only; dispatch_to_driver legitimately fills the in_transit slot and is asserted in its own suite)', () => {
+        // `in_transit` is intentionally excluded — V1 dispatch_to_driver
+        // fills that slot for the current controlling admin/operations
+        // when the shipment is held by a non-partner holder. Coverage
+        // for that branch lives in
+        // tests/shipments.actions.dispatch-to-driver.service.test.js.
+        for (const status of ['out_for_delivery', 'delivered', 'returned', 'cancelled']) {
             const result = shipmentsService.resolveShipmentNextAction({
                 shipment: buildShipment({ current_status: status }),
                 account: buildAccount(),

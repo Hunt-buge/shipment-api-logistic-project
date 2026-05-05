@@ -35,6 +35,8 @@
 // and package fields. The repository persistence layer enforces that
 // allowlist.
 
+const { isFinalAccountReceiverByRouteChain } = require('./shipment_route_chain.helpers');
+
 const PHASE_2B_PROJECTION_FIELDS = Object.freeze([
     'current_status',
     'current_holder',
@@ -97,7 +99,7 @@ function projectShipment({ shipment, events }) {
             // result whether the deferred event is present or not.
             continue;
         }
-        projection = handler(projection, event);
+        projection = handler(projection, event, shipment);
     }
 
     return projection;
@@ -210,12 +212,45 @@ function applyPickedUp(prev, event) {
     return applyAccountResponsibility(next, prev, event);
 }
 
-function applyTransferred(prev, event) {
+function applyTransferred(prev, event, shipment) {
+    let nextStatus = PRESERVE_ON_TRANSFERRED.has(prev.current_status)
+        ? prev.current_status
+        : 'in_transit';
+
+    // V1 pickup_location auto-transition. ANY transferred event whose
+    // `to_holder` is the final non-cancelled account hop of a
+    // pickup_location shipment moves status from `in_transit` to
+    // `ready_for_pickup`. Both reported (transfer_to_account /
+    // report_handover) and confirmed (receive_from_account) shapes fire
+    // the rule:
+    //
+    //   - A reports a transfer toward the final pickup-location account
+    //     → status becomes `ready_for_pickup` immediately. Recipient
+    //     collection is the user-facing completion path; the system
+    //     must not show `in_transit` while the parcel is at (or being
+    //     handed over to) the final pickup location.
+    //   - B then confirms receipt via `receive_from_account` →
+    //     status remains `ready_for_pickup` (the rule fires again with
+    //     the same final-hop predicate, so there's no downgrade).
+    //
+    // The transition is gated on PRESERVE_ON_TRANSFERRED so it does
+    // NOT downgrade out_for_delivery / delivered states (those preserve
+    // through transferred events by the existing rule).
+    if (
+        !PRESERVE_ON_TRANSFERRED.has(prev.current_status)
+        && shipment
+        && shipment.delivery_type === 'pickup_location'
+        && event
+        && isAccountHolder(event.to_holder)
+        && event.to_holder.account_id
+        && isFinalAccountReceiverByRouteChain(shipment, event.to_holder.account_id)
+    ) {
+        nextStatus = 'ready_for_pickup';
+    }
+
     const next = {
         ...prev,
-        current_status: PRESERVE_ON_TRANSFERRED.has(prev.current_status)
-            ? prev.current_status
-            : 'in_transit',
+        current_status: nextStatus,
         current_holder: projectedHolderFromEvent(event, prev.current_holder),
         last_event_at: nextLastEventAt(event, prev.last_event_at),
     };

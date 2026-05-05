@@ -266,11 +266,14 @@ describe('regression — neither route revives any forbidden legacy name', () =>
         await request(app).post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-account`).send({}).expect(201);
         await request(app).post(`/shipments/${SHIPMENT_ID}/actions/receive-from-account`).send({}).expect(201);
 
+        // dispatch-to-driver was previously a forbidden legacy name; it
+        // is now a real V1 endpoint registered in shipments.routes and
+        // covered by its own endpoint-spec suite. The remaining names
+        // below stay forbidden — they were never V1 endpoint shapes.
         for (const forbidden of [
             'transfer-to-hop',
             'receive-from-hop',
             'handover-to-account',
-            'dispatch-to-driver',
         ]) {
             const r = await request(app).post(`/shipments/${SHIPMENT_ID}/actions/${forbidden}`).send({});
             expect(r.status).toBe(404);

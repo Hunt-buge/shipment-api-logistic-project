@@ -233,7 +233,7 @@ describe('resolveShipmentNextAction — V1 account custody cascade', () => {
         expect(action?.key).not.toBe('report_delivered');
     });
 
-    it('no pending account receiver returns null (last hop already active and received)', () => {
+    it('no pending account receiver does not surface any account-custody / report action (V1 dispatch_to_driver owns this slot now; pinned in the dispatch suite)', () => {
         const shipment = buildShipment({
             current_account_id: HOP_A,
             route_chain: {
@@ -246,7 +246,13 @@ describe('resolveShipmentNextAction — V1 account custody cascade', () => {
             shipment,
             ...adminContext(HOP_A),
         });
-        expect(action).toBeNull();
+        // Account-custody / report actions stay off for this shape.
+        // (The dispatch_to_driver surface now legitimately fills this
+        // slot and is asserted in the dispatch service suite.)
+        expect(action?.key).not.toBe('transfer_to_account');
+        expect(action?.key).not.toBe('receive_from_account');
+        expect(action?.key).not.toBe('report_handover');
+        expect(action?.key).not.toBe('report_delivered');
     });
 
     it('drivers do not receive transfer_to_account or receive_from_account in V1', () => {
@@ -736,12 +742,13 @@ describe('isReceiveFromAccountEligible — explicit status allow-set', () => {
         expect(action?.key).not.toBe('receive_from_account');
     });
 
-    // Future-status guard: returning / ready_for_pickup / delivery_failed
-    // must NOT pass receive eligibility — the V1 allow-set is explicit
-    // (Path A { in_transit, delivered }; Path B { created, in_transit })
-    // and was deliberately narrowed away from a "not created/returned/
-    // cancelled" disallow-list.
-    it.each(['returning', 'ready_for_pickup', 'delivery_failed', 'awaiting_pickup'])(
+    // Future-status guard: returning / delivery_failed / awaiting_pickup
+    // must NOT pass receive eligibility — the V1 Path A allow-set is
+    // explicit ({ in_transit, delivered, ready_for_pickup }; the last
+    // covers the pickup_location post-A-reported-handover state where
+    // B still needs Confirm Receipt). It was deliberately narrowed away
+    // from a "not created/returned/cancelled" disallow-list.
+    it.each(['returning', 'delivery_failed', 'awaiting_pickup'])(
         'unrelated future status %s does NOT pass receive eligibility',
         (status) => {
             const action = shipmentsService.resolveShipmentNextAction({
@@ -751,6 +758,21 @@ describe('isReceiveFromAccountEligible — explicit status allow-set', () => {
             expect(action).toBeNull();
         }
     );
+
+    // ready_for_pickup is now a Path A status (pickup_location post-A-
+    // reported-handover state). B's active hop with received_at: null
+    // remains the receive shape; B's Confirm Receipt is still required
+    // to record accepted custody even though status has already
+    // advanced.
+    it('ready_for_pickup status DOES pass Path A receive eligibility (pickup_location B post-A-reported-handover)', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: shipmentReadyForReceive('ready_for_pickup'),
+            ...adminContext(HOP_A),
+        });
+        expect(action).toEqual(expect.objectContaining({
+            key: 'receive_from_account',
+        }));
+    });
 });
 
 // =====================================================================
@@ -1216,5 +1238,206 @@ describe('performReceiveFromAccountAction — from_holder defensive override', (
             account_id: HOP_A,
         });
         expect(payload.from_holder.holder_type).not.toBe('recipient');
+    });
+});
+
+// =====================================================================
+// V1 pickup_location final-handover cascade. After A reports a transfer
+// toward the final pickup_location account B, projection auto-advances
+// status to ready_for_pickup. The cascade must:
+//   - preserve A's report_delivered no-reliance escape hatch (A can
+//     report final delivery / recipient collection even if B has not
+//     yet confirmed receipt)
+//   - keep B's receive_from_account eligible (B's confirmation is still
+//     required for accepted-custody)
+//   - keep upstream actions correct (transfer_to_account when B is
+//     still pending, report_handover when downstream pending hop
+//     exists)
+// =====================================================================
+describe('resolveShipmentNextAction — pickup_location final-handover cascade', () => {
+    function buildPickupLocationFinalHandoverShipment(overrides = {}) {
+        // Post-A-reported-handover state: projection has advanced status
+        // to ready_for_pickup. B (HOP_A in this fixture) is the final
+        // account hop, active, received_at: null.
+        return buildShipment({
+            delivery_type: 'pickup_location',
+            current_status: 'ready_for_pickup',
+            current_account_id: HOP_A,
+            current_holder: { holder_type: 'account', account_id: HOP_A },
+            route_chain: {
+                hops: [{ index: 0, account_id: HOP_A, status: 'active', received_at: null }],
+            },
+            ...overrides,
+        });
+    }
+
+    it('A admin (origin) DOES see report_delivered after projection advanced status to ready_for_pickup (no-reliance escape hatch preserved)', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPickupLocationFinalHandoverShipment(),
+            ...adminContext(ORIGIN_CUSTOMER),
+        });
+        expect(action?.key).toBe('report_delivered');
+    });
+
+    it('final pickup_location account B admin still sees receive_from_account (Confirm Receipt) under Path A — receipt confirmation remains required', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPickupLocationFinalHandoverShipment(),
+            ...adminContext(HOP_A),
+        });
+        expect(action).toEqual(expect.objectContaining({
+            key: 'receive_from_account',
+            label: 'Confirm Receipt',
+        }));
+    });
+
+    it('final pickup_location account B can also accept via Path B (no prior reported transfer) using receive_from_account', () => {
+        const shipment = buildShipment({
+            delivery_type: 'pickup_location',
+            current_status: 'in_transit',
+            current_account_id: ORIGIN_CUSTOMER,
+            current_holder: { holder_type: 'account', account_id: ORIGIN_CUSTOMER },
+            route_chain: {
+                hops: [{ index: 0, account_id: HOP_A, status: 'pending', received_at: null }],
+            },
+        });
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...adminContext(HOP_A),
+        });
+        expect(action?.key).toBe('receive_from_account');
+    });
+
+    it('A admin with pending B downstream still sees transfer_to_account (cascade unchanged — premature report_delivered blocked by "no pending hop" clause)', () => {
+        const shipment = buildShipment({
+            delivery_type: 'pickup_location',
+            current_status: 'in_transit',
+            current_account_id: ORIGIN_CUSTOMER,
+            current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439055' },
+            route_chain: {
+                hops: [{ index: 0, account_id: HOP_A, status: 'pending', received_at: null }],
+            },
+        });
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...adminContext(ORIGIN_CUSTOMER),
+        });
+        expect(action?.key).toBe('transfer_to_account');
+        expect(action?.key).not.toBe('report_delivered');
+    });
+
+    it('non-final pickup_location multi-hop state (downstream pending hop exists) routes to report_handover, not report_delivered', () => {
+        const HOP_C = '507f1f77bcf86cd799439901';
+        const shipment = buildShipment({
+            delivery_type: 'pickup_location',
+            current_status: 'in_transit',
+            current_account_id: HOP_A,
+            current_holder: { holder_type: 'account', account_id: HOP_A },
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: HOP_A, status: 'active', received_at: null },
+                    { index: 1, account_id: HOP_C, status: 'pending', received_at: null },
+                ],
+            },
+        });
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...adminContext(ORIGIN_CUSTOMER),
+        });
+        expect(action?.key).toBe('report_handover');
+        expect(action?.key).not.toBe('report_delivered');
+    });
+
+    it('dispatch_to_driver remains BLOCKED for pickup_location ready_for_pickup state (collection flow, not last-mile delivery)', () => {
+        // Active driver-role context for HOP_A; without the dispatch
+        // guard, an admin/driver on HOP_A could otherwise reach the
+        // dispatch surface.
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPickupLocationFinalHandoverShipment(),
+            ...adminContext(HOP_A),
+        });
+        expect(action?.key).not.toBe('dispatch_to_driver');
+    });
+
+    it('unrelated account does NOT see report_delivered for pickup_location ready_for_pickup state', () => {
+        const UNRELATED = '507f1f77bcf86cd799439abc';
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPickupLocationFinalHandoverShipment(),
+            ...adminContext(UNRELATED),
+        });
+        // hasAccountStanding is false → resolver returns null at the top.
+        expect(action).toBeNull();
+    });
+});
+
+// V1 corrected pickup_location contract — after A's reported handover,
+// projection moves status to ready_for_pickup. The cascade must still
+// surface receive_from_account for B (custody confirmation is still
+// required), and the orchestrator must accept the receive submit.
+describe('pickup_location B receives under status = ready_for_pickup', () => {
+    function buildPostReportedHandoverShipment(overrides = {}) {
+        return buildShipment({
+            delivery_type: 'pickup_location',
+            current_status: 'ready_for_pickup', // already advanced by A's reported handover
+            current_account_id: HOP_A,
+            current_holder: { holder_type: 'account', account_id: HOP_A, acquired_at: new Date('2026-05-04T01:00:00Z') },
+            route_chain: {
+                hops: [{ index: 0, account_id: HOP_A, status: 'active', received_at: null }],
+            },
+            ...overrides,
+        });
+    }
+
+    it('B admin sees receive_from_account (Confirm Receipt) under status = ready_for_pickup', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPostReportedHandoverShipment(),
+            ...adminContext(HOP_A),
+        });
+        expect(action).toEqual(expect.objectContaining({
+            key: 'receive_from_account',
+            label: 'Confirm Receipt',
+        }));
+    });
+
+    it('orchestrator accepts B admin receive submit and stamps received_at via afterProjectionWrite', async () => {
+        const shipment = buildPostReportedHandoverShipment();
+        shipmentsRepository.findById.mockResolvedValue(shipment);
+        shipmentsRepository.updateShipmentRouteChain.mockImplementation(async (_id, hops) => ({
+            ...shipment,
+            route_chain: { hops },
+        }));
+        const recordSpy = jest
+            .spyOn(shipmentsService, 'recordShipmentEvent')
+            .mockImplementation(async (_id, payload, opts = {}) => {
+                if (typeof opts.afterProjectionWrite === 'function') {
+                    await opts.afterProjectionWrite({ session: { id: 'mock-session' } });
+                }
+                return {
+                    event: { _id: 'evt_b', event_type: 'transferred', confirmation_state: 'confirmed' },
+                    projection: {
+                        // Projection re-runs the pickup_location final-hop
+                        // rule and preserves ready_for_pickup (the rule
+                        // fires regardless of confirmation_state).
+                        current_status: 'ready_for_pickup',
+                        current_holder: payload.to_holder,
+                        current_account_id: HOP_A,
+                        last_event_at: new Date(),
+                    },
+                };
+            });
+
+        const result = await shipmentsService.performReceiveFromAccountAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(HOP_A)
+        );
+
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+        const persistedHops = shipmentsRepository.updateShipmentRouteChain.mock.calls[0][1];
+        const hop = persistedHops.find((h) => String(h.account_id) === String(HOP_A));
+        expect(hop.received_at).toBeInstanceOf(Date);
+        // Projection preserves ready_for_pickup through B's confirmed receipt.
+        expect(result.projection.current_status).toBe('ready_for_pickup');
+
+        jest.restoreAllMocks();
     });
 });

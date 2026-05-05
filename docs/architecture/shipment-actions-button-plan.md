@@ -322,6 +322,8 @@ A reported `transfer_to_account` does NOT prove that the receiver accepted custo
 
 V1 escape hatch for prior accepted custodians (origin or any non-cancelled `route_chain` hop with `received_at`) when a downstream receiver never confirms a reported transfer **and the route is exhausted (no pending downstream hop remains)**. When a pending downstream hop still exists, the cascade surfaces `report_handover` instead — see the next subsection.
 
+`report_delivered` applies to **both `to_address` and `pickup_location`** delivery types. The cross-account no-reliance invariant — no account may depend on another account confirming before it can report its own operational truth — applies regardless of delivery type. For pickup_location shipments, A's reported handover advances status to `ready_for_pickup` (display label "Ready for Collection"); A's `report_delivered` remains the no-reliance escape hatch for "the recipient collected" without requiring B to confirm receipt first. B's `receive_from_account` (Confirm Receipt) is unchanged and remains required for accepted-custody confirmation.
+
 ```text
 POST /shipments/:id/actions/report-delivered
 ```
@@ -330,10 +332,10 @@ Empty-body request. Server builds the event payload. Records `event_type: 'deliv
 
 Eligibility:
 
-- shipment.current_status === 'in_transit' (the V1 happy-path status that produces stuck reported transfers; after a successful `report_delivered` status is `delivered`, so a second submit naturally becomes ineligible).
+- `shipment.current_status` is in `{ 'in_transit', 'ready_for_pickup' }`. `in_transit` is the to_address happy path and the pre-auto-transition pickup_location state. `ready_for_pickup` is the pickup_location post-A-reported-handover state — without it in the allow-set, A would lose the no-reliance escape hatch the moment projection auto-advances status. After a successful `report_delivered`, status flips to `'delivered'`, so a second submit is naturally ineligible.
 - active account is NOT `current_account_id` (the "after handoff" rule).
 - `hasAcceptedCustodyHistory(shipment, accountId)` — origin OR a non-cancelled hop with `received_at`.
-- **`getExpectedRouteReceiverAccountId(shipment) === null`** — no pending downstream hop. This is the final-only narrowing added May 5, 2026.
+- **`getExpectedRouteReceiverAccountId(shipment) === null`** — no pending downstream hop. This is the final-only narrowing; non-final pickup_location multi-hop states route to `report_handover` instead of premature `report_delivered`.
 - admin / operations role only.
 
 Response shape:
@@ -489,12 +491,70 @@ Future actions should be added one at a time:
 3. `report_delivered` — V1 final-only escape hatch for a prior accepted custodian when no pending downstream hop remains. **(Implemented in V1.)**
 4. `report_handover` — V1 multi-hop escape hatch for a prior accepted custodian when a pending downstream hop still exists. **(Implemented in V1.)**
 5. `transfer_to_partner` — regular/off-platform partner handoff (no account hop downstream). **(Implemented in V1.)**
-6. `confirm_delivery` — receiver-side delivery confirmation that derives a faithful `from_holder` from event history.
-7. `out-for-delivery` — deferred. After `transfer_to_partner` completes, `current_holder` is the partner and `next_action` is intentionally null until this slice lands.
-8. `deliver` — deferred (depends on `out-for-delivery`).
-9. `dispatch_to_driver` — deferred. The post-account-receipt → driver dispatch surface is its own slice.
+6. `dispatch_to_driver` — current controlling account dispatches a driver for last-mile delivery (`out_for_delivery` event). **(Implemented in V1 for in-account dispatch; partner-to-driver / off-platform partner dispatch after `transfer_to_partner` is deferred.)**
+7. `confirm_delivery` — receiver-side delivery confirmation that derives a faithful `from_holder` from event history. Deferred.
+8. `out-for-delivery` after `transfer_to_partner` — deferred. After `transfer_to_partner` completes, `current_holder` is the partner and `next_action` is intentionally null until this slice lands.
+9. `deliver` — deferred (depends on `out-for-delivery` and confirm/correction flows).
 
-V1 cascade order: `pickup → receive_from_account → report_handover → report_delivered → transfer_to_account → transfer_to_partner`. Only one `next_action` is emitted per actor. Receive ranks above the report actions because confirming inbound receipt or accepting a pending hop is always the receiver's preferred path. `report_handover` ranks above `report_delivered` because the two predicates are mutually exclusive on the pending-downstream-hop clause (`report_handover` requires it; `report_delivered` requires its absence). Both report actions rank above transfer because their predicate requires the active account NOT be the current_account_id, so they never collide with the normal outbound handoff flow. `transfer_to_partner` ranks last because it requires `route_chain.hops` to be empty, so the account-handoff branches above always win when account hops are present.
+V1 cascade order: `pickup → receive_from_account → report_handover → report_delivered → transfer_to_account → transfer_to_partner → dispatch_to_driver`. Only one `next_action` is emitted per actor. Receive ranks above the report actions because confirming inbound receipt or accepting a pending hop is always the receiver's preferred path. `report_handover` ranks above `report_delivered` because the two predicates are mutually exclusive on the pending-downstream-hop clause (`report_handover` requires it; `report_delivered` requires its absence). Both report actions rank above transfer because their predicate requires the active account NOT be the current_account_id, so they never collide with the normal outbound handoff flow. `transfer_to_partner` ranks above `dispatch_to_driver` because they target the same "in_transit + current controller" slot but for different downstream recipient types (regular partner vs. dispatched driver); the predicates are mutually exclusive (`transfer_to_partner` requires `partner_id`, empty hops, and `current_holder = driver`; `dispatch_to_driver` excludes that exact shape).
+
+### Action: dispatch_to_driver
+
+V1 last-mile **address-delivery** dispatch action for the current controlling Shanoo account. `dispatch_to_driver` is for `delivery_type = 'to_address'` shipments — `pickup_location` shipments transition to `ready_for_pickup` automatically when the final account hop confirms receipt (see "Pickup-location auto-transition" below) and do NOT surface this action.
+
+```text
+POST /shipments/:id/actions/dispatch-to-driver
+```
+
+Records `event_type: 'out_for_delivery'` (no new event type introduced) with `to_holder = { holder_type: 'driver', user_id }`. **Does NOT mutate `route_chain`. Does NOT move `current_account_id` (driver to_holder is non-account, so projection's `applyAccountResponsibility` is a no-op).** Status moves to `out_for_delivery`. Eligible only when the shipment is `in_transit`, the active account is the current controller, the current_holder is NOT a partner, no pending downstream account hop exists (any pending hop means transfer_to_account/report_* owns the next step), AND the shipment is NOT in the pickup-location final-hop received state (a defensive guard so dispatch never surfaces for collection shipments even if a stale `current_status` still reads `in_transit`).
+
+Labels (same key/endpoint, role-aware label):
+
+- admin / operations: `Dispatch to Driver` with `requires: [{ key: 'driver_user_id', type: 'driver_select', label: 'Dispatch to', required: true }]`.
+- current driver: `Start Delivery` with `requires: []` (the driver dispatches themselves).
+
+Custody rule (key V1 difference between admin/ops and driver paths — drivers must not depend on admin/operations confirming receipt first):
+
+- admin/operations require accepted custody. If the active account is represented by an active route_chain hop, that hop's `received_at` MUST be set. If `received_at` is null, the cascade surfaces `receive_from_account` instead — admin/operations cannot dispatch on top of an unconfirmed receipt.
+- drivers do NOT depend on admin/operations confirming receipt first. A driver who belongs to the current controlling account can `Start Delivery` even when the active route_chain hop's `received_at` is null. The driver's authority is their active driver role, not a stamped receipt.
+
+Driver actor rules:
+
+- driver dispatches themselves only — any client-supplied `driver_user_id` for another user is rejected.
+- driver must have an active, non-deleted driver role on the current controlling account.
+
+Confirmation derivation (existing rule, not new):
+
+- admin/ops dispatching a driver derives `'reported'` (actor is not the receiving-side driver).
+- driver dispatching themselves derives `'confirmed'` (actor IS the receiving-side driver).
+
+### Pickup-location auto-transition (Ready for Collection)
+
+For shipments with `delivery_type = 'pickup_location'`, **any** transferred event whose `to_holder` is the final non-cancelled Shanoo account hop auto-transitions `current_status` to the existing internal status `ready_for_pickup`. The user-facing display label is **"Ready for Collection"** (NOT "Ready for Pickup", which would conflict with initial pickup-from-sender language); the internal status key is unchanged.
+
+The rule fires for **both reported and confirmed** transferred events:
+
+- A reports a transfer toward the final pickup-location account (`transfer_to_account` or `report_handover`, derived `'reported'`) → status advances to `ready_for_pickup` immediately. The system must NOT show `in_transit` while the parcel is at (or being handed over to) the final pickup-location account.
+- B then confirms receipt via `receive_from_account` (derived `'confirmed'`) → status remains `ready_for_pickup` (the rule fires again with the same final-hop predicate, no downgrade). B's confirmed receipt is still required to record accepted custody (received_at stamp on B's hop).
+
+Rule (lives in projection's `applyTransferred`):
+
+- `event_type === 'transferred'`
+- `event.to_holder.holder_type === 'account'`
+- `shipment.delivery_type === 'pickup_location'`
+- the receiving account is the final non-cancelled hop on `route_chain` by stable `hop.index` (no non-cancelled `pending` or `active` hop strictly after it)
+- `prev.current_status` is not in `PRESERVE_ON_TRANSFERRED` (so `out_for_delivery` / `delivered` are not downgraded)
+
+Both Path A (active receiver hop pre-receive) and Path B (first-pending receiver hop pre-receive) hit the same final-hop predicate. Multi-hop pickup_location routes with a downstream non-cancelled pending hop keep `current_status = 'in_transit'` (the rule does not fire because the receiving hop is not final).
+
+Receive eligibility under `ready_for_pickup`: Path A's status allow-set is `{ in_transit, delivered, ready_for_pickup }`. The receiving account's `receive_from_account` action remains eligible after A's reported handover so B can record accepted custody. Path B does NOT include `ready_for_pickup` — Path B is for "no prior reported transfer" cases, which contradict an already-advanced status.
+
+Recipient collection confirmation (a future receiver-side action a recipient or operator runs once the shipment is `ready_for_pickup` and B has confirmed receipt) is **deferred**. While the shipment is `ready_for_pickup`, two `next_action` surfaces remain available in V1:
+
+- the receiving account's `receive_from_account` (Confirm Receipt) — gates accepted-custody confirmation; remains required.
+- the prior accepted custodian's `report_delivered` — the no-reliance escape hatch (e.g., A reports "the recipient collected" without depending on B confirming receipt first). After a successful `report_delivered`, status flips to `'delivered'` (terminal).
+
+After B records accepted custody and no escape-hatch action is invoked, the cascade returns null and the detail-view label "Ready for Collection" is the user-facing signal.
 
 Each action must define:
 

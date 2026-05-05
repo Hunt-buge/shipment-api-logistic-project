@@ -165,6 +165,7 @@ Allowed before:
 Result:
 
 - `current_status`: Usually `in_transit`; may preserve `ready_for_pickup`, `out_for_delivery`, or `returning` when the transfer is internal to that phase.
+- `current_status` (V1 pickup_location auto-transition): **any** transferred event whose `to_holder` is the final non-cancelled account hop of a `delivery_type = 'pickup_location'` shipment moves status from `in_transit` to `ready_for_pickup`. The internal status key is unchanged; the user-facing display label for `ready_for_pickup` is **"Ready for Collection"** (deliberately distinct from "Ready for Pickup" so it cannot be confused with initial pickup-from-sender language). Both reported (`transfer_to_account` / `report_handover`) and confirmed (`receive_from_account`) shapes fire the rule: A's reported handover advances status immediately; B's later confirmed receipt re-fires the rule and preserves `ready_for_pickup` (no downgrade). Final account receipt confirmation (`receive_from_account`) remains required for custody confirmation — it is what stamps `received_at` on B's hop. Recipient collection confirmation is deferred.
 - `current_holder`: Moves to the accepted `to_holder`.
 - `current_account_id`: Changes only with explicit responsibility context.
 - `origin_account_id`: Never changes.
