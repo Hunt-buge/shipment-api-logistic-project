@@ -561,6 +561,98 @@ function hasAcceptedCustodyHistory(shipment, accountId) {
     return false;
 }
 
+// True when the given account's route_chain hop is the LAST non-cancelled
+// hop on the chain by stable hop.index — i.e., no non-cancelled `pending`
+// or `active` hop exists strictly AFTER it. Both Path A (active+null
+// pre-receive, or active+received_at post-receive) and Path B (first
+// pending pre-receive, or active+received_at post-Path-B-receive) match
+// the same account-final-position predicate.
+//
+// "Final" is keyed on stable hop.index, NOT array position, so a malformed
+// or stale chain (e.g. pending hops at lower indexes than the receiving
+// active hop) does not falsely classify the receiving account as
+// non-final. Cancelled hops are skipped; completed hops are not
+// candidates for "after-it" because they represent past route segments,
+// not pending downstream work.
+//
+// Used by:
+//   - projection's pickup_location auto-transition to ready_for_pickup
+//   - dispatch_to_driver defensive guard for collection shipments
+function isFinalAccountReceiverByRouteChain(shipment, accountId) {
+    const target = toIdString(accountId);
+    if (!target) return false;
+    const hops = getRouteChainHops(shipment);
+    if (!hops.length) return false;
+
+    // Find the matched receiving hop. Active wins (Path A pre/post or
+    // Path B post-receive); otherwise the first pending non-cancelled
+    // hop (Path B pre-receive).
+    let matched = null;
+    let matchedIndex = Infinity;
+    for (const hop of hops) {
+        if (!hop) continue;
+        if (toIdString(hop.account_id) !== target) continue;
+        if (hop.status !== HOP_STATUSES.ACTIVE && hop.status !== HOP_STATUSES.PENDING) continue;
+        const idx = Number.isFinite(Number(hop.index)) ? Number(hop.index) : -1;
+        if (hop.status === HOP_STATUSES.ACTIVE) {
+            // Active is the strongest match — break immediately.
+            matched = hop;
+            matchedIndex = idx;
+            break;
+        }
+        if (idx < matchedIndex) {
+            matched = hop;
+            matchedIndex = idx;
+        }
+    }
+    if (!matched) return false;
+
+    // Final means: no non-cancelled `pending` or `active` hop strictly
+    // AFTER matchedIndex by stable index.
+    for (const hop of hops) {
+        if (!hop) continue;
+        if (hop === matched) continue;
+        if (hop.status === HOP_STATUSES.CANCELLED) continue;
+        if (hop.status === HOP_STATUSES.COMPLETED) continue;
+        const idx = Number.isFinite(Number(hop.index)) ? Number(hop.index) : -1;
+        if (idx > matchedIndex) return false;
+    }
+    return true;
+}
+
+// True when the shipment is in the "ready for collection" data shape
+// for a pickup_location delivery: delivery_type is pickup_location AND
+// the active account is the final route_chain receiver (matched as an
+// active hop, which covers BOTH the post-A-reported-handover state
+// — active + received_at: null — AND the post-B-confirmed-receipt state
+// — active + received_at: set). Used by dispatch_to_driver's defensive
+// guard so the dispatch action does not surface for collection
+// shipments even if the status projection has not yet been refreshed
+// (test fixtures or transient pre-projection states).
+//
+// Pre-handover Path B shapes (final hop still pending) are NOT covered
+// by this guard — those rely on the status check (`current_status ===
+// 'in_transit'`) and the `getExpectedRouteReceiverAccountId !== null`
+// clause in the dispatch eligibility predicate.
+function isPickupLocationCollectionState(shipment, accountId) {
+    if (!shipment) return false;
+    if (shipment.delivery_type !== 'pickup_location') return false;
+    if (!isFinalAccountReceiverByRouteChain(shipment, accountId)) return false;
+    const target = toIdString(accountId);
+    if (!target) return false;
+    const hops = getRouteChainHops(shipment);
+    for (const hop of hops) {
+        if (!hop) continue;
+        if (hop.status !== HOP_STATUSES.ACTIVE) continue;
+        if (toIdString(hop.account_id) !== target) continue;
+        // received_at may be null (post-A-reported-handover, B not yet
+        // confirmed) or set (post-B-confirmed-receipt). Both shapes are
+        // collection states for dispatch-blocking purposes.
+        return true;
+    }
+    return false;
+}
+
 module.exports = {
     HOP_STATUSES,
     STANDING_HOP_STATUSES,
@@ -581,6 +673,8 @@ module.exports = {
     hasAcceptedCustodyHistory,
     hasAnyActiveHop,
     hasActiveUnresolvedHop,
+    isFinalAccountReceiverByRouteChain,
+    isPickupLocationCollectionState,
     // exported for tests / service-side defensive use
     findHopForAccount,
     getRouteChainHops,

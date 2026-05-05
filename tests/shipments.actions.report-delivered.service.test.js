@@ -187,6 +187,156 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
         expect(action?.key).not.toBe('report_delivered');
         expect(action?.key).toBe('report_handover');
     });
+
+    // V1 pickup_location no-reliance escape hatch. After A reports a
+    // transfer toward the final pickup_location account B, projection
+    // moves status to `ready_for_pickup` (see projection's
+    // applyTransferred). A must STILL be able to use the report_delivered
+    // escape hatch from that state — A's ability to report final delivery
+    // (e.g., the recipient collected) must not depend on B confirming
+    // receipt first. This is the cross-account no-reliance invariant.
+    describe('pickup_location escape hatch — A retains report_delivered under ready_for_pickup', () => {
+        it('A admin DOES see report_delivered after projection advances pickup_location status to ready_for_pickup', () => {
+            const shipment = buildShipment({
+                delivery_type: 'pickup_location',
+                current_status: 'ready_for_pickup', // projection-advanced state
+                current_account_id: HOP_A,
+                current_holder: { holder_type: 'account', account_id: HOP_A },
+                route_chain: {
+                    hops: [{ index: 0, account_id: HOP_A, status: 'active', received_at: null }],
+                },
+            });
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment,
+                ...adminContext(ORIGIN_CUSTOMER),
+            });
+            expect(action?.key).toBe('report_delivered');
+        });
+
+        it('to_address equivalent (status=in_transit, same route_chain shape) STILL surfaces report_delivered — to_address behavior unchanged', () => {
+            const shipment = buildShipment({
+                delivery_type: 'to_address',
+                current_status: 'in_transit',
+                current_account_id: HOP_A,
+                current_holder: { holder_type: 'account', account_id: HOP_A },
+                route_chain: {
+                    hops: [{ index: 0, account_id: HOP_A, status: 'active', received_at: null }],
+                },
+            });
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment,
+                ...adminContext(ORIGIN_CUSTOMER),
+            });
+            expect(action?.key).toBe('report_delivered');
+        });
+
+        it('multi-hop pickup_location with downstream pending hop still surfaces report_handover (non-final state — premature report_delivered blocked)', () => {
+            const HOP_C = '507f1f77bcf86cd799439901';
+            const shipment = buildShipment({
+                delivery_type: 'pickup_location',
+                current_status: 'in_transit',
+                current_account_id: HOP_A,
+                current_holder: { holder_type: 'account', account_id: HOP_A },
+                route_chain: {
+                    hops: [
+                        { index: 0, account_id: HOP_A, status: 'active', received_at: null },
+                        { index: 1, account_id: HOP_C, status: 'pending', received_at: null },
+                    ],
+                },
+            });
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment,
+                ...adminContext(ORIGIN_CUSTOMER),
+            });
+            // pickup_location does not change report_handover semantics —
+            // mid-route advancement still uses it. The "no pending hop"
+            // clause keeps non-final states from surfacing report_delivered.
+            expect(action?.key).toBe('report_handover');
+            expect(action?.key).not.toBe('report_delivered');
+        });
+
+        it('A after pickup with pending B downstream still sees transfer_to_account (NOT report_delivered) for pickup_location', () => {
+            // Pre-handover state: A is still current, B is the only
+            // pending hop. The route still has a pending receiver, so
+            // report_delivered is naturally blocked by the "no pending
+            // hop" clause; A's surface is the outbound handoff.
+            const shipment = buildShipment({
+                delivery_type: 'pickup_location',
+                current_status: 'in_transit',
+                current_account_id: ORIGIN_CUSTOMER,
+                current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439055' },
+                route_chain: {
+                    hops: [{ index: 0, account_id: HOP_A, status: 'pending', received_at: null }],
+                },
+            });
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment,
+                ...adminContext(ORIGIN_CUSTOMER),
+            });
+            expect(action?.key).toBe('transfer_to_account');
+            expect(action?.key).not.toBe('report_delivered');
+        });
+
+        it('unrelated account does NOT see report_delivered for pickup_location ready_for_pickup state (no standing → cascade returns null)', () => {
+            const UNRELATED = '507f1f77bcf86cd799439abc';
+            const shipment = buildShipment({
+                delivery_type: 'pickup_location',
+                current_status: 'ready_for_pickup',
+                current_account_id: HOP_A,
+                current_holder: { holder_type: 'account', account_id: HOP_A },
+                route_chain: {
+                    hops: [{ index: 0, account_id: HOP_A, status: 'active', received_at: null }],
+                },
+            });
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment,
+                ...adminContext(UNRELATED),
+            });
+            // hasAccountStanding is false for an unrelated account, so the
+            // resolver returns null at the top of resolveShipmentNextAction.
+            expect(action).toBeNull();
+        });
+
+        it('orchestrator accepts report_delivered for pickup_location ready_for_pickup and records a delivered event', async () => {
+            const shipment = buildShipment({
+                delivery_type: 'pickup_location',
+                current_status: 'ready_for_pickup',
+                current_account_id: HOP_A,
+                current_holder: { holder_type: 'account', account_id: HOP_A },
+                route_chain: {
+                    hops: [{ index: 0, account_id: HOP_A, status: 'active', received_at: null }],
+                },
+            });
+            shipmentsRepository.findById.mockResolvedValue(shipment);
+            const recordSpy = jest
+                .spyOn(shipmentsService, 'recordShipmentEvent')
+                .mockImplementation(async (_id, payload, opts = {}) => {
+                    expect(opts.afterProjectionWrite).toBeUndefined();
+                    return {
+                        event: { _id: 'evt_rd', event_type: 'delivered', confirmation_state: 'reported' },
+                        projection: {
+                            current_status: 'delivered',
+                            current_holder: { holder_type: 'recipient', acquired_at: new Date() },
+                            current_account_id: HOP_A,
+                            last_event_at: new Date(),
+                        },
+                    };
+                });
+            const result = await shipmentsService.performReportDeliveredAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ORIGIN_CUSTOMER)
+            );
+            expect(recordSpy).toHaveBeenCalledTimes(1);
+            const [, payload] = recordSpy.mock.calls[0];
+            expect(payload).toEqual(expect.objectContaining({
+                event_type: 'delivered',
+                to_holder: { holder_type: 'recipient' },
+            }));
+            expect(result.projection.current_status).toBe('delivered');
+            jest.restoreAllMocks();
+        });
+    });
 });
 
 describe('performReportDeliveredAction', () => {

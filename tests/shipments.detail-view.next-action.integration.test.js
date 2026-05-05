@@ -408,3 +408,452 @@ describe('GET /shipments/:id/view — partner holder display_name', () => {
         expect(response.body.data.context?.current_holder?.display_name).toBeUndefined();
     });
 });
+
+// V1 last-mile dispatch — admin sees Dispatch to Driver, driver sees
+// Start Delivery, with the no-reliance rule pinned end-to-end through
+// the real next_action resolver.
+describe('GET /shipments/:id/view — dispatch_to_driver', () => {
+    const app = buildApp();
+    const DRIVER_USER_ID = '507f1f77bcf86cd799439011'; // matches auth middleware mock
+
+    function setBAdminContext() {
+        mockAccountContext = {
+            account: { _id: ACCOUNT_B, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'admin' },
+            userRoles: [],
+        };
+    }
+
+    function setBDriverContext({ controllingAccountId = ACCOUNT_B } = {}) {
+        mockAccountContext = {
+            account: { _id: ACCOUNT_B, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439502', role: 'driver' },
+            userRoles: [
+                {
+                    user_id: DRIVER_USER_ID,
+                    account_id: controllingAccountId,
+                    role: 'driver',
+                    is_active: true,
+                    is_deleted: false,
+                },
+            ],
+        };
+    }
+
+    function buildBReadyForDispatchShipment(overrides = {}) {
+        return {
+            _id: SHIPMENT_ID,
+            tracking_id: '123456789016',
+            package_count: 1,
+            sender: { name: 'Sender', phone: '+963900111222' },
+            recipient: { name: 'Recipient', phone: '+963900333444' },
+            from_city_id: '507f1f77bcf86cd799439020',
+            to_city_id: '507f1f77bcf86cd799439021',
+            delivery_type: 'to_address',
+            handover_method: null,
+            is_cod: false,
+            cod_amount: 0,
+            fulfillment_type: 'network',
+            current_status: 'in_transit',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_B,
+            current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                ],
+            },
+            partner_id: null,
+            pickup_location_id: null,
+            last_event_at: new Date('2026-05-04T01:00:00Z'),
+            created_at: new Date('2026-05-04T00:00:00Z'),
+            updated_at: new Date('2026-05-04T01:00:00Z'),
+            ...overrides,
+        };
+    }
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
+        destinationsRepository.findById.mockResolvedValue({ name: 'City', name_ar: 'City AR' });
+        accountsRepository.findById.mockImplementation(async (id) => ({
+            _id: id,
+            name: `Account ${String(id).slice(-3)}`,
+        }));
+    });
+
+    it('B admin (received_at set) sees Dispatch to Driver with driver_select requirement', async () => {
+        setBAdminContext();
+        shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment());
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toEqual({
+            key: 'dispatch_to_driver',
+            label: 'Dispatch to Driver',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
+            method: 'POST',
+            requires: [
+                {
+                    key: 'driver_user_id',
+                    type: 'driver_select',
+                    label: 'Dispatch to',
+                    required: true,
+                },
+            ],
+        });
+    });
+
+    it('B driver (received_at set) sees Start Delivery (no requires)', async () => {
+        setBDriverContext();
+        shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment());
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toEqual({
+            key: 'dispatch_to_driver',
+            label: 'Start Delivery',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
+            method: 'POST',
+            requires: [],
+        });
+    });
+
+    it('B admin with active hop received_at=null sees receive_from_account, NOT dispatch', async () => {
+        setBAdminContext();
+        shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment({
+            route_chain: {
+                hops: [{ index: 0, account_id: ACCOUNT_B, status: 'active', received_at: null }],
+            },
+        }));
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action?.key).toBe('receive_from_account');
+    });
+
+    it('B driver with active hop received_at=null still sees Start Delivery (no-reliance rule)', async () => {
+        setBDriverContext();
+        shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment({
+            route_chain: {
+                hops: [{ index: 0, account_id: ACCOUNT_B, status: 'active', received_at: null }],
+            },
+        }));
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action?.key).toBe('dispatch_to_driver');
+        expect(response.body.data.next_action?.label).toBe('Start Delivery');
+    });
+
+    it('A admin with B pending downstream still sees transfer_to_account (cascade precedence)', async () => {
+        // Account A is the current controller; B is a pending downstream
+        // hop. Account-handoff must own the next step.
+        mockAccountContext = {
+            account: { _id: ACCOUNT_A, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'admin' },
+            userRoles: [],
+        };
+        shipmentsRepository.findById.mockResolvedValue({
+            ...buildBReadyForDispatchShipment(),
+            current_account_id: ACCOUNT_A,
+            current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+            route_chain: {
+                hops: [{ index: 0, account_id: ACCOUNT_B, status: 'pending', received_at: null }],
+            },
+        });
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action?.key).toBe('transfer_to_account');
+    });
+});
+
+// V1 pickup_location auto-collection — final-hop received state surfaces
+// status `ready_for_pickup` with the user-facing label "Ready for
+// Collection" and no next_action (recipient collection is deferred).
+describe('GET /shipments/:id/view — pickup_location ready_for_pickup (Ready for Collection)', () => {
+    const app = buildApp();
+
+    function setBAdminContext() {
+        mockAccountContext = {
+            account: { _id: ACCOUNT_B, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'admin' },
+            userRoles: [],
+        };
+    }
+
+    function buildPickupLocationReadyShipment() {
+        return {
+            _id: SHIPMENT_ID,
+            tracking_id: '123456789017',
+            package_count: 1,
+            sender: { name: 'Sender', phone: '+963900111222' },
+            recipient: { name: 'Recipient', phone: '+963900333444' },
+            from_city_id: '507f1f77bcf86cd799439020',
+            to_city_id: '507f1f77bcf86cd799439021',
+            delivery_type: 'pickup_location',
+            handover_method: null,
+            is_cod: false,
+            cod_amount: 0,
+            fulfillment_type: 'network',
+            current_status: 'ready_for_pickup',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_B,
+            current_holder: { holder_type: 'account', account_id: ACCOUNT_B, acquired_at: new Date('2026-05-04T01:00:00Z') },
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                ],
+            },
+            partner_id: null,
+            pickup_location_id: '507f1f77bcf86cd799439040',
+            last_event_at: new Date('2026-05-04T01:00:00Z'),
+            created_at: new Date('2026-05-04T00:00:00Z'),
+            updated_at: new Date('2026-05-04T01:00:00Z'),
+        };
+    }
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        setBAdminContext();
+        shipmentsRepository.findById.mockResolvedValue(buildPickupLocationReadyShipment());
+        shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
+        destinationsRepository.findById.mockResolvedValue({ name: 'City', name_ar: 'City AR' });
+        accountsRepository.findById.mockImplementation(async (id) => ({
+            _id: id,
+            name: `Account ${String(id).slice(-3)}`,
+        }));
+    });
+
+    it('returns current_status with key shipment.status.ready_for_pickup and label "Ready for Collection"', async () => {
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.current_status).toEqual({
+            key: 'shipment.status.ready_for_pickup',
+            label: 'Ready for Collection',
+        });
+    });
+
+    it('returns next_action: null (recipient collection is deferred)', async () => {
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toBeNull();
+    });
+});
+
+// V1 corrected pickup_location final-handover cascade. After A reports a
+// transfer to the final pickup-location account, projection moves status
+// to ready_for_pickup and B (the final account) still sees Confirm
+// Receipt. Pins the end-to-end shape that the original review-correction
+// flagged: status MUST NOT remain in_transit after A's reported handover.
+describe('GET /shipments/:id/view — pickup_location B sees Confirm Receipt while status = ready_for_pickup', () => {
+    const app = buildApp();
+
+    function setBAdminContext() {
+        mockAccountContext = {
+            account: { _id: ACCOUNT_B, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'admin' },
+            userRoles: [],
+        };
+    }
+
+    function buildPickupLocationPostReportedHandoverShipment() {
+        // Post-A-reported-handover state for a pickup_location shipment:
+        //   - delivery_type: pickup_location
+        //   - current_status: ready_for_pickup (set by projection on A's
+        //     reported transfer to final B)
+        //   - current_account_id: B (projection moved it)
+        //   - route_chain has B active+null (B has not yet confirmed
+        //     receipt)
+        return {
+            _id: SHIPMENT_ID,
+            tracking_id: '123456789018',
+            package_count: 1,
+            sender: { name: 'Sender', phone: '+963900111222' },
+            recipient: { name: 'Recipient', phone: '+963900333444' },
+            from_city_id: '507f1f77bcf86cd799439020',
+            to_city_id: '507f1f77bcf86cd799439021',
+            delivery_type: 'pickup_location',
+            handover_method: null,
+            is_cod: false,
+            cod_amount: 0,
+            fulfillment_type: 'network',
+            current_status: 'ready_for_pickup',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_B,
+            current_holder: { holder_type: 'account', account_id: ACCOUNT_B, acquired_at: new Date('2026-05-04T01:00:00Z') },
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: null },
+                ],
+            },
+            partner_id: null,
+            pickup_location_id: '507f1f77bcf86cd799439040',
+            last_event_at: new Date('2026-05-04T01:00:00Z'),
+            created_at: new Date('2026-05-04T00:00:00Z'),
+            updated_at: new Date('2026-05-04T01:00:00Z'),
+        };
+    }
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        setBAdminContext();
+        shipmentsRepository.findById.mockResolvedValue(buildPickupLocationPostReportedHandoverShipment());
+        shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
+        destinationsRepository.findById.mockResolvedValue({ name: 'City', name_ar: 'City AR' });
+        accountsRepository.findById.mockImplementation(async (id) => ({
+            _id: id,
+            name: `Account ${String(id).slice(-3)}`,
+        }));
+    });
+
+    it('current_status is "Ready for Collection" (status was already advanced by A’s reported handover)', async () => {
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.current_status).toEqual({
+            key: 'shipment.status.ready_for_pickup',
+            label: 'Ready for Collection',
+        });
+    });
+
+    it('B admin still sees receive_from_account (Confirm Receipt) — receipt confirmation is still required for custody', async () => {
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toEqual(expect.objectContaining({
+            key: 'receive_from_account',
+            label: 'Confirm Receipt',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/receive-from-account`,
+            method: 'POST',
+            requires: [],
+        }));
+    });
+});
+
+// V1 recipient holder display_name — after report_delivered, projection
+// moves current_holder to `{ holder_type: 'recipient' }`. The detail
+// response's current_holder.type already maps to "Recipient", but the
+// service-level holder display resolver did not have a recipient branch
+// — display_name was missing/unknown. The fix reads the recipient
+// snapshot from the shipment (company_name || name).
+describe('GET /shipments/:id/view — recipient/sender holder display_name resolution', () => {
+    const app = buildApp();
+
+    function buildPostReportDeliveredShipment(overrides = {}) {
+        return {
+            _id: SHIPMENT_ID,
+            tracking_id: '123456789019',
+            package_count: 1,
+            sender: { name: 'Origin Sender', phone: '+963900111222' },
+            recipient: { name: 'Final Recipient', phone: '+963900333444' },
+            from_city_id: '507f1f77bcf86cd799439020',
+            to_city_id: '507f1f77bcf86cd799439021',
+            delivery_type: 'to_address',
+            handover_method: null,
+            is_cod: false,
+            cod_amount: 0,
+            fulfillment_type: 'network',
+            // After report_delivered: projection sets status delivered
+            // and current_holder to { holder_type: 'recipient', acquired_at }.
+            current_status: 'delivered',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_A,
+            current_holder: { holder_type: 'recipient', acquired_at: new Date('2026-05-04T02:00:00Z') },
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: ACCOUNT_A, status: 'completed', received_at: new Date('2026-05-04T01:00:00Z') },
+                ],
+            },
+            partner_id: null,
+            pickup_location_id: null,
+            last_event_at: new Date('2026-05-04T02:00:00Z'),
+            created_at: new Date('2026-05-04T00:00:00Z'),
+            updated_at: new Date('2026-05-04T02:00:00Z'),
+            ...overrides,
+        };
+    }
+
+    function setAccountAAdminContext() {
+        mockAccountContext = {
+            account: { _id: ACCOUNT_A, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'admin' },
+            userRoles: [],
+        };
+    }
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        setAccountAAdminContext();
+        shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
+        destinationsRepository.findById.mockResolvedValue({ name: 'City', name_ar: 'City AR' });
+        accountsRepository.findById.mockImplementation(async (id) => ({
+            _id: id,
+            name: `Account ${String(id).slice(-3)}`,
+        }));
+    });
+
+    it('returns recipient holder type AND display_name from shipment.recipient.name', async () => {
+        shipmentsRepository.findById.mockResolvedValue(buildPostReportDeliveredShipment());
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.context?.current_holder).toEqual(expect.objectContaining({
+            type: { key: 'holder.recipient', label: 'Recipient' },
+            display_name: 'Final Recipient',
+        }));
+    });
+
+    it('recipient.company_name wins over recipient.name when both are present (mirrors list-builder precedence)', async () => {
+        shipmentsRepository.findById.mockResolvedValue(buildPostReportDeliveredShipment({
+            recipient: { name: 'Final Recipient', company_name: 'Acme Holdings', phone: '+963900333444' },
+        }));
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.context?.current_holder?.display_name).toBe('Acme Holdings');
+    });
+
+    it('omits display_name when recipient snapshot has neither company_name nor name', async () => {
+        shipmentsRepository.findById.mockResolvedValue(buildPostReportDeliveredShipment({
+            recipient: { name: '', phone: '+963900333444' },
+        }));
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.context?.current_holder?.type).toEqual({
+            key: 'holder.recipient',
+            label: 'Recipient',
+        });
+        expect(response.body.data.context?.current_holder?.display_name).toBeUndefined();
+    });
+
+    it('sender holder resolves display_name from shipment.sender (company_name || name)', async () => {
+        // No V1 action moves current_holder to sender, but the resolver
+        // covers the type symmetrically. Construct the shape directly to
+        // pin behavior.
+        shipmentsRepository.findById.mockResolvedValue(buildPostReportDeliveredShipment({
+            current_holder: { holder_type: 'sender', acquired_at: new Date() },
+            sender: { name: 'Anwar Logistics', company_name: 'Anwar LLC', phone: '+963900111222' },
+        }));
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.context?.current_holder).toEqual(expect.objectContaining({
+            type: { key: 'holder.sender', label: 'Sender' },
+            display_name: 'Anwar LLC',
+        }));
+    });
+});

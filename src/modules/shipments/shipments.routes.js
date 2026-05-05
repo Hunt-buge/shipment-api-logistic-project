@@ -16,6 +16,7 @@ const {
     unassignShipmentValidation,
     pickupActionValidation,
     accountCustodyActionValidation,
+    dispatchToDriverActionValidation,
     recordShipmentEventValidation,
 } = require('./shipments.validation');
 
@@ -289,6 +290,37 @@ router.post(
     accountCustodyActionValidation,
     validateRequest,
     shipmentsController.performTransferToPartnerAction
+);
+
+/**
+ * @swagger
+ * /shipments/{id}/actions/dispatch-to-driver:
+ *   post:
+ *     summary: V1 last-mile dispatch — current controller dispatches a driver for last-mile delivery
+ *     description: |
+ *       Records an `out_for_delivery` event whose `to_holder` is the
+ *       dispatched driver. Admin/operations supply `driver_user_id`
+ *       (must be an active driver in the controlling account); the
+ *       authenticated driver dispatches themselves and any client-
+ *       supplied `driver_user_id` is rejected. Admin/operations require
+ *       accepted custody — if the controlling account has an active
+ *       route_chain hop, that hop's `received_at` MUST be set. Drivers
+ *       do NOT depend on admin/operations confirming receipt first.
+ *       Does NOT mutate `route_chain`. Does NOT move
+ *       `current_account_id` (driver to_holder is non-account, so
+ *       projection's applyAccountResponsibility is a no-op).
+ *     tags: [Shipments]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.post(
+    '/:id/actions/dispatch-to-driver',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations', 'driver']),
+    dispatchToDriverActionValidation,
+    validateRequest,
+    shipmentsController.performDispatchToDriverAction
 );
 
 /**

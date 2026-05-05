@@ -37,6 +37,7 @@ const {
     findReportHandoverDownstreamTarget,
     hasAnyActiveHop,
     hasActiveUnresolvedHop,
+    isPickupLocationCollectionState,
 } = require('./shipment_route_chain.helpers');
 
 const MAX_TRACKING_RETRIES = 12;
@@ -1378,7 +1379,7 @@ async function getShipmentByTrackingId(tracking_id, options = {}) {
     const [packages, , holder_display_name] = await Promise.all([
         shipmentPackagesRepository.findByShipmentId(shipment._id),
         attachCityNames(shipment),
-        resolveHolderDisplayName(shipment.current_holder, options.locale),
+        resolveHolderDisplayName(shipment.current_holder, options.locale, shipment),
     ]);
 
     return { shipment, packages, holder_display_name };
@@ -1398,7 +1399,7 @@ async function getShipmentViewById(id, options = {}) {
     const [packages, , holder_display_name, routing_refs] = await Promise.all([
         shipmentPackagesRepository.findByShipmentId(shipment._id),
         attachCityNames(shipment),
-        resolveHolderDisplayName(shipment.current_holder, options.locale),
+        resolveHolderDisplayName(shipment.current_holder, options.locale, shipment),
         loadShipmentRoutingRefs(shipment),
     ]);
 
@@ -1512,7 +1513,16 @@ async function loadDetailRouteChainAccounts(routeChain) {
 // without leaking any internal identifiers. Returns undefined when the
 // underlying record is missing or has no usable name; callers should omit
 // `display_name` from the response in that case.
-async function resolveHolderDisplayName(holder, locale) {
+//
+// `shipment` is consulted only for the person-backed sender / recipient
+// holder types — those holder snapshots intentionally do not carry
+// account/location/driver/partner ids and the display name comes from
+// the shipment's sender / recipient person snapshots
+// (`company_name || name`). The precedence mirrors the existing list-
+// builder helper in the controller. When the shipment argument is
+// omitted (legacy callers), sender/recipient holders return undefined
+// rather than throwing.
+async function resolveHolderDisplayName(holder, locale, shipment) {
     if (!holder) return undefined;
 
     const type = String(holder.holder_type || '');
@@ -1546,6 +1556,32 @@ async function resolveHolderDisplayName(holder, locale) {
             // breaking the read path. Partners do not have name_ar.
             const partner = await loadDetailPartnerDoc(holder.partner_id);
             return partner?.name || undefined;
+        }
+        if (type === 'recipient') {
+            // Person-backed recipient holder (used by report_delivered's
+            // delivered event projection). Read the recipient snapshot
+            // from the shipment, with company_name preferred over name —
+            // mirrors the list-builder helper's `company_name || name`
+            // precedence so the same display rule holds across surfaces.
+            const recipient = shipment && shipment.recipient ? shipment.recipient : null;
+            if (!recipient) return undefined;
+            const company = typeof recipient.company_name === 'string' ? recipient.company_name.trim() : '';
+            if (company) return company;
+            const name = typeof recipient.name === 'string' ? recipient.name.trim() : '';
+            return name || undefined;
+        }
+        if (type === 'sender') {
+            // Person-backed sender holder. Same precedence as recipient.
+            // Currently no V1 action moves current_holder to a sender
+            // snapshot, but the resolver covers the type for consistency
+            // and future use; behavior degrades to undefined when the
+            // shipment snapshot is unavailable.
+            const sender = shipment && shipment.sender ? shipment.sender : null;
+            if (!sender) return undefined;
+            const company = typeof sender.company_name === 'string' ? sender.company_name.trim() : '';
+            if (company) return company;
+            const name = typeof sender.name === 'string' ? sender.name.trim() : '';
+            return name || undefined;
         }
     } catch (_) {
         // Holder lookups must never break the read path. Fall through to omit.
@@ -1963,6 +1999,11 @@ function resolveShipmentNextAction({ shipment, account, user, userRoles, activeM
     //                              ONLY when no account hops remain, so
     //                              the account-handoff branches above
     //                              always win when relevant)
+    //   7. dispatch_to_driver     (current controller dispatches a driver
+    //                              for last-mile delivery — predicate
+    //                              excludes the partner-handoff and
+    //                              pending-account-hop shapes so the
+    //                              upstream branches always own those)
     // Only one next_action is emitted. Receive ranks above the report
     // actions because confirming inbound receipt or accepting a pending hop
     // is always the receiver's preferred path. Report-handover ranks above
@@ -2002,6 +2043,16 @@ function resolveShipmentNextAction({ shipment, account, user, userRoles, activeM
         shipmentId,
     });
     if (partnerHandoff) return partnerHandoff;
+
+    const dispatch = resolveDispatchToDriverNextAction({
+        shipment,
+        account,
+        user,
+        userRoles,
+        role,
+        shipmentId,
+    });
+    if (dispatch) return dispatch;
 
     return null;
 }
@@ -2061,13 +2112,26 @@ function resolvePickupNextAction({ shipment, account, user, userRoles, role, shi
 //   stamped (the post-state of a reported transfer_to_account). The active
 //   account must also be the current controller so this never fires on a
 //   misaligned route_chain. Allowed statuses:
-//     - 'in_transit'   : normal post-transfer state.
-//     - 'delivered'    : a prior accepted custodian's report_delivered
-//                        flipped status to delivered while this receiver
-//                        hop is still active + received_at=null. The
-//                        receiver MUST still see Confirm Receipt; the
-//                        post-receive event is an audit-safe receipt
-//                        confirmation that preserves `delivered`.
+//     - 'in_transit'      : normal post-transfer state.
+//     - 'delivered'       : a prior accepted custodian's report_delivered
+//                           flipped status to delivered while this
+//                           receiver hop is still active + received_at=
+//                           null. The receiver MUST still see Confirm
+//                           Receipt; the post-receive event is an
+//                           audit-safe receipt confirmation that
+//                           preserves `delivered`.
+//     - 'ready_for_pickup': a pickup_location final handover (reported
+//                           transfer_to_account or report_handover that
+//                           landed on the final pickup-location account)
+//                           has already advanced status to
+//                           `ready_for_pickup`. The receiving account
+//                           MUST still see Confirm Receipt to record the
+//                           accepted-custody marker (received_at). The
+//                           transferred event from the receive action
+//                           re-projects through the pickup_location
+//                           rule, preserving `ready_for_pickup`; B's
+//                           hop receives `received_at` via the existing
+//                           afterProjectionWrite hook.
 //
 //   Path B — pending receiver no-reliance. The active account matches the
 //   first non-cancelled pending route_chain hop AND there is no other
@@ -2079,15 +2143,14 @@ function resolvePickupNextAction({ shipment, account, user, userRoles, role, shi
 //     - 'in_transit'   : prior controller already moved status into
 //                        in_transit (e.g. via pickup) but never reported a
 //                        transfer to the next hop.
-//   'delivered' is intentionally NOT in Path B's allow-set — once a
-//   shipment is final-delivered, only Path A confirmation is permitted
-//   (it preserves the delivered status); Path B would imply a still-open
-//   route, which contradicts terminal state.
+//   'delivered' and 'ready_for_pickup' are intentionally NOT in Path B's
+//   allow-set — both imply a prior reported handover has already
+//   landed, so the only valid receive shape is Path A confirmation of
+//   that prior handover.
 //
-// Future statuses (returning, ready_for_pickup, delivery_failed, etc.) are
-// intentionally excluded from both paths until a slice tests and
-// justifies them.
-const RECEIVE_PATH_A_STATUSES = new Set(['in_transit', 'delivered']);
+// Future statuses (returning, delivery_failed, etc.) are intentionally
+// excluded from both paths until a slice tests and justifies them.
+const RECEIVE_PATH_A_STATUSES = new Set(['in_transit', 'delivered', 'ready_for_pickup']);
 const RECEIVE_PATH_B_STATUSES = new Set(['created', 'in_transit']);
 
 function isReceiveFromAccountEligible(shipment, accountId) {
@@ -2158,13 +2221,36 @@ function resolveReceiveFromAccountNextAction({ shipment, account, role, shipment
 // successful report_delivered, status flips to 'delivered' (terminal for
 // this predicate), so a second report_delivered from any actor is
 // naturally ineligible.
+// Status allow-set for report_delivered. Two members:
+//   - 'in_transit'        : the to_address happy path (and pre-auto-
+//                           transition pickup_location states); the
+//                           original V1 escape-hatch surface.
+//   - 'ready_for_pickup'  : the pickup_location post-A-reported-handover
+//                           state. Projection auto-advances status to
+//                           ready_for_pickup as soon as a transferred
+//                           event lands on the final pickup_location
+//                           account hop. Without this status in the
+//                           allow-set, A (origin / prior accepted
+//                           custodian) would lose the no-reliance escape
+//                           hatch — A's ability to report final delivery
+//                           after the recipient collected would depend
+//                           on B confirming receipt first, violating the
+//                           cross-account no-reliance invariant.
+// After a successful report_delivered, status becomes 'delivered'
+// (terminal for this predicate), so a second submit is naturally
+// ineligible regardless of delivery_type.
+const REPORT_DELIVERED_ELIGIBLE_STATUSES = new Set(['in_transit', 'ready_for_pickup']);
+
 function isReportDeliveredEligible(shipment, accountId) {
     if (!shipment || !accountId) return false;
-    if (shipment.current_status !== 'in_transit') return false;
+    if (!REPORT_DELIVERED_ELIGIBLE_STATUSES.has(String(shipment.current_status))) return false;
     if (isCurrentControllingAccount(shipment, accountId)) return false;
     if (!hasAcceptedCustodyHistory(shipment, accountId)) return false;
     // Final-only: no pending downstream hop may remain. If the route still
     // has a pending receiver, the correct escape hatch is report_handover.
+    // This clause also keeps non-final pickup_location multi-hop states
+    // from surfacing report_delivered prematurely — the rule defers to
+    // report_handover until the route reaches its final account hop.
     if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
     return true;
 }
@@ -2330,6 +2416,114 @@ function resolveTransferToPartnerNextAction({ shipment, account, user, role, shi
         return {
             key: 'transfer_to_partner',
             label: 'Confirm Handover',
+            endpoint,
+            method: 'POST',
+            requires: [],
+        };
+    }
+
+    return null;
+}
+
+// Predicate: dispatch_to_driver eligibility. The current controlling
+// account dispatches a driver for last-mile delivery once the shipment
+// is in transit and any pending account-route handoff has been resolved
+// upstream.
+//
+// Common preconditions for any role:
+//   - current_status === 'in_transit'
+//   - the active account is the current controlling account
+//   - current_holder is NOT a partner (post-transfer_to_partner state
+//     means the shipment is with the off-platform partner; dispatch is
+//     deferred)
+//   - the route_chain has no pending account hop downstream that
+//     transfer_to_account / report_handover should own first — those
+//     handoffs MUST surface ahead of dispatch
+//   - the shipment has no active partner-handoff surface — partner
+//     handoff is gated by `current_holder = driver` AND empty hops, and
+//     in that shape transfer_to_partner is the correct next step. The
+//     dispatch eligibility predicate excludes that exact shape so the
+//     two never compete for the same actor.
+//
+// Role-specific rules apply on top of the common predicate (see
+// resolveDispatchToDriverNextAction).
+function isDispatchToDriverEligibleCommon(shipment, accountId) {
+    if (!shipment || !accountId) return false;
+    if (shipment.current_status !== 'in_transit') return false;
+    if (!isCurrentControllingAccount(shipment, accountId)) return false;
+    if (shipment.current_holder && shipment.current_holder.holder_type === 'partner') {
+        return false;
+    }
+    // Don't shadow account-handoff actions. A pending downstream account
+    // hop means transfer_to_account (or report_*) owns the next step.
+    if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
+    // Don't shadow regular-partner handoff. The transfer_to_partner
+    // predicate fires for the exact shape "partner_id, empty hops,
+    // current_holder = driver". When that shape holds, dispatch defers.
+    if (isTransferToPartnerEligible(shipment, accountId)) return false;
+    // Defensive guard: pickup_location shipments transition to
+    // ready_for_pickup automatically when the final account hop confirms
+    // receipt (see projection's applyTransferred). Even if a stale
+    // current_status still reads 'in_transit' (test fixture or
+    // pre-projection state), the route_chain shape "final hop with
+    // received_at set" must NOT surface dispatch — recipient collection
+    // is the next step, and dispatch_to_driver is for last-mile delivery
+    // to an address, not a pickup location.
+    if (isPickupLocationCollectionState(shipment, accountId)) return false;
+    return true;
+}
+
+// Admin/operations dispatch requires accepted custody. If the active
+// account is represented by a route_chain hop, that hop's received_at
+// MUST be set (admin/ops cannot dispatch on behalf of an unconfirmed
+// receipt — the receive_from_account action ranks ahead in the cascade
+// and is the correct next step for that case).
+function isDispatchToDriverEligibleAdmin(shipment, accountId) {
+    if (!isDispatchToDriverEligibleCommon(shipment, accountId)) return false;
+    const ownActiveHop = findActiveHopForAccount(shipment, String(accountId));
+    if (ownActiveHop && !ownActiveHop.received_at) return false;
+    return true;
+}
+
+// Driver dispatch is the no-reliance path: a driver who belongs to the
+// current controlling account can start delivery without waiting for
+// admin/operations to confirm receipt first. The route_chain hop's
+// received_at is intentionally NOT a precondition for this path.
+function isDispatchToDriverEligibleDriver(shipment, accountId, userRoles, userId) {
+    if (!isDispatchToDriverEligibleCommon(shipment, accountId)) return false;
+    if (!hasActiveDriverRoleInAccount(userRoles, userId, String(accountId))) return false;
+    return true;
+}
+
+function resolveDispatchToDriverNextAction({ shipment, account, user, userRoles, role, shipmentId }) {
+    const endpoint = `/shipments/${shipmentId}/actions/dispatch-to-driver`;
+
+    if (role === 'admin' || role === 'operations') {
+        if (!isDispatchToDriverEligibleAdmin(shipment, account._id)) return null;
+        return {
+            key: 'dispatch_to_driver',
+            label: 'Dispatch to Driver',
+            endpoint,
+            method: 'POST',
+            requires: [
+                {
+                    key: 'driver_user_id',
+                    type: 'driver_select',
+                    label: 'Dispatch to',
+                    required: true,
+                },
+            ],
+        };
+    }
+
+    if (role === 'driver') {
+        if (!user || !user.user_id) return null;
+        if (!isDispatchToDriverEligibleDriver(shipment, account._id, userRoles, user.user_id)) {
+            return null;
+        }
+        return {
+            key: 'dispatch_to_driver',
+            label: 'Start Delivery',
             endpoint,
             method: 'POST',
             requires: [],
@@ -2966,6 +3160,137 @@ async function performTransferToPartnerAction(shipmentId, payload, context = {})
     );
 }
 
+// V1 last-mile dispatch action. Records an `out_for_delivery` event
+// whose `to_holder` is the dispatched driver. Backend confirmation
+// derivation produces `'reported'` for admin/operations (the actor is
+// not the receiving-side driver) and `'confirmed'` for a driver
+// dispatching themselves (the actor IS the receiving-side driver).
+//
+// Strict non-mutation rules:
+//   - route_chain is NOT touched (dispatch is a custody change inside
+//     the current account, not a route advancement).
+//   - current_account_id is NOT moved by this action — the driver
+//     to_holder is non-account, so projection's
+//     applyAccountResponsibility is a no-op for it.
+//
+// Custody rule (key V1 difference between admin/ops and driver paths):
+//   - admin/operations: if the active account has an active route_chain
+//     hop, that hop's received_at MUST be set. Admin/ops cannot
+//     dispatch on top of an unconfirmed receipt; the receiver should
+//     run receive_from_account first. The cascade ranks
+//     receive_from_account ahead, so this is also defense-in-depth at
+//     the orchestrator.
+//   - driver: a driver who belongs to the current controlling account
+//     can start delivery without waiting for admin/ops to confirm
+//     receipt. The driver's authority is their active driver role, not
+//     a stamped received_at. This is the no-reliance rule.
+async function performDispatchToDriverAction(shipmentId, payload, context = {}) {
+    if (!shipmentId) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const account = context.account;
+    const user = context.user;
+    const userRoles = context.userRoles;
+    const activeMembership = context.activeMembership;
+    const initiated_by_user_id = context.initiated_by_user_id || user?.user_id;
+
+    if (!account || !account._id) {
+        throw new Error('shipment_event_no_standing');
+    }
+    if (!initiated_by_user_id) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const role = activeMembership?.role;
+    if (role !== 'admin' && role !== 'operations' && role !== 'driver') {
+        throw new Error('shipment_dispatch_to_driver_role_invalid');
+    }
+
+    const shipment = await shipmentsRepository.findById(shipmentId);
+    if (!shipment) {
+        throw new Error('shipment_not_found');
+    }
+
+    if (!hasAccountStanding(shipment, account._id)) {
+        throw new Error('shipment_event_no_standing');
+    }
+
+    if (!isDispatchToDriverEligibleCommon(shipment, account._id)) {
+        throw new Error('shipment_dispatch_to_driver_not_eligible');
+    }
+
+    const controllingAccountId = String(account._id);
+
+    let effectiveDriverUserId;
+    if (role === 'admin' || role === 'operations') {
+        // Admin/ops accepted-custody check. Eligibility predicate covers
+        // the same rule, but re-asserting at the orchestrator makes the
+        // failure mode explicit and gives the test a stable error key.
+        const ownActiveHop = findActiveHopForAccount(shipment, controllingAccountId);
+        if (ownActiveHop && !ownActiveHop.received_at) {
+            throw new Error('shipment_dispatch_to_driver_not_eligible');
+        }
+
+        const supplied = payload && typeof payload === 'object' ? payload.driver_user_id : null;
+        if (!supplied) {
+            throw new Error('shipment_dispatch_driver_user_id_required');
+        }
+        const driverMembership = await userRolesRepository.findUserRole({
+            user_id: supplied,
+            account_id: controllingAccountId,
+            role: 'driver',
+        });
+        if (!driverMembership) {
+            throw new Error('shipment_dispatch_driver_invalid');
+        }
+        effectiveDriverUserId = String(supplied);
+    } else {
+        // Drivers cannot dispatch another driver. Any supplied
+        // driver_user_id that does not match the authenticated user is
+        // rejected; the authenticated user is always the actor.
+        const supplied = payload && typeof payload === 'object' ? payload.driver_user_id : null;
+        if (supplied && String(supplied) !== String(user.user_id)) {
+            throw new Error('shipment_dispatch_driver_invalid');
+        }
+        if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, controllingAccountId)) {
+            throw new Error('shipment_dispatch_driver_invalid');
+        }
+        effectiveDriverUserId = String(user.user_id);
+    }
+
+    // Build the v3 event command server-side. The portal never
+    // constructs raw from_holder / to_holder snapshots.
+    const fromHolder = (() => {
+        const ch = shipment.current_holder;
+        if (!ch) {
+            throw new Error('shipment_dispatch_to_driver_not_eligible');
+        }
+        const snap = { holder_type: ch.holder_type };
+        if (ch.account_id) snap.account_id = String(ch.account_id);
+        if (ch.location_id) snap.location_id = String(ch.location_id);
+        if (ch.partner_id) snap.partner_id = String(ch.partner_id);
+        if (ch.contact_id) snap.contact_id = String(ch.contact_id);
+        if (ch.user_id) snap.user_id = String(ch.user_id);
+        return snap;
+    })();
+
+    const toHolder = {
+        holder_type: 'driver',
+        user_id: effectiveDriverUserId,
+    };
+
+    return module.exports.recordShipmentEvent(
+        shipmentId,
+        {
+            event_type: 'out_for_delivery',
+            from_holder: fromHolder,
+            to_holder: toHolder,
+        },
+        { account, user, initiated_by_user_id }
+    );
+}
+
 // ------------------------------------------------------------------
 // V3 Phase 2A — recordShipmentEvent
 // ------------------------------------------------------------------
@@ -3416,6 +3741,7 @@ module.exports = {
     performReportDeliveredAction,
     performReportHandoverAction,
     performTransferToPartnerAction,
+    performDispatchToDriverAction,
     // exposed for focused testing of v3 Phase 2A1 derivation rules
     deriveConfirmationState,
     actorMatchesHolder,

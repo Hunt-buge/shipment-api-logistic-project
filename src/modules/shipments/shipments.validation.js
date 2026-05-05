@@ -414,6 +414,16 @@ const accountCustodyActionValidation = [
     }),
 ];
 
+// POST /shipments/:id/actions/dispatch-to-driver. driver_user_id is
+// optional at the shape level (drivers omit it; admin/operations supply
+// it). Mirrors the pickup validator: the role-aware "required for
+// admin/operations" / "must equal authenticated user for drivers"
+// checks live in the service so internal callers/tests are covered too.
+const dispatchToDriverActionValidation = [
+    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
+    body('driver_user_id').optional().isMongoId().withMessage(messageKeys.validation.shipmentDispatchDriverInvalid),
+];
+
 // ------------------------------------------------------------------
 // V3 Phase 2A — POST /shipments/:id/events validation
 // ------------------------------------------------------------------
@@ -587,6 +597,7 @@ module.exports = {
     unassignShipmentValidation,
     pickupActionValidation,
     accountCustodyActionValidation,
+    dispatchToDriverActionValidation,
     recordShipmentEventValidation,
     // exported for tests / service-side defensive validation
     PHASE_2A_EVENT_TYPES,
