@@ -132,6 +132,86 @@ async function validateCity(cityId, prefix) {
     return city;
 }
 
+// Distinguish a raw id (string or Mongoose ObjectId) from a populated
+// Mongoose document. Looking only at `typeof value === 'object'` is
+// not enough: ObjectId is itself an object that exposes an `_id`-like
+// surface, so a present-but-unpopulated membership field would be
+// misclassified as a populated document and skip the repository load.
+// Strings are also raw ids. Anything else that is an object is treated
+// as a populated document.
+function isRawObjectIdLike(value) {
+    if (typeof value === 'string') return true;
+    if (!value || typeof value !== 'object') return false;
+    if (value instanceof mongoose.Types.ObjectId) return true;
+    if (value._bsontype === 'ObjectId' || value._bsontype === 'ObjectID') return true;
+    return false;
+}
+
+// Resolve the `destination_id` of the active member's default location.
+// Shipment-create reads the *populated membership field*
+// `activeMembership.default_location_id` (with its nested populated
+// `destination_id`), not the response alias `default_location`
+// returned by account/member responses. When the caller has not
+// populated either layer, fall back to direct repository lookups using
+// the same validation set the membership write path enforces.
+//
+// Rules (mirrors `accounts.service.validateMemberDefaultLocation` plus
+// the membership-required check):
+//   1. Membership and `membership.default_location_id` are both present.
+//   2. Location resolves (if not populated, load by id).
+//   3. Location belongs to the active account.
+//   4. Location is active.
+//   5. Location has a destination.
+//   6. Destination resolves (if not populated, load by id).
+//   7. Destination is active and `type === 'city'`.
+async function resolveActiveMemberDefaultLocationDestinationId({ membership, account }) {
+    if (!membership || !membership.default_location_id) {
+        throw new Error('member_default_location_required');
+    }
+
+    let location = membership.default_location_id;
+    if (isRawObjectIdLike(location)) {
+        const loaded = await locationsRepository.findById(String(location));
+        if (!loaded) {
+            throw new Error('member_default_location_invalid_or_inactive');
+        }
+        location = loaded;
+    }
+
+    // The location's account_id may itself be a populated account doc
+    // (with `_id`) or a raw ObjectId / string. Normalize both shapes
+    // before comparing to the active account id.
+    let locationAccountId = null;
+    if (location.account_id) {
+        if (isRawObjectIdLike(location.account_id)) {
+            locationAccountId = String(location.account_id);
+        } else if (location.account_id._id) {
+            locationAccountId = String(location.account_id._id);
+        }
+    }
+    if (!locationAccountId || !account || locationAccountId !== String(account._id)) {
+        throw new Error('member_default_location_account_mismatch');
+    }
+
+    if (location.is_active !== true) {
+        throw new Error('member_default_location_invalid_or_inactive');
+    }
+
+    if (!location.destination_id) {
+        throw new Error('member_default_location_destination_invalid');
+    }
+
+    let destination = location.destination_id;
+    if (isRawObjectIdLike(destination)) {
+        destination = await destinationsRepository.findById(String(destination));
+    }
+    if (!destination || destination.type !== 'city' || destination.is_active !== true) {
+        throw new Error('member_default_location_destination_invalid');
+    }
+
+    return String(destination._id);
+}
+
 // Normalize the optional payload `route_chain` into a plain hop list. The
 // request validator already enforces shape/bounds/ordering; this helper
 // just produces a stable shape the service layer can persist directly.
@@ -149,7 +229,13 @@ function normalizeRouteChainHops(routeChain) {
     }));
 }
 
-function resolveCreateShipmentContext(payload, { account }) {
+// Shipment-create owns the `from_city_id` rule. Logistics-origin
+// shipments consult the active member's default location — either to
+// derive `from_city_id` when the client omits it, or to match against
+// an explicit value. Customer-origin shipments are explicitly exempt:
+// customer memberships do not carry `default_location_id`, so the
+// customer must supply `from_city_id` directly.
+async function resolveCreateShipmentContext(payload, { account, membership }) {
     if (!account) {
         throw new Error('shipment_legacy_lifecycle_unsupported');
     }
@@ -159,6 +245,20 @@ function resolveCreateShipmentContext(payload, { account }) {
 
     const routeChainHops = normalizeRouteChainHops(payload.route_chain);
     const partnerId = payload.partner_id ? String(payload.partner_id) : null;
+
+    // Distinguish "not supplied" (undefined / null) from "supplied".
+    // Empty string is NOT the same as omitted — it is an invalid id
+    // that must surface as `from_city_id_invalid` regardless of
+    // origin path. This guards direct service callers that bypass
+    // the route validator (which already rejects `""`).
+    const explicitFromCityIdRaw = payload.from_city_id;
+    if (explicitFromCityIdRaw === '') {
+        throw new Error('from_city_id_invalid');
+    }
+    const explicitFromCityId =
+        explicitFromCityIdRaw === undefined || explicitFromCityIdRaw === null
+            ? null
+            : String(explicitFromCityIdRaw);
 
     if (accountType === 'logistics') {
         const derivedFulfillmentType = 'network';
@@ -178,6 +278,22 @@ function resolveCreateShipmentContext(payload, { account }) {
             && String(payload.origin_account_id) !== derivedOwnerAccountId
         ) {
             throw new Error('shipment_logistics_origin_account_mismatch');
+        }
+
+        // Derive-or-match against the active member's default location.
+        // Throws location-named errors directly to the controller.
+        const memberDefaultDestinationId = await resolveActiveMemberDefaultLocationDestinationId({
+            membership,
+            account,
+        });
+
+        let resolvedFromCityId;
+        if (explicitFromCityId === null) {
+            resolvedFromCityId = memberDefaultDestinationId;
+        } else if (explicitFromCityId !== memberDefaultDestinationId) {
+            throw new Error('shipment_from_city_id_member_default_location_mismatch');
+        } else {
+            resolvedFromCityId = explicitFromCityId;
         }
 
         // Logistics creator: route_chain may be empty (logistics handles it
@@ -200,7 +316,7 @@ function resolveCreateShipmentContext(payload, { account }) {
             current_account_id: payload.current_account_id
                 ? String(payload.current_account_id)
                 : derivedOwnerAccountId,
-            from_city_id: String(payload.from_city_id),
+            from_city_id: resolvedFromCityId,
             fulfillment_type: derivedFulfillmentType,
             route_chain_hops: routeChainHops,
             partner_id: partnerId,
@@ -220,6 +336,15 @@ function resolveCreateShipmentContext(payload, { account }) {
         throw new Error('shipment_origin_account_context_mismatch');
     }
 
+    // Customer-origin exemption from the membership-default-location
+    // rule. Customer memberships do not carry `default_location_id`,
+    // so there is no membership authority to derive from and no city
+    // to match against. The customer must supply `from_city_id`
+    // directly. This is intentionally explicit — not a fallback.
+    if (explicitFromCityId === null) {
+        throw new Error('shipment_from_city_id_required');
+    }
+
     if (payload.fulfillment_type === 'private') {
         // Customer private fulfillment: routing is optional. The customer
         // may carry the shipment themselves with no account-backed
@@ -227,7 +352,7 @@ function resolveCreateShipmentContext(payload, { account }) {
         return {
             origin_account_id: activeAccountId,
             current_account_id: payload.current_account_id ? String(payload.current_account_id) : null,
-            from_city_id: String(payload.from_city_id),
+            from_city_id: explicitFromCityId,
             fulfillment_type: 'private',
             route_chain_hops: routeChainHops,
             partner_id: partnerId,
@@ -245,7 +370,7 @@ function resolveCreateShipmentContext(payload, { account }) {
     return {
         origin_account_id: activeAccountId,
         current_account_id: payload.current_account_id ? String(payload.current_account_id) : null,
-        from_city_id: String(payload.from_city_id),
+        from_city_id: explicitFromCityId,
         fulfillment_type: payload.fulfillment_type,
         route_chain_hops: routeChainHops,
         partner_id: partnerId,
@@ -476,7 +601,7 @@ function buildInitialCurrentHolder({ origin_account_id, acquired_at }) {
     };
 }
 
-async function createShipment(payload, { created_by, account }) {
+async function createShipment(payload, { created_by, account, membership }) {
     if (!mongoose.isValidObjectId(created_by)) {
         throw new Error('shipment_created_by_invalid');
     }
@@ -521,7 +646,7 @@ async function createShipment(payload, { created_by, account }) {
         }
     }
 
-    const context = resolveCreateShipmentContext(effectivePayload, { account });
+    const context = await resolveCreateShipmentContext(effectivePayload, { account, membership });
 
     const senderPhone = ensureValidPhone(effectivePayload.sender.phone, 'shipment_sender_phone_invalid');
     const recipientPhone = ensureValidPhone(effectivePayload.recipient.phone, 'shipment_recipient_phone_invalid');

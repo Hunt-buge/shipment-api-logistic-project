@@ -86,6 +86,7 @@ const partnersService = require('../src/modules/partners/partners.service');
 const destinationsRepository = require('../src/modules/destinations/destinations.repository');
 const packageTypesService = require('../src/modules/package_types/package_types.service');
 const contactsService = require('../src/modules/contacts/contacts.service');
+const locationsRepository = require('../src/modules/locations/locations.repository');
 
 const ACTIVE_CUSTOMER_ID  = '507f1f77bcf86cd799439001';
 const ACTIVE_LOGISTICS_ID = '507f1f77bcf86cd799439002';
@@ -96,6 +97,33 @@ const FROM_CITY_ID        = '507f1f77bcf86cd799439301';
 const TO_CITY_ID          = '507f1f77bcf86cd799439302';
 const PACKAGE_TYPE_ID     = '507f1f77bcf86cd799439401';
 const CREATED_BY_USER_ID  = '507f1f77bcf86cd799439501';
+const LOGISTICS_LOCATION_ID = '507f1f77bcf86cd799439601';
+
+// Slice 2 of the Default Location plan: shipment-create derives or
+// matches `from_city_id` against the active member's default location.
+// Logistics-origin tests now pass a populated membership pointing at a
+// location whose `destination_id` equals `FROM_CITY_ID` so the existing
+// logistics flows continue to match the explicit `from_city_id` carried
+// by `basePayload`. Tests that exercise mismatch / missing default /
+// invalid default override this fixture inline.
+function buildLogisticsMembership(overrides = {}) {
+    return {
+        _id: '507f1f77bcf86cd799439701',
+        role: 'admin',
+        default_location_id: {
+            _id: LOGISTICS_LOCATION_ID,
+            account_id: ACTIVE_LOGISTICS_ID,
+            is_active: true,
+            destination_id: {
+                _id: FROM_CITY_ID,
+                type: 'city',
+                is_active: true,
+            },
+            ...((overrides.default_location_id_overrides) || {}),
+        },
+        ...overrides,
+    };
+}
 
 function setupSession() {
     const session = {
@@ -454,6 +482,7 @@ describe('createShipment — logistics creator may persist an empty route_chain'
             {
                 created_by: CREATED_BY_USER_ID,
                 account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+                membership: buildLogisticsMembership(),
             }
         );
 
@@ -492,6 +521,7 @@ describe('createShipment — logistics creator defaults current_account_id to or
             {
                 created_by: CREATED_BY_USER_ID,
                 account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+                membership: buildLogisticsMembership(),
             }
         );
 
@@ -513,6 +543,7 @@ describe('createShipment — logistics creator defaults current_account_id to or
             {
                 created_by: CREATED_BY_USER_ID,
                 account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+                membership: buildLogisticsMembership(),
             }
         );
 
@@ -697,6 +728,7 @@ describe('createShipment — logistics handover_method normalization', () => {
             {
                 created_by: CREATED_BY_USER_ID,
                 account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+                membership: buildLogisticsMembership(),
             }
         );
         const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
@@ -712,9 +744,389 @@ describe('createShipment — logistics handover_method normalization', () => {
             {
                 created_by: CREATED_BY_USER_ID,
                 account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+                membership: buildLogisticsMembership(),
             }
         );
         const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
         expect(persisted.handover_method).toBeNull();
+    });
+});
+
+// Slice 2 of the Default Location plan: shipment-create derives or
+// matches `from_city_id` against the active member's default location.
+// These tests pin the new behavior at the service layer; the service
+// throws location-named errors that the controller maps to wire keys.
+describe('createShipment — Slice 2 default-location derive/match', () => {
+    it('derives from_city_id from activeMembership.default_location_id.destination_id when the payload omits it (logistics)', async () => {
+        const payload = basePayload({
+            fulfillment_type: 'network',
+            handover_method: undefined,
+        });
+        delete payload.from_city_id;
+
+        await shipmentsService.createShipment(payload, {
+            created_by: CREATED_BY_USER_ID,
+            account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+            membership: buildLogisticsMembership(),
+        });
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.from_city_id).toBe(FROM_CITY_ID);
+        expect(persisted.origin_account_id).toBe(ACTIVE_LOGISTICS_ID);
+    });
+
+    it('accepts an explicit from_city_id that matches the active member default location destination', async () => {
+        await shipmentsService.createShipment(
+            basePayload({
+                fulfillment_type: 'network',
+                handover_method: undefined,
+            }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+                membership: buildLogisticsMembership(),
+            }
+        );
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.from_city_id).toBe(FROM_CITY_ID);
+    });
+
+    it('rejects an explicit from_city_id that does not match the active member default location destination', async () => {
+        const OTHER_CITY = '507f1f77bcf86cd7994399f1';
+        await expect(
+            shipmentsService.createShipment(
+                basePayload({
+                    fulfillment_type: 'network',
+                    handover_method: undefined,
+                    from_city_id: OTHER_CITY,
+                }),
+                {
+                    created_by: CREATED_BY_USER_ID,
+                    account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+                    membership: buildLogisticsMembership(),
+                }
+            )
+        ).rejects.toThrow('shipment_from_city_id_member_default_location_mismatch');
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('rejects when active membership has no default_location_id (logistics path requires authority)', async () => {
+        const payload = basePayload({
+            fulfillment_type: 'network',
+            handover_method: undefined,
+        });
+        delete payload.from_city_id;
+
+        await expect(
+            shipmentsService.createShipment(payload, {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+                membership: { _id: '507f1f77bcf86cd799439701', role: 'admin', default_location_id: null },
+            })
+        ).rejects.toThrow('member_default_location_required');
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('rejects when activeMembership is missing entirely on a logistics-origin create', async () => {
+        const payload = basePayload({
+            fulfillment_type: 'network',
+            handover_method: undefined,
+        });
+        delete payload.from_city_id;
+
+        await expect(
+            shipmentsService.createShipment(payload, {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+            })
+        ).rejects.toThrow('member_default_location_required');
+    });
+
+    it('rejects when the default location is inactive', async () => {
+        const member = buildLogisticsMembership();
+        member.default_location_id.is_active = false;
+
+        await expect(
+            shipmentsService.createShipment(
+                basePayload({
+                    fulfillment_type: 'network',
+                    handover_method: undefined,
+                }),
+                {
+                    created_by: CREATED_BY_USER_ID,
+                    account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+                    membership: member,
+                }
+            )
+        ).rejects.toThrow('member_default_location_invalid_or_inactive');
+    });
+
+    it('rejects when the default location belongs to a different account', async () => {
+        const member = buildLogisticsMembership();
+        member.default_location_id.account_id = '507f1f77bcf86cd7994399c1';
+
+        await expect(
+            shipmentsService.createShipment(
+                basePayload({
+                    fulfillment_type: 'network',
+                    handover_method: undefined,
+                }),
+                {
+                    created_by: CREATED_BY_USER_ID,
+                    account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+                    membership: member,
+                }
+            )
+        ).rejects.toThrow('member_default_location_account_mismatch');
+    });
+
+    it('rejects when the default location has no destination', async () => {
+        const member = buildLogisticsMembership();
+        member.default_location_id.destination_id = null;
+
+        await expect(
+            shipmentsService.createShipment(
+                basePayload({
+                    fulfillment_type: 'network',
+                    handover_method: undefined,
+                }),
+                {
+                    created_by: CREATED_BY_USER_ID,
+                    account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+                    membership: member,
+                }
+            )
+        ).rejects.toThrow('member_default_location_destination_invalid');
+    });
+
+    it('rejects when the default location destination is inactive', async () => {
+        const member = buildLogisticsMembership();
+        member.default_location_id.destination_id.is_active = false;
+
+        await expect(
+            shipmentsService.createShipment(
+                basePayload({
+                    fulfillment_type: 'network',
+                    handover_method: undefined,
+                }),
+                {
+                    created_by: CREATED_BY_USER_ID,
+                    account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+                    membership: member,
+                }
+            )
+        ).rejects.toThrow('member_default_location_destination_invalid');
+    });
+
+    it('rejects when the default location destination is not city-type', async () => {
+        const member = buildLogisticsMembership();
+        member.default_location_id.destination_id.type = 'governorate';
+
+        await expect(
+            shipmentsService.createShipment(
+                basePayload({
+                    fulfillment_type: 'network',
+                    handover_method: undefined,
+                }),
+                {
+                    created_by: CREATED_BY_USER_ID,
+                    account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+                    membership: member,
+                }
+            )
+        ).rejects.toThrow('member_default_location_destination_invalid');
+    });
+
+    it('falls back to repository lookup when membership.default_location_id is a raw id (not populated)', async () => {
+        // Direct service callers may pass an unpopulated membership.
+        // The service must still resolve the location and destination
+        // through their existing repositories rather than refuse the
+        // request.
+        const RAW_LOCATION_ID = '507f1f77bcf86cd7994396a1';
+        locationsRepository.findById.mockResolvedValueOnce({
+            _id: RAW_LOCATION_ID,
+            account_id: ACTIVE_LOGISTICS_ID,
+            is_active: true,
+            destination_id: FROM_CITY_ID,
+        });
+        // destinationsRepository.findById has the default mock returning
+        // an active city for any id; that satisfies the destination-side
+        // resolution.
+
+        const payload = basePayload({
+            fulfillment_type: 'network',
+            handover_method: undefined,
+        });
+        delete payload.from_city_id;
+
+        await shipmentsService.createShipment(payload, {
+            created_by: CREATED_BY_USER_ID,
+            account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+            membership: { _id: '507f1f77bcf86cd799439701', role: 'admin', default_location_id: RAW_LOCATION_ID },
+        });
+
+        expect(locationsRepository.findById).toHaveBeenCalledWith(RAW_LOCATION_ID);
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.from_city_id).toBe(FROM_CITY_ID);
+    });
+
+    it('falls back to repository lookup when membership.default_location_id is a Mongoose ObjectId (not populated)', async () => {
+        // Mongoose ObjectIds are objects that may expose `_id`-shaped
+        // surface; the resolver must still classify them as raw ids and
+        // load the location through the repository rather than treat
+        // the ObjectId itself as a populated document.
+        const RAW_LOCATION_ID = '507f1f77bcf86cd7994396a2';
+        const objectIdValue = new mongoose.Types.ObjectId(RAW_LOCATION_ID);
+        locationsRepository.findById.mockResolvedValueOnce({
+            _id: RAW_LOCATION_ID,
+            account_id: ACTIVE_LOGISTICS_ID,
+            is_active: true,
+            destination_id: FROM_CITY_ID,
+        });
+
+        const payload = basePayload({
+            fulfillment_type: 'network',
+            handover_method: undefined,
+        });
+        delete payload.from_city_id;
+
+        await shipmentsService.createShipment(payload, {
+            created_by: CREATED_BY_USER_ID,
+            account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+            membership: {
+                _id: '507f1f77bcf86cd799439701',
+                role: 'admin',
+                default_location_id: objectIdValue,
+            },
+        });
+
+        expect(locationsRepository.findById).toHaveBeenCalledWith(RAW_LOCATION_ID);
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.from_city_id).toBe(FROM_CITY_ID);
+    });
+
+    it('falls back to destinations repository when populated location.destination_id is a Mongoose ObjectId', async () => {
+        // The location is a populated document but its `destination_id`
+        // is an unpopulated ObjectId. The resolver must identify the
+        // ObjectId, load the destination through the repository, and
+        // validate it against the city / active rules.
+        const member = buildLogisticsMembership();
+        const destinationObjectId = new mongoose.Types.ObjectId(FROM_CITY_ID);
+        member.default_location_id.destination_id = destinationObjectId;
+
+        // Default destinationsRepository mock returns an active city for
+        // any id — capture the call to confirm the fallback fired.
+        const findByIdSpy = destinationsRepository.findById;
+        findByIdSpy.mockClear();
+
+        const payload = basePayload({
+            fulfillment_type: 'network',
+            handover_method: undefined,
+        });
+        delete payload.from_city_id;
+
+        await shipmentsService.createShipment(payload, {
+            created_by: CREATED_BY_USER_ID,
+            account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+            membership: member,
+        });
+
+        // destinationsRepository.findById is also used by validateCity
+        // for from/to city checks downstream, so we only assert it was
+        // called WITH the membership-default destination id at least
+        // once.
+        const calledWithDestinationId = findByIdSpy.mock.calls.some(
+            (args) => String(args[0]) === FROM_CITY_ID
+        );
+        expect(calledWithDestinationId).toBe(true);
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.from_city_id).toBe(FROM_CITY_ID);
+    });
+
+    it('rejects logistics create with from_city_id: "" without attempting derivation', async () => {
+        // Empty string is an invalid id, not an omission. The service
+        // must throw `from_city_id_invalid` BEFORE the membership
+        // default-location resolver runs, so the resolver mocks must
+        // never fire.
+        locationsRepository.findById.mockClear();
+        destinationsRepository.findById.mockClear();
+
+        await expect(
+            shipmentsService.createShipment(
+                basePayload({
+                    fulfillment_type: 'network',
+                    handover_method: undefined,
+                    from_city_id: '',
+                }),
+                {
+                    created_by: CREATED_BY_USER_ID,
+                    account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+                    membership: buildLogisticsMembership(),
+                }
+            )
+        ).rejects.toThrow('from_city_id_invalid');
+
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+        expect(locationsRepository.findById).not.toHaveBeenCalled();
+    });
+});
+
+// Slice 2 — customer-origin path is explicitly exempt from the
+// membership default-location rule. Customer memberships do not
+// carry `default_location_id` (Slice 1), so the customer must supply
+// `from_city_id` directly. Missing or empty triggers the new
+// shipment-from-city-required error rather than a member-default
+// error.
+describe('createShipment — Slice 2 customer-origin exemption from member default location', () => {
+    it('rejects a customer-origin create that omits from_city_id with shipment_from_city_id_required', async () => {
+        const payload = basePayload({ partner_id: PARTNER_ID });
+        delete payload.from_city_id;
+
+        await expect(
+            shipmentsService.createShipment(payload, {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+            })
+        ).rejects.toThrow('shipment_from_city_id_required');
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('rejects a customer-origin create with from_city_id: "" as invalid (not as required)', async () => {
+        // Empty string is invalid, not omitted. The service throws
+        // `from_city_id_invalid` (which maps to the same validator
+        // wire key) regardless of origin path, so it surfaces the
+        // same shape error a direct caller would get if it had gone
+        // through the route validator.
+        await expect(
+            shipmentsService.createShipment(
+                basePayload({ partner_id: PARTNER_ID, from_city_id: '' }),
+                {
+                    created_by: CREATED_BY_USER_ID,
+                    account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+                }
+            )
+        ).rejects.toThrow('from_city_id_invalid');
+    });
+
+    it('does NOT consult member default-location validation on a customer-origin create', async () => {
+        // Customer-origin path is exempt from the membership-default
+        // rule by design, so `member_default_location_*` errors must
+        // never surface here. The customer supplies from_city_id
+        // explicitly and proceeds.
+        await shipmentsService.createShipment(
+            basePayload({ partner_id: PARTNER_ID }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+                // No membership passed; if the customer path tried to
+                // consume it, this would throw member_default_location_required.
+            }
+        );
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.from_city_id).toBe(FROM_CITY_ID);
+        expect(persisted.origin_account_id).toBe(ACTIVE_CUSTOMER_ID);
     });
 });

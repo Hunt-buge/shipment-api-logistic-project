@@ -107,9 +107,22 @@ function mapCreateErrors(error) {
         // Customer + network requires explicit account-backed route_chain
         // or local partner_id; there is no operator-default fallback.
         shipment_routing_required: messageKeys.validation.shipmentRoutingRequired,
-        shipment_member_default_ship_from_city_required: messageKeys.validation.shipmentMemberDefaultShipFromCityRequired,
-        shipment_member_default_ship_from_city_invalid_or_inactive: messageKeys.validation.shipmentMemberDefaultShipFromCityInvalidOrInactive,
-        shipment_from_city_context_mismatch: messageKeys.validation.shipmentFromCityContextMismatch,
+        // Shipment-create derives `from_city_id` from the active
+        // member's default location and rejects mismatches against an
+        // explicit value. These mappings carry the location-named
+        // vocabulary thrown at those rule sites plus the shared
+        // member-default validator they compose with.
+        member_default_location_required: messageKeys.validation.memberDefaultLocationRequired,
+        member_default_location_invalid_or_inactive: messageKeys.validation.memberDefaultLocationInvalidOrInactive,
+        member_default_location_account_mismatch: messageKeys.validation.memberDefaultLocationAccountMismatch,
+        member_default_location_destination_invalid: messageKeys.validation.memberDefaultLocationDestinationInvalid,
+        shipment_from_city_id_required: messageKeys.validation.shipmentFromCityIdRequired,
+        shipment_from_city_id_member_default_location_mismatch: messageKeys.validation.shipmentFromCityIdMemberDefaultLocationMismatch,
+        // Empty-string / unparsable `from_city_id` reaches the service
+        // when a direct caller bypasses the route validator. Map it to
+        // the same wire key the validator emits so the contract is
+        // identical regardless of entry point.
+        from_city_id_invalid: 'validation.from_city_id_invalid',
         shipment_from_city_not_found: messageKeys.validation.shipmentFromCityNotFound,
         shipment_from_city_not_city: messageKeys.validation.shipmentFromCityNotCity,
         shipment_from_city_not_active: messageKeys.validation.shipmentFromCityNotActive,

@@ -100,6 +100,29 @@ const OTHER_CITY_ID       = '507f1f77bcf86cd799439303';
 const PACKAGE_TYPE_ID     = '507f1f77bcf86cd799439401';
 const CREATED_BY_USER_ID  = '507f1f77bcf86cd799439501';
 const PICKUP_LOCATION_ID  = '507f1f77bcf86cd799439601';
+const LOGISTICS_DEFAULT_LOCATION_ID = '507f1f77bcf86cd799439602';
+
+// Slice 2 of the Default Location plan: shipment-create derives or
+// matches `from_city_id` against the active member's default location.
+// The single logistics-context test in this file passes a populated
+// membership pointing at FROM_CITY_ID so the explicit `from_city_id`
+// in `basePayload` matches.
+function buildLogisticsMembership() {
+    return {
+        _id: '507f1f77bcf86cd799439701',
+        role: 'admin',
+        default_location_id: {
+            _id: LOGISTICS_DEFAULT_LOCATION_ID,
+            account_id: ACTIVE_LOGISTICS_ID,
+            is_active: true,
+            destination_id: {
+                _id: FROM_CITY_ID,
+                type: 'city',
+                is_active: true,
+            },
+        },
+    };
+}
 
 function setupSession() {
     const session = {
@@ -331,6 +354,7 @@ describe('createShipment — pickup_location_id business validation', () => {
             {
                 created_by: CREATED_BY_USER_ID,
                 account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+                membership: buildLogisticsMembership(),
             }
         );
 
