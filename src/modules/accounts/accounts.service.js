@@ -1,6 +1,7 @@
 const accountsRepository = require('./accounts.repository');
 const usersService = require('../users/users.service');
 const userRolesService = require('../user_roles/user_roles.service');
+const locationsRepository = require('../locations/locations.repository');
 const destinationsRepository = require('../destinations/destinations.repository');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
 const mongoose = require('mongoose');
@@ -84,19 +85,55 @@ async function updateAccount(id, payload) {
   return accountsRepository.updateById(id, updates);
 }
 
-// Member-role default ship-from city is a destination id constrained to
-// active city-type destinations. Used by both add-member (logistics-account
-// creates) and edit-member (logistics-account edits). undefined and null
-// are treated as "leave it unset" / "clear it"; only a defined non-null id
-// hits the destinations repository.
-async function validateMemberDefaultShipFromCity(default_ship_from_city_id) {
-  if (default_ship_from_city_id === undefined || default_ship_from_city_id === null) {
+// Membership default location validator. Verifies, in this order:
+//   1. location exists
+//   2. location belongs to the membership account
+//   3. location is active
+//   4. location.destination_id exists
+//   5. destination is active and type === 'city'
+//
+// undefined and null are treated as "leave it unset" / "clear it"; only a
+// defined non-null id triggers any DB lookup. The `account_id` argument is
+// the membership's owning account — passed in by add/edit member callers
+// since the user_roles row binds the location to that account, not to the
+// session active account.
+async function validateMemberDefaultLocation(default_location_id, { account_id } = {}) {
+  if (default_location_id === undefined || default_location_id === null) {
     return;
   }
-  const city = await destinationsRepository.findById(default_ship_from_city_id);
-  if (!city || city.type !== 'city' || !city.is_active) {
-    throw new Error('shipment_member_default_ship_from_city_invalid_or_inactive');
+
+  const location = await locationsRepository.findById(default_location_id);
+
+  if (!location) {
+    throw new Error('member_default_location_invalid_or_inactive');
   }
+
+  if (account_id && String(location.account_id) !== String(account_id)) {
+    throw new Error('member_default_location_account_mismatch');
+  }
+
+  if (location.is_active !== true) {
+    throw new Error('member_default_location_invalid_or_inactive');
+  }
+
+  if (!location.destination_id) {
+    throw new Error('member_default_location_destination_invalid');
+  }
+
+  const destination = await destinationsRepository.findById(location.destination_id);
+
+  if (!destination || destination.type !== 'city' || destination.is_active !== true) {
+    throw new Error('member_default_location_destination_invalid');
+  }
+}
+
+// Logistics-account members operate from a default location; the plan
+// requires it for shipment-operating members. We enforce the requirement
+// at the account level (not the role level) for Slice 1 — any logistics
+// membership write must carry default_location_id. Customer/operator
+// memberships remain exempt.
+function isLogisticsAccount(account) {
+  return account && String(account.account_type) === 'logistics';
 }
 
 async function addUserToAccount({
@@ -106,7 +143,7 @@ async function addUserToAccount({
   last_name,
   email,
   role,
-  default_ship_from_city_id,
+  default_location_id,
 }) {
   const account = await accountsRepository.findById(account_id);
 
@@ -120,10 +157,17 @@ async function addUserToAccount({
     throw new Error('invalid_phone_number');
   }
 
-  // Same destination-shape rule as edit. If validation passes we plumb
-  // the field straight through to createUserRole below; the user_roles
-  // schema already accepts it.
-  await validateMemberDefaultShipFromCity(default_ship_from_city_id);
+  // Logistics members must carry a default location at create time. A
+  // null/undefined value rejects with member_default_location_required;
+  // a present value still goes through the same shape/ownership/city
+  // validator.
+  if (isLogisticsAccount(account)) {
+    if (default_location_id === undefined || default_location_id === null) {
+      throw new Error('member_default_location_required');
+    }
+  }
+
+  await validateMemberDefaultLocation(default_location_id, { account_id });
 
   const user = await usersService.findOrCreateUserByPhoneNumber({
     phone_number: normalizedPhoneNumber,
@@ -149,13 +193,13 @@ async function addUserToAccount({
     account_id,
     role,
   };
-  // Only forward the field when the caller actually supplied something —
-  // including an explicit `null` from a logistics-account create that
-  // wants the role to start with no default city. Omitting on
-  // `undefined` keeps the existing service contract for callers that
-  // never knew about the field.
-  if (default_ship_from_city_id !== undefined) {
-    userRoleInput.default_ship_from_city_id = default_ship_from_city_id;
+  // Forward the field when the caller supplied something — including an
+  // explicit null from a customer-account create that wants the role to
+  // start with no default location. Omitting on `undefined` keeps the
+  // existing service contract for callers that never knew about the
+  // field.
+  if (default_location_id !== undefined) {
+    userRoleInput.default_location_id = default_location_id;
   }
   const userRole = await userRolesService.createUserRole(userRoleInput);
 
@@ -208,7 +252,7 @@ async function editAccountMember({
   phone_number,
   email,
   role,
-  default_ship_from_city_id,
+  default_location_id,
 }) {
   if (!mongoose.Types.ObjectId.isValid(account_id) || !mongoose.Types.ObjectId.isValid(user_role_id)) {
     throw new Error('invalid_id');
@@ -225,7 +269,31 @@ async function editAccountMember({
     nextRole: role,
   });
 
-  await validateMemberDefaultShipFromCity(default_ship_from_city_id);
+  const account = await accountsRepository.findById(account_id);
+
+  if (!account) {
+    throw new Error('account_not_found');
+  }
+
+  // Logistics members keep the default-location requirement on edit. The
+  // check runs against the *effective post-edit state*: if the caller
+  // did not include default_location_id in the PATCH body, the resulting
+  // value is the existing membership value. This blocks the case where
+  // a logistics membership currently has no default location and a
+  // PATCH that omits the field leaves the gap in place. An explicit
+  // null in the body also rejects, for the same reason.
+  if (isLogisticsAccount(account)) {
+    const previousLocationId = memberRole.default_location_id || null;
+    const effectiveLocationId = default_location_id === undefined
+      ? previousLocationId
+      : default_location_id;
+
+    if (!effectiveLocationId) {
+      throw new Error('member_default_location_required');
+    }
+  }
+
+  await validateMemberDefaultLocation(default_location_id, { account_id });
 
   const userId = memberRole.user_id?._id || memberRole.user_id;
 
@@ -233,8 +301,8 @@ async function editAccountMember({
     role,
   };
 
-  if (default_ship_from_city_id !== undefined) {
-    memberRoleUpdates.default_ship_from_city_id = default_ship_from_city_id;
+  if (default_location_id !== undefined) {
+    memberRoleUpdates.default_location_id = default_location_id;
   }
 
   const userRole = await userRolesService.updateMemberById(user_role_id, memberRoleUpdates);
@@ -340,4 +408,5 @@ module.exports = {
   inactivateAccountMember,
   activateAccountMember,
   removeAccountMember,
+  validateMemberDefaultLocation,
 };
