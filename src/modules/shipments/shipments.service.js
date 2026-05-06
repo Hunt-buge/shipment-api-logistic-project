@@ -2124,17 +2124,29 @@ function resolveShipmentNextAction({ shipment, account, user, userRoles, activeM
     //                              ONLY when no account hops remain, so
     //                              the account-handoff branches above
     //                              always win when relevant)
-    //   7. dispatch_to_driver     (current controller dispatches a driver
+    //   7. transfer_to_location   (current controller records custody
+    //                              moving into one of its own active
+    //                              locations — Slice 3. Ranks ABOVE
+    //                              dispatch_to_driver per the prompt:
+    //                              "own-location custody should be
+    //                              available before last-mile dispatch".
+    //                              Predicate is structurally similar to
+    //                              dispatch_to_driver but server-resolves
+    //                              location ownership at submit time;
+    //                              the resolver itself does not need a
+    //                              location id since the predicate is
+    //                              identical at the cascade level)
+    //   8. dispatch_to_driver     (current controller dispatches a driver
     //                              for last-mile delivery — predicate
     //                              excludes the partner-handoff and
     //                              pending-account-hop shapes so the
     //                              upstream branches always own those)
-    //   8. confirm_delivery       (current controller closes its own
+    //   9. confirm_delivery       (current controller closes its own
     //                              to-address own-network shipment from
     //                              out_for_delivery → delivered; predicate
     //                              is status-disjoint with dispatch so the
     //                              two never collide)
-    //   9. confirm_collection     (current controller closes its own
+    //  10. confirm_collection     (current controller closes its own
     //                              pickup-location own-network shipment
     //                              from ready_for_pickup → delivered;
     //                              predicate is status-disjoint AND
@@ -2179,6 +2191,16 @@ function resolveShipmentNextAction({ shipment, account, user, userRoles, activeM
         shipmentId,
     });
     if (partnerHandoff) return partnerHandoff;
+
+    const transferToLocation = resolveTransferToLocationNextAction({
+        shipment,
+        account,
+        user,
+        userRoles,
+        role,
+        shipmentId,
+    });
+    if (transferToLocation) return transferToLocation;
 
     const dispatch = resolveDispatchToDriverNextAction({
         shipment,
@@ -2681,6 +2703,102 @@ function resolveDispatchToDriverNextAction({ shipment, account, user, userRoles,
             endpoint,
             method: 'POST',
             requires: [],
+        };
+    }
+
+    return null;
+}
+
+// Slice 3 own-network custody action: transfer_to_location records
+// custody moving into one of the active account's own active locations.
+// This is the normal in-network warehouse / hub stop, NOT a delivery
+// terminal — projection keeps current_status='in_transit' and only
+// moves current_holder to the location holder.
+//
+// Predicate is current-control based:
+//   - status === 'in_transit'
+//   - active account === current_account_id
+//   - no pending downstream account hop (account handoff would win
+//     above this in the cascade — defense in depth keeps the predicate
+//     from surfacing for an inconsistent route_chain)
+//   - transfer_to_partner is NOT eligible (regular partner handoff
+//     wins above this; this clause keeps the cascade order honest if
+//     transfer_to_location were ever reordered)
+//
+// Note: location_id is supplied by the request body. The resolver does
+// NOT need a specific location id to surface the action; the
+// orchestrator validates location ownership server-side at submit time.
+function isTransferToLocationEligible(shipment, accountId) {
+    if (!shipment || !accountId) return false;
+    if (shipment.current_status !== 'in_transit') return false;
+    if (!isCurrentControllingAccount(shipment, accountId)) return false;
+    // Post-partner-handoff state: parcel is with a regular/off-platform
+    // partner. Custody is no longer in our network — moving to one of
+    // our own locations is not a valid in-network step here.
+    if (shipment.current_holder && shipment.current_holder.holder_type === 'partner') {
+        return false;
+    }
+    if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
+    if (isTransferToPartnerEligible(shipment, accountId)) return false;
+    // Pickup_location collection shape: a final-hop pickup-location
+    // shipment is heading toward recipient collection, not toward
+    // another own-location. Mirrors dispatch_to_driver's defensive
+    // guard.
+    if (isPickupLocationCollectionState(shipment, accountId)) return false;
+    return true;
+}
+
+function resolveTransferToLocationNextAction({ shipment, account, user, userRoles, role, shipmentId }) {
+    if (!isTransferToLocationEligible(shipment, account._id)) return null;
+
+    const endpoint = `/shipments/${shipmentId}/actions/transfer-to-location`;
+
+    if (role === 'admin' || role === 'operations') {
+        return {
+            key: 'transfer_to_location',
+            label: 'Transfer to Location',
+            endpoint,
+            method: 'POST',
+            requires: [
+                {
+                    key: 'location_id',
+                    type: 'location_select',
+                    label: 'Receiving location',
+                    required: true,
+                },
+            ],
+        };
+    }
+
+    if (role === 'driver') {
+        if (!user || !user.user_id) return null;
+        // Driver-specific gate: driver must be the current holder. The
+        // current_holder snapshot is the only audit trail for the
+        // delivering / dropping driver — admin/ops do not need
+        // driver_user_id and a non-holder driver must not be able to
+        // record a custody change for a parcel they aren't carrying.
+        const holderUserId = shipment.current_holder?.user_id
+            ? String(shipment.current_holder.user_id)
+            : null;
+        if (!holderUserId || holderUserId !== String(user.user_id)) return null;
+        // Driver must also have an active driver role on the controlling
+        // account — same constraint dispatch_to_driver enforces.
+        if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) {
+            return null;
+        }
+        return {
+            key: 'transfer_to_location',
+            label: 'Drop at Location',
+            endpoint,
+            method: 'POST',
+            requires: [
+                {
+                    key: 'location_id',
+                    type: 'location_select',
+                    label: 'Drop-off location',
+                    required: true,
+                },
+            ],
         };
     }
 
@@ -3760,6 +3878,156 @@ async function performConfirmCollectionAction(shipmentId, payload, context = {})
     );
 }
 
+// Slice 3 own-location custody action: transfer_to_location. Records a
+// `transferred` event whose to_holder is the account-owned location.
+//
+// Strict non-mutation rules:
+//   - route_chain is NOT touched (warehouse stop is custody-only).
+//   - current_account_id is NOT moved (location holder is non-account,
+//     so projection's applyAccountResponsibility is a no-op).
+//
+// Authority rules:
+//   - admin / operations: body must carry `location_id`.
+//   - driver: body must carry `location_id` AND driver must be the
+//     current holder (shipment.current_holder.user_id === auth user).
+//
+// Confirmation rule (action-local — does not change the global
+// /events confirmation derivation):
+//   - driver actor                                            → reported
+//   - admin/ops with activeMembership.default_location_id     → confirmed
+//     === to_holder.location_id
+//   - admin/ops with no/different default_location_id          → reported
+//
+// The trusted `confirmationStateOverride` context option on
+// `recordShipmentEvent` lets this rule fire without affecting any
+// other action's behavior.
+//
+// Defense-in-depth location ownership: the location must exist, be
+// active, and belong to the active account. The locations repository
+// is the source of truth — clients cannot supply account_id or any
+// other ownership context.
+function readMembershipDefaultLocationId(activeMembership) {
+    if (!activeMembership) return null;
+    const raw = activeMembership.default_location_id;
+    if (!raw) return null;
+    if (typeof raw === 'string') return raw;
+    if (isRawObjectIdLike(raw)) return String(raw);
+    if (typeof raw === 'object' && raw._id) return String(raw._id);
+    return null;
+}
+
+async function performTransferToLocationAction(shipmentId, payload, context = {}) {
+    if (!shipmentId) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const account = context.account;
+    const user = context.user;
+    const userRoles = context.userRoles;
+    const activeMembership = context.activeMembership;
+    const initiated_by_user_id = context.initiated_by_user_id || user?.user_id;
+
+    if (!account || !account._id) {
+        throw new Error('shipment_event_no_standing');
+    }
+    if (!initiated_by_user_id) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const role = activeMembership?.role;
+    if (role !== 'admin' && role !== 'operations' && role !== 'driver') {
+        throw new Error('shipment_transfer_to_location_role_invalid');
+    }
+
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new Error('shipment_action_payload_invalid');
+    }
+    const allowedKeys = new Set(['location_id']);
+    for (const key of Object.keys(payload)) {
+        if (!allowedKeys.has(key)) {
+            throw new Error('shipment_action_field_not_allowed');
+        }
+    }
+    const requestedLocationId = payload.location_id;
+    if (!requestedLocationId) {
+        throw new Error('shipment_transfer_to_location_location_id_required');
+    }
+
+    const shipment = await shipmentsRepository.findById(shipmentId);
+    if (!shipment) {
+        throw new Error('shipment_not_found');
+    }
+
+    if (!hasAccountStanding(shipment, account._id)) {
+        throw new Error('shipment_event_no_standing');
+    }
+
+    if (!isTransferToLocationEligible(shipment, account._id)) {
+        throw new Error('shipment_transfer_to_location_not_eligible');
+    }
+
+    if (role === 'driver') {
+        // Re-check at the orchestrator: a crafted submit by a driver who
+        // is not the current holder must not sneak past the resolver
+        // gate.
+        const holderUserId = shipment.current_holder?.user_id
+            ? String(shipment.current_holder.user_id)
+            : null;
+        if (!holderUserId || holderUserId !== String(user.user_id)) {
+            throw new Error('shipment_transfer_to_location_role_invalid');
+        }
+        if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) {
+            throw new Error('shipment_transfer_to_location_role_invalid');
+        }
+    }
+
+    // Server-resolve location ownership + active state. Never trust any
+    // client-supplied account context.
+    const location = await locationsRepository.findById(requestedLocationId);
+    if (!location) {
+        throw new Error('shipment_transfer_to_location_location_invalid');
+    }
+    if (location.is_active !== true) {
+        throw new Error('shipment_transfer_to_location_location_invalid');
+    }
+    const locationAccountId = location.account_id ? String(location.account_id) : null;
+    if (!locationAccountId || locationAccountId !== String(account._id)) {
+        throw new Error('shipment_transfer_to_location_location_invalid');
+    }
+
+    const fromHolder = buildHolderSnapshotOrThrow(
+        shipment.current_holder,
+        'shipment_transfer_to_location_not_eligible'
+    );
+    const toHolder = {
+        holder_type: 'location',
+        location_id: String(requestedLocationId),
+    };
+
+    // Action-local confirmation derivation. Driver always reports;
+    // admin/ops only confirm when the active member's default location
+    // matches the receiving location. No other action's confirmation
+    // rule changes — this is passed via the trusted
+    // confirmationStateOverride context option.
+    let confirmationStateOverride = 'reported';
+    if (role === 'admin' || role === 'operations') {
+        const defaultLocationId = readMembershipDefaultLocationId(activeMembership);
+        if (defaultLocationId && defaultLocationId === String(requestedLocationId)) {
+            confirmationStateOverride = 'confirmed';
+        }
+    }
+
+    return module.exports.recordShipmentEvent(
+        shipmentId,
+        {
+            event_type: 'transferred',
+            from_holder: fromHolder,
+            to_holder: toHolder,
+        },
+        { account, user, initiated_by_user_id, confirmationStateOverride }
+    );
+}
+
 // ------------------------------------------------------------------
 // V3 Phase 2A — recordShipmentEvent
 // ------------------------------------------------------------------
@@ -4018,7 +4286,7 @@ async function deriveConfirmationState({ event_type, to_holder, user, account },
 // receive_from_account) use it to advance route_chain.hops atomically:
 // any error thrown from the hook aborts the whole transaction so the
 // event row, projection, and route_chain stay consistent.
-async function recordShipmentEvent(shipmentId, payload, { account, user, initiated_by_user_id, afterProjectionWrite } = {}) {
+async function recordShipmentEvent(shipmentId, payload, { account, user, initiated_by_user_id, afterProjectionWrite, confirmationStateOverride } = {}) {
     if (!shipmentId) {
         throw new Error('shipment_event_payload_invalid');
     }
@@ -4086,12 +4354,28 @@ async function recordShipmentEvent(shipmentId, payload, { account, user, initiat
     // silently downgraded to "reported". Location ownership is resolved
     // server-side via locationsRepository so a client cannot smuggle
     // confirmation through a fabricated `to_holder.account_id`.
-    const derivedConfirmationState = await deriveConfirmationState({
-        event_type,
-        to_holder,
-        user: user || (initiated_by_user_id ? { user_id: initiated_by_user_id } : null),
-        account,
-    });
+    //
+    // `confirmationStateOverride` is a TRUSTED service-only escape hatch
+    // for action services that need an action-local confirmation rule
+    // (e.g. Slice 3 transfer_to_location, where confirmed is anchored on
+    // the actor's active-membership default_location_id rather than on
+    // the generic location-ownership rule). It is NOT plumbed through
+    // any HTTP route — only direct service callers can pass it. The
+    // value still has to be a Phase 2A confirmation state.
+    let derivedConfirmationState;
+    if (confirmationStateOverride !== undefined && confirmationStateOverride !== null) {
+        if (!PHASE_2A_CONFIRMATION_STATES_SET.has(confirmationStateOverride)) {
+            throw new Error('shipment_event_confirmation_state_invalid');
+        }
+        derivedConfirmationState = confirmationStateOverride;
+    } else {
+        derivedConfirmationState = await deriveConfirmationState({
+            event_type,
+            to_holder,
+            user: user || (initiated_by_user_id ? { user_id: initiated_by_user_id } : null),
+            account,
+        });
+    }
 
     const session = await mongoose.startSession();
     let recordedEvent = null;
@@ -4213,6 +4497,7 @@ module.exports = {
     performDispatchToDriverAction,
     performConfirmDeliveryAction,
     performConfirmCollectionAction,
+    performTransferToLocationAction,
     // exposed for focused testing of v3 Phase 2A1 derivation rules
     deriveConfirmationState,
     actorMatchesHolder,

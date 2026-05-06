@@ -341,6 +341,37 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             const projection = projectShipment({ shipment, events });
             expect(projection.current_account_id).toBe(ORIGIN_ACCOUNT_ID);
         });
+
+        // Slice 3 own-location custody: transfer_to_location records a
+        // `transferred` event from a driver holder to a location
+        // holder. The projection contract Slice 3 depends on:
+        // current_status stays `in_transit`, current_holder becomes the
+        // location, and current_account_id is preserved (location
+        // holders are non-account holders and never carry account
+        // authority).
+        it('Slice 3 own-network transfer_to_location: in_transit + driver → location preserves current_account_id, keeps in_transit, sets location holder', () => {
+            const shipment = buildShipment({
+                current_account_id: ORIGIN_ACCOUNT_ID,
+                current_status: 'in_transit',
+                current_holder: DRIVER_HOLDER,
+                route_chain: { hops: [] },
+            });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'picked_up', to_holder: DRIVER_HOLDER, created_at: T1 }),
+                buildEvent({
+                    sequence_no: 3,
+                    event_type: 'transferred',
+                    from_holder: DRIVER_HOLDER,
+                    to_holder: LOCATION_HOLDER,
+                    created_at: T2,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_status).toBe('in_transit');
+            expect(projection.current_holder).toMatchObject(LOCATION_HOLDER);
+            expect(projection.current_account_id).toBe(ORIGIN_ACCOUNT_ID);
+        });
     });
 
     describe('out_for_delivery event', () => {

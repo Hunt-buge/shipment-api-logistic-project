@@ -153,7 +153,12 @@ describe('resolveShipmentNextAction — confirm_delivery cascade', () => {
         expect(action?.key).not.toBe('confirm_delivery');
     });
 
-    it('does not surface confirm_delivery from in_transit (dispatch_to_driver still owns that step)', () => {
+    it('does not surface confirm_delivery from in_transit (out_for_delivery is the only confirm_delivery status)', () => {
+        // The test's intent is "in_transit must NOT emit confirm_delivery".
+        // Pre-Slice-3 the cascade winner here was dispatch_to_driver;
+        // post-Slice-3 it's transfer_to_location (own-location custody
+        // ranks above last-mile dispatch). What's pinned is the
+        // confirm_delivery exclusion.
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkOutForDeliveryShipment({
                 current_status: 'in_transit',
@@ -161,7 +166,6 @@ describe('resolveShipmentNextAction — confirm_delivery cascade', () => {
             }),
             ...adminContext(ACCOUNT_A),
         });
-        expect(action?.key).toBe('dispatch_to_driver');
         expect(action?.key).not.toBe('confirm_delivery');
     });
 

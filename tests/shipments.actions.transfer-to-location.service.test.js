@@ -1,0 +1,778 @@
+// Slice 3 own-location custody — transfer_to_location service-level
+// eligibility, resolver labels, and orchestrator tests.
+//
+// See docs/architecture/own-network-terminal-actions-plan.md and the
+// Slice 3 prompt at docs/architecture/slice-3-own-location-custody-prompt.md.
+// This is a normal in-network action — it is NOT an alias / wrapper /
+// reuse of report_delivered / report_handover / transfer_to_account /
+// transfer_to_partner / dispatch_to_driver / confirm_delivery /
+// confirm_collection, and the operator-only POST /shipments/:id/events
+// surface is not widened.
+
+jest.mock('../src/modules/shipments/shipments.repository', () => ({
+    findById: jest.fn(),
+    updateShipmentRouteChain: jest.fn(),
+}));
+jest.mock('../src/modules/shipment_packages/shipment_packages.repository', () => ({
+    findByShipmentId: jest.fn(),
+}));
+jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+    getNextSequenceNo: jest.fn(),
+    createShipmentEvent: jest.fn(),
+    findByShipmentId: jest.fn(),
+}));
+jest.mock('../src/modules/user_roles/user_roles.repository', () => ({
+    findUserRole: jest.fn(),
+    findUserRolesByUserId: jest.fn(),
+}));
+jest.mock('../src/modules/locations/locations.repository', () => ({
+    findById: jest.fn(),
+}));
+
+const shipmentsService = require('../src/modules/shipments/shipments.service');
+const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
+const locationsRepository = require('../src/modules/locations/locations.repository');
+
+const SHIPMENT_ID = '507f1f77bcf86cd799439030';
+const ACCOUNT_A = '507f1f77bcf86cd799439500';
+const ACCOUNT_B = '507f1f77bcf86cd799439501';
+const ACCOUNT_OTHER = '507f1f77bcf86cd799439999';
+const LOCATION_ID = '507f1f77bcf86cd799439040';
+const OTHER_LOCATION_ID = '507f1f77bcf86cd799439041';
+const PARTNER_ID = '507f1f77bcf86cd799439701';
+const ADMIN_USER_ID = '507f1f77bcf86cd799439011';
+const DRIVER_USER_ID = '507f1f77bcf86cd799439055';
+const OTHER_DRIVER_USER_ID = '507f1f77bcf86cd799439056';
+
+function adminContext(accountId, defaultLocationId = null) {
+    return {
+        account: { _id: accountId, account_type: 'logistics' },
+        user: { user_id: ADMIN_USER_ID },
+        userRoles: [],
+        activeMembership: { role: 'admin', default_location_id: defaultLocationId },
+    };
+}
+
+function operationsContext(accountId, defaultLocationId = null) {
+    return {
+        account: { _id: accountId, account_type: 'logistics' },
+        user: { user_id: ADMIN_USER_ID },
+        userRoles: [],
+        activeMembership: { role: 'operations', default_location_id: defaultLocationId },
+    };
+}
+
+function driverContext(accountId, userId = DRIVER_USER_ID, controllingAccountId = null) {
+    const targetAccountId = controllingAccountId || accountId;
+    return {
+        account: { _id: accountId, account_type: 'logistics' },
+        user: { user_id: userId },
+        userRoles: [
+            {
+                user_id: userId,
+                account_id: targetAccountId,
+                role: 'driver',
+                is_active: true,
+                is_deleted: false,
+            },
+        ],
+        activeMembership: { role: 'driver' },
+    };
+}
+
+// Own-network in_transit shipment with the parcel currently held by a
+// driver (the typical post-pickup state). No pending downstream hop,
+// no partner.
+function buildOwnNetworkInTransitShipment(overrides = {}) {
+    return {
+        _id: SHIPMENT_ID,
+        current_status: 'in_transit',
+        delivery_type: 'to_address',
+        origin_account_id: ACCOUNT_A,
+        current_account_id: ACCOUNT_A,
+        current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date('2026-05-06T01:00:00Z') },
+        route_chain: { hops: [] },
+        partner_id: null,
+        ...overrides,
+    };
+}
+
+function buildOwnedActiveLocation(overrides = {}) {
+    return { _id: LOCATION_ID, account_id: ACCOUNT_A, is_active: true, ...overrides };
+}
+
+beforeEach(() => {
+    jest.clearAllMocks();
+});
+
+// =====================================================================
+// Resolver — labels and eligibility shapes
+// =====================================================================
+describe('resolveShipmentNextAction — transfer_to_location cascade', () => {
+    it('A admin sees Transfer to Location for own-network in_transit (no partner, no pending hop)', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkInTransitShipment(),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action).toEqual({
+            key: 'transfer_to_location',
+            label: 'Transfer to Location',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-location`,
+            method: 'POST',
+            requires: [
+                {
+                    key: 'location_id',
+                    type: 'location_select',
+                    label: 'Receiving location',
+                    required: true,
+                },
+            ],
+        });
+    });
+
+    it('A operations sees Transfer to Location under the same eligibility', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkInTransitShipment(),
+            ...operationsContext(ACCOUNT_A),
+        });
+        expect(action?.key).toBe('transfer_to_location');
+    });
+
+    it('current driver sees Drop at Location (label distinct from admin/ops)', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkInTransitShipment(),
+            ...driverContext(ACCOUNT_A, DRIVER_USER_ID),
+        });
+        expect(action).toEqual({
+            key: 'transfer_to_location',
+            label: 'Drop at Location',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-location`,
+            method: 'POST',
+            requires: [
+                {
+                    key: 'location_id',
+                    type: 'location_select',
+                    label: 'Drop-off location',
+                    required: true,
+                },
+            ],
+        });
+    });
+
+    it('same-account driver who is NOT the current holder does NOT receive transfer_to_location (cascade may still emit a different action like dispatch_to_driver)', () => {
+        // The transfer_to_location driver path requires
+        // current_holder.user_id === auth user. A same-account driver
+        // who is not the current holder must not see Drop at Location;
+        // the cascade may still emit another action (dispatch_to_driver
+        // currently allows any active driver to self-dispatch from
+        // in_transit), but transfer_to_location specifically must not
+        // surface.
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkInTransitShipment({
+                current_holder: { holder_type: 'driver', user_id: OTHER_DRIVER_USER_ID, acquired_at: new Date() },
+            }),
+            ...driverContext(ACCOUNT_A, DRIVER_USER_ID),
+        });
+        expect(action?.key).not.toBe('transfer_to_location');
+    });
+
+    it('does NOT shadow transfer_to_account when a pending downstream account hop exists', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkInTransitShipment({
+                route_chain: {
+                    hops: [{ index: 0, account_id: ACCOUNT_B, status: 'pending', received_at: null }],
+                },
+            }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).toBe('transfer_to_account');
+    });
+
+    it('does NOT shadow transfer_to_partner for regular/off-platform partner handoff shipments', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkInTransitShipment({
+                partner_id: PARTNER_ID,
+            }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).toBe('transfer_to_partner');
+    });
+
+    it('does NOT surface transfer_to_location for status=created (in_transit only)', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkInTransitShipment({
+                current_status: 'created',
+                current_holder: { holder_type: 'account', account_id: ACCOUNT_A },
+            }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).not.toBe('transfer_to_location');
+    });
+
+    it('does NOT surface transfer_to_location once the shipment is delivered', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkInTransitShipment({
+                current_status: 'delivered',
+                current_holder: { holder_type: 'recipient', acquired_at: new Date() },
+            }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action).toBeNull();
+    });
+
+    it('unrelated account has no standing → cascade returns null', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkInTransitShipment(),
+            ...adminContext(ACCOUNT_OTHER),
+        });
+        expect(action).toBeNull();
+    });
+
+    it('ranks ABOVE dispatch_to_driver for in_transit own-network shape (per Slice 3 cascade order)', () => {
+        // Same shape that would historically surface dispatch_to_driver.
+        // Slice 3 places transfer_to_location before dispatch_to_driver
+        // — own-location custody should be available before last-mile
+        // dispatch.
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkInTransitShipment(),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).toBe('transfer_to_location');
+        expect(action?.key).not.toBe('dispatch_to_driver');
+    });
+
+    it('does NOT shadow receive_from_account for an active hop with received_at=null', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkInTransitShipment({
+                current_account_id: ACCOUNT_B,
+                current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
+                route_chain: {
+                    hops: [{ index: 0, account_id: ACCOUNT_B, status: 'active', received_at: null }],
+                },
+            }),
+            ...adminContext(ACCOUNT_B),
+        });
+        expect(action?.key).toBe('receive_from_account');
+    });
+});
+
+// =====================================================================
+// Orchestrator — performTransferToLocationAction
+// =====================================================================
+describe('performTransferToLocationAction', () => {
+    function setup(shipmentOverrides = {}, locationDoc = null, recordImpl) {
+        const shipment = buildOwnNetworkInTransitShipment(shipmentOverrides);
+        shipmentsRepository.findById.mockResolvedValue(shipment);
+        locationsRepository.findById.mockResolvedValue(locationDoc || buildOwnedActiveLocation());
+        const recordSpy = jest
+            .spyOn(shipmentsService, 'recordShipmentEvent')
+            .mockImplementation(recordImpl || (async (_id, payload, opts = {}) => {
+                expect(opts.afterProjectionWrite).toBeUndefined();
+                // Capture the override on the shape used by tests; it
+                // determines the recorded confirmation_state.
+                const recordedConfirmation = opts.confirmationStateOverride || 'reported';
+                return {
+                    event: { _id: 'evt_tl', event_type: 'transferred', confirmation_state: recordedConfirmation },
+                    projection: {
+                        current_status: 'in_transit',
+                        current_holder: payload.to_holder,
+                        current_account_id: shipment.current_account_id,
+                        last_event_at: new Date(),
+                    },
+                };
+            }));
+        return { shipment, recordSpy };
+    }
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    it('admin records a transferred event with to_holder=location and from_holder built from current driver holder', async () => {
+        const { recordSpy } = setup();
+
+        await shipmentsService.performTransferToLocationAction(
+            SHIPMENT_ID,
+            { location_id: LOCATION_ID },
+            adminContext(ACCOUNT_A)
+        );
+
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+        const [, payload] = recordSpy.mock.calls[0];
+        expect(payload.event_type).toBe('transferred');
+        expect(payload.to_holder).toEqual({ holder_type: 'location', location_id: LOCATION_ID });
+        expect(payload.from_holder).toEqual(expect.objectContaining({
+            holder_type: 'driver',
+            user_id: DRIVER_USER_ID,
+        }));
+    });
+
+    it('current driver records the same transferred event shape (with driver from_holder)', async () => {
+        const { recordSpy } = setup();
+        await shipmentsService.performTransferToLocationAction(
+            SHIPMENT_ID,
+            { location_id: LOCATION_ID },
+            driverContext(ACCOUNT_A, DRIVER_USER_ID)
+        );
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+        const [, payload] = recordSpy.mock.calls[0];
+        expect(payload.event_type).toBe('transferred');
+        expect(payload.to_holder).toEqual({ holder_type: 'location', location_id: LOCATION_ID });
+    });
+
+    // Confirmation rule (action-local):
+    //   - driver actor                                            → reported
+    //   - admin/ops with default_location_id === to_holder        → confirmed
+    //   - admin/ops with no/different default                      → reported
+    describe('confirmation rule (action-local — does not change global derivation)', () => {
+        it('driver records reported confirmation_state', async () => {
+            const { recordSpy } = setup();
+            const result = await shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                { location_id: LOCATION_ID },
+                driverContext(ACCOUNT_A, DRIVER_USER_ID)
+            );
+            expect(result.event.confirmation_state).toBe('reported');
+            expect(recordSpy).toHaveBeenCalledTimes(1);
+            const [, , opts] = recordSpy.mock.calls[0];
+            expect(opts.confirmationStateOverride).toBe('reported');
+        });
+
+        it('admin with activeMembership.default_location_id === location_id records confirmed', async () => {
+            const { recordSpy } = setup();
+            const result = await shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                { location_id: LOCATION_ID },
+                adminContext(ACCOUNT_A, LOCATION_ID)
+            );
+            expect(result.event.confirmation_state).toBe('confirmed');
+            const [, , opts] = recordSpy.mock.calls[0];
+            expect(opts.confirmationStateOverride).toBe('confirmed');
+        });
+
+        it('operations with activeMembership.default_location_id === location_id records confirmed', async () => {
+            const { recordSpy } = setup();
+            const result = await shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                { location_id: LOCATION_ID },
+                operationsContext(ACCOUNT_A, LOCATION_ID)
+            );
+            expect(result.event.confirmation_state).toBe('confirmed');
+            const [, , opts] = recordSpy.mock.calls[0];
+            expect(opts.confirmationStateOverride).toBe('confirmed');
+        });
+
+        it('admin with no default_location_id records reported', async () => {
+            const { recordSpy } = setup();
+            const result = await shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                { location_id: LOCATION_ID },
+                adminContext(ACCOUNT_A, null)
+            );
+            expect(result.event.confirmation_state).toBe('reported');
+            const [, , opts] = recordSpy.mock.calls[0];
+            expect(opts.confirmationStateOverride).toBe('reported');
+        });
+
+        it('admin with default_location_id pointing at a DIFFERENT location records reported', async () => {
+            // Even if the active member belongs to a different active
+            // location, the action only confirms when the receiving
+            // location matches.
+            const { recordSpy } = setup({}, { _id: OTHER_LOCATION_ID, account_id: ACCOUNT_A, is_active: true });
+            const result = await shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                { location_id: OTHER_LOCATION_ID },
+                adminContext(ACCOUNT_A, LOCATION_ID)
+            );
+            expect(result.event.confirmation_state).toBe('reported');
+            const [, , opts] = recordSpy.mock.calls[0];
+            expect(opts.confirmationStateOverride).toBe('reported');
+        });
+
+        it('admin with default_location_id supplied as a populated doc (with _id) still resolves to confirmed when ids match', async () => {
+            const { recordSpy } = setup();
+            const populatedMembershipDefault = { _id: LOCATION_ID, name: 'Damascus Hub' };
+            const result = await shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                { location_id: LOCATION_ID },
+                adminContext(ACCOUNT_A, populatedMembershipDefault)
+            );
+            expect(result.event.confirmation_state).toBe('confirmed');
+            const [, , opts] = recordSpy.mock.calls[0];
+            expect(opts.confirmationStateOverride).toBe('confirmed');
+        });
+
+        it('admin with default_location_id supplied as a raw mongoose ObjectId resolves to confirmed when ids match', async () => {
+            const mongoose = require('mongoose');
+            const { recordSpy } = setup();
+            const result = await shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                { location_id: LOCATION_ID },
+                adminContext(ACCOUNT_A, new mongoose.Types.ObjectId(LOCATION_ID))
+            );
+            expect(result.event.confirmation_state).toBe('confirmed');
+            const [, , opts] = recordSpy.mock.calls[0];
+            expect(opts.confirmationStateOverride).toBe('confirmed');
+        });
+
+        it('operations with no default_location_id records reported', async () => {
+            const { recordSpy } = setup();
+            const result = await shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                { location_id: LOCATION_ID },
+                operationsContext(ACCOUNT_A, null)
+            );
+            expect(result.event.confirmation_state).toBe('reported');
+            const [, , opts] = recordSpy.mock.calls[0];
+            expect(opts.confirmationStateOverride).toBe('reported');
+        });
+
+        it('operations with default_location_id pointing at a DIFFERENT location records reported', async () => {
+            const { recordSpy } = setup({}, { _id: OTHER_LOCATION_ID, account_id: ACCOUNT_A, is_active: true });
+            const result = await shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                { location_id: OTHER_LOCATION_ID },
+                operationsContext(ACCOUNT_A, LOCATION_ID)
+            );
+            expect(result.event.confirmation_state).toBe('reported');
+            const [, , opts] = recordSpy.mock.calls[0];
+            expect(opts.confirmationStateOverride).toBe('reported');
+        });
+    });
+
+    it('projection keeps current_status=in_transit', async () => {
+        setup();
+        const result = await shipmentsService.performTransferToLocationAction(
+            SHIPMENT_ID,
+            { location_id: LOCATION_ID },
+            adminContext(ACCOUNT_A)
+        );
+        expect(result.projection.current_status).toBe('in_transit');
+    });
+
+    it('projection sets current_holder to the location holder', async () => {
+        setup();
+        const result = await shipmentsService.performTransferToLocationAction(
+            SHIPMENT_ID,
+            { location_id: LOCATION_ID },
+            adminContext(ACCOUNT_A)
+        );
+        expect(result.projection.current_holder).toEqual({
+            holder_type: 'location',
+            location_id: LOCATION_ID,
+        });
+    });
+
+    it('projection preserves current_account_id (location holder is non-account)', async () => {
+        const { shipment } = setup();
+        const result = await shipmentsService.performTransferToLocationAction(
+            SHIPMENT_ID,
+            { location_id: LOCATION_ID },
+            adminContext(ACCOUNT_A)
+        );
+        expect(result.projection.current_account_id).toBe(shipment.current_account_id);
+    });
+
+    it('does NOT mutate route_chain (no updateShipmentRouteChain call, no afterProjectionWrite hook)', async () => {
+        const { recordSpy } = setup();
+        await shipmentsService.performTransferToLocationAction(
+            SHIPMENT_ID,
+            { location_id: LOCATION_ID },
+            adminContext(ACCOUNT_A)
+        );
+        expect(shipmentsRepository.updateShipmentRouteChain).not.toHaveBeenCalled();
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects when active account is unrelated (no standing)', async () => {
+        setup();
+        await expect(
+            shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                { location_id: LOCATION_ID },
+                adminContext(ACCOUNT_OTHER)
+            )
+        ).rejects.toThrow('shipment_event_no_standing');
+    });
+
+    it('rejects when an account has standing but is NOT the current controller', async () => {
+        setup({
+            route_chain: {
+                hops: [{ index: 0, account_id: ACCOUNT_OTHER, status: 'completed', received_at: new Date('2026-05-05') }],
+            },
+        });
+        await expect(
+            shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                { location_id: LOCATION_ID },
+                adminContext(ACCOUNT_OTHER)
+            )
+        ).rejects.toThrow('shipment_transfer_to_location_not_eligible');
+    });
+
+    it('rejects an unsupported role (sender/operator/customer-style)', async () => {
+        setup();
+        await expect(
+            shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                { location_id: LOCATION_ID },
+                {
+                    account: { _id: ACCOUNT_A, account_type: 'logistics' },
+                    user: { user_id: ADMIN_USER_ID },
+                    userRoles: [],
+                    activeMembership: { role: 'sender' },
+                }
+            )
+        ).rejects.toThrow('shipment_transfer_to_location_role_invalid');
+    });
+
+    it('rejects driver who is not the current holder', async () => {
+        setup({
+            current_holder: { holder_type: 'driver', user_id: OTHER_DRIVER_USER_ID, acquired_at: new Date() },
+        });
+        await expect(
+            shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                { location_id: LOCATION_ID },
+                driverContext(ACCOUNT_A, DRIVER_USER_ID)
+            )
+        ).rejects.toThrow('shipment_transfer_to_location_role_invalid');
+    });
+
+    it('rejects driver with no active driver role on the controlling account', async () => {
+        setup();
+        await expect(
+            shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                { location_id: LOCATION_ID },
+                {
+                    account: { _id: ACCOUNT_A, account_type: 'logistics' },
+                    user: { user_id: DRIVER_USER_ID },
+                    userRoles: [],
+                    activeMembership: { role: 'driver' },
+                }
+            )
+        ).rejects.toThrow('shipment_transfer_to_location_role_invalid');
+    });
+
+    it('rejects when status is not in_transit', async () => {
+        setup({
+            current_status: 'created',
+            current_holder: { holder_type: 'account', account_id: ACCOUNT_A },
+        });
+        await expect(
+            shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                { location_id: LOCATION_ID },
+                adminContext(ACCOUNT_A)
+            )
+        ).rejects.toThrow('shipment_transfer_to_location_not_eligible');
+    });
+
+    it('rejects when shipment is not found', async () => {
+        shipmentsRepository.findById.mockResolvedValue(null);
+        await expect(
+            shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                { location_id: LOCATION_ID },
+                adminContext(ACCOUNT_A)
+            )
+        ).rejects.toThrow('shipment_not_found');
+    });
+
+    describe('hostile body fields', () => {
+        it('rejects an unknown field at the orchestrator (defense in depth)', async () => {
+            setup();
+            await expect(
+                shipmentsService.performTransferToLocationAction(
+                    SHIPMENT_ID,
+                    { location_id: LOCATION_ID, driver_user_id: DRIVER_USER_ID },
+                    adminContext(ACCOUNT_A)
+                )
+            ).rejects.toThrow('shipment_action_field_not_allowed');
+        });
+
+        it('rejects from_location_id smuggling', async () => {
+            setup();
+            await expect(
+                shipmentsService.performTransferToLocationAction(
+                    SHIPMENT_ID,
+                    { location_id: LOCATION_ID, from_location_id: OTHER_LOCATION_ID },
+                    adminContext(ACCOUNT_A)
+                )
+            ).rejects.toThrow('shipment_action_field_not_allowed');
+        });
+
+        it('rejects an account_id ownership-context smuggle', async () => {
+            setup();
+            await expect(
+                shipmentsService.performTransferToLocationAction(
+                    SHIPMENT_ID,
+                    { location_id: LOCATION_ID, account_id: ACCOUNT_OTHER },
+                    adminContext(ACCOUNT_A)
+                )
+            ).rejects.toThrow('shipment_action_field_not_allowed');
+        });
+
+        it('rejects missing location_id with the location-id-required key', async () => {
+            setup();
+            await expect(
+                shipmentsService.performTransferToLocationAction(
+                    SHIPMENT_ID,
+                    {},
+                    adminContext(ACCOUNT_A)
+                )
+            ).rejects.toThrow('shipment_transfer_to_location_location_id_required');
+        });
+    });
+
+    describe('location ownership defense-in-depth', () => {
+        it('rejects when location_id resolves to a missing location', async () => {
+            const { } = setup();
+            locationsRepository.findById.mockResolvedValueOnce(null);
+            await expect(
+                shipmentsService.performTransferToLocationAction(
+                    SHIPMENT_ID,
+                    { location_id: LOCATION_ID },
+                    adminContext(ACCOUNT_A)
+                )
+            ).rejects.toThrow('shipment_transfer_to_location_location_invalid');
+        });
+
+        it('rejects when the location is inactive', async () => {
+            setup();
+            locationsRepository.findById.mockResolvedValueOnce({
+                _id: LOCATION_ID,
+                account_id: ACCOUNT_A,
+                is_active: false,
+            });
+            await expect(
+                shipmentsService.performTransferToLocationAction(
+                    SHIPMENT_ID,
+                    { location_id: LOCATION_ID },
+                    adminContext(ACCOUNT_A)
+                )
+            ).rejects.toThrow('shipment_transfer_to_location_location_invalid');
+        });
+
+        it('rejects when the location belongs to a different account (server-resolved — no client trust)', async () => {
+            setup();
+            locationsRepository.findById.mockResolvedValueOnce({
+                _id: LOCATION_ID,
+                account_id: ACCOUNT_OTHER,
+                is_active: true,
+            });
+            await expect(
+                shipmentsService.performTransferToLocationAction(
+                    SHIPMENT_ID,
+                    { location_id: LOCATION_ID },
+                    adminContext(ACCOUNT_A)
+                )
+            ).rejects.toThrow('shipment_transfer_to_location_location_invalid');
+        });
+    });
+
+    it('rejects when current_holder is missing (action-specific error key — does not leak transfer/report/confirm-* keys)', async () => {
+        setup({ current_holder: null });
+        let captured;
+        try {
+            await shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                { location_id: LOCATION_ID },
+                adminContext(ACCOUNT_A)
+            );
+        } catch (err) {
+            captured = err;
+        }
+        expect(captured).toBeDefined();
+        expect(captured.message).not.toBe('shipment_transfer_to_account_not_eligible');
+        expect(captured.message).not.toBe('shipment_report_delivered_not_eligible');
+        expect(captured.message).not.toBe('shipment_confirm_delivery_not_eligible');
+        expect(captured.message).not.toBe('shipment_confirm_collection_not_eligible');
+        expect(captured.message).toBe('shipment_transfer_to_location_not_eligible');
+    });
+});
+
+// Direct coverage for the two exclusion guards in
+// `isTransferToLocationEligible`: post-partner-handoff (current_holder
+// is a partner holder) and pickup-location collection state. Both
+// resolver and orchestrator must reject these shapes — the resolver
+// returns null, the orchestrator throws shipment_transfer_to_location_not_eligible.
+describe('exclusion guards', () => {
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    describe('post-partner-handoff (current_holder = partner)', () => {
+        const PARTNER_ID = '507f1f77bcf86cd799439701';
+        function buildPostPartnerHandoffShipment() {
+            return buildOwnNetworkInTransitShipment({
+                current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date() },
+                partner_id: PARTNER_ID,
+                route_chain: { hops: [] },
+            });
+        }
+
+        it('resolver does NOT surface transfer_to_location', () => {
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment: buildPostPartnerHandoffShipment(),
+                ...adminContext(ACCOUNT_A),
+            });
+            expect(action?.key).not.toBe('transfer_to_location');
+        });
+
+        it('orchestrator rejects with shipment_transfer_to_location_not_eligible', async () => {
+            shipmentsRepository.findById.mockResolvedValue(buildPostPartnerHandoffShipment());
+            locationsRepository.findById.mockResolvedValue(buildOwnedActiveLocation());
+            await expect(
+                shipmentsService.performTransferToLocationAction(
+                    SHIPMENT_ID,
+                    { location_id: LOCATION_ID },
+                    adminContext(ACCOUNT_A)
+                )
+            ).rejects.toThrow('shipment_transfer_to_location_not_eligible');
+        });
+    });
+
+    describe('pickup-location collection state (isPickupLocationCollectionState true)', () => {
+        // Final-hop active received_at set on a pickup_location shipment
+        // — the canonical collection shape from the route-chain helper.
+        // Status may still read in_transit (stale pre-projection) or
+        // ready_for_pickup (post-projection); the predicate guards
+        // against both.
+        function buildPickupLocationCollectionShipment(overrides = {}) {
+            return buildOwnNetworkInTransitShipment({
+                delivery_type: 'pickup_location',
+                current_status: 'in_transit',
+                current_holder: { holder_type: 'account', account_id: ACCOUNT_A, acquired_at: new Date() },
+                route_chain: {
+                    hops: [
+                        { index: 0, account_id: ACCOUNT_A, status: 'active', received_at: new Date('2026-05-06T01:00:00Z') },
+                    ],
+                },
+                pickup_location_id: LOCATION_ID,
+                ...overrides,
+            });
+        }
+
+        it('resolver does NOT surface transfer_to_location', () => {
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment: buildPickupLocationCollectionShipment(),
+                ...adminContext(ACCOUNT_A),
+            });
+            expect(action?.key).not.toBe('transfer_to_location');
+        });
+
+        it('orchestrator rejects with shipment_transfer_to_location_not_eligible', async () => {
+            shipmentsRepository.findById.mockResolvedValue(buildPickupLocationCollectionShipment());
+            locationsRepository.findById.mockResolvedValue(buildOwnedActiveLocation());
+            await expect(
+                shipmentsService.performTransferToLocationAction(
+                    SHIPMENT_ID,
+                    { location_id: LOCATION_ID },
+                    adminContext(ACCOUNT_A)
+                )
+            ).rejects.toThrow('shipment_transfer_to_location_not_eligible');
+        });
+    });
+});

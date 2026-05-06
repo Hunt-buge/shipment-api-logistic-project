@@ -17,6 +17,7 @@ const {
     pickupActionValidation,
     accountCustodyActionValidation,
     dispatchToDriverActionValidation,
+    transferToLocationActionValidation,
     recordShipmentEventValidation,
 } = require('./shipments.validation');
 
@@ -321,6 +322,65 @@ router.post(
     dispatchToDriverActionValidation,
     validateRequest,
     shipmentsController.performDispatchToDriverAction
+);
+
+/**
+ * @swagger
+ * /shipments/{id}/actions/transfer-to-location:
+ *   post:
+ *     summary: Slice 3 own-location custody action — current controller records custody moving into one of its own active locations
+ *     description: |
+ *       Records a `transferred` event whose `to_holder` is `{ holder_type:
+ *       'location', location_id }`. Projection keeps
+ *       `current_status='in_transit'` and moves `current_holder` to the
+ *       location holder.
+ *
+ *       Eligibility:
+ *       - Shipment exists and active account has standing.
+ *       - Active account === current_account_id.
+ *       - `current_status === 'in_transit'`.
+ *       - No pending downstream account hop (account handoff would win).
+ *       - Regular partner handoff (`transfer_to_partner`) is NOT eligible.
+ *       - Selected location exists, is active, and belongs to the
+ *         active account (server-resolved via locationsRepository — no
+ *         client-supplied account ownership is trusted).
+ *
+ *       Authority:
+ *       - Admin / operations: body must carry `location_id`.
+ *       - Driver: body must carry `location_id` AND driver must be the
+ *         current holder (`shipment.current_holder.user_id ===
+ *         req.user.user_id`).
+ *
+ *       Confirmation rule (action-local — global `/events` derivation
+ *       unchanged):
+ *       - Driver actor → reported.
+ *       - Admin/ops with `activeMembership.default_location_id ===
+ *         to_holder.location_id` → confirmed.
+ *       - Admin/ops with no/different default location → reported.
+ *
+ *       Strict non-mutation rules:
+ *       - `route_chain` is NOT touched.
+ *       - `current_account_id` is NOT moved (location holder is
+ *         non-account).
+ *
+ *       This is a normal in-network action; it is NOT an alias / wrapper /
+ *       reuse of `report_delivered` / `report_handover` /
+ *       `transfer_to_account` / `transfer_to_partner` /
+ *       `dispatch_to_driver` / `confirm_delivery` / `confirm_collection`,
+ *       and the operator-only `POST /shipments/{id}/events` route is
+ *       NOT widened.
+ *     tags: [Shipments]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.post(
+    '/:id/actions/transfer-to-location',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations', 'driver']),
+    transferToLocationActionValidation,
+    validateRequest,
+    shipmentsController.performTransferToLocationAction
 );
 
 /**

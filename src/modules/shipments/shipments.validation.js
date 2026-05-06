@@ -432,6 +432,35 @@ const dispatchToDriverActionValidation = [
     body('driver_user_id').optional().isMongoId().withMessage(messageKeys.validation.shipmentDispatchDriverInvalid),
 ];
 
+// Slice 3 — POST /shipments/:id/actions/transfer-to-location. The body
+// accepts exactly one field (`location_id`). The location_id presence
+// + shape are validated here; ownership / active-state are resolved
+// server-side in the action service so a client cannot supply
+// account_id or other ownership context. Hostile body fields
+// (driver_user_id, from_location_id, account_id, proof_url, notes,
+// etc.) are rejected at the wire layer.
+const TRANSFER_TO_LOCATION_FIELDS = new Set(['location_id']);
+const transferToLocationActionValidation = [
+    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
+    body().custom((value) => {
+        if (value === undefined || value === null) {
+            throw new Error(messageKeys.validation.shipmentActionPayloadInvalid);
+        }
+        if (typeof value !== 'object' || Array.isArray(value)) {
+            throw new Error(messageKeys.validation.shipmentActionPayloadInvalid);
+        }
+        const extras = Object.keys(value).filter((key) => !TRANSFER_TO_LOCATION_FIELDS.has(key));
+        if (extras.length > 0) {
+            throw new Error(messageKeys.validation.shipmentActionFieldNotAllowed);
+        }
+        return true;
+    }),
+    body('location_id')
+        .exists({ checkNull: true }).withMessage(messageKeys.validation.shipmentTransferToLocationLocationIdRequired)
+        .bail()
+        .isMongoId().withMessage(messageKeys.validation.shipmentTransferToLocationLocationInvalid),
+];
+
 // ------------------------------------------------------------------
 // V3 Phase 2A — POST /shipments/:id/events validation
 // ------------------------------------------------------------------
@@ -606,6 +635,7 @@ module.exports = {
     pickupActionValidation,
     accountCustodyActionValidation,
     dispatchToDriverActionValidation,
+    transferToLocationActionValidation,
     recordShipmentEventValidation,
     // exported for tests / service-side defensive validation
     PHASE_2A_EVENT_TYPES,
