@@ -543,13 +543,277 @@ anchors for those rules.
 
 ## Event Projection Matrix
 
-_Pending canonical coverage. Until this section is populated, code and
-tests remain authoritative._
+### Projection Engine Contract
+
+`projectShipment` (in
+[`shipment_events.projection.js`](../../src/modules/shipments/shipment_events.projection.js))
+is a **pure, deterministic** function from a shipment baseline plus an
+ordered set of `shipment_events` rows to a four-field projection
+delta:
+
+```text
+projectShipment({ shipment, events }) → {
+  current_status,
+  current_holder,
+  current_account_id,
+  last_event_at,
+}
+```
+
+Mechanics:
+
+- The function performs **no I/O**. It reads only the shipment baseline
+  and the supplied events and returns a new projection object. The
+  caller is responsible for fetching events and persisting the
+  returned projection inside the same transaction as the event append.
+- Events are **re-sorted by `sequence_no`** at the top of the function
+  (`compareBySequenceNo`). Array order, document timestamps, and
+  insertion order are not authoritative. `sequence_no` is the
+  per-shipment total ordering authority.
+- The exported field allowlist `PHASE_2B_PROJECTION_FIELDS` enumerates
+  the only four fields the engine writes:
+  `current_status`, `current_holder`, `current_account_id`,
+  `last_event_at`. Anything else on the shipment baseline is returned
+  unchanged.
+- Fields that are **NOT** part of projection: `route_chain`,
+  `partner_id`, `origin_account_id`, sender/recipient snapshots,
+  `delivery_type`, `pickup_location_id`, pricing/package fields,
+  fulfillment fields. The engine does not infer them, rewrite them,
+  or update them. Routing decisions are explicit and live elsewhere;
+  the file's header comment in
+  `shipment_events.projection.js` is explicit about this allowlist
+  and the repository persistence layer enforces it.
+
+Ordering and idempotence:
+
+- Re-running `projectShipment` over the same baseline + events array
+  produces the same result regardless of input order, because the
+  function re-sorts. Round-tripping through the four output fields
+  and re-projecting is idempotent.
+- The `acquired_at` stamping inside `projectedHolderFromEvent` uses
+  a deterministic fallback chain (holder's existing `acquired_at`,
+  then `event.created_at`, then prior holder's `acquired_at`,
+  otherwise unset). It **never calls `new Date()`** — wall-clock
+  fallbacks would break determinism.
+
+### Advancing Confirmation-State Filter
+
+`ADVANCING_CONFIRMATION_STATES = { 'reported', 'confirmed' }` (anchor:
+exported in `shipment_events.projection.js`). The filter is applied
+inside the projection loop after the event-type handler is selected:
+
+- Events with `confirmation_state ∈ { 'reported', 'confirmed' }`
+  advance projection. Both states are operational truth; `confirmed`
+  carries stronger evidentiary basis but does not change the
+  projection delta.
+- Events with `confirmation_state ∈ { 'rejected', 'corrected',
+  'disputed' }` are recorded in the event log but are **silently
+  skipped** by projection. The skip is intentional and defensive: the
+  command path already rejects deferred values when recording, but
+  the projection engine independently defends the contract so a
+  stored event with a deferred state (e.g., from a future correction
+  layer or a direct database write) cannot move the read model.
+- Event types not present in `HANDLERS` (see § Event To Projection
+  Matrix below) are silently skipped before the confirmation-state
+  filter even runs. The order is: select handler → if no handler,
+  skip; otherwise apply confirmation-state filter → if not advancing,
+  skip; otherwise call handler.
+- This is **current behavior** — what the engine does today. It is
+  not a forward promise that the deferred confirmation states will
+  never affect projection. A future correction/dispute layer will
+  introduce its own projection rules; this section is updated when
+  that happens.
+
+### Event To Projection Matrix
+
+Single-row-per-event-type contract for `projectShipment`. All rows
+require `confirmation_state ∈ { reported, confirmed }`; the gate
+column captures any additional shape requirement specific to the
+handler.
+
+| `event_type` | confirmation-state gate | `current_status` effect | `current_holder` effect | `current_account_id` effect | `last_event_at` effect | Notes / anchors |
+|---|---|---|---|---|---|---|
+| `created` | `reported` or `confirmed` | **preserved** from baseline (handler does not invent a status — create flow chose `created` or `awaiting_pickup` at write time) | re-derived from `event.to_holder` via `projectedHolderFromEvent`; falls back to baseline holder when event has no `to_holder` | **preserved** — `applyCreated` does not call `applyAccountResponsibility`; baseline `current_account_id` stays | **preserved** from baseline — intentional, so a deterministic recompute over a created-only history matches the create-time stored projection | `applyCreated` in `shipment_events.projection.js` |
+| `picked_up` | `reported` or `confirmed` | → `'in_transit'` | re-derived from `event.to_holder` | moves to `event.to_holder.account_id` only when `to_holder.holder_type === 'account'`; otherwise preserved | → `event.created_at` (via `nextLastEventAt`) | `applyPickedUp` |
+| `transferred` | `reported` or `confirmed` | normally → `'in_transit'`, with two exceptions captured by `PRESERVE_ON_TRANSFERRED` and the pickup-location auto-transition rule below | re-derived from `event.to_holder` | moves only when `to_holder.holder_type === 'account'`; otherwise preserved | → `event.created_at` | `applyTransferred` |
+| `transferred` — `PRESERVE_ON_TRANSFERRED` exception | `reported` or `confirmed`, AND `prev.current_status ∈ { 'out_for_delivery', 'delivered' }` | **preserved** (no downgrade) | re-derived | account-responsibility rule still applies | → `event.created_at` | `PRESERVE_ON_TRANSFERRED` set in `shipment_events.projection.js` |
+| `transferred` — pickup_location final account-hop branch | `reported` or `confirmed`, AND `prev.current_status ∉ PRESERVE_ON_TRANSFERRED`, AND `shipment.delivery_type === 'pickup_location'`, AND `event.to_holder.holder_type === 'account'`, AND `isFinalAccountReceiverByRouteChain(shipment, event.to_holder.account_id)` true | → `'ready_for_pickup'` (display label "Ready for Collection") | re-derived | account-responsibility rule still applies | → `event.created_at` | `applyTransferred`; `isFinalAccountReceiverByRouteChain` in `shipment_route_chain.helpers.js`; pinned by `tests/shipments.projection.test.js` `pickup_location final-hop receive auto-transition (Ready for Collection)` |
+| `transferred` — pickup_location location-holder branch | `reported` or `confirmed`, AND `prev.current_status ∉ PRESERVE_ON_TRANSFERRED`, AND `shipment.delivery_type === 'pickup_location'`, AND `event.to_holder.holder_type === 'location'`, AND `String(event.to_holder.location_id) === String(shipment.pickup_location_id)` | → `'ready_for_pickup'` | re-derived (location holder) | location holder is non-account → `current_account_id` preserved | → `event.created_at` | `applyTransferred`; pinned by `tests/shipments.projection.test.js` `pickup_location transfer-to-location close-out (Ready for Collection on location holder)` |
+| `out_for_delivery` | `reported` or `confirmed` | → `'out_for_delivery'` | re-derived from `event.to_holder` | moves only when `to_holder.holder_type === 'account'`; otherwise preserved | → `event.created_at` | `applyOutForDelivery` |
+| `delivered` | `reported` or `confirmed` | → `'delivered'` | re-derived from `event.to_holder` (typically `recipient`) | **preserved** — `applyDelivered` intentionally does NOT call `applyAccountResponsibility`. Recipient holders never carry account authority. | → `event.created_at` | `applyDelivered` |
+| `delivery_attempted` | n/a | unsupported / deferred | unsupported / deferred | unsupported / deferred | unsupported / deferred | Not in `HANDLERS` map → skipped by `projectShipment`; projection unchanged. Anchor: `HANDLERS` in `shipment_events.projection.js` |
+| `delivery_failed` | n/a | unsupported / deferred | unsupported / deferred | unsupported / deferred | unsupported / deferred | Not in `HANDLERS` → skipped |
+| `return_started` | n/a | unsupported / deferred | unsupported / deferred | unsupported / deferred | unsupported / deferred | Not in `HANDLERS` → skipped |
+| `returned` | n/a | unsupported / deferred | unsupported / deferred | unsupported / deferred | unsupported / deferred | Not in `HANDLERS` → skipped |
+| `corrected` | n/a | unsupported / deferred | unsupported / deferred | unsupported / deferred | unsupported / deferred | Not in `HANDLERS` → skipped. The `corrects_event_id` field exists on event rows for forward compatibility; current projection does not honor it. |
+| `disputed` | n/a | unsupported / deferred | unsupported / deferred | unsupported / deferred | unsupported / deferred | Not in `HANDLERS` → skipped |
+
+Notes that apply across the matrix:
+
+- "Re-derived from `event.to_holder`" means
+  `projectedHolderFromEvent(event, prev.current_holder)` — the handler
+  copies the event's `to_holder` snapshot, stamps `acquired_at` per
+  the deterministic fallback chain, and returns it. When the event
+  has no `to_holder` (defensive case for malformed `out_for_delivery`),
+  the prior holder is preserved — see
+  `tests/shipments.projection.test.js` `out_for_delivery without
+  to_holder (defensive)`.
+- "Account-responsibility rule still applies" / "moves only when
+  `to_holder.holder_type === 'account'`" both refer to the rule in
+  § Account Responsibility Rule below. The handler always calls
+  `applyAccountResponsibility(next, prev, event)` after building the
+  next projection (except `applyCreated` and `applyDelivered`, which
+  do not).
+- Cross-account aspects of the pickup_location auto-transition (the
+  status moves regardless of confirmation strength as long as the
+  filter passes): both the reported and confirmed shapes fire the
+  rule, so `transfer_to_account`, `report_handover`, and
+  `receive_from_account` all reach `'ready_for_pickup'` when the
+  receiving account is the final non-cancelled hop.
+
+### Account Responsibility Rule
+
+Anchor: `applyAccountResponsibility` in
+[`shipment_events.projection.js`](../../src/modules/shipments/shipment_events.projection.js).
+
+```text
+applyAccountResponsibility(next, prev, event):
+  if event.to_holder.holder_type === 'account':
+    next.current_account_id = event.to_holder.account_id ?? prev.current_account_id
+  return next
+```
+
+Consequences:
+
+- `current_account_id` moves **only** when an event's `to_holder` is
+  an `account` holder. `picked_up`, `transferred`, and
+  `out_for_delivery` all delegate to this helper after building
+  their next projection; `applyCreated` and `applyDelivered`
+  intentionally do not call it.
+- Driver, location, partner, sender, and recipient `to_holder`s are
+  all **non-account** holders. The helper is a no-op for them, so
+  handing the shipment to a driver, location, regular/off-platform
+  partner, or person never moves Shanoo control. This is what § Authority
+  Model → Current Control summarizes.
+- `applyDelivered` skips `applyAccountResponsibility` deliberately
+  even though the schema would happily accept an `account` `to_holder`
+  on a `delivered` event; the handler comment is explicit ("Recipient
+  holders never carry account authority. matrix is explicit: 'No
+  automatic change.'"). In practice the action layer always builds
+  `delivered` events with `to_holder = { holder_type: 'recipient' }`,
+  so this branch is doubly defended.
 
 ## Confirmation State Derivation
 
-_Pending canonical coverage. Until this section is populated, code and
-tests remain authoritative._
+### Derivation Contract
+
+`confirmation_state` is **server-derived** by `deriveConfirmationState`
+(in [`shipments.service.js`](../../src/modules/shipments/shipments.service.js)).
+The server is the only authority for the recorded value:
+
+- Clients **cannot** submit `rejected`, `corrected`, or `disputed`.
+  The wire-layer validator (`recordShipmentEventValidation` in
+  [`shipments.validation.js`](../../src/modules/shipments/shipments.validation.js))
+  restricts `body('confirmation_state')` to
+  `PHASE_2A_CONFIRMATION_STATES = { 'reported', 'confirmed' }`. Any
+  deferred value is rejected at the wire.
+- Client-supplied `confirmation_state` is **advisory only** even when
+  it is one of the allowed two values. `recordShipmentEvent` normally
+  calls `deriveConfirmationState` on the way to appending the event
+  row; the server-derived value is what is persisted on
+  `shipment_events.confirmation_state`.
+- `recordShipmentEvent` also has one trusted service-only action-local
+  confirmation path: `confirmationStateOverride`. HTTP clients cannot
+  pass this value. It is currently used by `transfer_to_location`,
+  whose confirmation rule depends on the active membership's default
+  location rather than the generic receiving-side derivation.
+- `recordShipmentEvent` also defends the holder snapshot allowlist
+  (see § Validation Boundary below) so a client cannot smuggle a
+  `to_holder.account_id` on a non-account holder to fake a
+  receiving-side match.
+- Most lifecycle action endpoints (`pickup`, `transfer-to-account`,
+  `receive-from-account`, etc.) flow through generic server-side
+  derivation. Actions with an explicit service-only confirmation
+  override document their action-local rule here and in the relevant
+  action section. Per-action eligibility lives in § Next Action
+  Cascade (pending canonical coverage).
+
+### Derivation Matrix
+
+`deriveConfirmationState({ event_type, to_holder, user, account })`
+behavior. Receiving-side proof is computed by
+`activeActorIsReceivingSide`; `actorMatchesHolder` covers the
+in-process matches (account, driver) and `activeActorIsReceivingSide`
+adds server-side location resolution.
+
+| `event_type` | Action / source shape | Receiving-side match | Derived `confirmation_state` | Notes / anchors |
+|---|---|---|---|---|
+| `delivered` | any (action layer always sets `to_holder = { recipient }`) | n/a — the handler short-circuits | **always `'reported'`** | `deriveConfirmationState` first branch in `shipments.service.js`. Recipients have no auth/proof in the current model. |
+| `picked_up` | `to_holder.holder_type === 'account'` | active account `_id === to_holder.account_id` | `'confirmed'` if match, else `'reported'` | `actorMatchesHolder` account branch. |
+| `picked_up` | `to_holder.holder_type === 'driver'` | authenticated `user.user_id === to_holder.user_id` | `'confirmed'` if match, else `'reported'` | `actorMatchesHolder` driver branch. Admin/operations recording on behalf of a driver does NOT match. |
+| `picked_up` | `to_holder.holder_type === 'location'` | server-resolved `location.account_id === active account._id` (client-supplied `to_holder.account_id` ignored) | `'confirmed'` if match, else `'reported'` | `activeActorIsReceivingSide` location branch — uses `locationsRepository.findById` to resolve ownership. |
+| `picked_up` | `to_holder.holder_type ∈ { 'partner', 'sender', 'recipient' }` | n/a (no authoritative receiving-side proof in the current model) | `'reported'` | `activeActorIsReceivingSide` final branch. |
+| `transferred` | `to_holder.holder_type === 'account'` | active account `_id === to_holder.account_id` | `'confirmed'` if match, else `'reported'` | Same rule as `picked_up`. `receive_from_account` (active account confirms incoming) derives `confirmed`; `transfer_to_account` (sender-side reports outgoing) derives `reported`. |
+| `transferred` | `to_holder.holder_type === 'driver'` | authenticated `user.user_id === to_holder.user_id` | `'confirmed'` if match, else `'reported'` | Same rule as `picked_up`. |
+| `transferred` | generic event command with `to_holder.holder_type === 'location'` | server-resolved location ownership | `'confirmed'` if match, else `'reported'` | Same generic derivation rule as `picked_up`. `activeActorIsReceivingSide` resolves the location server-side. |
+| `transferred` | `transfer_to_location` action | action-local rule: driver actors report; admin/operations confirm only when `activeMembership.default_location_id === shipment.pickup_location_id` | `'confirmed'` for matching admin/operations default location; otherwise `'reported'` | `performTransferToLocationAction` derives the target from `shipment.pickup_location_id` and passes trusted service-only `confirmationStateOverride` to `recordShipmentEvent`. |
+| `transferred` | `to_holder.holder_type ∈ { 'partner', 'sender', 'recipient' }` | n/a | `'reported'` | Same rule as `picked_up`. The `transfer_to_partner` action, which writes `to_holder = { partner, partner_id }`, therefore always derives `reported`. |
+| `out_for_delivery` | `to_holder.holder_type === 'driver'` | authenticated `user.user_id === to_holder.user_id` | `'confirmed'` if match, else `'reported'` | Driver dispatching themselves derives `confirmed`; admin/operations dispatching another driver derives `reported`. |
+| `out_for_delivery` | `to_holder.holder_type ∈ { 'account', 'location', 'partner', 'sender', 'recipient' }` | per holder type | per `actorMatchesHolder` / `activeActorIsReceivingSide` | The action layer typically only emits `out_for_delivery` with a `driver` `to_holder` today (see `dispatch_to_driver`); other shapes fall through the same generic rules. |
+| `delivery_attempted` / `delivery_failed` / `return_started` / `returned` / `corrected` / `disputed` | any | n/a | unknown / needs follow-up | The current `deriveConfirmationState` short-circuits to `'reported'` for any `event_type` not in `{ picked_up, transferred, out_for_delivery, delivered }`, but the action layer does not emit these event types today and there is no test pinning the derivation behavior for them. Treat as deferred until code or tests introduce them. |
+
+`actorMatchesHolder` and `activeActorIsReceivingSide` source-of-truth
+anchors live in `shipments.service.js`. Tests pinning the derivation
+behavior are under
+`tests/shipments.event-command.service.test.js` (the
+`confirmation_state derivation (Phase 2A1 receiving-side rule)`
+describe block).
+
+### Validation Boundary
+
+The derivation rule above runs inside `recordShipmentEvent`. Several
+boundaries protect it from client tampering:
+
+- **Wire-layer event-type allowlist.** `recordShipmentEventValidation`
+  restricts `event_type` to `PHASE_2A_EVENT_TYPES` (the four
+  happy-path types: `picked_up`, `transferred`, `out_for_delivery`,
+  `delivered`). Other event types are rejected at the route. The
+  action endpoints (`pickup`, `transfer-to-account`, etc.) all
+  internally produce one of those four types.
+- **Wire-layer confirmation-state allowlist.**
+  `body('confirmation_state').isIn(PHASE_2A_CONFIRMATION_STATES)`
+  rejects any value outside `{ 'reported', 'confirmed' }`. Combined
+  with the advisory-only rule above, this means a client can supply
+  no value, `'reported'`, or `'confirmed'`, and the server still
+  decides.
+- **Wire-layer command-field allowlist.** Top-level body fields are
+  restricted to `{ event_type, confirmation_state, from_holder,
+  to_holder, corrects_event_id }`; any other field returns
+  `validation.shipment_event_field_not_allowed`.
+- **Holder-snapshot allowlist (wire + service).** Both
+  `validateHolderShape` (validation) and `defensiveValidateHolder`
+  (service) enforce the same per-holder-type reference allowlist:
+  `account → account_id (+ optional contact_id)`,
+  `driver → user_id (+ optional contact_id)`,
+  `location → location_id (+ optional contact_id)`,
+  `partner → partner_id (+ optional contact_id)`,
+  `sender / recipient → contact_id only`. A client cannot smuggle a
+  `to_holder.account_id` onto a `location` or `partner` holder to
+  fake a receiving-side match. Sender/recipient holders that try to
+  carry operational refs surface as
+  `shipment_event_*_person_holder_authority_forbidden`.
+- **Portal/mobile do not construct holder snapshots.** Per § Data
+  Shape → Shipment Event Record, the action layer is responsible
+  for building `from_holder` / `to_holder` server-side. The wire
+  validator on `POST /shipments/:id/events` is the operator-admin
+  recording surface; client-facing flows go through the action
+  endpoints and never touch raw holder snapshots.
+- **Projection-level defense in depth.** Even if a row with a
+  deferred `confirmation_state` were appended out-of-band (direct
+  database write or future correction layer), the projection engine
+  silently skips it via `ADVANCING_CONFIRMATION_STATES` (see § Event
+  Projection Matrix → Advancing Confirmation-State Filter). The read
+  model only ever advances on accepted operational truth.
 
 ## Routing Modes
 
@@ -607,3 +871,10 @@ tests remain authoritative._
   and authority model. Lifecycle flows, projection rules, action
   endpoints, and the portal/mobile contracts are explicitly marked as
   pending canonical coverage. No existing docs were edited or archived.
+- 2026-05-06 — Added event projection matrix and confirmation-state
+  derivation. Documents `projectShipment`'s advancing-state filter,
+  the per-event projection contract (including the
+  `PRESERVE_ON_TRANSFERRED` set and the two pickup-location
+  auto-transition branches), the `applyAccountResponsibility` rule,
+  the server-side `deriveConfirmationState` matrix, and the
+  validation boundary that protects derivation from client tampering.
