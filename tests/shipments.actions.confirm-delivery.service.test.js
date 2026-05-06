@@ -1,0 +1,508 @@
+// Slice 1 own-network terminal action — confirm_delivery service-level
+// eligibility, resolver labels, and orchestrator tests.
+//
+// See docs/architecture/own-network-terminal-actions-plan.md and the
+// Slice 1 prompt at docs/architecture/slice-1-own-network-action-prompt.md.
+// This action is the normal in-network terminal step for a logistics
+// account closing its own to_address shipment after dispatch — it is NOT
+// an alias / wrapper / reuse of report_delivered / report_handover, and
+// the operator-only POST /shipments/:id/events surface is not widened.
+
+jest.mock('../src/modules/shipments/shipments.repository', () => ({
+    findById: jest.fn(),
+    updateShipmentRouteChain: jest.fn(),
+}));
+jest.mock('../src/modules/shipment_packages/shipment_packages.repository', () => ({
+    findByShipmentId: jest.fn(),
+}));
+jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+    getNextSequenceNo: jest.fn(),
+    createShipmentEvent: jest.fn(),
+    findByShipmentId: jest.fn(),
+}));
+jest.mock('../src/modules/user_roles/user_roles.repository', () => ({
+    findUserRole: jest.fn(),
+    findUserRolesByUserId: jest.fn(),
+}));
+
+const shipmentsService = require('../src/modules/shipments/shipments.service');
+const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
+
+const SHIPMENT_ID = '507f1f77bcf86cd799439030';
+const ACCOUNT_A = '507f1f77bcf86cd799439500';
+const ACCOUNT_OTHER = '507f1f77bcf86cd799439999';
+const ADMIN_USER_ID = '507f1f77bcf86cd799439011';
+const DRIVER_USER_ID = '507f1f77bcf86cd799439055';
+const OTHER_DRIVER_USER_ID = '507f1f77bcf86cd799439056';
+
+function adminContext(accountId) {
+    return {
+        account: { _id: accountId, account_type: 'logistics' },
+        user: { user_id: ADMIN_USER_ID },
+        userRoles: [],
+        activeMembership: { role: 'admin' },
+    };
+}
+
+function operationsContext(accountId) {
+    return {
+        account: { _id: accountId, account_type: 'logistics' },
+        user: { user_id: ADMIN_USER_ID },
+        userRoles: [],
+        activeMembership: { role: 'operations' },
+    };
+}
+
+function driverContext(accountId, userId = DRIVER_USER_ID, controllingAccountId = null) {
+    const targetAccountId = controllingAccountId || accountId;
+    return {
+        account: { _id: accountId, account_type: 'logistics' },
+        user: { user_id: userId },
+        userRoles: [
+            {
+                user_id: userId,
+                account_id: targetAccountId,
+                role: 'driver',
+                is_active: true,
+                is_deleted: false,
+            },
+        ],
+        activeMembership: { role: 'driver' },
+    };
+}
+
+// Own-network to_address shipment after dispatch: A is origin and current
+// controller; current_holder is the dispatched driver; status is
+// out_for_delivery; route_chain has no expected downstream receiver.
+function buildOwnNetworkOutForDeliveryShipment(overrides = {}) {
+    return {
+        _id: SHIPMENT_ID,
+        current_status: 'out_for_delivery',
+        delivery_type: 'to_address',
+        origin_account_id: ACCOUNT_A,
+        current_account_id: ACCOUNT_A,
+        current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date('2026-05-04T01:00:00Z') },
+        route_chain: { hops: [] },
+        partner_id: null,
+        ...overrides,
+    };
+}
+
+beforeEach(() => {
+    jest.clearAllMocks();
+});
+
+// =====================================================================
+// Resolver — labels and eligibility shapes
+// =====================================================================
+describe('resolveShipmentNextAction — confirm_delivery cascade', () => {
+    it('A admin sees Confirm Delivery for own-network to_address out_for_delivery', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkOutForDeliveryShipment(),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action).toEqual({
+            key: 'confirm_delivery',
+            label: 'Confirm Delivery',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
+            method: 'POST',
+            requires: [],
+        });
+    });
+
+    it('A operations sees Confirm Delivery under the same eligibility', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkOutForDeliveryShipment(),
+            ...operationsContext(ACCOUNT_A),
+        });
+        expect(action?.key).toBe('confirm_delivery');
+    });
+
+    it('current driver (current_holder.user_id === auth user) sees Confirm Delivery', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkOutForDeliveryShipment(),
+            ...driverContext(ACCOUNT_A, DRIVER_USER_ID),
+        });
+        expect(action).toEqual({
+            key: 'confirm_delivery',
+            label: 'Confirm Delivery',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
+            method: 'POST',
+            requires: [],
+        });
+    });
+
+    it('same-account non-holder driver sees null (not the current holder)', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkOutForDeliveryShipment({
+                current_holder: { holder_type: 'driver', user_id: OTHER_DRIVER_USER_ID, acquired_at: new Date() },
+            }),
+            ...driverContext(ACCOUNT_A, DRIVER_USER_ID),
+        });
+        expect(action).toBeNull();
+    });
+
+    it('does not surface confirm_delivery before dispatch — created status returns the pickup action, not confirm_delivery', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkOutForDeliveryShipment({
+                current_status: 'created',
+                current_holder: { holder_type: 'account', account_id: ACCOUNT_A },
+            }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).not.toBe('confirm_delivery');
+    });
+
+    it('does not surface confirm_delivery from in_transit (dispatch_to_driver still owns that step)', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkOutForDeliveryShipment({
+                current_status: 'in_transit',
+                current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+            }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).toBe('dispatch_to_driver');
+        expect(action?.key).not.toBe('confirm_delivery');
+    });
+
+    it('does not surface confirm_delivery for delivery_type=pickup_location (uses ready_for_pickup + future collection action)', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkOutForDeliveryShipment({
+                delivery_type: 'pickup_location',
+            }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).not.toBe('confirm_delivery');
+    });
+
+    it('does not surface confirm_delivery for ready_for_pickup status (collection path is separate)', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkOutForDeliveryShipment({
+                delivery_type: 'pickup_location',
+                current_status: 'ready_for_pickup',
+                current_holder: { holder_type: 'account', account_id: ACCOUNT_A },
+            }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).not.toBe('confirm_delivery');
+    });
+
+    it('does not surface confirm_delivery once the shipment is already delivered', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkOutForDeliveryShipment({
+                current_status: 'delivered',
+                current_holder: { holder_type: 'recipient', acquired_at: new Date() },
+            }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action).toBeNull();
+    });
+
+    it('unrelated account has no standing → cascade returns null', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkOutForDeliveryShipment(),
+            ...adminContext(ACCOUNT_OTHER),
+        });
+        expect(action).toBeNull();
+    });
+
+    // Defense-in-depth: even when status / delivery_type / current-control
+    // all line up, a pending downstream route_chain hop must block
+    // confirm_delivery. This shape is not expected to occur in normal
+    // own-network flow (the prompt-shaped happy path has no hops), but
+    // the predicate's `getExpectedRouteReceiverAccountId(shipment) !==
+    // null` clause is the structural guard against a misaligned
+    // route_chain ever surfacing the terminal action prematurely.
+    it('does not surface confirm_delivery when a pending downstream route_chain hop still exists (defense-in-depth)', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkOutForDeliveryShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, account_id: ACCOUNT_OTHER, status: 'pending', received_at: null },
+                    ],
+                },
+            }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).not.toBe('confirm_delivery');
+    });
+});
+
+// =====================================================================
+// Orchestrator — performConfirmDeliveryAction
+// =====================================================================
+describe('performConfirmDeliveryAction', () => {
+    function setup(shipmentOverrides = {}, recordImpl) {
+        const shipment = buildOwnNetworkOutForDeliveryShipment(shipmentOverrides);
+        shipmentsRepository.findById.mockResolvedValue(shipment);
+        const recordSpy = jest
+            .spyOn(shipmentsService, 'recordShipmentEvent')
+            .mockImplementation(recordImpl || (async (_id, payload, opts = {}) => {
+                // confirm_delivery does NOT pass an afterProjectionWrite
+                // hook — route_chain is intentionally untouched.
+                expect(opts.afterProjectionWrite).toBeUndefined();
+                return {
+                    event: { _id: 'evt_cd', event_type: 'delivered', confirmation_state: 'reported' },
+                    projection: {
+                        current_status: 'delivered',
+                        current_holder: { holder_type: 'recipient', acquired_at: new Date() },
+                        current_account_id: shipment.current_account_id,
+                        last_event_at: new Date(),
+                    },
+                };
+            }));
+        return { shipment, recordSpy };
+    }
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    it('admin records a delivered event with to_holder=recipient and from_holder built from current driver holder', async () => {
+        const { recordSpy } = setup();
+
+        await shipmentsService.performConfirmDeliveryAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(ACCOUNT_A)
+        );
+
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+        const [, payload] = recordSpy.mock.calls[0];
+        expect(payload.event_type).toBe('delivered');
+        expect(payload.to_holder).toEqual({ holder_type: 'recipient' });
+        expect(payload.from_holder).toEqual(expect.objectContaining({
+            holder_type: 'driver',
+            user_id: DRIVER_USER_ID,
+        }));
+    });
+
+    it('current driver records a delivered event with to_holder=recipient (empty body)', async () => {
+        const { recordSpy } = setup();
+
+        await shipmentsService.performConfirmDeliveryAction(
+            SHIPMENT_ID,
+            {},
+            driverContext(ACCOUNT_A, DRIVER_USER_ID)
+        );
+
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+        const [, payload] = recordSpy.mock.calls[0];
+        expect(payload.event_type).toBe('delivered');
+        expect(payload.to_holder).toEqual({ holder_type: 'recipient' });
+    });
+
+    it('produces reported confirmation_state — recipient is not a Phase 2A confirmable side', async () => {
+        const { recordSpy } = setup({}, async (_id, _payload, opts = {}) => {
+            // Recipient anchor: deriveConfirmationState returns 'reported'
+            // unconditionally for delivered events in Phase 2A. Mirror
+            // that here.
+            expect(opts.afterProjectionWrite).toBeUndefined();
+            return {
+                event: { _id: 'evt_cd', event_type: 'delivered', confirmation_state: 'reported' },
+                projection: {
+                    current_status: 'delivered',
+                    current_holder: { holder_type: 'recipient', acquired_at: new Date() },
+                    current_account_id: ACCOUNT_A,
+                    last_event_at: new Date(),
+                },
+            };
+        });
+        const result = await shipmentsService.performConfirmDeliveryAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(ACCOUNT_A)
+        );
+        expect(result.event.confirmation_state).toBe('reported');
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('projection advances to current_status=delivered', async () => {
+        setup();
+        const result = await shipmentsService.performConfirmDeliveryAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(ACCOUNT_A)
+        );
+        expect(result.projection.current_status).toBe('delivered');
+    });
+
+    it('projection preserves own-network current_account_id (recipient holder is non-account, no responsibility transfer)', async () => {
+        const { shipment } = setup();
+        const result = await shipmentsService.performConfirmDeliveryAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(ACCOUNT_A)
+        );
+        expect(result.projection.current_account_id).toBe(shipment.current_account_id);
+    });
+
+    it('does NOT mutate route_chain (no updateShipmentRouteChain call, no afterProjectionWrite hook)', async () => {
+        const { recordSpy } = setup();
+        await shipmentsService.performConfirmDeliveryAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(ACCOUNT_A)
+        );
+        expect(shipmentsRepository.updateShipmentRouteChain).not.toHaveBeenCalled();
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects when active account is not the current controlling account', async () => {
+        // Standing comes from origin/current/non-cancelled-hop. ACCOUNT_OTHER
+        // is none of these, so the request fails at the standing gate.
+        setup();
+        await expect(
+            shipmentsService.performConfirmDeliveryAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ACCOUNT_OTHER)
+            )
+        ).rejects.toThrow('shipment_event_no_standing');
+    });
+
+    it('rejects when an account has standing but is NOT the current controller', async () => {
+        // Construct a shipment where ACCOUNT_OTHER appears as a non-cancelled
+        // route_chain hop (so it has standing) but is not current_account_id.
+        // The orchestrator should fall through to the eligibility check
+        // and reject with the action-specific not_eligible error.
+        setup({
+            route_chain: {
+                hops: [{ index: 0, account_id: ACCOUNT_OTHER, status: 'completed', received_at: new Date('2026-05-04') }],
+            },
+        });
+        await expect(
+            shipmentsService.performConfirmDeliveryAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ACCOUNT_OTHER)
+            )
+        ).rejects.toThrow('shipment_confirm_delivery_not_eligible');
+    });
+
+    it('rejects an unsupported role (sender/operator/customer-style)', async () => {
+        setup();
+        await expect(
+            shipmentsService.performConfirmDeliveryAction(
+                SHIPMENT_ID,
+                {},
+                {
+                    account: { _id: ACCOUNT_A, account_type: 'logistics' },
+                    user: { user_id: ADMIN_USER_ID },
+                    userRoles: [],
+                    activeMembership: { role: 'sender' },
+                }
+            )
+        ).rejects.toThrow('shipment_confirm_delivery_role_invalid');
+    });
+
+    it('rejects a driver who is not the current holder', async () => {
+        setup({
+            current_holder: { holder_type: 'driver', user_id: OTHER_DRIVER_USER_ID, acquired_at: new Date() },
+        });
+        await expect(
+            shipmentsService.performConfirmDeliveryAction(
+                SHIPMENT_ID,
+                {},
+                driverContext(ACCOUNT_A, DRIVER_USER_ID)
+            )
+        ).rejects.toThrow('shipment_confirm_delivery_role_invalid');
+    });
+
+    it('rejects a hostile body field at the orchestrator (defense in depth — wire validator covers the route)', async () => {
+        setup();
+        await expect(
+            shipmentsService.performConfirmDeliveryAction(
+                SHIPMENT_ID,
+                { driver_user_id: DRIVER_USER_ID },
+                adminContext(ACCOUNT_A)
+            )
+        ).rejects.toThrow('shipment_action_field_not_allowed');
+    });
+
+    it('rejects when status is not out_for_delivery', async () => {
+        setup({ current_status: 'in_transit' });
+        await expect(
+            shipmentsService.performConfirmDeliveryAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ACCOUNT_A)
+            )
+        ).rejects.toThrow('shipment_confirm_delivery_not_eligible');
+    });
+
+    it('rejects when delivery_type is not to_address (pickup_location is not eligible — collection action is a separate slice)', async () => {
+        setup({ delivery_type: 'pickup_location' });
+        await expect(
+            shipmentsService.performConfirmDeliveryAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ACCOUNT_A)
+            )
+        ).rejects.toThrow('shipment_confirm_delivery_not_eligible');
+    });
+
+    it('rejects when shipment is already delivered (idempotency — no double-delivery)', async () => {
+        setup({
+            current_status: 'delivered',
+            current_holder: { holder_type: 'recipient', acquired_at: new Date() },
+        });
+        await expect(
+            shipmentsService.performConfirmDeliveryAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ACCOUNT_A)
+            )
+        ).rejects.toThrow('shipment_confirm_delivery_not_eligible');
+    });
+
+    it('rejects when shipment is not found', async () => {
+        shipmentsRepository.findById.mockResolvedValue(null);
+        await expect(
+            shipmentsService.performConfirmDeliveryAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ACCOUNT_A)
+            )
+        ).rejects.toThrow('shipment_not_found');
+    });
+
+    // Defense-in-depth at the orchestrator: a pending downstream
+    // route_chain hop must block the action even if status /
+    // delivery_type / current-control all line up. Mirrors the resolver
+    // assertion above; pins both ends of the predicate.
+    it('rejects when a pending downstream route_chain hop still exists (defense-in-depth)', async () => {
+        setup({
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: ACCOUNT_OTHER, status: 'pending', received_at: null },
+                ],
+            },
+        });
+        await expect(
+            shipmentsService.performConfirmDeliveryAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ACCOUNT_A)
+            )
+        ).rejects.toThrow('shipment_confirm_delivery_not_eligible');
+    });
+
+    it('rejects when current_holder is missing (action-specific error key — does not leak transfer/report keys)', async () => {
+        setup({ current_holder: null });
+        let captured;
+        try {
+            await shipmentsService.performConfirmDeliveryAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ACCOUNT_A)
+            );
+        } catch (err) {
+            captured = err;
+        }
+        expect(captured).toBeDefined();
+        expect(captured.message).not.toBe('shipment_transfer_to_account_not_eligible');
+        expect(captured.message).not.toBe('shipment_report_delivered_not_eligible');
+        expect(captured.message).toBe('shipment_confirm_delivery_not_eligible');
+    });
+});

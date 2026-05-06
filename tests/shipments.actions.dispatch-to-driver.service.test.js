@@ -720,11 +720,18 @@ describe('dispatch_to_driver — pickup_location collection state', () => {
         expect(action?.key).toBe('dispatch_to_driver');
     });
 
-    it('pickup_location with status already projected as ready_for_pickup also returns null', () => {
+    it('pickup_location with status already projected as ready_for_pickup never surfaces dispatch_to_driver', () => {
+        // Pre-Slice-2 this returned null; Slice 2 now correctly surfaces
+        // confirm_collection for own-network admin/ops on this exact
+        // shape. Dispatch_to_driver remains correctly excluded — the
+        // dispatch resolver/orchestrator scope guard is what this test
+        // suite is asserting; the cascade can return the right
+        // collection action instead.
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildBFinalReceivedShipment({ current_status: 'ready_for_pickup' }),
             ...adminContext(ACCOUNT_B),
         });
-        expect(action).toBeNull();
+        expect(action?.key).not.toBe('dispatch_to_driver');
+        expect(action?.key).toBe('confirm_collection');
     });
 });

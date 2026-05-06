@@ -1747,6 +1747,122 @@ async function performDispatchToDriverAction(req, res) {
     }
 }
 
+// Slice 1 own-network terminal action handler. Server-derived event
+// payload (`delivered` to a recipient to_holder) and the same
+// { event, shipment_projection } envelope as the other action endpoints.
+const SHIPMENT_CONFIRM_DELIVERY_ERROR_KEY_MAP = {
+    shipment_confirm_delivery_not_eligible: messageKeys.validation.shipmentConfirmDeliveryNotEligible,
+    shipment_confirm_delivery_role_invalid: messageKeys.validation.shipmentConfirmDeliveryRoleInvalid,
+    shipment_action_payload_invalid: messageKeys.validation.shipmentActionPayloadInvalid,
+    shipment_action_field_not_allowed: messageKeys.validation.shipmentActionFieldNotAllowed,
+};
+
+function resolveConfirmDeliveryActionStatus(error) {
+    if (error.message === 'shipment_not_found') return 404;
+    if (error.message === 'shipment_event_no_standing') return 403;
+    if (error.message === 'shipment_confirm_delivery_role_invalid') return 403;
+    if (error.message === 'shipment_event_sequence_conflict') return 409;
+    return 400;
+}
+
+async function performConfirmDeliveryAction(req, res) {
+    try {
+        const { id } = req.params;
+        const initiated_by_user_id = req.user?.user_id;
+
+        const { event, projection } = await shipmentsService.performConfirmDeliveryAction(
+            id,
+            req.body || {},
+            {
+                account: req.account,
+                user: req.user,
+                userRoles: req.userRoles,
+                activeMembership: req.activeMembership,
+                initiated_by_user_id,
+            }
+        );
+
+        return res.status(201).json({
+            message_key: messageKeys.success.shipmentEventRecorded,
+            message: mapReadableMessage(messageKeys.success.shipmentEventRecorded),
+            data: {
+                event: formatShipmentEventEnvelope(event),
+                shipment_projection: formatShipmentProjectionEnvelope(projection),
+            },
+        });
+    } catch (error) {
+        const mappedKey = SHIPMENT_CONFIRM_DELIVERY_ERROR_KEY_MAP[error.message]
+            || SHIPMENT_EVENT_ERROR_KEY_MAP[error.message]
+            || messageKeys.validation.shipmentOperationFailed;
+        const status = resolveConfirmDeliveryActionStatus(error);
+        return res.status(status).json({
+            message_key: mappedKey,
+            message: mapReadableMessage(mappedKey),
+        });
+    }
+}
+
+// Slice 2 own-network terminal action handler. Server-derived event
+// payload (`delivered` to a recipient to_holder) and the same
+// { event, shipment_projection } envelope as the other action endpoints.
+//
+// Status mapping for shipment_confirm_collection_location_invalid is
+// 400, mirroring the create-time pickup_location_account_mismatch /
+// pickup_location_inactive precedent — these are client-visible
+// shipment-state issues, not authorization failures.
+const SHIPMENT_CONFIRM_COLLECTION_ERROR_KEY_MAP = {
+    shipment_confirm_collection_not_eligible: messageKeys.validation.shipmentConfirmCollectionNotEligible,
+    shipment_confirm_collection_role_invalid: messageKeys.validation.shipmentConfirmCollectionRoleInvalid,
+    shipment_confirm_collection_location_invalid: messageKeys.validation.shipmentConfirmCollectionLocationInvalid,
+    shipment_action_payload_invalid: messageKeys.validation.shipmentActionPayloadInvalid,
+    shipment_action_field_not_allowed: messageKeys.validation.shipmentActionFieldNotAllowed,
+};
+
+function resolveConfirmCollectionActionStatus(error) {
+    if (error.message === 'shipment_not_found') return 404;
+    if (error.message === 'shipment_event_no_standing') return 403;
+    if (error.message === 'shipment_confirm_collection_role_invalid') return 403;
+    if (error.message === 'shipment_event_sequence_conflict') return 409;
+    return 400;
+}
+
+async function performConfirmCollectionAction(req, res) {
+    try {
+        const { id } = req.params;
+        const initiated_by_user_id = req.user?.user_id;
+
+        const { event, projection } = await shipmentsService.performConfirmCollectionAction(
+            id,
+            req.body || {},
+            {
+                account: req.account,
+                user: req.user,
+                userRoles: req.userRoles,
+                activeMembership: req.activeMembership,
+                initiated_by_user_id,
+            }
+        );
+
+        return res.status(201).json({
+            message_key: messageKeys.success.shipmentEventRecorded,
+            message: mapReadableMessage(messageKeys.success.shipmentEventRecorded),
+            data: {
+                event: formatShipmentEventEnvelope(event),
+                shipment_projection: formatShipmentProjectionEnvelope(projection),
+            },
+        });
+    } catch (error) {
+        const mappedKey = SHIPMENT_CONFIRM_COLLECTION_ERROR_KEY_MAP[error.message]
+            || SHIPMENT_EVENT_ERROR_KEY_MAP[error.message]
+            || messageKeys.validation.shipmentOperationFailed;
+        const status = resolveConfirmCollectionActionStatus(error);
+        return res.status(status).json({
+            message_key: mappedKey,
+            message: mapReadableMessage(mappedKey),
+        });
+    }
+}
+
 async function recordShipmentEvent(req, res) {
     try {
         const { id } = req.params;
@@ -1809,5 +1925,7 @@ module.exports = {
     performReportHandoverAction,
     performTransferToPartnerAction,
     performDispatchToDriverAction,
+    performConfirmDeliveryAction,
+    performConfirmCollectionAction,
     recordShipmentEvent,
 };

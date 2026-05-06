@@ -641,11 +641,17 @@ describe('GET /shipments/:id/view — pickup_location ready_for_pickup (Ready fo
         });
     });
 
-    it('returns next_action: null (recipient collection is deferred)', async () => {
+    it('B admin now sees confirm_collection (Slice 2 — recipient collection by admin/ops is supported)', async () => {
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
 
         expect(response.status).toBe(200);
-        expect(response.body.data.next_action).toBeNull();
+        expect(response.body.data.next_action).toEqual({
+            key: 'confirm_collection',
+            label: 'Confirm Collection',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-collection`,
+            method: 'POST',
+            requires: [],
+        });
     });
 });
 
@@ -855,5 +861,330 @@ describe('GET /shipments/:id/view — recipient/sender holder display_name resol
             type: { key: 'holder.sender', label: 'Sender' },
             display_name: 'Anwar LLC',
         }));
+    });
+});
+
+// Slice 1 own-network terminal action — confirm_delivery surfaces in the
+// detail view for the to_address own-network out_for_delivery shape. The
+// resolver gates: admin/ops always; current driver when
+// current_holder.user_id === auth user; same-account non-holder driver
+// returns null; unrelated account returns null. Pickup_location must NOT
+// surface confirm_delivery.
+describe('GET /shipments/:id/view — confirm_delivery (own-network to_address)', () => {
+    const app = buildApp();
+    const DRIVER_USER_ID = '507f1f77bcf86cd799439011'; // matches auth middleware mock
+    const OTHER_DRIVER_USER_ID = '507f1f77bcf86cd799439055';
+
+    function setAccountAAdminContext() {
+        mockAccountContext = {
+            account: { _id: ACCOUNT_A, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'admin' },
+            userRoles: [],
+        };
+    }
+
+    function setAccountAOperationsContext() {
+        mockAccountContext = {
+            account: { _id: ACCOUNT_A, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439503', role: 'operations' },
+            userRoles: [],
+        };
+    }
+
+    function setAccountADriverContext({ controllingAccountId = ACCOUNT_A } = {}) {
+        mockAccountContext = {
+            account: { _id: ACCOUNT_A, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439502', role: 'driver' },
+            userRoles: [
+                {
+                    user_id: DRIVER_USER_ID,
+                    account_id: controllingAccountId,
+                    role: 'driver',
+                    is_active: true,
+                    is_deleted: false,
+                },
+            ],
+        };
+    }
+
+    function buildOwnNetworkOutForDeliveryShipment(overrides = {}) {
+        return {
+            _id: SHIPMENT_ID,
+            tracking_id: '123456789020',
+            package_count: 1,
+            sender: { name: 'Sender', phone: '+963900111222' },
+            recipient: { name: 'Recipient', phone: '+963900333444' },
+            from_city_id: '507f1f77bcf86cd799439020',
+            to_city_id: '507f1f77bcf86cd799439021',
+            delivery_type: 'to_address',
+            handover_method: null,
+            is_cod: false,
+            cod_amount: 0,
+            fulfillment_type: 'network',
+            current_status: 'out_for_delivery',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_A,
+            current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date('2026-05-04T01:00:00Z') },
+            route_chain: { hops: [] },
+            partner_id: null,
+            pickup_location_id: null,
+            last_event_at: new Date('2026-05-04T01:00:00Z'),
+            created_at: new Date('2026-05-04T00:00:00Z'),
+            updated_at: new Date('2026-05-04T01:00:00Z'),
+            ...overrides,
+        };
+    }
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
+        destinationsRepository.findById.mockResolvedValue({ name: 'City', name_ar: 'City AR' });
+        accountsRepository.findById.mockImplementation(async (id) => ({
+            _id: id,
+            name: `Account ${String(id).slice(-3)}`,
+        }));
+    });
+
+    it('A admin sees Confirm Delivery (no requires)', async () => {
+        setAccountAAdminContext();
+        shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkOutForDeliveryShipment());
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toEqual({
+            key: 'confirm_delivery',
+            label: 'Confirm Delivery',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
+            method: 'POST',
+            requires: [],
+        });
+        expect(response.body.data.available_actions).toBeUndefined();
+    });
+
+    it('A operations sees Confirm Delivery', async () => {
+        setAccountAOperationsContext();
+        shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkOutForDeliveryShipment());
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action?.key).toBe('confirm_delivery');
+    });
+
+    it('current driver (current_holder.user_id === auth user) sees Confirm Delivery', async () => {
+        setAccountADriverContext();
+        shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkOutForDeliveryShipment());
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toEqual({
+            key: 'confirm_delivery',
+            label: 'Confirm Delivery',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
+            method: 'POST',
+            requires: [],
+        });
+    });
+
+    it('same-account non-holder driver sees null next_action', async () => {
+        setAccountADriverContext();
+        shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkOutForDeliveryShipment({
+            current_holder: { holder_type: 'driver', user_id: OTHER_DRIVER_USER_ID, acquired_at: new Date() },
+        }));
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toBeNull();
+    });
+
+    it('unrelated account receives 404 (no standing — strict-standing gate fires)', async () => {
+        // ACCOUNT_C is not origin, not current, and not in route_chain.
+        // The detail view's standing gate returns 404 with no payload.
+        mockAccountContext = {
+            account: { _id: ACCOUNT_C, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'admin' },
+            userRoles: [],
+        };
+        shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkOutForDeliveryShipment());
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(404);
+    });
+
+    it('pickup_location out_for_delivery does NOT surface confirm_delivery', async () => {
+        setAccountAAdminContext();
+        shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkOutForDeliveryShipment({
+            delivery_type: 'pickup_location',
+        }));
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action?.key).not.toBe('confirm_delivery');
+    });
+});
+
+// Slice 2 own-network terminal action — confirm_collection surfaces in
+// the detail view for the pickup_location own-network ready_for_pickup
+// shape. Admin/ops only; drivers receive null in this slice.
+// Confirm_delivery never surfaces for this branch.
+describe('GET /shipments/:id/view — confirm_collection (own-network pickup_location)', () => {
+    const app = buildApp();
+    const PICKUP_LOCATION_ID = '507f1f77bcf86cd799439040';
+
+    function setAccountAAdminContext() {
+        mockAccountContext = {
+            account: { _id: ACCOUNT_A, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'admin' },
+            userRoles: [],
+        };
+    }
+
+    function setAccountAOperationsContext() {
+        mockAccountContext = {
+            account: { _id: ACCOUNT_A, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439503', role: 'operations' },
+            userRoles: [],
+        };
+    }
+
+    function setAccountADriverContext() {
+        mockAccountContext = {
+            account: { _id: ACCOUNT_A, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439502', role: 'driver' },
+            userRoles: [
+                {
+                    user_id: '507f1f77bcf86cd799439011',
+                    account_id: ACCOUNT_A,
+                    role: 'driver',
+                    is_active: true,
+                    is_deleted: false,
+                },
+            ],
+        };
+    }
+
+    function buildOwnNetworkReadyForPickupShipment(overrides = {}) {
+        return {
+            _id: SHIPMENT_ID,
+            tracking_id: '123456789021',
+            package_count: 1,
+            sender: { name: 'Sender', phone: '+963900111222' },
+            recipient: { name: 'Recipient', phone: '+963900333444' },
+            from_city_id: '507f1f77bcf86cd799439020',
+            to_city_id: '507f1f77bcf86cd799439021',
+            delivery_type: 'pickup_location',
+            handover_method: null,
+            is_cod: false,
+            cod_amount: 0,
+            fulfillment_type: 'network',
+            current_status: 'ready_for_pickup',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_A,
+            current_holder: { holder_type: 'account', account_id: ACCOUNT_A, acquired_at: new Date('2026-05-05T01:00:00Z') },
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: ACCOUNT_A, status: 'active', received_at: new Date('2026-05-05T01:00:00Z') },
+                ],
+            },
+            partner_id: null,
+            pickup_location_id: PICKUP_LOCATION_ID,
+            last_event_at: new Date('2026-05-05T01:00:00Z'),
+            created_at: new Date('2026-05-05T00:00:00Z'),
+            updated_at: new Date('2026-05-05T01:00:00Z'),
+            ...overrides,
+        };
+    }
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
+        destinationsRepository.findById.mockResolvedValue({ name: 'City', name_ar: 'City AR' });
+        accountsRepository.findById.mockImplementation(async (id) => ({
+            _id: id,
+            name: `Account ${String(id).slice(-3)}`,
+        }));
+    });
+
+    it('A admin sees Confirm Collection (no requires)', async () => {
+        setAccountAAdminContext();
+        shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkReadyForPickupShipment());
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toEqual({
+            key: 'confirm_collection',
+            label: 'Confirm Collection',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-collection`,
+            method: 'POST',
+            requires: [],
+        });
+        expect(response.body.data.available_actions).toBeUndefined();
+    });
+
+    it('A operations sees Confirm Collection', async () => {
+        setAccountAOperationsContext();
+        shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkReadyForPickupShipment());
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action?.key).toBe('confirm_collection');
+    });
+
+    it('driver receives null next_action (driver collection confirmation is deferred in Slice 2)', async () => {
+        setAccountADriverContext();
+        shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkReadyForPickupShipment());
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toBeNull();
+    });
+
+    it('unrelated account receives 404 (no standing — strict-standing gate fires)', async () => {
+        // ACCOUNT_C is not origin, not current, and not in route_chain.
+        mockAccountContext = {
+            account: { _id: ACCOUNT_C, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'admin' },
+            userRoles: [],
+        };
+        shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkReadyForPickupShipment());
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(404);
+    });
+
+    it('to_address out_for_delivery still receives confirm_delivery from Slice 1, never confirm_collection (branch separation)', async () => {
+        setAccountAAdminContext();
+        shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkReadyForPickupShipment({
+            delivery_type: 'to_address',
+            current_status: 'out_for_delivery',
+            current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439055', acquired_at: new Date() },
+            route_chain: { hops: [] },
+            pickup_location_id: null,
+        }));
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action?.key).toBe('confirm_delivery');
+        expect(response.body.data.next_action?.key).not.toBe('confirm_collection');
+    });
+
+    it('pickup_location ready_for_pickup never surfaces confirm_delivery (branch separation)', async () => {
+        setAccountAAdminContext();
+        shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkReadyForPickupShipment());
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action?.key).not.toBe('confirm_delivery');
     });
 });

@@ -325,6 +325,109 @@ router.post(
 
 /**
  * @swagger
+ * /shipments/{id}/actions/confirm-delivery:
+ *   post:
+ *     summary: Slice 1 own-network terminal action — current controller closes its own to-address shipment from out_for_delivery → delivered
+ *     description: |
+ *       Records a `delivered` event whose `to_holder` is `{ holder_type:
+ *       'recipient' }`. Confirmation derivation produces `'reported'`
+ *       (Phase 2A delivered rule — recipient has no auth/proof in the
+ *       current model). Projection still advances to
+ *       `current_status='delivered'` and `current_holder=recipient`.
+ *
+ *       Eligibility:
+ *       - Shipment exists and active account has standing.
+ *       - Active account === current_account_id.
+ *       - `current_status === 'out_for_delivery'`.
+ *       - `delivery_type === 'to_address'`.
+ *
+ *       Authority:
+ *       - Admin / operations: empty body.
+ *       - Driver: empty body AND driver must be the current holder
+ *         (`shipment.current_holder.user_id === req.user.user_id`). A
+ *         driver who is not the current holder cannot close someone
+ *         else's delivery.
+ *
+ *       Strict non-mutation rules:
+ *       - `route_chain` is NOT touched.
+ *       - `current_account_id` is NOT moved (recipient holder is
+ *         non-account).
+ *
+ *       This is a normal in-network action; it is NOT an alias / wrapper /
+ *       reuse of `report_delivered` / `report_handover`, and the
+ *       operator-only `POST /shipments/{id}/events` route is NOT widened.
+ *     tags: [Shipments]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.post(
+    '/:id/actions/confirm-delivery',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations', 'driver']),
+    accountCustodyActionValidation,
+    validateRequest,
+    shipmentsController.performConfirmDeliveryAction
+);
+
+/**
+ * @swagger
+ * /shipments/{id}/actions/confirm-collection:
+ *   post:
+ *     summary: Slice 2 own-network terminal action — current controller closes its own pickup-location shipment from ready_for_pickup → delivered
+ *     description: |
+ *       Records a `delivered` event whose `to_holder` is `{ holder_type:
+ *       'recipient' }`. Confirmation derivation produces `'reported'`
+ *       (Phase 2A delivered rule — recipient has no auth/proof in the
+ *       current model). Projection still advances to
+ *       `current_status='delivered'` and `current_holder=recipient`.
+ *
+ *       Eligibility:
+ *       - Shipment exists and active account has standing.
+ *       - Active account === current_account_id.
+ *       - `current_status === 'ready_for_pickup'`.
+ *       - `delivery_type === 'pickup_location'`.
+ *       - No pending downstream account hop.
+ *
+ *       Authority:
+ *       - Admin / operations only. Drivers cannot perform
+ *         confirm_collection in this slice — driver collection
+ *         confirmation is deferred. The route gate enforces this; the
+ *         orchestrator re-checks for defense in depth.
+ *
+ *       Defense-in-depth location ownership:
+ *       - When `pickup_location_id` is set, the location must belong to
+ *         the active account and be active.
+ *       - When `current_holder` is a location holder, the holder
+ *         location must also belong to the active account.
+ *       - The body is empty for both admin and operations actors;
+ *         clients cannot supply a location id.
+ *
+ *       Strict non-mutation rules:
+ *       - `route_chain` is NOT touched.
+ *       - `current_account_id` is NOT moved (recipient holder is
+ *         non-account).
+ *
+ *       This is a normal in-network action; it is NOT an alias / wrapper /
+ *       reuse of `report_delivered` / `report_handover` / `confirm_delivery`,
+ *       and the operator-only `POST /shipments/{id}/events` route is NOT
+ *       widened.
+ *     tags: [Shipments]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.post(
+    '/:id/actions/confirm-collection',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations']),
+    accountCustodyActionValidation,
+    validateRequest,
+    shipmentsController.performConfirmCollectionAction
+);
+
+/**
+ * @swagger
  * /shipments/by-tracking/{tracking_id}/scanner-result:
  *   get:
  *     summary: Scanner-result envelope for a tracking ID

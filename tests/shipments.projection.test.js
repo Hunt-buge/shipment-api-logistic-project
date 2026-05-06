@@ -716,6 +716,76 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             const projection = projectShipment({ shipment, events });
             expect(projection.current_account_id).toBe(ORIGIN_ACCOUNT_ID);
         });
+
+        // Slice 2 own-network terminal action: confirm_collection records
+        // a `delivered` event from a pickup_location shipment in
+        // ready_for_pickup. Even when current_account_id has moved to
+        // the receiver/final-pickup-location account, the delivered
+        // event must preserve that current_account_id and move
+        // current_holder to the recipient. Pins the projection contract
+        // Slice 2 depends on for the pickup-location collection path.
+        it('own-network pickup-location delivered from ready_for_pickup preserves current_account_id and sets current_holder to recipient', () => {
+            const PICKUP_ACCOUNT_ID = HANDOFF_ACCOUNT_ID;
+            const PICKUP_ACCOUNT_HOLDER = { holder_type: 'account', account_id: PICKUP_ACCOUNT_ID };
+            const shipment = buildShipment({
+                delivery_type: 'pickup_location',
+                origin_account_id: ORIGIN_ACCOUNT_ID,
+                current_account_id: PICKUP_ACCOUNT_ID,
+                current_status: 'ready_for_pickup',
+                current_holder: PICKUP_ACCOUNT_HOLDER,
+                route_chain: {
+                    hops: [{ index: 0, account_id: PICKUP_ACCOUNT_ID, status: 'active', received_at: T2 }],
+                },
+            });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'transferred', from_holder: ORIGIN_ACCOUNT_HOLDER, to_holder: PICKUP_ACCOUNT_HOLDER, created_at: T1 }),
+                buildEvent({
+                    sequence_no: 3,
+                    event_type: 'delivered',
+                    from_holder: PICKUP_ACCOUNT_HOLDER,
+                    to_holder: RECIPIENT_HOLDER,
+                    created_at: T2,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_status).toBe('delivered');
+            expect(projection.current_holder).toMatchObject(RECIPIENT_HOLDER);
+            expect(projection.current_account_id).toBe(PICKUP_ACCOUNT_ID);
+        });
+
+        // Slice 1 own-network terminal action: confirm_delivery records a
+        // `delivered` event whose to_holder is the recipient. The
+        // projection contract this slice depends on is that, even when
+        // the active account is the same as origin and current
+        // (own-network), a delivered event preserves current_account_id
+        // and moves current_holder to the recipient holder. This is the
+        // explicit "own-network preserves current_account_id" pin.
+        it('own-network delivered (origin === current === A) preserves current_account_id and sets current_holder to recipient', () => {
+            const shipment = buildShipment({
+                origin_account_id: ORIGIN_ACCOUNT_ID,
+                current_account_id: ORIGIN_ACCOUNT_ID,
+                current_status: 'out_for_delivery',
+                current_holder: DRIVER_HOLDER,
+                route_chain: { hops: [] },
+            });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'picked_up', to_holder: DRIVER_HOLDER, created_at: T1 }),
+                buildEvent({ sequence_no: 3, event_type: 'out_for_delivery', to_holder: DRIVER_HOLDER, created_at: T2 }),
+                buildEvent({
+                    sequence_no: 4,
+                    event_type: 'delivered',
+                    from_holder: DRIVER_HOLDER,
+                    to_holder: RECIPIENT_HOLDER,
+                    created_at: T3,
+                }),
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_status).toBe('delivered');
+            expect(projection.current_holder).toMatchObject(RECIPIENT_HOLDER);
+            expect(projection.current_account_id).toBe(ORIGIN_ACCOUNT_ID);
+        });
     });
 
     describe('full happy-path lifecycle', () => {

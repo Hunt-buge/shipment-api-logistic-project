@@ -2129,6 +2129,17 @@ function resolveShipmentNextAction({ shipment, account, user, userRoles, activeM
     //                              excludes the partner-handoff and
     //                              pending-account-hop shapes so the
     //                              upstream branches always own those)
+    //   8. confirm_delivery       (current controller closes its own
+    //                              to-address own-network shipment from
+    //                              out_for_delivery → delivered; predicate
+    //                              is status-disjoint with dispatch so the
+    //                              two never collide)
+    //   9. confirm_collection     (current controller closes its own
+    //                              pickup-location own-network shipment
+    //                              from ready_for_pickup → delivered;
+    //                              predicate is status-disjoint AND
+    //                              delivery_type-disjoint with
+    //                              confirm_delivery)
     // Only one next_action is emitted. Receive ranks above the report
     // actions because confirming inbound receipt or accepting a pending hop
     // is always the receiver's preferred path. Report-handover ranks above
@@ -2178,6 +2189,24 @@ function resolveShipmentNextAction({ shipment, account, user, userRoles, activeM
         shipmentId,
     });
     if (dispatch) return dispatch;
+
+    const confirmDelivery = resolveConfirmDeliveryNextAction({
+        shipment,
+        account,
+        user,
+        userRoles,
+        role,
+        shipmentId,
+    });
+    if (confirmDelivery) return confirmDelivery;
+
+    const confirmCollection = resolveConfirmCollectionNextAction({
+        shipment,
+        account,
+        role,
+        shipmentId,
+    });
+    if (confirmCollection) return confirmCollection;
 
     return null;
 }
@@ -2656,6 +2685,117 @@ function resolveDispatchToDriverNextAction({ shipment, account, user, userRoles,
     }
 
     return null;
+}
+
+// Slice 1 own-network terminal action: confirm_delivery for to_address
+// shipments. The active account is the current controlling account and
+// the shipment is in out_for_delivery. This is the normal in-network
+// terminal step, NOT an escape hatch — it does not reuse, alias, wrap,
+// or depend on report_delivered / report_handover / operator /events.
+//
+// Predicate is current-control based, not accepted-custody-history based:
+//   - status === 'out_for_delivery'
+//   - delivery_type === 'to_address' (pickup_location uses ready_for_pickup
+//     and a future collection action; never confirm_delivery)
+//   - active account === current_account_id (current controller)
+//   - no pending downstream account hop (defense in depth — by the time
+//     a shipment is out_for_delivery for an own-network to_address flow,
+//     the route_chain shape is already exhausted; this clause guarantees
+//     the predicate never surfaces while the chain expects a downstream
+//     receiver)
+function isConfirmDeliveryEligible(shipment, accountId) {
+    if (!shipment || !accountId) return false;
+    if (shipment.current_status !== 'out_for_delivery') return false;
+    if (shipment.delivery_type !== 'to_address') return false;
+    if (!isCurrentControllingAccount(shipment, accountId)) return false;
+    if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
+    return true;
+}
+
+function resolveConfirmDeliveryNextAction({ shipment, account, user, role, shipmentId }) {
+    if (!isConfirmDeliveryEligible(shipment, account._id)) return null;
+
+    const endpoint = `/shipments/${shipmentId}/actions/confirm-delivery`;
+
+    if (role === 'admin' || role === 'operations') {
+        return {
+            key: 'confirm_delivery',
+            label: 'Confirm Delivery',
+            endpoint,
+            method: 'POST',
+            requires: [],
+        };
+    }
+
+    if (role === 'driver') {
+        if (!user || !user.user_id) return null;
+        // Driver-specific gate: driver must be the current holder. The
+        // current_holder snapshot is the only audit trail for the
+        // delivering driver — admin/ops do not need driver_user_id and
+        // a non-holder driver must not be able to close someone else's
+        // delivery.
+        const holderUserId = shipment.current_holder?.user_id
+            ? String(shipment.current_holder.user_id)
+            : null;
+        if (!holderUserId || holderUserId !== String(user.user_id)) return null;
+        return {
+            key: 'confirm_delivery',
+            label: 'Confirm Delivery',
+            endpoint,
+            method: 'POST',
+            requires: [],
+        };
+    }
+
+    return null;
+}
+
+// Slice 2 own-network terminal action: confirm_collection for
+// pickup_location shipments already in ready_for_pickup. Symmetric with
+// Slice 1's confirm_delivery but covers the recipient-collection branch
+// instead of the to-address last-mile branch. The two predicates are
+// status-disjoint (out_for_delivery vs ready_for_pickup) AND
+// delivery_type-disjoint (to_address vs pickup_location), so the
+// cascade never has to choose between them.
+//
+// Predicate is current-control based, not accepted-custody-history based:
+//   - status === 'ready_for_pickup'
+//   - delivery_type === 'pickup_location'
+//   - active account === current_account_id (current controller)
+//   - no pending downstream account hop (defense in depth — the
+//     ready_for_pickup auto-transition only fires when projection lands
+//     a transferred event on the FINAL non-cancelled hop, so this clause
+//     is structurally always true at that point; the explicit guard
+//     prevents a misaligned route_chain from ever surfacing the
+//     terminal action prematurely)
+//
+// Note: location ownership (pickup_location_id and current_holder
+// location holder, where applicable) is enforced at the orchestrator,
+// not at the sync resolver, because it requires a server-side lookup
+// against the locations repository.
+function isConfirmCollectionEligible(shipment, accountId) {
+    if (!shipment || !accountId) return false;
+    if (shipment.current_status !== 'ready_for_pickup') return false;
+    if (shipment.delivery_type !== 'pickup_location') return false;
+    if (!isCurrentControllingAccount(shipment, accountId)) return false;
+    if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
+    return true;
+}
+
+// Slice 2 driver gate: drivers do not perform confirm_collection in
+// Slice 2. The collection branch is admin/ops only — see Slice 2
+// builder prompt §"Eligibility" and §"next_action resolver".
+function resolveConfirmCollectionNextAction({ shipment, account, role, shipmentId }) {
+    if (role !== 'admin' && role !== 'operations') return null;
+    if (!isConfirmCollectionEligible(shipment, account._id)) return null;
+
+    return {
+        key: 'confirm_collection',
+        label: 'Confirm Collection',
+        endpoint: `/shipments/${shipmentId}/actions/confirm-collection`,
+        method: 'POST',
+        requires: [],
+    };
 }
 
 // ------------------------------------------------------------------
@@ -3416,6 +3556,210 @@ async function performDispatchToDriverAction(shipmentId, payload, context = {}) 
     );
 }
 
+// Slice 1 own-network terminal action: confirm_delivery. Records a
+// `delivered` event whose to_holder is the recipient. Confirmation
+// derivation produces `'reported'` (Phase 2A delivered rule — recipient
+// has no auth/proof in the current model). Projection still advances to
+// current_status='delivered' and current_holder={holder_type:'recipient'}.
+//
+// Strict non-mutation rules (mirrors the dispatch action):
+//   - route_chain is NOT touched (the to_address own-network terminal
+//     step is not a route advancement).
+//   - current_account_id is NOT moved (recipient holder is non-account,
+//     so projection's applyAccountResponsibility is a no-op).
+//
+// Authority rules:
+//   - admin/operations: empty body.
+//   - driver: empty body AND driver must be the current holder
+//     (shipment.current_holder.user_id === authenticated user). A driver
+//     who is not the current holder cannot close someone else's
+//     delivery.
+async function performConfirmDeliveryAction(shipmentId, payload, context = {}) {
+    if (!shipmentId) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const account = context.account;
+    const user = context.user;
+    const activeMembership = context.activeMembership;
+    const initiated_by_user_id = context.initiated_by_user_id || user?.user_id;
+
+    if (!account || !account._id) {
+        throw new Error('shipment_event_no_standing');
+    }
+    if (!initiated_by_user_id) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const role = activeMembership?.role;
+    if (role !== 'admin' && role !== 'operations' && role !== 'driver') {
+        throw new Error('shipment_confirm_delivery_role_invalid');
+    }
+
+    rejectIfActionPayloadHasFields(payload, 'shipment_action_field_not_allowed');
+
+    const shipment = await shipmentsRepository.findById(shipmentId);
+    if (!shipment) {
+        throw new Error('shipment_not_found');
+    }
+
+    if (!hasAccountStanding(shipment, account._id)) {
+        throw new Error('shipment_event_no_standing');
+    }
+
+    if (!isConfirmDeliveryEligible(shipment, account._id)) {
+        throw new Error('shipment_confirm_delivery_not_eligible');
+    }
+
+    if (role === 'driver') {
+        // Re-check at the orchestrator: a crafted submit by a driver who
+        // is not the current holder must not sneak past the resolver
+        // gate. The resolver controls visibility only; the orchestrator
+        // is the authoritative authority gate.
+        const holderUserId = shipment.current_holder?.user_id
+            ? String(shipment.current_holder.user_id)
+            : null;
+        if (!holderUserId || holderUserId !== String(user.user_id)) {
+            throw new Error('shipment_confirm_delivery_role_invalid');
+        }
+    }
+
+    const fromHolder = buildHolderSnapshotOrThrow(
+        shipment.current_holder,
+        'shipment_confirm_delivery_not_eligible'
+    );
+    const toHolder = { holder_type: 'recipient' };
+
+    return module.exports.recordShipmentEvent(
+        shipmentId,
+        {
+            event_type: 'delivered',
+            from_holder: fromHolder,
+            to_holder: toHolder,
+        },
+        { account, user, initiated_by_user_id }
+    );
+}
+
+// Slice 2 own-network terminal action: confirm_collection. Records a
+// `delivered` event whose to_holder is the recipient. Confirmation
+// derivation produces `'reported'` (Phase 2A delivered rule — recipient
+// has no auth/proof in the current model). Projection still advances to
+// current_status='delivered' and current_holder={holder_type:'recipient'}.
+//
+// Strict non-mutation rules (mirrors Slice 1):
+//   - route_chain is NOT touched.
+//   - current_account_id is NOT moved (recipient holder is non-account).
+//
+// Authority rules:
+//   - admin/operations: empty body.
+//   - driver: rejected. Slice 2 does not implement driver collection
+//     confirmation. The role gate at the route handles the route layer;
+//     the orchestrator re-checks for defense-in-depth.
+//
+// Defense-in-depth location ownership: when the shipment carries a
+// pickup_location_id, the location must belong to the active account
+// and be active. When current_holder is a location holder, the holder
+// location must also belong to the active account. Mirrors the create-
+// time validateCreatePickupLocation pattern. Client cannot supply a
+// location id — there is no body field for it.
+async function performConfirmCollectionAction(shipmentId, payload, context = {}) {
+    if (!shipmentId) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const account = context.account;
+    const user = context.user;
+    const activeMembership = context.activeMembership;
+    const initiated_by_user_id = context.initiated_by_user_id || user?.user_id;
+
+    if (!account || !account._id) {
+        throw new Error('shipment_event_no_standing');
+    }
+    if (!initiated_by_user_id) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const role = activeMembership?.role;
+    if (role !== 'admin' && role !== 'operations') {
+        throw new Error('shipment_confirm_collection_role_invalid');
+    }
+
+    rejectIfActionPayloadHasFields(payload, 'shipment_action_field_not_allowed');
+
+    const shipment = await shipmentsRepository.findById(shipmentId);
+    if (!shipment) {
+        throw new Error('shipment_not_found');
+    }
+
+    if (!hasAccountStanding(shipment, account._id)) {
+        throw new Error('shipment_event_no_standing');
+    }
+
+    if (!isConfirmCollectionEligible(shipment, account._id)) {
+        throw new Error('shipment_confirm_collection_not_eligible');
+    }
+
+    const activeAccountId = String(account._id);
+
+    // Defense-in-depth: pickup_location_id must belong to the active
+    // account and be active. The create-time path enforces this, so a
+    // production shipment in ready_for_pickup with a stale or cross-
+    // account pickup_location_id is not expected — but the explicit
+    // check makes the contract auditable and protects against test
+    // fixtures or future create-flow regressions.
+    if (shipment.pickup_location_id) {
+        const pickupLocation = await locationsRepository.findById(shipment.pickup_location_id);
+        if (!pickupLocation) {
+            throw new Error('shipment_confirm_collection_location_invalid');
+        }
+        if (pickupLocation.is_active !== true) {
+            throw new Error('shipment_confirm_collection_location_invalid');
+        }
+        const pickupLocationAccountId = pickupLocation.account_id ? String(pickupLocation.account_id) : null;
+        if (!pickupLocationAccountId || pickupLocationAccountId !== activeAccountId) {
+            throw new Error('shipment_confirm_collection_location_invalid');
+        }
+    }
+
+    // Defense-in-depth: when current_holder is a location holder,
+    // require the holder location to belong to the active account too.
+    // Under V1 the ready_for_pickup auto-transition leaves
+    // current_holder as an account holder (the final receiver), so this
+    // branch is rarely hit; it covers any future projection refinement
+    // that moves current_holder to a location once the parcel is in the
+    // pickup-location facility.
+    if (shipment.current_holder?.holder_type === 'location' && shipment.current_holder.location_id) {
+        const holderLocation = await locationsRepository.findById(shipment.current_holder.location_id);
+        if (!holderLocation) {
+            throw new Error('shipment_confirm_collection_location_invalid');
+        }
+        if (holderLocation.is_active !== true) {
+            throw new Error('shipment_confirm_collection_location_invalid');
+        }
+        const holderLocationAccountId = holderLocation.account_id ? String(holderLocation.account_id) : null;
+        if (!holderLocationAccountId || holderLocationAccountId !== activeAccountId) {
+            throw new Error('shipment_confirm_collection_location_invalid');
+        }
+    }
+
+    const fromHolder = buildHolderSnapshotOrThrow(
+        shipment.current_holder,
+        'shipment_confirm_collection_not_eligible'
+    );
+    const toHolder = { holder_type: 'recipient' };
+
+    return module.exports.recordShipmentEvent(
+        shipmentId,
+        {
+            event_type: 'delivered',
+            from_holder: fromHolder,
+            to_holder: toHolder,
+        },
+        { account, user, initiated_by_user_id }
+    );
+}
+
 // ------------------------------------------------------------------
 // V3 Phase 2A — recordShipmentEvent
 // ------------------------------------------------------------------
@@ -3867,6 +4211,8 @@ module.exports = {
     performReportHandoverAction,
     performTransferToPartnerAction,
     performDispatchToDriverAction,
+    performConfirmDeliveryAction,
+    performConfirmCollectionAction,
     // exposed for focused testing of v3 Phase 2A1 derivation rules
     deriveConfirmationState,
     actorMatchesHolder,
