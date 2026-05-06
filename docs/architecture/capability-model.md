@@ -167,12 +167,20 @@ Example response:
     "membership": {
       "membership_id": "membership-id",
       "role": "driver",
-      "default_ship_from_city_id": "city-id",
-      "default_ship_from_city": {
-        "id": "city-id",
-        "name": "Damascus",
-        "name_ar": "Damascus",
-        "is_active": true
+      "default_location_id": "location-id",
+      "default_location": {
+        "id": "location-id",
+        "name": "Damascus Hub",
+        "name_ar": "Damascus Hub",
+        "is_active": true,
+        "destination_id": "city-id",
+        "destination": {
+          "id": "city-id",
+          "name": "Damascus",
+          "name_ar": "Damascus",
+          "type": "city",
+          "is_active": true
+        }
       }
     },
     "capabilities": {
