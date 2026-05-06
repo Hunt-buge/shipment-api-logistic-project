@@ -41,6 +41,13 @@ Working scratchpad for lifecycle/code smells noticed while building the canonica
   - pass a typed derivation source/value object rather than a naked override value.
 - Do not change during canonical-doc build unless explicitly scoped; document current truth first, then clean up separately.
 
+### Driver-select action payload allowlist gap
+
+- Current smell: `pickupActionValidation` and `dispatchToDriverActionValidation` validate optional `driver_user_id` but do not reject unrelated body fields the way empty-body action validators do.
+- Current mitigation: controllers pass only `driver_user_id` into the service, so extra fields are ignored rather than trusted.
+- Why it smells: the wire contract is less explicit than the docs/action model wants, and clients may think arbitrary fields are accepted.
+- Better cleanup direction: add top-level field allowlists for driver-select action bodies, with tests for unknown-field rejection, if the product contract should be strict.
+
 ### Deferred customer-account lifecycle
 
 - Current smell: the canonical shipment lifecycle doc can easily drift into describing customer-account lifecycle shapes even though that lifecycle is not implemented yet.
