@@ -100,10 +100,14 @@ beforeEach(() => {
 
 describe('POST /shipments/:id/actions/transfer-to-location', () => {
     function mockSuccess(confirmation = 'reported') {
+        // transfer_to_location closes out a pickup_location shipment to
+        // its predetermined collection point — projection moves to
+        // `ready_for_pickup` so admin/ops surface confirm_collection
+        // next.
         shipmentsService.performTransferToLocationAction.mockResolvedValue({
             event: { _id: 'evt_tl', event_type: 'transferred', confirmation_state: confirmation },
             projection: {
-                current_status: 'in_transit',
+                current_status: 'ready_for_pickup',
                 current_account_id: ACTIVE_ACCOUNT,
                 current_holder: { holder_type: 'location', location_id: LOCATION_ID, acquired_at: new Date('2026-05-06T02:00:00Z') },
                 last_event_at: new Date('2026-05-06T02:00:00Z'),
@@ -111,18 +115,18 @@ describe('POST /shipments/:id/actions/transfer-to-location', () => {
         });
     }
 
-    it('admin success — body { location_id } returns 201 with the event envelope', async () => {
+    it('admin success — empty body returns 201 with the event envelope (server derives target)', async () => {
         setAdminContext();
         mockSuccess('reported');
 
         const response = await request(app)
             .post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-location`)
-            .send({ location_id: LOCATION_ID });
+            .send({});
 
         expect(response.status).toBe(201);
         expect(response.body.data.event.event_type).toBe('transferred');
         expect(response.body.data.event.confirmation_state).toBe('reported');
-        expect(response.body.data.shipment_projection.current_status).toBe('in_transit');
+        expect(response.body.data.shipment_projection.current_status).toBe('ready_for_pickup');
         expect(response.body.data.shipment_projection.current_holder).toEqual(expect.objectContaining({
             holder_type: 'location',
             location_id: LOCATION_ID,
@@ -131,53 +135,40 @@ describe('POST /shipments/:id/actions/transfer-to-location', () => {
         expect(shipmentsService.performTransferToLocationAction).toHaveBeenCalledTimes(1);
     });
 
-    it('operations success — body { location_id } returns 201', async () => {
+    it('operations success — empty body returns 201', async () => {
         setOperationsContext();
         mockSuccess('confirmed');
 
         const response = await request(app)
             .post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-location`)
-            .send({ location_id: LOCATION_ID });
+            .send({});
 
         expect(response.status).toBe(201);
         expect(response.body.data.event.confirmation_state).toBe('confirmed');
         expect(shipmentsService.performTransferToLocationAction).toHaveBeenCalledTimes(1);
     });
 
-    it('current driver success — body { location_id } returns 201', async () => {
+    it('current driver success — empty body returns 201', async () => {
         setDriverContext();
         mockSuccess('reported');
 
         const response = await request(app)
             .post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-location`)
-            .send({ location_id: LOCATION_ID });
+            .send({});
 
         expect(response.status).toBe(201);
         expect(shipmentsService.performTransferToLocationAction).toHaveBeenCalledTimes(1);
     });
 
-    it('rejects missing location_id at the validator', async () => {
+    it('rejects a body that supplies location_id at the validator (clients never select a location)', async () => {
         setAdminContext();
         const response = await request(app)
             .post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-location`)
-            .send({});
+            .send({ location_id: LOCATION_ID });
 
         expect(response.status).toBe(400);
         expect(response.body.errors?.[0]?.message_key).toBe(
-            'validation.shipment_transfer_to_location_location_id_required'
-        );
-        expect(shipmentsService.performTransferToLocationAction).not.toHaveBeenCalled();
-    });
-
-    it('rejects an invalid location_id shape at the validator', async () => {
-        setAdminContext();
-        const response = await request(app)
-            .post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-location`)
-            .send({ location_id: 'not-an-id' });
-
-        expect(response.status).toBe(400);
-        expect(response.body.errors?.[0]?.message_key).toBe(
-            'validation.shipment_transfer_to_location_location_invalid'
+            'validation.shipment_action_field_not_allowed'
         );
         expect(shipmentsService.performTransferToLocationAction).not.toHaveBeenCalled();
     });
@@ -186,7 +177,7 @@ describe('POST /shipments/:id/actions/transfer-to-location', () => {
         setAdminContext();
         const response = await request(app)
             .post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-location`)
-            .send({ location_id: LOCATION_ID, driver_user_id: DRIVER_USER_ID });
+            .send({ driver_user_id: DRIVER_USER_ID });
 
         expect(response.status).toBe(400);
         expect(response.body.errors?.[0]?.message_key).toBe(
@@ -199,7 +190,7 @@ describe('POST /shipments/:id/actions/transfer-to-location', () => {
         setAdminContext();
         const response = await request(app)
             .post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-location`)
-            .send({ location_id: LOCATION_ID, from_location_id: '507f1f77bcf86cd799439041' });
+            .send({ from_location_id: '507f1f77bcf86cd799439041' });
 
         expect(response.status).toBe(400);
         expect(response.body.errors?.[0]?.message_key).toBe(
@@ -211,7 +202,7 @@ describe('POST /shipments/:id/actions/transfer-to-location', () => {
         setAdminContext();
         const response = await request(app)
             .post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-location`)
-            .send({ location_id: LOCATION_ID, account_id: '507f1f77bcf86cd799439999' });
+            .send({ account_id: '507f1f77bcf86cd799439999' });
 
         expect(response.status).toBe(400);
         expect(response.body.errors?.[0]?.message_key).toBe(
@@ -223,7 +214,7 @@ describe('POST /shipments/:id/actions/transfer-to-location', () => {
         setAdminContext();
         const response = await request(app)
             .post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-location`)
-            .send({ location_id: LOCATION_ID, proof_url: 'https://example.com/photo.jpg' });
+            .send({ proof_url: 'https://example.com/photo.jpg' });
 
         expect(response.status).toBe(400);
         expect(response.body.errors?.[0]?.message_key).toBe(
@@ -235,7 +226,7 @@ describe('POST /shipments/:id/actions/transfer-to-location', () => {
         setAdminContext();
         const response = await request(app)
             .post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-location`)
-            .send({ location_id: LOCATION_ID, notes: 'dropped at hub' });
+            .send({ notes: 'dropped at hub' });
 
         expect(response.status).toBe(400);
         expect(response.body.errors?.[0]?.message_key).toBe(
@@ -251,7 +242,7 @@ describe('POST /shipments/:id/actions/transfer-to-location', () => {
 
         const response = await request(app)
             .post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-location`)
-            .send({ location_id: LOCATION_ID });
+            .send({});
 
         expect(response.status).toBe(400);
         expect(response.body.message_key).toBe(
@@ -267,7 +258,7 @@ describe('POST /shipments/:id/actions/transfer-to-location', () => {
 
         const response = await request(app)
             .post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-location`)
-            .send({ location_id: LOCATION_ID });
+            .send({});
 
         expect(response.status).toBe(403);
         expect(response.body.message_key).toBe(
@@ -275,7 +266,7 @@ describe('POST /shipments/:id/actions/transfer-to-location', () => {
         );
     });
 
-    it('maps shipment_transfer_to_location_location_invalid to 400 (mirrors create-time pickup_location precedent)', async () => {
+    it('maps shipment_transfer_to_location_location_invalid to 400 (defense-in-depth on derived target)', async () => {
         setAdminContext();
         shipmentsService.performTransferToLocationAction.mockRejectedValueOnce(
             new Error('shipment_transfer_to_location_location_invalid')
@@ -283,7 +274,7 @@ describe('POST /shipments/:id/actions/transfer-to-location', () => {
 
         const response = await request(app)
             .post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-location`)
-            .send({ location_id: LOCATION_ID });
+            .send({});
 
         expect(response.status).toBe(400);
         expect(response.body.message_key).toBe(
@@ -299,7 +290,7 @@ describe('POST /shipments/:id/actions/transfer-to-location', () => {
 
         const response = await request(app)
             .post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-location`)
-            .send({ location_id: LOCATION_ID });
+            .send({});
 
         expect(response.status).toBe(403);
     });
@@ -312,7 +303,7 @@ describe('POST /shipments/:id/actions/transfer-to-location', () => {
 
         const response = await request(app)
             .post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-location`)
-            .send({ location_id: LOCATION_ID });
+            .send({});
 
         expect(response.status).toBe(404);
     });
@@ -325,7 +316,7 @@ describe('POST /shipments/:id/actions/transfer-to-location', () => {
 
         const response = await request(app)
             .post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-location`)
-            .send({ location_id: LOCATION_ID });
+            .send({});
 
         expect(response.status).toBe(409);
     });
@@ -334,7 +325,7 @@ describe('POST /shipments/:id/actions/transfer-to-location', () => {
         setAdminContext();
         const response = await request(app)
             .post('/shipments/not-an-id/actions/transfer-to-location')
-            .send({ location_id: LOCATION_ID });
+            .send({});
 
         expect(response.status).toBe(400);
         expect(shipmentsService.performTransferToLocationAction).not.toHaveBeenCalled();
@@ -346,7 +337,7 @@ describe('POST /shipments/:id/actions/transfer-to-location', () => {
 
         const response = await request(app)
             .post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-location`)
-            .send({ location_id: LOCATION_ID });
+            .send({});
 
         expect(response.status).toBe(403);
         expect(shipmentsService.performTransferToLocationAction).not.toHaveBeenCalled();

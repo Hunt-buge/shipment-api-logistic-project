@@ -2,6 +2,15 @@
 
 Date: 2026-05-05
 
+> **Implementation status (2026-05-06).** This remains the planning doc
+> for the Own-Network slices. The missing surfaces described below have
+> since been implemented in the existing v3 lifecycle: `confirm_delivery`,
+> `confirm_collection`, `transfer_to_location`, pickup-location
+> location-holder close-out to `ready_for_pickup`, and driver scanner
+> support for pickup, `transfer_to_location`, and `confirm_delivery`.
+> Historical "missing" and "pickup-only" language below describes the
+> pre-implementation state.
+
 Scope: Plan the missing own-network terminal action surfaces inside the
 existing v3 shipment lifecycle, event, projection, holder, scanner, and
 `next_action` architecture. This follows the audit in

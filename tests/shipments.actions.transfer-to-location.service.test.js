@@ -81,13 +81,15 @@ function driverContext(accountId, userId = DRIVER_USER_ID, controllingAccountId 
 }
 
 // Own-network in_transit shipment with the parcel currently held by a
-// driver (the typical post-pickup state). No pending downstream hop,
-// no partner.
+// driver (the typical post-pickup state). The shipment carries a
+// predetermined `pickup_location_id` — that's the plan the action
+// executes. No pending downstream hop, no partner.
 function buildOwnNetworkInTransitShipment(overrides = {}) {
     return {
         _id: SHIPMENT_ID,
         current_status: 'in_transit',
-        delivery_type: 'to_address',
+        delivery_type: 'pickup_location',
+        pickup_location_id: LOCATION_ID,
         origin_account_id: ACCOUNT_A,
         current_account_id: ACCOUNT_A,
         current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date('2026-05-06T01:00:00Z') },
@@ -109,7 +111,7 @@ beforeEach(() => {
 // Resolver — labels and eligibility shapes
 // =====================================================================
 describe('resolveShipmentNextAction — transfer_to_location cascade', () => {
-    it('A admin sees Transfer to Location for own-network in_transit (no partner, no pending hop)', () => {
+    it('A admin sees Transfer to Location with requires:[] (server derives target from shipment plan)', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkInTransitShipment(),
             ...adminContext(ACCOUNT_A),
@@ -119,14 +121,7 @@ describe('resolveShipmentNextAction — transfer_to_location cascade', () => {
             label: 'Transfer to Location',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-location`,
             method: 'POST',
-            requires: [
-                {
-                    key: 'location_id',
-                    type: 'location_select',
-                    label: 'Receiving location',
-                    required: true,
-                },
-            ],
+            requires: [],
         });
     });
 
@@ -136,9 +131,10 @@ describe('resolveShipmentNextAction — transfer_to_location cascade', () => {
             ...operationsContext(ACCOUNT_A),
         });
         expect(action?.key).toBe('transfer_to_location');
+        expect(action?.requires).toEqual([]);
     });
 
-    it('current driver sees Drop at Location (label distinct from admin/ops)', () => {
+    it('current driver sees Drop at Location with requires:[] (label distinct from admin/ops)', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkInTransitShipment(),
             ...driverContext(ACCOUNT_A, DRIVER_USER_ID),
@@ -148,15 +144,29 @@ describe('resolveShipmentNextAction — transfer_to_location cascade', () => {
             label: 'Drop at Location',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-location`,
             method: 'POST',
-            requires: [
-                {
-                    key: 'location_id',
-                    type: 'location_select',
-                    label: 'Drop-off location',
-                    required: true,
-                },
-            ],
+            requires: [],
         });
+    });
+
+    it('does NOT surface transfer_to_location when the shipment has no predetermined pickup_location_id', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkInTransitShipment({
+                delivery_type: 'to_address',
+                pickup_location_id: null,
+            }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).not.toBe('transfer_to_location');
+    });
+
+    it('does NOT surface transfer_to_location when current_holder is already a location (post-transfer repeat-loop guard)', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildOwnNetworkInTransitShipment({
+                current_holder: { holder_type: 'location', location_id: LOCATION_ID, acquired_at: new Date() },
+            }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).not.toBe('transfer_to_location');
     });
 
     it('same-account driver who is NOT the current holder does NOT receive transfer_to_location (cascade may still emit a different action like dispatch_to_driver)', () => {
@@ -271,10 +281,20 @@ describe('performTransferToLocationAction', () => {
                 // Capture the override on the shape used by tests; it
                 // determines the recorded confirmation_state.
                 const recordedConfirmation = opts.confirmationStateOverride || 'reported';
+                // Mirror the projection rule for pickup-location
+                // transfer-to-location: when the to_holder is the
+                // shipment's predetermined pickup_location, status moves
+                // to ready_for_pickup. Otherwise keep in_transit.
+                const isPickupLocationCloseOut =
+                    shipment.delivery_type === 'pickup_location'
+                    && payload?.to_holder?.holder_type === 'location'
+                    && payload?.to_holder?.location_id
+                    && shipment.pickup_location_id
+                    && String(payload.to_holder.location_id) === String(shipment.pickup_location_id);
                 return {
                     event: { _id: 'evt_tl', event_type: 'transferred', confirmation_state: recordedConfirmation },
                     projection: {
-                        current_status: 'in_transit',
+                        current_status: isPickupLocationCloseOut ? 'ready_for_pickup' : 'in_transit',
                         current_holder: payload.to_holder,
                         current_account_id: shipment.current_account_id,
                         last_event_at: new Date(),
@@ -293,7 +313,7 @@ describe('performTransferToLocationAction', () => {
 
         await shipmentsService.performTransferToLocationAction(
             SHIPMENT_ID,
-            { location_id: LOCATION_ID },
+            {},
             adminContext(ACCOUNT_A)
         );
 
@@ -311,7 +331,7 @@ describe('performTransferToLocationAction', () => {
         const { recordSpy } = setup();
         await shipmentsService.performTransferToLocationAction(
             SHIPMENT_ID,
-            { location_id: LOCATION_ID },
+            {},
             driverContext(ACCOUNT_A, DRIVER_USER_ID)
         );
         expect(recordSpy).toHaveBeenCalledTimes(1);
@@ -329,7 +349,7 @@ describe('performTransferToLocationAction', () => {
             const { recordSpy } = setup();
             const result = await shipmentsService.performTransferToLocationAction(
                 SHIPMENT_ID,
-                { location_id: LOCATION_ID },
+                {},
                 driverContext(ACCOUNT_A, DRIVER_USER_ID)
             );
             expect(result.event.confirmation_state).toBe('reported');
@@ -342,7 +362,7 @@ describe('performTransferToLocationAction', () => {
             const { recordSpy } = setup();
             const result = await shipmentsService.performTransferToLocationAction(
                 SHIPMENT_ID,
-                { location_id: LOCATION_ID },
+                {},
                 adminContext(ACCOUNT_A, LOCATION_ID)
             );
             expect(result.event.confirmation_state).toBe('confirmed');
@@ -354,7 +374,7 @@ describe('performTransferToLocationAction', () => {
             const { recordSpy } = setup();
             const result = await shipmentsService.performTransferToLocationAction(
                 SHIPMENT_ID,
-                { location_id: LOCATION_ID },
+                {},
                 operationsContext(ACCOUNT_A, LOCATION_ID)
             );
             expect(result.event.confirmation_state).toBe('confirmed');
@@ -366,7 +386,7 @@ describe('performTransferToLocationAction', () => {
             const { recordSpy } = setup();
             const result = await shipmentsService.performTransferToLocationAction(
                 SHIPMENT_ID,
-                { location_id: LOCATION_ID },
+                {},
                 adminContext(ACCOUNT_A, null)
             );
             expect(result.event.confirmation_state).toBe('reported');
@@ -374,14 +394,17 @@ describe('performTransferToLocationAction', () => {
             expect(opts.confirmationStateOverride).toBe('reported');
         });
 
-        it('admin with default_location_id pointing at a DIFFERENT location records reported', async () => {
-            // Even if the active member belongs to a different active
-            // location, the action only confirms when the receiving
-            // location matches.
-            const { recordSpy } = setup({}, { _id: OTHER_LOCATION_ID, account_id: ACCOUNT_A, is_active: true });
+        it('admin with default_location_id pointing at a DIFFERENT location than the shipment plan records reported', async () => {
+            // Shipment plan = OTHER_LOCATION_ID, member default = LOCATION_ID
+            // → derived target (OTHER_LOCATION_ID) does not match member default,
+            //   so confirmation stays at 'reported'.
+            const { recordSpy } = setup(
+                { pickup_location_id: OTHER_LOCATION_ID },
+                { _id: OTHER_LOCATION_ID, account_id: ACCOUNT_A, is_active: true }
+            );
             const result = await shipmentsService.performTransferToLocationAction(
                 SHIPMENT_ID,
-                { location_id: OTHER_LOCATION_ID },
+                {},
                 adminContext(ACCOUNT_A, LOCATION_ID)
             );
             expect(result.event.confirmation_state).toBe('reported');
@@ -394,7 +417,7 @@ describe('performTransferToLocationAction', () => {
             const populatedMembershipDefault = { _id: LOCATION_ID, name: 'Damascus Hub' };
             const result = await shipmentsService.performTransferToLocationAction(
                 SHIPMENT_ID,
-                { location_id: LOCATION_ID },
+                {},
                 adminContext(ACCOUNT_A, populatedMembershipDefault)
             );
             expect(result.event.confirmation_state).toBe('confirmed');
@@ -407,7 +430,7 @@ describe('performTransferToLocationAction', () => {
             const { recordSpy } = setup();
             const result = await shipmentsService.performTransferToLocationAction(
                 SHIPMENT_ID,
-                { location_id: LOCATION_ID },
+                {},
                 adminContext(ACCOUNT_A, new mongoose.Types.ObjectId(LOCATION_ID))
             );
             expect(result.event.confirmation_state).toBe('confirmed');
@@ -419,7 +442,7 @@ describe('performTransferToLocationAction', () => {
             const { recordSpy } = setup();
             const result = await shipmentsService.performTransferToLocationAction(
                 SHIPMENT_ID,
-                { location_id: LOCATION_ID },
+                {},
                 operationsContext(ACCOUNT_A, null)
             );
             expect(result.event.confirmation_state).toBe('reported');
@@ -427,11 +450,14 @@ describe('performTransferToLocationAction', () => {
             expect(opts.confirmationStateOverride).toBe('reported');
         });
 
-        it('operations with default_location_id pointing at a DIFFERENT location records reported', async () => {
-            const { recordSpy } = setup({}, { _id: OTHER_LOCATION_ID, account_id: ACCOUNT_A, is_active: true });
+        it('operations with default_location_id pointing at a DIFFERENT location than the shipment plan records reported', async () => {
+            const { recordSpy } = setup(
+                { pickup_location_id: OTHER_LOCATION_ID },
+                { _id: OTHER_LOCATION_ID, account_id: ACCOUNT_A, is_active: true }
+            );
             const result = await shipmentsService.performTransferToLocationAction(
                 SHIPMENT_ID,
-                { location_id: OTHER_LOCATION_ID },
+                {},
                 operationsContext(ACCOUNT_A, LOCATION_ID)
             );
             expect(result.event.confirmation_state).toBe('reported');
@@ -440,21 +466,24 @@ describe('performTransferToLocationAction', () => {
         });
     });
 
-    it('projection keeps current_status=in_transit', async () => {
+    it('projection moves to ready_for_pickup for a pickup_location shipment transferred to its predetermined pickup_location_id', async () => {
+        // Default fixture is delivery_type='pickup_location' with
+        // pickup_location_id === LOCATION_ID. transfer_to_location
+        // executes that plan, so the projection close-out fires.
         setup();
         const result = await shipmentsService.performTransferToLocationAction(
             SHIPMENT_ID,
-            { location_id: LOCATION_ID },
+            {},
             adminContext(ACCOUNT_A)
         );
-        expect(result.projection.current_status).toBe('in_transit');
+        expect(result.projection.current_status).toBe('ready_for_pickup');
     });
 
     it('projection sets current_holder to the location holder', async () => {
         setup();
         const result = await shipmentsService.performTransferToLocationAction(
             SHIPMENT_ID,
-            { location_id: LOCATION_ID },
+            {},
             adminContext(ACCOUNT_A)
         );
         expect(result.projection.current_holder).toEqual({
@@ -467,7 +496,7 @@ describe('performTransferToLocationAction', () => {
         const { shipment } = setup();
         const result = await shipmentsService.performTransferToLocationAction(
             SHIPMENT_ID,
-            { location_id: LOCATION_ID },
+            {},
             adminContext(ACCOUNT_A)
         );
         expect(result.projection.current_account_id).toBe(shipment.current_account_id);
@@ -477,7 +506,7 @@ describe('performTransferToLocationAction', () => {
         const { recordSpy } = setup();
         await shipmentsService.performTransferToLocationAction(
             SHIPMENT_ID,
-            { location_id: LOCATION_ID },
+            {},
             adminContext(ACCOUNT_A)
         );
         expect(shipmentsRepository.updateShipmentRouteChain).not.toHaveBeenCalled();
@@ -489,7 +518,7 @@ describe('performTransferToLocationAction', () => {
         await expect(
             shipmentsService.performTransferToLocationAction(
                 SHIPMENT_ID,
-                { location_id: LOCATION_ID },
+                {},
                 adminContext(ACCOUNT_OTHER)
             )
         ).rejects.toThrow('shipment_event_no_standing');
@@ -504,7 +533,7 @@ describe('performTransferToLocationAction', () => {
         await expect(
             shipmentsService.performTransferToLocationAction(
                 SHIPMENT_ID,
-                { location_id: LOCATION_ID },
+                {},
                 adminContext(ACCOUNT_OTHER)
             )
         ).rejects.toThrow('shipment_transfer_to_location_not_eligible');
@@ -515,7 +544,7 @@ describe('performTransferToLocationAction', () => {
         await expect(
             shipmentsService.performTransferToLocationAction(
                 SHIPMENT_ID,
-                { location_id: LOCATION_ID },
+                {},
                 {
                     account: { _id: ACCOUNT_A, account_type: 'logistics' },
                     user: { user_id: ADMIN_USER_ID },
@@ -533,7 +562,7 @@ describe('performTransferToLocationAction', () => {
         await expect(
             shipmentsService.performTransferToLocationAction(
                 SHIPMENT_ID,
-                { location_id: LOCATION_ID },
+                {},
                 driverContext(ACCOUNT_A, DRIVER_USER_ID)
             )
         ).rejects.toThrow('shipment_transfer_to_location_role_invalid');
@@ -544,7 +573,7 @@ describe('performTransferToLocationAction', () => {
         await expect(
             shipmentsService.performTransferToLocationAction(
                 SHIPMENT_ID,
-                { location_id: LOCATION_ID },
+                {},
                 {
                     account: { _id: ACCOUNT_A, account_type: 'logistics' },
                     user: { user_id: DRIVER_USER_ID },
@@ -563,7 +592,7 @@ describe('performTransferToLocationAction', () => {
         await expect(
             shipmentsService.performTransferToLocationAction(
                 SHIPMENT_ID,
-                { location_id: LOCATION_ID },
+                {},
                 adminContext(ACCOUNT_A)
             )
         ).rejects.toThrow('shipment_transfer_to_location_not_eligible');
@@ -574,19 +603,30 @@ describe('performTransferToLocationAction', () => {
         await expect(
             shipmentsService.performTransferToLocationAction(
                 SHIPMENT_ID,
-                { location_id: LOCATION_ID },
+                {},
                 adminContext(ACCOUNT_A)
             )
         ).rejects.toThrow('shipment_not_found');
     });
 
-    describe('hostile body fields', () => {
-        it('rejects an unknown field at the orchestrator (defense in depth)', async () => {
+    describe('hostile body fields (body must be empty; client never selects a location)', () => {
+        it('rejects a client-supplied location_id even if it would have matched the plan', async () => {
             setup();
             await expect(
                 shipmentsService.performTransferToLocationAction(
                     SHIPMENT_ID,
-                    { location_id: LOCATION_ID, driver_user_id: DRIVER_USER_ID },
+                    { location_id: LOCATION_ID },
+                    adminContext(ACCOUNT_A)
+                )
+            ).rejects.toThrow('shipment_action_field_not_allowed');
+        });
+
+        it('rejects driver_user_id smuggling', async () => {
+            setup();
+            await expect(
+                shipmentsService.performTransferToLocationAction(
+                    SHIPMENT_ID,
+                    { driver_user_id: DRIVER_USER_ID },
                     adminContext(ACCOUNT_A)
                 )
             ).rejects.toThrow('shipment_action_field_not_allowed');
@@ -597,7 +637,7 @@ describe('performTransferToLocationAction', () => {
             await expect(
                 shipmentsService.performTransferToLocationAction(
                     SHIPMENT_ID,
-                    { location_id: LOCATION_ID, from_location_id: OTHER_LOCATION_ID },
+                    { from_location_id: OTHER_LOCATION_ID },
                     adminContext(ACCOUNT_A)
                 )
             ).rejects.toThrow('shipment_action_field_not_allowed');
@@ -608,21 +648,64 @@ describe('performTransferToLocationAction', () => {
             await expect(
                 shipmentsService.performTransferToLocationAction(
                     SHIPMENT_ID,
-                    { location_id: LOCATION_ID, account_id: ACCOUNT_OTHER },
+                    { account_id: ACCOUNT_OTHER },
                     adminContext(ACCOUNT_A)
                 )
             ).rejects.toThrow('shipment_action_field_not_allowed');
         });
 
-        it('rejects missing location_id with the location-id-required key', async () => {
-            setup();
+        it('accepts empty body (`{}`) — body absence is the only acceptable shape', async () => {
+            const { recordSpy } = setup();
+            await shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ACCOUNT_A)
+            );
+            expect(recordSpy).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('predetermined target derivation', () => {
+        it('derives to_holder.location_id from shipment.pickup_location_id (not from any client input)', async () => {
+            const { recordSpy } = setup({ pickup_location_id: OTHER_LOCATION_ID }, {
+                _id: OTHER_LOCATION_ID,
+                account_id: ACCOUNT_A,
+                is_active: true,
+            });
+            await shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ACCOUNT_A)
+            );
+            const [, payload] = recordSpy.mock.calls[0];
+            expect(payload.to_holder).toEqual({
+                holder_type: 'location',
+                location_id: OTHER_LOCATION_ID,
+            });
+        });
+
+        it('rejects with not_eligible when shipment has no predetermined pickup_location_id', async () => {
+            setup({ pickup_location_id: null, delivery_type: 'to_address' });
             await expect(
                 shipmentsService.performTransferToLocationAction(
                     SHIPMENT_ID,
                     {},
                     adminContext(ACCOUNT_A)
                 )
-            ).rejects.toThrow('shipment_transfer_to_location_location_id_required');
+            ).rejects.toThrow('shipment_transfer_to_location_not_eligible');
+        });
+
+        it('rejects with not_eligible when current_holder is already a location (post-transfer repeat-loop guard)', async () => {
+            setup({
+                current_holder: { holder_type: 'location', location_id: LOCATION_ID, acquired_at: new Date() },
+            });
+            await expect(
+                shipmentsService.performTransferToLocationAction(
+                    SHIPMENT_ID,
+                    {},
+                    adminContext(ACCOUNT_A)
+                )
+            ).rejects.toThrow('shipment_transfer_to_location_not_eligible');
         });
     });
 
@@ -633,7 +716,7 @@ describe('performTransferToLocationAction', () => {
             await expect(
                 shipmentsService.performTransferToLocationAction(
                     SHIPMENT_ID,
-                    { location_id: LOCATION_ID },
+                    {},
                     adminContext(ACCOUNT_A)
                 )
             ).rejects.toThrow('shipment_transfer_to_location_location_invalid');
@@ -649,7 +732,7 @@ describe('performTransferToLocationAction', () => {
             await expect(
                 shipmentsService.performTransferToLocationAction(
                     SHIPMENT_ID,
-                    { location_id: LOCATION_ID },
+                    {},
                     adminContext(ACCOUNT_A)
                 )
             ).rejects.toThrow('shipment_transfer_to_location_location_invalid');
@@ -665,7 +748,7 @@ describe('performTransferToLocationAction', () => {
             await expect(
                 shipmentsService.performTransferToLocationAction(
                     SHIPMENT_ID,
-                    { location_id: LOCATION_ID },
+                    {},
                     adminContext(ACCOUNT_A)
                 )
             ).rejects.toThrow('shipment_transfer_to_location_location_invalid');
@@ -678,7 +761,7 @@ describe('performTransferToLocationAction', () => {
         try {
             await shipmentsService.performTransferToLocationAction(
                 SHIPMENT_ID,
-                { location_id: LOCATION_ID },
+                {},
                 adminContext(ACCOUNT_A)
             );
         } catch (err) {
@@ -727,7 +810,7 @@ describe('exclusion guards', () => {
             await expect(
                 shipmentsService.performTransferToLocationAction(
                     SHIPMENT_ID,
-                    { location_id: LOCATION_ID },
+                    {},
                     adminContext(ACCOUNT_A)
                 )
             ).rejects.toThrow('shipment_transfer_to_location_not_eligible');
@@ -769,7 +852,7 @@ describe('exclusion guards', () => {
             await expect(
                 shipmentsService.performTransferToLocationAction(
                     SHIPMENT_ID,
-                    { location_id: LOCATION_ID },
+                    {},
                     adminContext(ACCOUNT_A)
                 )
             ).rejects.toThrow('shipment_transfer_to_location_not_eligible');

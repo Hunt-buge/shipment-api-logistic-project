@@ -482,14 +482,11 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         }));
     });
 
-    it('B admin (received_at set) now sees Transfer to Location (Slice 3 cascade — own-location custody before last-mile dispatch)', async () => {
-        // Pre-Slice-3 this returned dispatch_to_driver. Slice 3 places
-        // transfer_to_location before dispatch_to_driver in the cascade
-        // because own-location custody should be available before
-        // last-mile dispatch. Drivers (next test) are unaffected here
-        // because the driver path of transfer_to_location requires
-        // current_holder.user_id === auth user, which is false when the
-        // current holder is an account.
+    it('B admin (received_at set) sees Dispatch to Driver — transfer_to_location is not eligible without a predetermined pickup_location_id', async () => {
+        // The shipment has no predetermined target location
+        // (`pickup_location_id: null`). transfer_to_location executes
+        // the predetermined plan only — clients cannot pick a location
+        // — so the cascade falls through to dispatch_to_driver.
         setBAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment());
 
@@ -497,15 +494,15 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
 
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual({
-            key: 'transfer_to_location',
-            label: 'Transfer to Location',
-            endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-location`,
+            key: 'dispatch_to_driver',
+            label: 'Dispatch to Driver',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
             method: 'POST',
             requires: [
                 {
-                    key: 'location_id',
-                    type: 'location_select',
-                    label: 'Receiving location',
+                    key: 'driver_user_id',
+                    type: 'driver_select',
+                    label: 'Dispatch to',
                     required: true,
                 },
             ],
@@ -1194,6 +1191,71 @@ describe('GET /shipments/:id/view — confirm_collection (own-network pickup_loc
         expect(response.status).toBe(200);
         expect(response.body.data.next_action?.key).not.toBe('confirm_delivery');
     });
+
+    // Post-transfer_to_location end state: parcel sits at the
+    // shipment's pickup_location, current_holder is the location, and
+    // the projection has moved to ready_for_pickup. Admin/ops should
+    // see confirm_collection; the action must NOT loop back to
+    // transfer_to_location, and must NOT degrade to dispatch_to_driver.
+    describe('post transfer_to_location: location-holder + ready_for_pickup', () => {
+        function buildLocationHeldReadyForPickupShipment(overrides = {}) {
+            return buildOwnNetworkReadyForPickupShipment({
+                current_holder: {
+                    holder_type: 'location',
+                    location_id: PICKUP_LOCATION_ID,
+                    acquired_at: new Date('2026-05-06T02:00:00Z'),
+                },
+                ...overrides,
+            });
+        }
+
+        it('A admin sees Confirm Collection (not transfer_to_location, not dispatch_to_driver)', async () => {
+            setAccountAAdminContext();
+            shipmentsRepository.findById.mockResolvedValue(buildLocationHeldReadyForPickupShipment());
+
+            const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.next_action).toEqual({
+                key: 'confirm_collection',
+                label: 'Confirm Collection',
+                endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-collection`,
+                method: 'POST',
+                requires: [],
+            });
+        });
+
+        it('A operations sees Confirm Collection', async () => {
+            setAccountAOperationsContext();
+            shipmentsRepository.findById.mockResolvedValue(buildLocationHeldReadyForPickupShipment());
+
+            const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.next_action?.key).toBe('confirm_collection');
+        });
+
+        it('driver receives null next_action (driver collection confirmation deferred)', async () => {
+            setAccountADriverContext();
+            shipmentsRepository.findById.mockResolvedValue(buildLocationHeldReadyForPickupShipment());
+
+            const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.next_action).toBeNull();
+        });
+
+        it('does not loop back to transfer_to_location for the location-held state', async () => {
+            setAccountAAdminContext();
+            shipmentsRepository.findById.mockResolvedValue(buildLocationHeldReadyForPickupShipment());
+
+            const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.next_action?.key).not.toBe('transfer_to_location');
+            expect(response.body.data.next_action?.key).not.toBe('dispatch_to_driver');
+        });
+    });
 });
 
 // Slice 3 own-location custody — transfer_to_location surfaces in the
@@ -1239,6 +1301,8 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
         };
     }
 
+    const PICKUP_LOCATION_ID = '507f1f77bcf86cd799439040';
+
     function buildOwnNetworkInTransitShipment(overrides = {}) {
         return {
             _id: SHIPMENT_ID,
@@ -1248,7 +1312,9 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
             recipient: { name: 'Recipient', phone: '+963900333444' },
             from_city_id: '507f1f77bcf86cd799439020',
             to_city_id: '507f1f77bcf86cd799439021',
-            delivery_type: 'to_address',
+            // Shipment has a predetermined target location: the action
+            // executes that plan, no client picker.
+            delivery_type: 'pickup_location',
             handover_method: null,
             is_cod: false,
             cod_amount: 0,
@@ -1259,7 +1325,7 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date('2026-05-06T01:00:00Z') },
             route_chain: { hops: [] },
             partner_id: null,
-            pickup_location_id: null,
+            pickup_location_id: PICKUP_LOCATION_ID,
             last_event_at: new Date('2026-05-06T01:00:00Z'),
             created_at: new Date('2026-05-06T00:00:00Z'),
             updated_at: new Date('2026-05-06T01:00:00Z'),
@@ -1277,7 +1343,7 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
         }));
     });
 
-    it('A admin sees Transfer to Location (location_select requirement) BEFORE last-mile dispatch', async () => {
+    it('A admin sees Transfer to Location with requires:[] (server derives target from shipment plan)', async () => {
         setAccountAAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkInTransitShipment());
 
@@ -1289,14 +1355,7 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
             label: 'Transfer to Location',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-location`,
             method: 'POST',
-            requires: [
-                {
-                    key: 'location_id',
-                    type: 'location_select',
-                    label: 'Receiving location',
-                    required: true,
-                },
-            ],
+            requires: [],
         });
         expect(response.body.data.available_actions).toBeUndefined();
     });
@@ -1311,7 +1370,7 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
         expect(response.body.data.next_action?.key).toBe('transfer_to_location');
     });
 
-    it('current driver sees Drop at Location (location_select requirement, no driver_select)', async () => {
+    it('current driver sees Drop at Location with requires:[] (no client-side picker)', async () => {
         setAccountADriverContext();
         shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkInTransitShipment());
 
@@ -1323,14 +1382,7 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
             label: 'Drop at Location',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-location`,
             method: 'POST',
-            requires: [
-                {
-                    key: 'location_id',
-                    type: 'location_select',
-                    label: 'Drop-off location',
-                    required: true,
-                },
-            ],
+            requires: [],
         });
     });
 
@@ -1383,5 +1435,35 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
 
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toBeNull();
+    });
+
+    it('post-transfer location-held shape does NOT loop back to transfer_to_location', async () => {
+        // After a successful transfer_to_location the projection sets
+        // current_holder = { holder_type: 'location', location_id }. The
+        // resolver must not surface transfer_to_location again for this
+        // state — it would let the client repeatedly POST the same
+        // action.
+        setAccountAAdminContext();
+        shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkInTransitShipment({
+            current_holder: { holder_type: 'location', location_id: PICKUP_LOCATION_ID, acquired_at: new Date() },
+        }));
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action?.key).not.toBe('transfer_to_location');
+    });
+
+    it('shipment without a predetermined pickup_location_id does NOT surface transfer_to_location (membership default is actor authority, not shipment plan)', async () => {
+        setAccountAAdminContext();
+        shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkInTransitShipment({
+            delivery_type: 'to_address',
+            pickup_location_id: null,
+        }));
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action?.key).not.toBe('transfer_to_location');
     });
 });

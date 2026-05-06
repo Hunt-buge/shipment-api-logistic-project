@@ -1874,7 +1874,6 @@ async function performConfirmCollectionAction(req, res) {
 const SHIPMENT_TRANSFER_TO_LOCATION_ERROR_KEY_MAP = {
     shipment_transfer_to_location_not_eligible: messageKeys.validation.shipmentTransferToLocationNotEligible,
     shipment_transfer_to_location_role_invalid: messageKeys.validation.shipmentTransferToLocationRoleInvalid,
-    shipment_transfer_to_location_location_id_required: messageKeys.validation.shipmentTransferToLocationLocationIdRequired,
     shipment_transfer_to_location_location_invalid: messageKeys.validation.shipmentTransferToLocationLocationInvalid,
     shipment_action_payload_invalid: messageKeys.validation.shipmentActionPayloadInvalid,
     shipment_action_field_not_allowed: messageKeys.validation.shipmentActionFieldNotAllowed,
@@ -1895,7 +1894,7 @@ async function performTransferToLocationAction(req, res) {
 
         const { event, projection } = await shipmentsService.performTransferToLocationAction(
             id,
-            { location_id: req.body?.location_id },
+            req.body,
             {
                 account: req.account,
                 user: req.user,

@@ -115,6 +115,10 @@ function isAccountHolder(holder) {
     return Boolean(holder && holder.holder_type === 'account');
 }
 
+function isLocationHolder(holder) {
+    return Boolean(holder && holder.holder_type === 'location');
+}
+
 function nextLastEventAt(event, prev) {
     return event?.created_at ?? prev;
 }
@@ -244,6 +248,32 @@ function applyTransferred(prev, event, shipment) {
         && isAccountHolder(event.to_holder)
         && event.to_holder.account_id
         && isFinalAccountReceiverByRouteChain(shipment, event.to_holder.account_id)
+    ) {
+        nextStatus = 'ready_for_pickup';
+    }
+
+    // Pickup-location collection close-out for the location-holder
+    // shape. After `transfer_to_location` records a transferred event
+    // whose `to_holder` is the shipment's predetermined
+    // `pickup_location_id`, the parcel is physically at the final
+    // collection point — recipient pickup is the next step. The status
+    // must move to `ready_for_pickup` so admin/ops surface
+    // `confirm_collection` as the next action.
+    //
+    // Gated on PRESERVE_ON_TRANSFERRED for the same reason as the
+    // account-holder branch above: do not downgrade out_for_delivery /
+    // delivered. We compare ids by string and never feed a location id
+    // into `isFinalAccountReceiverByRouteChain` (that helper expects an
+    // account id).
+    if (
+        !PRESERVE_ON_TRANSFERRED.has(prev.current_status)
+        && shipment
+        && shipment.delivery_type === 'pickup_location'
+        && event
+        && isLocationHolder(event.to_holder)
+        && event.to_holder.location_id
+        && shipment.pickup_location_id
+        && String(event.to_holder.location_id) === String(shipment.pickup_location_id)
     ) {
         nextStatus = 'ready_for_pickup';
     }

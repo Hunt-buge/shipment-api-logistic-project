@@ -2,6 +2,54 @@
 
 Date: 2026-05-06
 
+> **Post-Slice-3 contract correction (2026-05-06).** The original prompt
+> below specified that the client supplies `location_id`. That was
+> wrong: `transfer_to_location` executes the shipment's predetermined
+> location transfer; clients (admin / operations / driver) must NOT
+> choose a location at action time. The current contract is:
+>
+> - `POST /shipments/:id/actions/transfer-to-location` accepts an
+>   **empty body** (`{}`). Any field including `location_id` is
+>   rejected with `validation.shipment_action_field_not_allowed`.
+> - The receiving location is **derived server-side** from
+>   `shipment.pickup_location_id` (the shipment's predetermined plan).
+> - `isTransferToLocationEligible` requires `shipment.pickup_location_id`
+>   to be set and refuses when `current_holder.holder_type === 'location'`
+>   (prevents the post-transfer repeat loop).
+> - The `next_action` descriptor emits `requires: []` for both
+>   admin/operations and driver branches.
+> - Confirmation rule unchanged in shape, now anchored on the derived
+>   target: admin/ops with `activeMembership.default_location_id ===
+>   shipment.pickup_location_id` → `confirmed`; otherwise `reported`.
+> - Changing the planned location is a separate reroute / edit-location
+>   workflow — not part of `transfer_to_location`.
+> - Membership default location is actor authority, not shipment plan;
+>   the action does NOT invent a target from it.
+>
+> **Projection close-out (location-holder branch in `applyTransferred`).**
+> When a `pickup_location` shipment receives a `transferred` event whose
+> `to_holder` is `{ holder_type: 'location', location_id }` and that
+> `location_id` matches `shipment.pickup_location_id`, projection moves
+> `current_status` to `'ready_for_pickup'`. The `current_holder` becomes
+> the location holder; `current_account_id` is preserved (location
+> holders carry no account authority); `route_chain` is not mutated.
+> Admin/ops then surface `confirm_collection` as the next action; the
+> resolver does not loop back to `transfer_to_location` (current_holder
+> is already a location).
+>
+> **Driver scanner extension.** `resolveScannerTransferToLocationAction`
+> keeps the current-driver, current-holder, and active-driver-role gates
+> but no longer requires `activeMembership.default_location_id`. Mobile
+> submits an empty body, mirroring `pickup` and `confirm_delivery`; the
+> server derives the receiving location from `shipment.pickup_location_id`.
+> The previously scanner-only default-location fetch and the
+> `defaultLocationId` prop on `ScannerActionConfirmScreen` are removed,
+> and the `scanner.transfer_to_location.defaultLocationUnavailable`
+> i18n key is retired.
+>
+> The historical prompt below is preserved for context. Where it
+> conflicts with this addendum, the addendum wins.
+
 Use this prompt after `own-network-terminal-actions-plan.md` is approved
 and Slices 1/2 are available on the target API branch. Slice 3 adds the
 own-location custody action only: `transfer_to_location` for shipments in
@@ -13,11 +61,16 @@ You are implementing Slice 3 of the own-network terminal actions plan in shanoo-
 This is a narrow backend slice. Do not broaden scope.
 
 Goal:
-Add a normal in-network action endpoint that lets a logistics account record custody moving into one of its own active locations:
+Add a normal in-network action endpoint that lets a logistics account record custody moving into the shipment's predetermined own-network location:
 
-in_transit -> in_transit, current_holder becomes location
+in_transit -> ready_for_pickup, current_holder becomes location
 
 The new action is `transfer_to_location`.
+
+Per the addendum above, the receiving location is the shipment's
+predetermined `pickup_location_id` and is derived server-side. Clients
+do NOT pick a location at action time. Changing the planned location is
+a separate reroute / edit-location workflow.
 
 It is not an escape hatch. It is not report_delivered. It is not report_handover. It is not operator /events. It is not dispatch_to_driver. It is not confirm_delivery or confirm_collection.
 
@@ -72,17 +125,19 @@ Eligibility:
 - `shipment.current_status === 'in_transit'`.
 - Shipment has no pending downstream account handoff that should receive it before own-location custody. Use existing route-chain helper/patterns if relevant.
 - Shipment is not in regular/off-platform partner handoff shape; if `transfer_to_partner` is eligible, it must still win.
-- The request supplies `location_id`.
-- The selected location exists, is active, and belongs to the active account. Resolve this server-side through the existing locations repository/service pattern.
+- `shipment.pickup_location_id` is set; the receiving location is server-derived from it. Clients submit an empty body and never pass a `location_id`.
+- The derived `pickup_location_id` resolves to a location that exists, is active, and belongs to the active account. Resolve this server-side through the existing locations repository/service pattern.
+- `shipment.current_holder.holder_type !== 'location'` — the action does not loop back on its own post-state.
 - Do not trust any client-supplied account ownership on a holder or location.
 - Admin and operations users may perform the action for the active current-controlling logistics account.
 - Driver users may perform the action only when they have an active driver role on the account and `shipment.current_holder.user_id === authenticated user id`.
 - A driver who is not the current holder must not see or perform `transfer_to_location`.
 
 Confirmation semantics:
-- Driver transfer/drop-off to location records `confirmation_state='reported'`.
-- Admin/operations transfer to location records `confirmation_state='confirmed'` only when the actor's active membership `default_location_id` equals the receiving `location_id`.
-- Admin/operations transfer to any other owned active account location records `confirmation_state='reported'`.
+- The "receiving location" referred to below is the server-derived `shipment.pickup_location_id`, not a client field.
+- Driver transfer/drop-off records `confirmation_state='reported'`.
+- Admin/operations records `confirmation_state='confirmed'` only when the actor's active membership `default_location_id` equals `shipment.pickup_location_id`.
+- Admin/operations transfer where the actor's `default_location_id` does not match (or is absent) records `confirmation_state='reported'`.
 - Do not make all owned-location transfers automatically confirmed just because `location.account_id === active account id`.
 - Do not change global raw `/events` confirmation derivation unless absolutely necessary. Prefer an action-local, trusted service path for this confirmation rule so general event-command behavior remains stable.
 
@@ -90,18 +145,17 @@ Event behavior:
 - Record an event through `recordShipmentEvent` or the closest existing action event path.
 - `event_type = 'transferred'`.
 - `from_holder` is built from the current holder snapshot.
-- `to_holder = { holder_type: 'location', location_id }`.
-- Projection must keep `current_status='in_transit'`.
-- Projection must set `current_holder={holder_type:'location', location_id}`.
-- Projection must preserve `current_account_id`; location holders are non-account holders and must not move account responsibility.
+- `to_holder = { holder_type: 'location', location_id }` where `location_id` is server-derived from `shipment.pickup_location_id`.
+- Projection moves `current_status` to `'ready_for_pickup'` for `pickup_location` shipments transferred to the planned location (`applyTransferred`'s location-holder branch). Admin/ops then surface `confirm_collection` next.
+- Projection sets `current_holder={holder_type:'location', location_id}`.
+- Projection preserves `current_account_id`; location holders are non-account holders and must not move account responsibility.
 - Do not mutate `route_chain`.
 - Do not add an `afterProjectionWrite` hook for this action.
 
 API / response behavior:
 - New endpoint: `POST /shipments/:id/actions/transfer-to-location`.
-- Request body accepts exactly one field: `location_id`.
-- Reject missing, invalid, inactive, or wrong-account `location_id`.
-- Reject `driver_user_id`, `from_location_id`, proof fields, notes, account ownership fields, or any other unexpected body field.
+- Request body MUST be empty (`{}`). Any body field — including `location_id`, `driver_user_id`, `from_location_id`, proof fields, notes, account ownership fields, or any other key — is rejected with `validation.shipment_action_field_not_allowed`.
+- Defense-in-depth on the server-derived target: the resolved `pickup_location_id` must point to an active location owned by the active account. Mismatches map to `validation.shipment_transfer_to_location_location_invalid`.
 - Response envelope should mirror existing action endpoint style, likely `{ event, shipment_projection }`.
 - Error mapping should follow existing shipment action patterns.
 
@@ -111,10 +165,10 @@ New action name / wire vocabulary:
 - Suggested validation keys:
   - `validation.shipment_transfer_to_location_not_eligible`
   - `validation.shipment_transfer_to_location_role_invalid`
-  - `validation.shipment_transfer_to_location_location_id_required`
-  - `validation.shipment_transfer_to_location_location_invalid`
+  - `validation.shipment_transfer_to_location_location_invalid` (defense-in-depth on the server-derived `pickup_location_id`)
   - existing `validation.shipment_action_payload_invalid`
   - existing `validation.shipment_action_field_not_allowed`
+  - (the `shipment_transfer_to_location_location_id_required` key from earlier drafts is retired — there is no client-supplied `location_id`)
 - Add message key entries in `src/config/messageKeys.shared.json` and readable copy in `src/utils/responseMessages.js` using the established naming style.
 - Add controller error mapping/status resolver entries using the existing action handler pattern.
 
@@ -154,18 +208,18 @@ Implementation guidance:
 
 3. Action performer
 - Add `performTransferToLocationAction` or equivalent.
-- Validate role, payload shape, shipment standing, eligibility, current-driver gate, and location ownership before recording the event.
+- Validate role, empty-body payload shape, shipment standing, eligibility, current-driver gate, and ownership/active-state of the server-derived `shipment.pickup_location_id` before recording the event.
 - Build `from_holder` from `shipment.current_holder` with the existing snapshot helper and the new not-eligible error key.
-- Build location `to_holder` server-side from the validated `location_id`.
+- Build location `to_holder` server-side: `{ holder_type: 'location', location_id: shipment.pickup_location_id }`.
 - Apply the confirmation rule from this prompt exactly:
   - driver current-holder -> reported
-  - admin/ops with activeMembership.default_location_id matching location_id -> confirmed
+  - admin/ops with `activeMembership.default_location_id === shipment.pickup_location_id` -> confirmed
   - admin/ops without matching default location -> reported
 - Preserve `route_chain` and `current_account_id`.
 
 4. Controller / route / validation
 - Add route `POST /shipments/:id/actions/transfer-to-location` under admin/operations/driver role gate.
-- Add a body validator that accepts only `location_id`.
+- Add a body validator that REJECTS any field. The body must be empty (`{}`); the receiving location is derived server-side from `shipment.pickup_location_id`.
 - Add controller handler and error/status mapping consistent with existing action handlers.
 - Do not widen operator `/events`.
 - Do not add scanner behavior in this slice.
@@ -182,29 +236,29 @@ Service tests, likely `tests/shipments.actions.transfer-to-location.service.test
 - `resolveShipmentNextAction` returns null for a same-account driver who is not current holder.
 - `resolveShipmentNextAction` does not shadow `transfer_to_account` when a pending downstream account hop exists.
 - `resolveShipmentNextAction` does not shadow `transfer_to_partner` for regular/off-platform partner handoff shipments.
-- `performTransferToLocationAction` records a `transferred` event with `to_holder.holder_type='location'` and the selected `location_id`.
+- `performTransferToLocationAction` records a `transferred` event with `to_holder.holder_type='location'` and `location_id === shipment.pickup_location_id`.
 - Driver performer records `confirmation_state='reported'`.
-- Admin/ops performer records `confirmation_state='confirmed'` when `activeMembership.default_location_id === location_id`.
+- Admin/ops performer records `confirmation_state='confirmed'` when `activeMembership.default_location_id === shipment.pickup_location_id`.
 - Admin/ops performer records `confirmation_state='reported'` when `activeMembership.default_location_id` is missing or differs.
-- Projection after the action has `current_status='in_transit'`.
+- Projection moves `current_status` to `'ready_for_pickup'` for `pickup_location` shipments transferred to the planned location.
 - Projection sets `current_holder` to the location holder.
 - Projection preserves own-network `current_account_id`.
 - Action rejects non-current account.
 - Action rejects wrong role.
 - Action rejects wrong driver.
-- Action rejects missing/invalid/wrong-account/inactive location.
-- Action rejects hostile body fields at service or endpoint level according to local pattern.
+- Action rejects when `shipment.pickup_location_id` is missing or resolves to an inactive / wrong-account location.
+- Action rejects when `current_holder.holder_type === 'location'` (no self-loop).
+- Action rejects ANY body field, including `location_id`.
 
 Endpoint tests, likely `tests/shipments.actions.transfer-to-location.endpoint-spec.test.js`:
-- `POST /shipments/:id/actions/transfer-to-location` succeeds for admin with `location_id`.
-- Succeeds for operations with `location_id`.
-- Succeeds for current driver with `location_id`.
-- Rejects missing `location_id`.
-- Rejects invalid `location_id` shape.
-- Rejects `driver_user_id`, `from_location_id`, account ownership fields, proof fields, notes, or any unexpected body field.
+- `POST /shipments/:id/actions/transfer-to-location` succeeds for admin with an empty body (`{}`).
+- Succeeds for operations with an empty body.
+- Succeeds for current driver with an empty body.
+- Rejects a body that supplies `location_id` (clients never select a location — server derives from `shipment.pickup_location_id`).
+- Rejects `driver_user_id`, `from_location_id`, account ownership fields, proof fields, notes, or any unexpected body field with `validation.shipment_action_field_not_allowed`.
 - Maps not eligible to 400.
 - Maps role invalid to 403.
-- Maps location invalid to 400, following create-time pickup-location mismatch/inactive precedent unless current local pattern says otherwise.
+- Maps location invalid (server-derived `pickup_location_id` resolves to inactive / wrong-account / missing location) to 400, following create-time pickup-location mismatch/inactive precedent.
 - Maps no standing to 403.
 - Maps not found to 404.
 - Maps sequence conflict to 409 if that pattern exists for sibling actions.
@@ -220,7 +274,7 @@ Detail view / next-action integration:
 - Assert regular partner handoff shape still receives partner handoff action, not location transfer.
 
 Projection tests:
-- Add a focused assertion in `tests/shipments.projection.test.js` or the new action service test proving `transferred` to location preserves `current_account_id`, keeps `current_status='in_transit'`, and sets `current_holder` to location.
+- Add a focused assertion in `tests/shipments.projection.test.js` or the new action service test proving that a `transferred` event whose `to_holder.location_id === shipment.pickup_location_id` on a `pickup_location` shipment moves `current_status` to `'ready_for_pickup'`, sets `current_holder` to the location holder, and preserves `current_account_id`.
 
 Scanner tests:
 - Scanner expansion is out of scope.

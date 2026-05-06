@@ -2047,12 +2047,38 @@ function resolveScannerAction(result, context = {}) {
 
     const account = context.account;
     const user = context.user;
-    const userRoles = context.userRoles;
     const activeMembership = context.activeMembership;
 
     if (!account || !account._id) return null;
     if (!user || !user.user_id) return null;
     if (activeMembership?.role !== 'driver') return null;
+
+    // Status-disjoint dispatch: each scanner-supported action targets a
+    // single current_status. Slice 4 surfaces are driver-only.
+    //   - 'created'          → pickup
+    //   - 'in_transit'       → transfer_to_location (own-location custody)
+    //   - 'out_for_delivery' → confirm_delivery
+    // confirm_collection is intentionally NOT exposed via scanner —
+    // pickup-location collection is admin/operations detail-view workflow
+    // in this slice.
+    const status = shipment.current_status;
+    if (status === 'created') {
+        return resolveScannerPickupAction(result, context);
+    }
+    if (status === 'in_transit') {
+        return resolveScannerTransferToLocationAction(result, context);
+    }
+    if (status === 'out_for_delivery') {
+        return resolveScannerConfirmDeliveryAction(result, context);
+    }
+    return null;
+}
+
+function resolveScannerPickupAction(result, context) {
+    const shipment = result.shipment;
+    const account = context.account;
+    const user = context.user;
+    const userRoles = context.userRoles;
 
     if (shipment.current_status !== 'created') return null;
     if (!hasAccountStanding(shipment, account._id)) return null;
@@ -2075,8 +2101,84 @@ function resolveScannerAction(result, context = {}) {
     return {
         key: 'pickup',
         label: 'Confirm Pickup',
+        screen: 'confirm',
         endpoint: `/shipments/${shipmentId}/actions/pickup`,
         method: 'POST',
+    };
+}
+
+// Slice 4 driver scanner extension: confirm_delivery for an out_for_delivery
+// to-address shipment whose current driver IS the authenticated user.
+// Mirrors the driver branch of `resolveConfirmDeliveryNextAction` exactly,
+// then layers the scanner-only "must be driver role" check on top. Scanner
+// preflight is informational; the action endpoint re-validates everything
+// on submit.
+function resolveScannerConfirmDeliveryAction(result, context) {
+    const shipment = result?.shipment;
+    if (!shipment) return null;
+
+    const account = context.account;
+    const user = context.user;
+    const userRoles = context.userRoles;
+    const activeMembership = context.activeMembership;
+
+    if (activeMembership?.role !== 'driver') return null;
+    if (!hasAccountStanding(shipment, account._id)) return null;
+    if (!isConfirmDeliveryEligible(shipment, account._id)) return null;
+    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) return null;
+
+    const holderUserId = shipment.current_holder?.user_id
+        ? String(shipment.current_holder.user_id)
+        : null;
+    if (!holderUserId || holderUserId !== String(user.user_id)) return null;
+
+    const shipmentId = shipment._id ? String(shipment._id) : null;
+    if (!shipmentId) return null;
+
+    return {
+        key: 'confirm_delivery',
+        label: 'Confirm Delivery',
+        screen: 'confirm',
+        method: 'POST',
+        endpoint: `/shipments/${shipmentId}/actions/confirm-delivery`,
+    };
+}
+
+// Driver scanner extension: transfer_to_location for an in_transit
+// own-network shipment whose current driver IS the authenticated user.
+// Eligibility mirrors `isTransferToLocationEligible` + the driver
+// current-holder + active-driver-role gates. Mobile submits an empty
+// body — the action endpoint server-derives the receiving location
+// from `shipment.pickup_location_id`, so the scanner does not need
+// the actor's membership default location to surface.
+function resolveScannerTransferToLocationAction(result, context) {
+    const shipment = result?.shipment;
+    if (!shipment) return null;
+
+    const account = context.account;
+    const user = context.user;
+    const userRoles = context.userRoles;
+    const activeMembership = context.activeMembership;
+
+    if (activeMembership?.role !== 'driver') return null;
+    if (!hasAccountStanding(shipment, account._id)) return null;
+    if (!isTransferToLocationEligible(shipment, account._id)) return null;
+    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) return null;
+
+    const holderUserId = shipment.current_holder?.user_id
+        ? String(shipment.current_holder.user_id)
+        : null;
+    if (!holderUserId || holderUserId !== String(user.user_id)) return null;
+
+    const shipmentId = shipment._id ? String(shipment._id) : null;
+    if (!shipmentId) return null;
+
+    return {
+        key: 'transfer_to_location',
+        label: 'Drop at Location',
+        screen: 'confirm',
+        method: 'POST',
+        endpoint: `/shipments/${shipmentId}/actions/transfer-to-location`,
     };
 }
 
@@ -2728,6 +2830,25 @@ function resolveDispatchToDriverNextAction({ shipment, account, user, userRoles,
 // Note: location_id is supplied by the request body. The resolver does
 // NOT need a specific location id to surface the action; the
 // orchestrator validates location ownership server-side at submit time.
+// `transfer_to_location` executes the shipment's predetermined location
+// transfer. The receiving location is derived server-side from
+// `shipment.pickup_location_id` — clients never select a location at
+// action time. Changing the planned location is a separate
+// reroute/edit-location workflow, not this action.
+//
+// Eligibility:
+//   - shipment exists, active account is current controller
+//   - status === 'in_transit'
+//   - shipment has a predetermined target (`pickup_location_id`); shipment
+//     shapes without one (e.g. plain to_address) are NOT eligible
+//   - current_holder is NOT already a location (defense against repeat
+//     loop after a successful transfer to the same target)
+//   - current_holder is NOT a partner (post-partner-handoff: parcel is
+//     out of our network)
+//   - no pending downstream account hop
+//   - transfer_to_partner is not eligible (partner handoff wins)
+//   - not in pickup-location collection state (final-hop active received
+//     shape — parcel is awaiting recipient collection)
 function isTransferToLocationEligible(shipment, accountId) {
     if (!shipment || !accountId) return false;
     if (shipment.current_status !== 'in_transit') return false;
@@ -2738,6 +2859,16 @@ function isTransferToLocationEligible(shipment, accountId) {
     if (shipment.current_holder && shipment.current_holder.holder_type === 'partner') {
         return false;
     }
+    // Already-at-location shape: parcel is sitting at the planned target
+    // location. Without this guard the resolver would loop and let a
+    // client repeatedly POST transfer-to-location for the same shipment.
+    if (shipment.current_holder && shipment.current_holder.holder_type === 'location') {
+        return false;
+    }
+    // No predetermined target → action is not applicable. The membership
+    // default location is actor authority, not shipment plan, and this
+    // action must not invent a target from it.
+    if (!shipment.pickup_location_id) return false;
     if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
     if (isTransferToPartnerEligible(shipment, accountId)) return false;
     // Pickup_location collection shape: a final-hop pickup-location
@@ -2759,14 +2890,7 @@ function resolveTransferToLocationNextAction({ shipment, account, user, userRole
             label: 'Transfer to Location',
             endpoint,
             method: 'POST',
-            requires: [
-                {
-                    key: 'location_id',
-                    type: 'location_select',
-                    label: 'Receiving location',
-                    required: true,
-                },
-            ],
+            requires: [],
         };
     }
 
@@ -2791,14 +2915,7 @@ function resolveTransferToLocationNextAction({ shipment, account, user, userRole
             label: 'Drop at Location',
             endpoint,
             method: 'POST',
-            requires: [
-                {
-                    key: 'location_id',
-                    type: 'location_select',
-                    label: 'Drop-off location',
-                    required: true,
-                },
-            ],
+            requires: [],
         };
     }
 
@@ -3878,8 +3995,11 @@ async function performConfirmCollectionAction(shipmentId, payload, context = {})
     );
 }
 
-// Slice 3 own-location custody action: transfer_to_location. Records a
-// `transferred` event whose to_holder is the account-owned location.
+// Own-location custody action: transfer_to_location. Records a
+// `transferred` event whose to_holder is the shipment's predetermined
+// pickup location. Clients never select a location at action time —
+// changing the planned location is a separate reroute/edit-location
+// workflow.
 //
 // Strict non-mutation rules:
 //   - route_chain is NOT touched (warehouse stop is custody-only).
@@ -3887,25 +4007,29 @@ async function performConfirmCollectionAction(shipmentId, payload, context = {})
 //     so projection's applyAccountResponsibility is a no-op).
 //
 // Authority rules:
-//   - admin / operations: body must carry `location_id`.
-//   - driver: body must carry `location_id` AND driver must be the
-//     current holder (shipment.current_holder.user_id === auth user).
+//   - body must be empty (`{}`); any field is rejected.
+//   - admin / operations / driver actor allowed.
+//   - driver must be the current holder
+//     (shipment.current_holder.user_id === auth user).
+//
+// Target derivation:
+//   - target = shipment.pickup_location_id (predetermined plan).
+//   - Eligibility guard already requires the field to be set.
 //
 // Confirmation rule (action-local — does not change the global
 // /events confirmation derivation):
 //   - driver actor                                            → reported
 //   - admin/ops with activeMembership.default_location_id     → confirmed
-//     === to_holder.location_id
+//     === derived target location id
 //   - admin/ops with no/different default_location_id          → reported
 //
 // The trusted `confirmationStateOverride` context option on
 // `recordShipmentEvent` lets this rule fire without affecting any
 // other action's behavior.
 //
-// Defense-in-depth location ownership: the location must exist, be
-// active, and belong to the active account. The locations repository
-// is the source of truth — clients cannot supply account_id or any
-// other ownership context.
+// Defense-in-depth location ownership: the derived location must exist,
+// be active, and belong to the active account. The locations repository
+// is the source of truth.
 function readMembershipDefaultLocationId(activeMembership) {
     if (!activeMembership) return null;
     const raw = activeMembership.default_location_id;
@@ -3939,18 +4063,16 @@ async function performTransferToLocationAction(shipmentId, payload, context = {}
         throw new Error('shipment_transfer_to_location_role_invalid');
     }
 
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-        throw new Error('shipment_action_payload_invalid');
-    }
-    const allowedKeys = new Set(['location_id']);
-    for (const key of Object.keys(payload)) {
-        if (!allowedKeys.has(key)) {
+    // Body must be empty — the action executes the predetermined
+    // location transfer; the client cannot pick a location at action
+    // time.
+    if (payload !== undefined && payload !== null) {
+        if (typeof payload !== 'object' || Array.isArray(payload)) {
+            throw new Error('shipment_action_payload_invalid');
+        }
+        if (Object.keys(payload).length > 0) {
             throw new Error('shipment_action_field_not_allowed');
         }
-    }
-    const requestedLocationId = payload.location_id;
-    if (!requestedLocationId) {
-        throw new Error('shipment_transfer_to_location_location_id_required');
     }
 
     const shipment = await shipmentsRepository.findById(shipmentId);
@@ -3981,9 +4103,21 @@ async function performTransferToLocationAction(shipmentId, payload, context = {}
         }
     }
 
-    // Server-resolve location ownership + active state. Never trust any
-    // client-supplied account context.
-    const location = await locationsRepository.findById(requestedLocationId);
+    // Derive the target from the shipment's predetermined plan.
+    // `isTransferToLocationEligible` already enforces this field is
+    // set; the explicit guard here makes the contract local to readers
+    // of this function.
+    const targetLocationId = shipment.pickup_location_id
+        ? String(shipment.pickup_location_id)
+        : null;
+    if (!targetLocationId) {
+        throw new Error('shipment_transfer_to_location_not_eligible');
+    }
+
+    // Server-resolve location ownership + active state. The target
+    // came from the shipment, but defense-in-depth verifies the
+    // location is still owned by the active account and active.
+    const location = await locationsRepository.findById(targetLocationId);
     if (!location) {
         throw new Error('shipment_transfer_to_location_location_invalid');
     }
@@ -4001,18 +4135,16 @@ async function performTransferToLocationAction(shipmentId, payload, context = {}
     );
     const toHolder = {
         holder_type: 'location',
-        location_id: String(requestedLocationId),
+        location_id: targetLocationId,
     };
 
     // Action-local confirmation derivation. Driver always reports;
     // admin/ops only confirm when the active member's default location
-    // matches the receiving location. No other action's confirmation
-    // rule changes — this is passed via the trusted
-    // confirmationStateOverride context option.
+    // matches the derived target location.
     let confirmationStateOverride = 'reported';
     if (role === 'admin' || role === 'operations') {
         const defaultLocationId = readMembershipDefaultLocationId(activeMembership);
-        if (defaultLocationId && defaultLocationId === String(requestedLocationId)) {
+        if (defaultLocationId && defaultLocationId === targetLocationId) {
             confirmationStateOverride = 'confirmed';
         }
     }

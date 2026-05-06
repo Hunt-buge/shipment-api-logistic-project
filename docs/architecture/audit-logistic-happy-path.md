@@ -2,6 +2,22 @@
 
 Date: 2026-05-05
 
+> **Superseded status note (2026-05-06).** This audit captured the
+> pre-implementation state. It is retained as historical audit context,
+> but the blocker statements below are no longer current. The Own-Network
+> slices now implement `confirm_delivery`, `confirm_collection`,
+> `transfer_to_location`, pickup-location transfer close-out to
+> `ready_for_pickup`, and driver scanner support for pickup,
+> `transfer_to_location`, and `confirm_delivery`.
+>
+> Current transfer-to-location contract: clients submit `{}`; any field,
+> including `location_id`, is rejected. The receiving location is derived
+> server-side from `shipment.pickup_location_id`. Membership
+> `default_location_id` remains actor authority for admin/ops
+> confirmation, not a client-selected shipment target. Read historical
+> phrases such as "BLOCKED", "MISSING", "pickup-only scanner", and
+> transfer body `{ location_id }` below as pre-slice findings only.
+
 Scope: Read-only audit of the logistics own-network happy path in
 `shanoo-api`. Verifies whether a logistics company can create and handle
 its own shipments through its own locations and drivers under the

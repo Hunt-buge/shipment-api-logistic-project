@@ -108,6 +108,14 @@ Valid status concepts include:
 - `returned`
 - `cancelled`
 
+`ready_for_pickup` is the recipient-collection state for a
+`delivery_type = 'pickup_location'` shipment. It means the parcel has
+reached the planned collection point and is waiting for recipient
+collection; it does not mean initial pickup from the sender. Projection
+may reach this status when the final account-backed pickup-location hop
+receives a transfer, or when a location-holder transfer lands at
+`shipment.pickup_location_id`.
+
 `awaiting_pickup` is a physical custody status, not a pickup-request status.
 It means the shipment exists but has not yet entered the first confirmed physical custody event.
 It must not be tied specifically to `handover_method = request_pickup`; a shipment may be `awaiting_pickup` whether the next action is customer drop-off, logistics pickup, internal fleet pickup, or another first-custody path.
@@ -240,6 +248,13 @@ When sender or recipient is used as a holder, the holder references the shipment
 - A reported event may later be disputed by the receiving side.
 - A confirmed event generally cannot be disputed by the same receiving side as non-receipt, because that side was the source of the acceptance.
 - Client-supplied holder references are request data only; they are not proof of receiving-side authority.
+- For own-network `transfer_to_location`, the client supplies no holder
+  reference. The server derives the receiving location from
+  `shipment.pickup_location_id`; driver actors record `reported`, while
+  admin/operations actors record `confirmed` only when their
+  `activeMembership.default_location_id` matches that derived location.
+  The membership default location is actor authority, not a shipment
+  target selector.
 
 Use one name only:
 
@@ -407,6 +422,37 @@ An account can correct its own incorrect records.
 An account can dispute events from another participating account when those events affect it.
 
 No account can force another account to agree with its event record.
+
+### Own-Network Terminal And Location-Custody Actions
+
+Own-network actions are normal v3 lifecycle actions for the current
+controlling logistics account and its own drivers or locations. They do
+not introduce a parallel flow, widen the operator-only `/events` route,
+or change the single backend-derived `next_action` contract into an
+`available_actions` matrix.
+
+`transfer_to_location` records a `transferred` event to the shipment's
+planned pickup location: `{ holder_type: 'location', location_id:
+shipment.pickup_location_id }`. The request body is empty and the target
+is server-derived; changing the planned location is a separate reroute
+or edit-location workflow. The action changes physical custody only:
+`current_holder` becomes the location holder, `current_account_id` is
+preserved, and `route_chain` remains an account-responsibility route, not
+a sequence of physical location stops.
+
+For `delivery_type = 'pickup_location'`, a transfer to the matching
+`shipment.pickup_location_id` moves projection to `ready_for_pickup`, so
+admin/operations can perform `confirm_collection` to close the shipment
+as `delivered`. For `delivery_type = 'to_address'`, last-mile delivery
+uses `out_for_delivery` followed by `confirm_delivery`, which records the
+recipient delivery and closes the shipment as `delivered`.
+
+Driver scanner support follows the same action contracts: eligible
+current drivers may receive scanner actions for pickup,
+`transfer_to_location`, or `confirm_delivery`; scanner
+`transfer_to_location` submits `{}` and does not need membership
+`default_location_id` to select a target. `confirm_collection` remains an
+admin/operations detail-view workflow in this slice.
 
 ## 11. Actor Semantics
 

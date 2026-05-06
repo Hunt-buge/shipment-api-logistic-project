@@ -712,6 +712,131 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
         });
     });
 
+    // Pickup-location collection close-out for the location-holder shape.
+    // After `transfer_to_location` records a transferred event whose
+    // `to_holder` is the shipment's predetermined `pickup_location_id`,
+    // status moves to `ready_for_pickup` so admin/ops surface
+    // `confirm_collection`. Mirrors the account-holder branch above.
+    describe('pickup_location transfer-to-location close-out (Ready for Collection on location holder)', () => {
+        function buildPickupLocationShipment(overrides = {}) {
+            return {
+                ...buildShipment(),
+                delivery_type: 'pickup_location',
+                pickup_location_id: LOCATION_ID,
+                ...overrides,
+            };
+        }
+
+        it('pickup_location transferred to matching pickup_location_id location holder → ready_for_pickup', () => {
+            const shipment = buildPickupLocationShipment({
+                current_account_id: HANDOFF_ACCOUNT_ID,
+                current_status: 'in_transit',
+                route_chain: { hops: [] },
+            });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'picked_up', to_holder: DRIVER_HOLDER, created_at: T1 }),
+                {
+                    ...buildEvent({
+                        sequence_no: 3,
+                        event_type: 'transferred',
+                        from_holder: DRIVER_HOLDER,
+                        to_holder: LOCATION_HOLDER,
+                        created_at: T2,
+                    }),
+                    confirmation_state: 'reported',
+                },
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_status).toBe('ready_for_pickup');
+            expect(projection.current_holder.holder_type).toBe('location');
+            expect(projection.current_holder.location_id).toBe(LOCATION_ID);
+            // current_account_id is preserved — location holder does not
+            // carry account authority and applyAccountResponsibility is a
+            // no-op for non-account to_holders.
+            expect(projection.current_account_id).toBe(HANDOFF_ACCOUNT_ID);
+        });
+
+        it('pickup_location with confirmed transferred event to matching location → ready_for_pickup', () => {
+            const shipment = buildPickupLocationShipment({
+                current_account_id: HANDOFF_ACCOUNT_ID,
+                current_status: 'in_transit',
+                route_chain: { hops: [] },
+            });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'picked_up', to_holder: DRIVER_HOLDER, created_at: T1 }),
+                {
+                    ...buildEvent({
+                        sequence_no: 3,
+                        event_type: 'transferred',
+                        from_holder: DRIVER_HOLDER,
+                        to_holder: LOCATION_HOLDER,
+                        created_at: T2,
+                    }),
+                    confirmation_state: 'confirmed',
+                },
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_status).toBe('ready_for_pickup');
+            expect(projection.current_holder).toMatchObject(LOCATION_HOLDER);
+        });
+
+        it('pickup_location transferred to a NON-matching location id stays in_transit', () => {
+            const otherLocationId = '507f1f77bcf86cd799439099';
+            const shipment = buildPickupLocationShipment({
+                current_account_id: HANDOFF_ACCOUNT_ID,
+                current_status: 'in_transit',
+                pickup_location_id: LOCATION_ID,
+                route_chain: { hops: [] },
+            });
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'picked_up', to_holder: DRIVER_HOLDER, created_at: T1 }),
+                {
+                    ...buildEvent({
+                        sequence_no: 3,
+                        event_type: 'transferred',
+                        from_holder: DRIVER_HOLDER,
+                        to_holder: { holder_type: 'location', location_id: otherLocationId },
+                        created_at: T2,
+                    }),
+                    confirmation_state: 'reported',
+                },
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_status).toBe('in_transit');
+            expect(projection.current_holder.location_id).toBe(otherLocationId);
+        });
+
+        it('to_address transferred to a location holder stays in_transit (delivery_type gate)', () => {
+            const shipment = {
+                ...buildShipment(),
+                delivery_type: 'to_address',
+                pickup_location_id: LOCATION_ID,
+                current_account_id: HANDOFF_ACCOUNT_ID,
+                current_status: 'in_transit',
+                route_chain: { hops: [] },
+            };
+            const events = [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'picked_up', to_holder: DRIVER_HOLDER, created_at: T1 }),
+                {
+                    ...buildEvent({
+                        sequence_no: 3,
+                        event_type: 'transferred',
+                        from_holder: DRIVER_HOLDER,
+                        to_holder: LOCATION_HOLDER,
+                        created_at: T2,
+                    }),
+                    confirmation_state: 'reported',
+                },
+            ];
+            const projection = projectShipment({ shipment, events });
+            expect(projection.current_status).toBe('in_transit');
+        });
+    });
+
     describe('delivered event', () => {
         it('moves projection to delivered and current_holder = recipient (to_holder)', () => {
             const shipment = buildShipment();

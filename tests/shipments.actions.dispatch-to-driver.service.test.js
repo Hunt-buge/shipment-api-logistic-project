@@ -86,13 +86,10 @@ beforeEach(() => {
 // Resolver — labels and eligibility shapes
 // =====================================================================
 describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
-    it('B admin in in_transit own-network shape now sees transfer_to_location (Slice 3 cascade — own-location custody ranks above last-mile dispatch)', () => {
-        // Pre-Slice-3 this returned dispatch_to_driver. Slice 3 places
-        // transfer_to_location before dispatch_to_driver in the cascade
-        // because own-location custody should be available before
-        // last-mile dispatch. The dispatch_to_driver predicate still
-        // matches this shape; the cascade just ranks transfer_to_location
-        // above it.
+    it('B admin in in_transit own-network shape sees dispatch_to_driver when shipment has no predetermined pickup_location_id', () => {
+        // transfer_to_location only surfaces when the shipment carries a
+        // predetermined target location (`pickup_location_id`). Without
+        // one, the cascade falls through to last-mile dispatch.
         const shipment = {
             _id: SHIPMENT_ID,
             current_status: 'in_transit',
@@ -110,11 +107,11 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             shipment,
             ...adminContext(ACCOUNT_B),
         });
-        expect(action?.key).toBe('transfer_to_location');
-        expect(action?.key).not.toBe('dispatch_to_driver');
+        expect(action?.key).toBe('dispatch_to_driver');
+        expect(action?.key).not.toBe('transfer_to_location');
     });
 
-    it('B operations under the same eligibility also sees transfer_to_location (Slice 3 cascade)', () => {
+    it('B operations under the same eligibility (no pickup_location_id) also falls through to dispatch_to_driver', () => {
         const shipment = {
             _id: SHIPMENT_ID,
             current_status: 'in_transit',
@@ -132,8 +129,8 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             shipment,
             ...operationsContext(ACCOUNT_B),
         });
-        expect(action?.key).toBe('transfer_to_location');
-        expect(action?.key).not.toBe('dispatch_to_driver');
+        expect(action?.key).toBe('dispatch_to_driver');
+        expect(action?.key).not.toBe('transfer_to_location');
     });
 
     it('B driver sees Start Delivery (no requires) when authenticated user has driver role on B', () => {
@@ -706,21 +703,20 @@ describe('dispatch_to_driver — pickup_location collection state', () => {
         ).rejects.toThrow('shipment_dispatch_to_driver_not_eligible');
     });
 
-    it('to_address final-hop received shape (same route_chain) does NOT block — Slice 3 cascade emits transfer_to_location, NOT pickup-location collection', () => {
+    it('to_address final-hop received shape (same route_chain) does NOT trigger pickup-location collection scope guards', () => {
         // The test's intent is to prove the dispatch_to_driver scope
         // guard is gated on delivery_type (pickup_location is the
-        // excluded shape). With Slice 3 the cascade now surfaces
-        // transfer_to_location for the to_address shape (own-location
-        // custody is offered before last-mile dispatch). The original
-        // dispatch-resolver eligibility still passes — what changes is
-        // the cascade winner. Pinned via not.toBe(...) on the two
-        // forbidden vocab items (pickup-location collection branches).
+        // excluded shape). For a to_address shipment without a
+        // predetermined pickup_location_id, transfer_to_location is not
+        // eligible, and the cascade surfaces dispatch_to_driver — never
+        // the pickup-location-collection branch (`confirm_collection`).
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildBFinalReceivedShipment({ delivery_type: 'to_address' }),
             ...adminContext(ACCOUNT_B),
         });
-        expect(action?.key).toBe('transfer_to_location');
+        expect(action?.key).toBe('dispatch_to_driver');
         expect(action?.key).not.toBe('confirm_collection');
+        expect(action?.key).not.toBe('transfer_to_location');
     });
 
     it('pickup_location with status already projected as ready_for_pickup never surfaces dispatch_to_driver', () => {

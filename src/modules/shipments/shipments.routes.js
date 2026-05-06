@@ -328,50 +328,79 @@ router.post(
  * @swagger
  * /shipments/{id}/actions/transfer-to-location:
  *   post:
- *     summary: Slice 3 own-location custody action — current controller records custody moving into one of its own active locations
+ *     summary: Own-location custody action — execute the shipment's predetermined location transfer
  *     description: |
- *       Records a `transferred` event whose `to_holder` is `{ holder_type:
- *       'location', location_id }`. Projection keeps
- *       `current_status='in_transit'` and moves `current_holder` to the
- *       location holder.
+ *       Records a `transferred` event whose `to_holder` is
+ *       `{ holder_type: 'location', location_id }`. The receiving
+ *       location is **derived server-side** from
+ *       `shipment.pickup_location_id` — clients never select a
+ *       location at action time. Changing the planned location is a
+ *       separate reroute / edit-location workflow.
+ *
+ *       Request body MUST be empty (`{}`). Any field
+ *       (`location_id`, `from_location_id`, `account_id`,
+ *       `driver_user_id`, `notes`, `proof_url`, etc.) is rejected
+ *       with `validation.shipment_action_field_not_allowed`.
  *
  *       Eligibility:
  *       - Shipment exists and active account has standing.
  *       - Active account === current_account_id.
  *       - `current_status === 'in_transit'`.
+ *       - Shipment carries a predetermined `pickup_location_id`
+ *         (shipments without one are NOT eligible — the action
+ *         requires a planned target).
+ *       - `current_holder.holder_type` is NOT already `'location'`
+ *         (post-transfer repeat-loop guard).
+ *       - `current_holder.holder_type` is NOT `'partner'`
+ *         (post-partner-handoff is out of network).
  *       - No pending downstream account hop (account handoff would win).
  *       - Regular partner handoff (`transfer_to_partner`) is NOT eligible.
- *       - Selected location exists, is active, and belongs to the
- *         active account (server-resolved via locationsRepository — no
- *         client-supplied account ownership is trusted).
+ *       - The derived location exists, is active, and belongs to the
+ *         active account (server-resolved via locationsRepository —
+ *         no client-supplied account ownership is trusted).
  *
  *       Authority:
- *       - Admin / operations: body must carry `location_id`.
- *       - Driver: body must carry `location_id` AND driver must be the
- *         current holder (`shipment.current_holder.user_id ===
- *         req.user.user_id`).
+ *       - Admin / operations / driver — body must be empty.
+ *       - Driver must be the current holder
+ *         (`shipment.current_holder.user_id === req.user.user_id`)
+ *         AND have an active driver role on the controlling account.
  *
  *       Confirmation rule (action-local — global `/events` derivation
  *       unchanged):
  *       - Driver actor → reported.
  *       - Admin/ops with `activeMembership.default_location_id ===
- *         to_holder.location_id` → confirmed.
+ *         <derived pickup_location_id>` → confirmed.
  *       - Admin/ops with no/different default location → reported.
  *
- *       Strict non-mutation rules:
- *       - `route_chain` is NOT touched.
+ *       Projection rules:
+ *       - For `delivery_type === 'pickup_location'` shipments where
+ *         the to_holder location matches the predetermined
+ *         `pickup_location_id`, projection moves `current_status` to
+ *         `'ready_for_pickup'` so admin/ops surface
+ *         `confirm_collection` next.
+ *       - `current_holder` is set to
+ *         `{ holder_type: 'location', location_id: <derived> }`.
  *       - `current_account_id` is NOT moved (location holder is
  *         non-account).
+ *       - `route_chain` is NOT touched.
  *
- *       This is a normal in-network action; it is NOT an alias / wrapper /
- *       reuse of `report_delivered` / `report_handover` /
+ *       This is a normal in-network action; it is NOT an alias /
+ *       wrapper / reuse of `report_delivered` / `report_handover` /
  *       `transfer_to_account` / `transfer_to_partner` /
- *       `dispatch_to_driver` / `confirm_delivery` / `confirm_collection`,
- *       and the operator-only `POST /shipments/{id}/events` route is
- *       NOT widened.
+ *       `dispatch_to_driver` / `confirm_delivery` /
+ *       `confirm_collection`, and the operator-only
+ *       `POST /shipments/{id}/events` route is NOT widened.
  *     tags: [Shipments]
  *     security:
  *       - bearerAuth: []
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             additionalProperties: false
+ *             example: {}
  */
 router.post(
     '/:id/actions/transfer-to-location',

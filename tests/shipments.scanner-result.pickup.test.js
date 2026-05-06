@@ -250,6 +250,7 @@ describe('resolveScannerAction unit-level driver eligibility', () => {
         expect(action).toEqual({
             key: 'pickup',
             label: 'Confirm Pickup',
+            screen: 'confirm',
             method: 'POST',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/pickup`,
         });
