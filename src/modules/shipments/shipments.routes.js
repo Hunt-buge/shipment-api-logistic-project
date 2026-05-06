@@ -205,18 +205,43 @@ router.post(
  * @swagger
  * /shipments/{id}/actions/report-delivered:
  *   post:
- *     summary: Account custody V1 — prior accepted custodian reports final delivery (escape hatch)
+ *     summary: V1 — prior accepted custodian escape hatch OR regular partner outcome report
  *     description: |
- *       For a prior accepted custodian (origin or any non-cancelled
- *       route_chain hop with received_at) when a downstream receiver
- *       never confirms a reported transfer. Records a `delivered` event
- *       whose confirmation_state derives `'reported'`. Projection sets
- *       `current_status` to `'delivered'`. Does NOT mutate `route_chain`,
- *       does NOT stamp `received_at`, and does NOT clear receiver
- *       workflow — the route_chain hop preserves the unresolved-receipt
- *       state for the receiver, whose `receive_from_account` action
- *       remains eligible after a successful report_delivered. Empty body
- *       required.
+ *       Two structurally disjoint branches share this endpoint, the same
+ *       `report_delivered` next_action key, and the same not-eligible
+ *       error key:
+ *
+ *       Path A — V1 account-route escape hatch. For a prior accepted
+ *       custodian (origin or any non-cancelled route_chain hop with
+ *       received_at) when a downstream receiver never confirms a
+ *       reported transfer. The active account is NOT the current
+ *       controller; the route is exhausted (no pending downstream hop).
+ *       Records a `delivered` event whose confirmation_state derives
+ *       `'reported'`. Projection sets `current_status` to `'delivered'`.
+ *       Does NOT mutate `route_chain`, does NOT stamp `received_at`, and
+ *       does NOT clear receiver workflow — the route_chain hop preserves
+ *       the unresolved-receipt state for the receiver, whose
+ *       `receive_from_account` action remains eligible after a
+ *       successful report_delivered.
+ *
+ *       Path B — regular partner outcome report. For a regular/off-
+ *       platform partner shipment after `transfer_to_partner` has handed
+ *       physical custody to the partner (`current_holder.holder_type ===
+ *       'partner'`). The current Shanoo controlling account reports the
+ *       off-platform partner outcome (delivered to recipient, or
+ *       collected at the partner's pickup_location). Eligible only when:
+ *       `partner_id` is present, `route_chain.hops` is empty, status is
+ *       `in_transit`, the active account is the current controlling
+ *       account, and the current holder is the matching partner.
+ *       Records a `delivered` event with `from_holder = { holder_type:
+ *       'partner', partner_id }`. Does NOT mutate `route_chain`, does
+ *       NOT move `current_account_id`, and does NOT change `partner_id`.
+ *       The action label (`Report Delivered` for to_address,
+ *       `Report Collected` for pickup_location) is purely a per-label
+ *       override — the recorded event_type stays `delivered`.
+ *
+ *       Empty body required for both branches; clients cannot supply
+ *       any field. Admin/operations only — driver report flow is deferred.
  *     tags: [Shipments]
  *     security:
  *       - bearerAuth: []

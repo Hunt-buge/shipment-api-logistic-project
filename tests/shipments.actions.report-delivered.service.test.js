@@ -516,3 +516,403 @@ describe('performReportDeliveredAction', () => {
         expect(shipmentsRepository.updateShipmentRouteChain).not.toHaveBeenCalled();
     });
 });
+
+// Slice 1 — regular/off-platform partner outcome report (Path B).
+//
+// Resolver and orchestrator must surface and accept `report_delivered`
+// for a partner-held shipment after `transfer_to_partner`. The label
+// varies by `delivery_type` (`Report Delivered` for to_address,
+// `Report Collected` for pickup_location) but the key, endpoint, and
+// recorded event_type remain identical across the two branches. This
+// suite pins the partner branch explicitly so a future cascade refactor
+// cannot collapse the two predicates by accident. See
+// docs/architecture/regular-partner-360-completion-plan.md.
+describe('Slice 1 — regular partner outcome report (Path B)', () => {
+    const SLICE_PARTNER_ID = '507f1f77bcf86cd799439701';
+    const SLICE_DRIVER_USER_ID = '507f1f77bcf86cd799439055';
+
+    function buildPartnerHeldShipment(overrides = {}) {
+        // Post-transfer_to_partner state: current controller A still
+        // owns the shipment, off-platform partner is holding the parcel.
+        return {
+            _id: SHIPMENT_ID,
+            tracking_id: '123456789030',
+            current_status: 'in_transit',
+            origin_account_id: ORIGIN_CUSTOMER,
+            current_account_id: ORIGIN_CUSTOMER,
+            current_holder: {
+                holder_type: 'partner',
+                partner_id: SLICE_PARTNER_ID,
+                acquired_at: new Date('2026-05-05T01:00:00Z'),
+            },
+            route_chain: { hops: [] },
+            partner_id: SLICE_PARTNER_ID,
+            delivery_type: 'to_address',
+            ...overrides,
+        };
+    }
+
+    describe('resolveShipmentNextAction — partner-held cascade', () => {
+        it('to_address partner-held + admin sees report_delivered with label "Report Delivered"', () => {
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment: buildPartnerHeldShipment(),
+                ...adminContext(ORIGIN_CUSTOMER),
+            });
+            expect(action).toEqual({
+                key: 'report_delivered',
+                label: 'Report Delivered',
+                endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
+                method: 'POST',
+                requires: [],
+            });
+        });
+
+        it('to_address partner-held + operations sees report_delivered with label "Report Delivered"', () => {
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment: buildPartnerHeldShipment(),
+                account: { _id: ORIGIN_CUSTOMER, account_type: 'logistics' },
+                user: { user_id: ADMIN_USER },
+                userRoles: [],
+                activeMembership: { role: 'operations' },
+            });
+            expect(action?.key).toBe('report_delivered');
+            expect(action?.label).toBe('Report Delivered');
+        });
+
+        it('pickup_location partner-held + admin sees report_delivered with label "Report Collected"', () => {
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment: buildPartnerHeldShipment({ delivery_type: 'pickup_location' }),
+                ...adminContext(ORIGIN_CUSTOMER),
+            });
+            expect(action).toEqual({
+                key: 'report_delivered',
+                label: 'Report Collected',
+                endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
+                method: 'POST',
+                requires: [],
+            });
+        });
+
+        // Optional coverage from the review: operations actor on the
+        // pickup_location partner-held shape gets the same role-aware
+        // treatment as admin and the same `Report Collected` label
+        // override. Pins symmetry between admin and operations on the
+        // collection branch.
+        it('pickup_location partner-held + operations sees report_delivered with label "Report Collected"', () => {
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment: buildPartnerHeldShipment({ delivery_type: 'pickup_location' }),
+                account: { _id: ORIGIN_CUSTOMER, account_type: 'logistics' },
+                user: { user_id: ADMIN_USER },
+                userRoles: [],
+                activeMembership: { role: 'operations' },
+            });
+            expect(action?.key).toBe('report_delivered');
+            expect(action?.label).toBe('Report Collected');
+        });
+
+        it('driver context after partner handoff returns null (no driver outcome action)', () => {
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment: buildPartnerHeldShipment(),
+                ...driverContext(ORIGIN_CUSTOMER),
+            });
+            expect(action).toBeNull();
+        });
+
+        it('non-current account with no standing returns null', () => {
+            const UNRELATED = '507f1f77bcf86cd799439abc';
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment: buildPartnerHeldShipment(),
+                ...adminContext(UNRELATED),
+            });
+            // No standing → resolver short-circuits at the top.
+            expect(action).toBeNull();
+        });
+
+        it('does NOT fire when current_holder.partner_id mismatches shipment.partner_id', () => {
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment: buildPartnerHeldShipment({
+                    current_holder: {
+                        holder_type: 'partner',
+                        partner_id: '507f1f77bcf86cd799439999',
+                        acquired_at: new Date(),
+                    },
+                }),
+                ...adminContext(ORIGIN_CUSTOMER),
+            });
+            expect(action?.key).not.toBe('report_delivered');
+        });
+
+        it('does NOT fire while current_holder is still a driver (pre-handoff state surfaces transfer_to_partner instead)', () => {
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment: buildPartnerHeldShipment({
+                    current_holder: { holder_type: 'driver', user_id: SLICE_DRIVER_USER_ID },
+                }),
+                ...adminContext(ORIGIN_CUSTOMER),
+            });
+            expect(action?.key).toBe('transfer_to_partner');
+        });
+
+        it('does NOT fire when route_chain has any hop (linked-partner traceability — account-handoff cascade owns the next step)', () => {
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment: buildPartnerHeldShipment({
+                    route_chain: {
+                        hops: [{ index: 0, account_id: HOP_B, status: 'pending', received_at: null }],
+                    },
+                }),
+                ...adminContext(ORIGIN_CUSTOMER),
+            });
+            expect(action?.key).not.toBe('report_delivered');
+        });
+
+        it('partner-held + status delivered returns null (terminal — second submit is naturally ineligible)', () => {
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment: buildPartnerHeldShipment({
+                    current_status: 'delivered',
+                    current_holder: { holder_type: 'recipient', acquired_at: new Date() },
+                }),
+                ...adminContext(ORIGIN_CUSTOMER),
+            });
+            expect(action).toBeNull();
+        });
+
+        // Reviewer finding 1: a Shanoo account with shipment standing
+        // but NOT current control must be denied the regular partner
+        // outcome report. Standing here comes from a non-cancelled
+        // `completed` hop (HOP_B). The hop's `received_at` is null —
+        // the post-report_handover audit shape — so HOP_B does NOT
+        // have accepted custody history, which keeps Path A out of
+        // play. Receive cascades are also out: Path A receive needs
+        // an `active` hop, Path B receive needs HOP_B to be the first
+        // pending hop. Path B (regular partner outcome report) rejects
+        // on both `isCurrentControllingAccount(HOP_B) === false` AND
+        // the empty-hops requirement; the relevant clause for this
+        // test is current-control. Combined result: resolver returns
+        // null.
+        it('standing-but-not-current account is denied the partner outcome report (resolver returns null)', () => {
+            const shipment = buildPartnerHeldShipment({
+                current_account_id: ORIGIN_CUSTOMER,
+                route_chain: {
+                    hops: [{ index: 0, account_id: HOP_B, status: 'completed', received_at: null }],
+                },
+            });
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment,
+                ...adminContext(HOP_B),
+            });
+            expect(action).toBeNull();
+        });
+
+        // Reviewer finding 2: any non-empty `route_chain.hops` must
+        // block the regular partner branch — including the all-
+        // cancelled-hops shape, which is the trickiest case (cancelled
+        // hops grant no standing of their own, so the only thing they
+        // do is signal "this shipment was wired with a route chain at
+        // some point"). The Path B predicate's `hops.length > 0` clause
+        // mirrors `isTransferToPartnerEligible`'s strictness and must
+        // reject this shape. The active actor here is the current
+        // controlling account (ORIGIN_CUSTOMER), which has standing
+        // through `current_account_id`; cancelled hops do NOT grant
+        // standing on their own. Path A also rejects (the actor is
+        // current → fails `!isCurrentControllingAccount`).
+        it('all-cancelled route_chain.hops blocks the partner outcome report (resolver returns null)', () => {
+            const shipment = buildPartnerHeldShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, account_id: HOP_A, status: 'cancelled', received_at: null },
+                        { index: 1, account_id: HOP_B, status: 'cancelled', received_at: null },
+                    ],
+                },
+            });
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment,
+                ...adminContext(ORIGIN_CUSTOMER),
+            });
+            expect(action).toBeNull();
+        });
+    });
+
+    describe('performReportDeliveredAction — partner-held orchestrator', () => {
+        function setupPartner(shipmentOverrides = {}) {
+            const shipment = buildPartnerHeldShipment(shipmentOverrides);
+            shipmentsRepository.findById.mockResolvedValue(shipment);
+            shipmentsRepository.updateShipmentRouteChain.mockResolvedValue(shipment);
+            const recordSpy = jest
+                .spyOn(shipmentsService, 'recordShipmentEvent')
+                .mockImplementation(async (_id, _payload, opts = {}) => {
+                    // Partner outcome report does NOT mutate route_chain
+                    // — no afterProjectionWrite hook should be passed.
+                    expect(opts.afterProjectionWrite).toBeUndefined();
+                    return {
+                        event: {
+                            _id: 'evt_rd_partner',
+                            event_type: 'delivered',
+                            confirmation_state: 'reported',
+                        },
+                        projection: {
+                            current_status: 'delivered',
+                            current_holder: { holder_type: 'recipient', acquired_at: new Date() },
+                            current_account_id: shipment.current_account_id,
+                            last_event_at: new Date(),
+                        },
+                    };
+                });
+            return { shipment, recordSpy };
+        }
+
+        afterEach(() => {
+            jest.restoreAllMocks();
+        });
+
+        it('records a delivered event with from_holder=partner and to_holder=recipient', async () => {
+            const { recordSpy } = setupPartner();
+            await shipmentsService.performReportDeliveredAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ORIGIN_CUSTOMER)
+            );
+            expect(recordSpy).toHaveBeenCalledTimes(1);
+            const [, payload] = recordSpy.mock.calls[0];
+            expect(payload.event_type).toBe('delivered');
+            expect(payload.from_holder).toEqual(expect.objectContaining({
+                holder_type: 'partner',
+                partner_id: SLICE_PARTNER_ID,
+            }));
+            expect(payload.to_holder).toEqual({ holder_type: 'recipient' });
+        });
+
+        it('preserves route_chain, current_account_id, and partner_id (no mutations)', async () => {
+            const { shipment, recordSpy } = setupPartner();
+            const result = await shipmentsService.performReportDeliveredAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ORIGIN_CUSTOMER)
+            );
+            // route_chain advance helper is never called.
+            expect(shipmentsRepository.updateShipmentRouteChain).not.toHaveBeenCalled();
+            // recordShipmentEvent receives no afterProjectionWrite hook
+            // (asserted inside the spy implementation as well).
+            const [, , opts] = recordSpy.mock.calls[0];
+            expect(opts.afterProjectionWrite).toBeUndefined();
+            // Projection result mirrors the partner-held shape — current
+            // account preserved, partner_id preserved, status delivered.
+            expect(result.projection.current_account_id).toBe(shipment.current_account_id);
+            expect(shipment.partner_id).toBe(SLICE_PARTNER_ID);
+            expect(result.projection.current_status).toBe('delivered');
+        });
+
+        it('rejects driver role with role-specific error', async () => {
+            setupPartner();
+            await expect(
+                shipmentsService.performReportDeliveredAction(
+                    SHIPMENT_ID,
+                    {},
+                    driverContext(ORIGIN_CUSTOMER)
+                )
+            ).rejects.toThrow('shipment_report_delivered_role_invalid');
+        });
+
+        it('rejects a hostile body field with the shared error key', async () => {
+            setupPartner();
+            await expect(
+                shipmentsService.performReportDeliveredAction(
+                    SHIPMENT_ID,
+                    { partner_id: 'hostile' },
+                    adminContext(ORIGIN_CUSTOMER)
+                )
+            ).rejects.toThrow('shipment_action_field_not_allowed');
+        });
+
+        it('rejects when status is no longer in_transit (second submit after delivered)', async () => {
+            setupPartner({
+                current_status: 'delivered',
+                current_holder: { holder_type: 'recipient', acquired_at: new Date() },
+            });
+            await expect(
+                shipmentsService.performReportDeliveredAction(
+                    SHIPMENT_ID,
+                    {},
+                    adminContext(ORIGIN_CUSTOMER)
+                )
+            ).rejects.toThrow('shipment_report_delivered_not_eligible');
+        });
+
+        it('rejects with the SAME not-eligible error key as Path A when the shape does not match either predicate', async () => {
+            // Holder is still a driver — Path A predicate is false
+            // (current controller) AND Path B predicate is false
+            // (holder is not partner). Orchestrator must throw the
+            // shared error key, not invent a partner-specific one.
+            setupPartner({
+                current_holder: { holder_type: 'driver', user_id: SLICE_DRIVER_USER_ID },
+            });
+            await expect(
+                shipmentsService.performReportDeliveredAction(
+                    SHIPMENT_ID,
+                    {},
+                    adminContext(ORIGIN_CUSTOMER)
+                )
+            ).rejects.toThrow('shipment_report_delivered_not_eligible');
+        });
+
+        it('still uses neutral error key when current_holder is missing', async () => {
+            setupPartner({ current_holder: null });
+            let captured;
+            try {
+                await shipmentsService.performReportDeliveredAction(
+                    SHIPMENT_ID,
+                    {},
+                    adminContext(ORIGIN_CUSTOMER)
+                );
+            } catch (err) {
+                captured = err;
+            }
+            expect(captured?.message).toBe('shipment_report_delivered_not_eligible');
+        });
+
+        // Reviewer finding 1 (orchestrator side): a non-current account
+        // with shipment standing must be rejected with the shared
+        // `shipment_report_delivered_not_eligible` key — not an
+        // event_no_standing 403 (HOP_B has standing through the
+        // completed hop) and not a partner-specific not-eligible
+        // vocabulary. Mirrors the resolver-level shape above (completed
+        // hop without received_at — post-report_handover audit shape).
+        it('rejects a standing-but-not-current account with the shared not-eligible error key', async () => {
+            setupPartner({
+                current_account_id: ORIGIN_CUSTOMER,
+                route_chain: {
+                    hops: [{ index: 0, account_id: HOP_B, status: 'completed', received_at: null }],
+                },
+            });
+            await expect(
+                shipmentsService.performReportDeliveredAction(
+                    SHIPMENT_ID,
+                    {},
+                    adminContext(HOP_B)
+                )
+            ).rejects.toThrow('shipment_report_delivered_not_eligible');
+        });
+
+        // Reviewer finding 2 (orchestrator side): an all-cancelled
+        // route_chain.hops shape must be rejected by the orchestrator
+        // with the shared `shipment_report_delivered_not_eligible` key.
+        // The active actor is the current controller (origin) so
+        // standing passes — the rejection must come from the predicate
+        // disjunction, not from the standing gate.
+        it('rejects all-cancelled route_chain.hops with the shared not-eligible error key', async () => {
+            setupPartner({
+                route_chain: {
+                    hops: [
+                        { index: 0, account_id: HOP_A, status: 'cancelled', received_at: null },
+                        { index: 1, account_id: HOP_B, status: 'cancelled', received_at: null },
+                    ],
+                },
+            });
+            await expect(
+                shipmentsService.performReportDeliveredAction(
+                    SHIPMENT_ID,
+                    {},
+                    adminContext(ORIGIN_CUSTOMER)
+                )
+            ).rejects.toThrow('shipment_report_delivered_not_eligible');
+        });
+    });
+});

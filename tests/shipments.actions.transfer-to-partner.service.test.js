@@ -377,18 +377,63 @@ describe('performTransferToPartnerAction', () => {
 });
 
 // Post-handover state — current_holder = partner, status = in_transit,
-// no route_chain hops, partner_id still present. After the partner
-// handoff, the next_action surface should be empty (out-for-delivery is
-// deferred). This pins the cascade end-state explicitly.
-describe('resolveShipmentNextAction — post-partner-handoff returns null', () => {
-    it('admin sees no next_action after current_holder moves to partner', () => {
-        const postHandoverShipment = buildPartnerShipment({
+// no route_chain hops, partner_id still present. After Slice 1 lands,
+// admin/operations now see the partner outcome report (`report_delivered`)
+// as the next action. Drivers continue to see no next action because the
+// driver is no longer the current holder.
+describe('resolveShipmentNextAction — post-partner-handoff outcome cascade', () => {
+    function buildPostHandoverShipment(overrides = {}) {
+        return buildPartnerShipment({
             current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date() },
+            ...overrides,
         });
+    }
+
+    it('admin now sees report_delivered as the partner outcome report', () => {
         const action = shipmentsService.resolveShipmentNextAction({
-            shipment: postHandoverShipment,
+            shipment: buildPostHandoverShipment(),
             ...adminContext(ACCOUNT_A),
         });
+        expect(action).toEqual({
+            key: 'report_delivered',
+            label: 'Report Delivered',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
+            method: 'POST',
+            requires: [],
+        });
+    });
+
+    it('operations sees report_delivered (same key/endpoint, same label as admin for to_address)', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPostHandoverShipment(),
+            ...operationsContext(ACCOUNT_A),
+        });
+        expect(action?.key).toBe('report_delivered');
+        expect(action?.label).toBe('Report Delivered');
+    });
+
+    it('admin sees label "Report Collected" for pickup_location partner-held shipments', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPostHandoverShipment({ delivery_type: 'pickup_location' }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).toBe('report_delivered');
+        expect(action?.label).toBe('Report Collected');
+    });
+
+    it('driver context returns null after partner handoff (no driver outcome action)', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPostHandoverShipment(),
+            ...driverContext(ACCOUNT_A, DRIVER_USER_ID),
+        });
         expect(action).toBeNull();
+    });
+
+    it('does NOT surface transfer_to_partner again (single-emission cascade)', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPostHandoverShipment(),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).not.toBe('transfer_to_partner');
     });
 });

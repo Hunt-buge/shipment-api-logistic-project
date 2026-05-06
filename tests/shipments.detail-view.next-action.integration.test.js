@@ -319,8 +319,66 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
         expect(response.body.data.next_action).toBeNull();
     });
 
-    it('post-handoff (current_holder = partner) returns next_action: null (out-for-delivery deferred)', async () => {
+    it('post-handoff (current_holder = partner) admin now sees report_delivered (Slice 1 partner outcome report)', async () => {
         setAccountAAdminContext();
+        shipmentsRepository.findById.mockResolvedValue({
+            ...buildPartnerHandoffShipment(),
+            current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date('2026-05-04T02:00:00Z') },
+        });
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toEqual({
+            key: 'report_delivered',
+            label: 'Report Delivered',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
+            method: 'POST',
+            requires: [],
+        });
+    });
+
+    it('post-handoff pickup_location partner shipment surfaces Report Collected (label-only override)', async () => {
+        setAccountAAdminContext();
+        shipmentsRepository.findById.mockResolvedValue({
+            ...buildPartnerHandoffShipment(),
+            delivery_type: 'pickup_location',
+            current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date('2026-05-04T02:00:00Z') },
+        });
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toEqual({
+            key: 'report_delivered',
+            label: 'Report Collected',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
+            method: 'POST',
+            requires: [],
+        });
+    });
+
+    it('post-outcome-report (status=delivered, holder=recipient) returns next_action: null', async () => {
+        setAccountAAdminContext();
+        shipmentsRepository.findById.mockResolvedValue({
+            ...buildPartnerHandoffShipment(),
+            current_status: 'delivered',
+            current_holder: { holder_type: 'recipient', acquired_at: new Date('2026-05-04T03:00:00Z') },
+        });
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toBeNull();
+    });
+
+    it('post-handoff driver context returns next_action: null (no driver outcome action)', async () => {
+        // Driver context — current_holder is the partner, not the driver.
+        mockAccountContext = {
+            account: { _id: ACCOUNT_A, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'driver' },
+            userRoles: [],
+        };
         shipmentsRepository.findById.mockResolvedValue({
             ...buildPartnerHandoffShipment(),
             current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date('2026-05-04T02:00:00Z') },
@@ -1424,7 +1482,13 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
         expect(response.body.data.next_action?.key).toBe('transfer_to_partner');
     });
 
-    it('post-partner-handoff (current_holder=partner) returns null next_action — own-location custody is not eligible after partner handoff', async () => {
+    it('post-partner-handoff (current_holder=partner) does NOT surface transfer_to_location — own-location custody is not eligible after partner handoff', async () => {
+        // After Slice 1, the partner outcome report (`report_delivered`)
+        // owns this state. The original assertion of `null` is stale —
+        // what this describe block actually pins is that
+        // `transfer_to_location` does not surface for partner-held
+        // shipments. Assert that explicitly so the test name keeps its
+        // original intent.
         setAccountAAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkInTransitShipment({
             current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date() },
@@ -1434,7 +1498,8 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
 
         expect(response.status).toBe(200);
-        expect(response.body.data.next_action).toBeNull();
+        expect(response.body.data.next_action?.key).not.toBe('transfer_to_location');
+        expect(response.body.data.next_action?.key).toBe('report_delivered');
     });
 
     it('post-transfer location-held shape does NOT loop back to transfer_to_location', async () => {

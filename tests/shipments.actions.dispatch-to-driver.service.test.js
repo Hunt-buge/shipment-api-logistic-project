@@ -222,7 +222,11 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         expect(action?.key).toBe('transfer_to_partner');
     });
 
-    it('After transfer_to_partner, current_holder=partner returns null (out-for-delivery deferred)', () => {
+    it('After transfer_to_partner, current_holder=partner does NOT surface dispatch_to_driver (Slice 1 surfaces report_delivered instead)', () => {
+        // After Slice 1, the partner outcome report (`report_delivered`)
+        // owns this state. What this test pins for the dispatch_to_driver
+        // suite is that dispatch is NOT eligible for partner-held
+        // shipments — the partner-handoff cascade owns the next step.
         const shipment = {
             _id: SHIPMENT_ID,
             current_status: 'in_transit',
@@ -236,7 +240,8 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             shipment,
             ...adminContext(ACCOUNT_A),
         });
-        expect(action).toBeNull();
+        expect(action?.key).not.toBe('dispatch_to_driver');
+        expect(action?.key).toBe('report_delivered');
     });
 
     // No-reliance rule — admin/ops MUST wait for receive confirmation,

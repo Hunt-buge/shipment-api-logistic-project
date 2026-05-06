@@ -2533,18 +2533,88 @@ function isReportDeliveredEligible(shipment, accountId) {
     return true;
 }
 
+// Predicate: regular/off-platform partner outcome report. The current
+// controlling Shanoo account reports the off-platform partner's terminal
+// outcome (delivered / collected) AFTER `transfer_to_partner` has handed
+// physical custody to a regular partner.
+//
+// Structurally DISJOINT from `isReportDeliveredEligible` on the
+// `isCurrentControllingAccount` clause:
+//   - isReportDeliveredEligible           → !isCurrentControllingAccount
+//                                            (prior custodian after handoff)
+//   - isRegularPartnerOutcomeReportEligible →  isCurrentControllingAccount
+//                                            (current controller reporting
+//                                            the off-platform partner's
+//                                            outcome)
+// The two predicates can never fire together. The orchestrator's
+// accept-either logic relies on this mutual exclusion — do not add or
+// relax clauses that would let one shape match both.
+//
+// The empty-route-chain clause mirrors `isTransferToPartnerEligible` to
+// keep the regular partner flow disjoint from the account-route flow:
+// any route_chain hop (even cancelled) means the partner is a
+// linked-partner traceability record, not the off-platform recipient,
+// and the account-route cascade owns the next step.
+//
+// `partner_id` does NOT grant standing of its own; authority comes from
+// `current_account_id` via `isCurrentControllingAccount` above. Driver
+// eligibility is intentionally false: once the partner becomes the
+// current holder, the Shanoo driver is no longer carrying the parcel.
+// Role gating happens at the resolver / orchestrator (mirrors the
+// existing report-delivered branch).
+function isRegularPartnerOutcomeReportEligible(shipment, accountId) {
+    if (!shipment || !accountId) return false;
+    if (shipment.current_status !== 'in_transit') return false;
+    if (!shipment.partner_id) return false;
+    if (!isCurrentControllingAccount(shipment, accountId)) return false;
+    const hops = (shipment.route_chain && Array.isArray(shipment.route_chain.hops))
+        ? shipment.route_chain.hops
+        : [];
+    if (hops.length > 0) return false;
+    const holder = shipment.current_holder;
+    if (!holder || holder.holder_type !== 'partner') return false;
+    if (!holder.partner_id) return false;
+    if (String(holder.partner_id) !== String(shipment.partner_id)) return false;
+    return true;
+}
+
 function resolveReportDeliveredNextAction({ shipment, account, role, shipmentId }) {
     // V1: admin/operations only. Driver report flow is deferred.
     if (role !== 'admin' && role !== 'operations') return null;
-    if (!isReportDeliveredEligible(shipment, account._id)) return null;
 
-    return {
-        key: 'report_delivered',
-        label: 'Report Delivered',
-        endpoint: `/shipments/${shipmentId}/actions/report-delivered`,
-        method: 'POST',
-        requires: [],
-    };
+    // Two disjoint paths share `key: 'report_delivered'` and the same
+    // endpoint. The mutual exclusion lives in the predicates themselves
+    // (see `isRegularPartnerOutcomeReportEligible` comment block).
+    //   - Path A: existing escape hatch for a prior accepted custodian
+    //     after a stuck account-route handoff. Label `Report Delivered`.
+    //   - Path B: regular partner outcome report — current controller
+    //     reports the off-platform partner outcome. Label is
+    //     `Report Collected` for `pickup_location`, `Report Delivered`
+    //     for `to_address`. Same key, same endpoint.
+    if (isReportDeliveredEligible(shipment, account._id)) {
+        return {
+            key: 'report_delivered',
+            label: 'Report Delivered',
+            endpoint: `/shipments/${shipmentId}/actions/report-delivered`,
+            method: 'POST',
+            requires: [],
+        };
+    }
+
+    if (isRegularPartnerOutcomeReportEligible(shipment, account._id)) {
+        const label = shipment.delivery_type === 'pickup_location'
+            ? 'Report Collected'
+            : 'Report Delivered';
+        return {
+            key: 'report_delivered',
+            label,
+            endpoint: `/shipments/${shipmentId}/actions/report-delivered`,
+            method: 'POST',
+            requires: [],
+        };
+    }
+
+    return null;
 }
 
 // Predicate: active account is a prior accepted custodian (origin or a
@@ -3404,14 +3474,38 @@ async function performReceiveFromAccountAction(shipmentId, payload, context = {}
     );
 }
 
-// V1 escape hatch: a prior accepted custodian (origin or any non-cancelled
-// route_chain hop with received_at) reports final delivery after a
-// downstream receiver never confirms a reported transfer. Records a
-// `delivered` event whose confirmation_state derives `'reported'` (existing
-// rule for `delivered`). Projection sets current_status = 'delivered';
-// `current_account_id` and route_chain are untouched, preserving the
-// receiver's outstanding receipt cleanup data. See
-// docs/architecture/report-delivered-action-plan.md.
+// `report_delivered` action orchestrator. Two structurally disjoint
+// branches share the SAME endpoint, key, and not-eligible error key:
+//
+//   Path A — V1 account-route escape hatch (`isReportDeliveredEligible`):
+//     a prior accepted custodian (origin or any non-cancelled route_chain
+//     hop with received_at) reports final delivery after a downstream
+//     receiver never confirms a reported transfer. The active account is
+//     NOT the current controller; the route is exhausted (no pending
+//     downstream hop). See docs/architecture/report-delivered-action-plan.md.
+//
+//   Path B — regular partner outcome report
+//     (`isRegularPartnerOutcomeReportEligible`): the current controller
+//     reports the off-platform partner's outcome after
+//     `transfer_to_partner` has handed physical custody to a regular
+//     partner (current_holder.holder_type === 'partner'). See
+//     docs/architecture/regular-partner-360-completion-plan.md and
+//     docs/architecture/regular-partner-360-phase-0-audit.md.
+//
+// Both paths record a `delivered` event whose `to_holder` is the
+// recipient. Confirmation derives `'reported'` (existing rule for
+// `delivered` — admin/ops actor identity vs. recipient is irrelevant).
+// Projection sets `current_status = 'delivered'`; `current_account_id`,
+// `route_chain`, and `partner_id` are all untouched. The Path A branch
+// preserves the receiver's outstanding receipt cleanup data; the Path B
+// branch preserves the off-platform partner reference for audit.
+//
+// The two predicates are mutually exclusive on `isCurrentControllingAccount`
+// (Path A requires false; Path B requires true) so the disjunction
+// cannot conflate them. Both branches share the same client-facing
+// not-eligible error (`shipment_report_delivered_not_eligible`) — clients
+// only see "your action is not the current available action" and do not
+// need to discriminate between the two ineligibility shapes.
 async function performReportDeliveredAction(shipmentId, payload, context = {}) {
     if (!shipmentId) {
         throw new Error('shipment_event_payload_invalid');
@@ -3445,13 +3539,18 @@ async function performReportDeliveredAction(shipmentId, payload, context = {}) {
         throw new Error('shipment_event_no_standing');
     }
 
-    if (!isReportDeliveredEligible(shipment, account._id)) {
+    const eligible = isReportDeliveredEligible(shipment, account._id)
+        || isRegularPartnerOutcomeReportEligible(shipment, account._id);
+    if (!eligible) {
         throw new Error('shipment_report_delivered_not_eligible');
     }
 
     // Action-neutral holder snapshot — passes its own missing-holder error
     // so we don't leak `shipment_transfer_to_account_not_eligible` from the
-    // shared helper into the report path.
+    // shared helper into the report path. For Path B, the current holder
+    // is `{ holder_type: 'partner', partner_id }`; the snapshot helper
+    // serializes that shape directly so the `delivered` event's
+    // `from_holder` records the off-platform partner.
     const fromHolder = buildHolderSnapshotOrThrow(
         shipment.current_holder,
         'shipment_report_delivered_not_eligible'

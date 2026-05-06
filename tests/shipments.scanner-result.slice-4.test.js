@@ -308,6 +308,48 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
         expect(response.body.data.action).toBeUndefined();
     });
 
+    // Slice 1 regression — even after Slice 1 surfaces report_delivered
+    // for the partner outcome report at the detail view, the scanner
+    // must remain read-only for partner-held shapes. Scanner scope did
+    // not widen: no transfer_to_partner, no report_delivered, no
+    // report_handover, no confirm_collection. The action contract
+    // exposed to mobile remains pickup / transfer_to_location /
+    // confirm_delivery only.
+    it('partner-held post-handoff to_address shipment still returns shipment_view (scanner does NOT surface report_delivered)', async () => {
+        setDriverContext();
+        setupTrackingFetch({
+            ...buildInTransitShipment(),
+            delivery_type: 'to_address',
+            pickup_location_id: null,
+            current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date() },
+            partner_id: PARTNER_ID,
+        });
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('shipment_view');
+        expect(response.body.data.action).toBeUndefined();
+        expect(JSON.stringify(response.body)).not.toMatch(/report_delivered/);
+    });
+
+    it('partner-held post-handoff pickup_location shipment still returns shipment_view (scanner does NOT surface report_collected)', async () => {
+        setDriverContext();
+        setupTrackingFetch(buildInTransitShipment({
+            delivery_type: 'pickup_location',
+            current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date() },
+            partner_id: PARTNER_ID,
+        }));
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('shipment_view');
+        expect(response.body.data.action).toBeUndefined();
+        expect(JSON.stringify(response.body)).not.toMatch(/report_delivered/);
+        expect(JSON.stringify(response.body)).not.toMatch(/Report Collected/);
+    });
+
     it('falls back to shipment_view when a pending downstream account hop exists', async () => {
         setDriverContext();
         setupTrackingFetch(buildInTransitShipment({

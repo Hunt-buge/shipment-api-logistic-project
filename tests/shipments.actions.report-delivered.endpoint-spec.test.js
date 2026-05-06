@@ -197,4 +197,31 @@ describe('POST /shipments/:id/actions/report-delivered', () => {
         expect(response.status).toBe(400);
         expect(shipmentsService.performReportDeliveredAction).not.toHaveBeenCalled();
     });
+
+    // Partner-outcome branch (Path B): the endpoint sees the same empty
+    // body and returns whatever the service emits. This test pins that
+    // both branches share the same wire-layer contract — same key, same
+    // endpoint, same not-eligible error vocabulary — so a future
+    // refactor cannot diverge them at the route level.
+    it('forwards a partner-outcome submit (Path B) and returns the same envelope shape as the escape hatch', async () => {
+        setAdminContext();
+        shipmentsService.performReportDeliveredAction.mockResolvedValue({
+            event: { _id: 'evt_rd_partner', event_type: 'delivered', confirmation_state: 'reported' },
+            projection: {
+                current_status: 'delivered',
+                current_account_id: ACTIVE_ACCOUNT,
+                current_holder: { holder_type: 'recipient', acquired_at: new Date('2026-05-06') },
+                last_event_at: new Date('2026-05-06T01:00:00Z'),
+            },
+        });
+
+        const response = await request(app)
+            .post(`/shipments/${SHIPMENT_ID}/actions/report-delivered`)
+            .send({});
+
+        expect(response.status).toBe(201);
+        expect(response.body.data.event.event_type).toBe('delivered');
+        expect(response.body.data.event.confirmation_state).toBe('reported');
+        expect(response.body.data.shipment_projection.current_status).toBe('delivered');
+    });
 });
