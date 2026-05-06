@@ -36,6 +36,7 @@ jest.mock('../src/modules/accounts/accounts.service', () => ({
     inactivateAccountMember: jest.fn(),
     activateAccountMember: jest.fn(),
     removeAccountMember: jest.fn(),
+    getAccountMembers: jest.fn(),
 }));
 
 const accountsService = require('../src/modules/accounts/accounts.service');
@@ -46,6 +47,37 @@ function buildApp() {
     app.use(express.json());
     app.use('/accounts', accountsRoutes);
     return app;
+}
+
+// Reusable populated default-location fixture for the active-membership /
+// member-list rows. Mirrors the shape user_roles.repository builds via
+// .populate('default_location_id', { populate: 'destination_id' }).
+const LOCATION_ID = '69e3fe91f104639da44ca501';
+const CITY_ID = '69e3fe91f104639da44ca301';
+
+function buildPopulatedDefaultLocation({
+    locationId = LOCATION_ID,
+    locationName = 'Damascus Hub',
+    locationNameAr = 'مركز دمشق',
+    locationActive = true,
+    cityId = CITY_ID,
+    cityName = 'Damascus',
+    cityNameAr = 'دمشق',
+    cityActive = true,
+} = {}) {
+    return {
+        _id: locationId,
+        name: locationName,
+        name_ar: locationNameAr,
+        is_active: locationActive,
+        destination_id: {
+            _id: cityId,
+            name: cityName,
+            name_ar: cityNameAr,
+            type: 'city',
+            is_active: cityActive,
+        },
+    };
 }
 
 describe('Accounts endpoint requirements (spec suite)', () => {
@@ -68,12 +100,7 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             activeMembership: {
                 _id: '69e3fe91f104639da44ca300',
                 role: 'admin',
-                default_ship_from_city_id: {
-                    _id: '69e3fe91f104639da44ca301',
-                    name: 'Damascus',
-                    name_ar: 'دمشق',
-                    is_active: true,
-                },
+                default_location_id: buildPopulatedDefaultLocation(),
             },
         };
         accountsService.getAccountDetails.mockResolvedValue({
@@ -139,6 +166,8 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             is_active: false,
             is_deleted: true,
         });
+
+        accountsService.getAccountMembers.mockResolvedValue([]);
     });
 
     it('GET /accounts returns accounts list contract', async () => {
@@ -244,7 +273,7 @@ describe('Accounts endpoint requirements (spec suite)', () => {
         expect(response.body.data.account).not.toHaveProperty('account_profile');
     });
 
-    it('GET /accounts/context/current returns context contract', async () => {
+    it('GET /accounts/context/current returns context contract with hydrated default_location', async () => {
         const response = await request(app).get('/accounts/context/current');
 
         expect(response.status).toBe(200);
@@ -257,14 +286,24 @@ describe('Accounts endpoint requirements (spec suite)', () => {
         expect(response.body.data.membership).toMatchObject({
             membership_id: '69e3fe91f104639da44ca300',
             role: 'admin',
-            default_ship_from_city_id: '69e3fe91f104639da44ca301',
-            default_ship_from_city: {
-                id: '69e3fe91f104639da44ca301',
-                name: 'Damascus',
-                name_ar: 'دمشق',
+            default_location_id: LOCATION_ID,
+            default_location: {
+                id: LOCATION_ID,
+                name: 'Damascus Hub',
+                name_ar: 'مركز دمشق',
                 is_active: true,
+                destination_id: CITY_ID,
+                destination: {
+                    id: CITY_ID,
+                    name: 'Damascus',
+                    name_ar: 'دمشق',
+                    type: 'city',
+                    is_active: true,
+                },
             },
         });
+        expect(response.body.data.membership).not.toHaveProperty('default_ship_from_city_id');
+        expect(response.body.data.membership).not.toHaveProperty('default_ship_from_city');
         expect(response.body.data.capabilities).toEqual({
             'shipments.create': false,
             'shipments.view': false,
@@ -274,6 +313,34 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             'account.members.manage': true,
             'contacts.manage': false,
         });
+    });
+
+    it('GET /accounts/context/current returns null default_location when membership has none', async () => {
+        mockAccountContext = {
+            account: {
+                _id: '69e3fe91f104639da44ca2bf',
+                name: 'Customer Account',
+                account_type: 'customer',
+                is_active: true,
+            },
+            activeMembership: {
+                _id: '69e3fe91f104639da44ca310',
+                role: 'operations',
+                default_location_id: null,
+            },
+        };
+
+        const response = await request(app).get('/accounts/context/current');
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.membership).toMatchObject({
+            membership_id: '69e3fe91f104639da44ca310',
+            role: 'operations',
+            default_location_id: null,
+            default_location: null,
+        });
+        expect(response.body.data.membership).not.toHaveProperty('default_ship_from_city_id');
+        expect(response.body.data.membership).not.toHaveProperty('default_ship_from_city');
     });
 
     it('GET /accounts/context/current returns scan capability for customer account context', async () => {
@@ -287,7 +354,7 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             activeMembership: {
                 _id: '69e3fe91f104639da44ca310',
                 role: 'operations',
-                default_ship_from_city_id: null,
+                default_location_id: null,
             },
         };
 
@@ -335,7 +402,7 @@ describe('Accounts endpoint requirements (spec suite)', () => {
                 activeMembership: {
                     _id: '69e3fe91f104639da44ca310',
                     role,
-                    default_ship_from_city_id: null,
+                    default_location_id: null,
                 },
             };
 
@@ -371,7 +438,7 @@ describe('Accounts endpoint requirements (spec suite)', () => {
                 activeMembership: {
                     _id: '69e3fe91f104639da44ca310',
                     role,
-                    default_ship_from_city_id: null,
+                    default_location_id: null,
                 },
             };
 
@@ -434,7 +501,7 @@ describe('Accounts endpoint requirements (spec suite)', () => {
         expect(response.body.errors.some((err) => err.message_key === 'validation.user_role_id_invalid')).toBe(true);
     });
 
-    it('PATCH /accounts/:accountId/members/:userRoleId accepts phone_number and returns success', async () => {
+    it('PATCH /accounts/:accountId/members/:userRoleId accepts default_location_id and returns success', async () => {
         const response = await request(app)
             .patch('/accounts/69e3fe91f104639da44ca2af/members/69e50ac60f0fe9a7a51c6968')
             .send({
@@ -442,7 +509,7 @@ describe('Accounts endpoint requirements (spec suite)', () => {
                 last_name: 'Ali',
                 phone_number: '+963900005602',
                 role: 'operations',
-                default_ship_from_city_id: '69e3fe91f104639da44ca301',
+                default_location_id: LOCATION_ID,
             });
 
         expect(response.status).toBe(200);
@@ -455,21 +522,34 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             phone_number: '+963900005602',
             email: undefined,
             role: 'operations',
-            default_ship_from_city_id: '69e3fe91f104639da44ca301',
+            default_location_id: LOCATION_ID,
         });
     });
 
-    it('PATCH /accounts/:accountId/members/:userRoleId rejects invalid default_ship_from_city_id', async () => {
+    it('PATCH /accounts/:accountId/members/:userRoleId rejects malformed default_location_id', async () => {
         const response = await request(app)
             .patch('/accounts/69e3fe91f104639da44ca2af/members/69e50ac60f0fe9a7a51c6968')
             .send({
                 role: 'operations',
-                default_ship_from_city_id: 'not-an-id',
+                default_location_id: 'not-an-id',
             });
 
         expect(response.status).toBe(400);
         expect(response.body.message).toBe('validation_failed');
-        expect(response.body.errors.some((err) => err.message_key === 'validation.destination_id_invalid')).toBe(true);
+        expect(response.body.errors.some((err) => err.message_key === 'validation.member_default_location_id_invalid')).toBe(true);
+    });
+
+    it('PATCH /accounts/:accountId/members/:userRoleId rejects retired default_ship_from_city_id field name', async () => {
+        const response = await request(app)
+            .patch('/accounts/69e3fe91f104639da44ca2af/members/69e50ac60f0fe9a7a51c6968')
+            .send({
+                role: 'operations',
+                default_ship_from_city_id: LOCATION_ID,
+            });
+
+        expect(response.status).toBe(400);
+        expect(response.body.message).toBe('validation_failed');
+        expect(response.body.errors.some((err) => err.message_key === 'validation.member_default_location_id_forbidden')).toBe(true);
     });
 
     it('PATCH /accounts/:accountId/members/:userRoleId/inactivate returns success', async () => {
@@ -508,8 +588,8 @@ describe('Accounts endpoint requirements (spec suite)', () => {
         });
     });
 
-    describe('Member create — default_ship_from_city_id forwarding', () => {
-        it('POST /accounts/users forwards default_ship_from_city_id to the service', async () => {
+    describe('Member create — default_location_id forwarding', () => {
+        it('POST /accounts/users forwards default_location_id to the service', async () => {
             const response = await request(app)
                 .post('/accounts/users')
                 .send({
@@ -517,7 +597,7 @@ describe('Accounts endpoint requirements (spec suite)', () => {
                     last_name: 'Khalil',
                     phone_number: '+963900005611',
                     role: 'driver',
-                    default_ship_from_city_id: '69e3fe91f104639da44ca301',
+                    default_location_id: LOCATION_ID,
                 });
 
             expect(response.status).toBe(201);
@@ -525,12 +605,12 @@ describe('Accounts endpoint requirements (spec suite)', () => {
                 expect.objectContaining({
                     account_id: '69e3fe91f104639da44ca2af',
                     role: 'driver',
-                    default_ship_from_city_id: '69e3fe91f104639da44ca301',
+                    default_location_id: LOCATION_ID,
                 })
             );
         });
 
-        it('POST /accounts/users still works without default_ship_from_city_id', async () => {
+        it('POST /accounts/users still works without default_location_id (controller forwards undefined)', async () => {
             const response = await request(app)
                 .post('/accounts/users')
                 .send({
@@ -542,12 +622,12 @@ describe('Accounts endpoint requirements (spec suite)', () => {
 
             expect(response.status).toBe(201);
             const callArg = accountsService.addUserToAccount.mock.calls[0][0];
-            // The controller passes undefined through; the service is the
-            // single place that decides whether to plumb it forward.
-            expect(callArg.default_ship_from_city_id).toBeUndefined();
+            // Controller passes undefined through; the service decides
+            // whether the active account requires the field.
+            expect(callArg.default_location_id).toBeUndefined();
         });
 
-        it('POST /accounts/:accountId/members forwards default_ship_from_city_id (operator-admin path)', async () => {
+        it('POST /accounts/:accountId/members forwards default_location_id (operator-admin path)', async () => {
             const response = await request(app)
                 .post('/accounts/69e3fe91f104639da44ca2af/members')
                 .send({
@@ -555,53 +635,319 @@ describe('Accounts endpoint requirements (spec suite)', () => {
                     last_name: 'Saleh',
                     phone_number: '+963900005613',
                     role: 'operations',
-                    default_ship_from_city_id: '69e3fe91f104639da44ca301',
+                    default_location_id: LOCATION_ID,
                 });
 
             expect(response.status).toBe(201);
             expect(accountsService.addUserToAccount).toHaveBeenCalledWith(
                 expect.objectContaining({
-                    default_ship_from_city_id: '69e3fe91f104639da44ca301',
+                    default_location_id: LOCATION_ID,
                 })
             );
         });
 
-        it('POST /accounts/users rejects a malformed default_ship_from_city_id at the validator', async () => {
+        it('POST /accounts/users rejects a malformed default_location_id at the validator', async () => {
             const response = await request(app)
                 .post('/accounts/users')
                 .send({
                     first_name: 'Bad',
-                    last_name: 'City',
+                    last_name: 'Location',
                     phone_number: '+963900005614',
                     role: 'admin',
-                    default_ship_from_city_id: 'not-an-id',
+                    default_location_id: 'not-an-id',
                 });
 
             expect(response.status).toBe(400);
             expect(response.body.message).toBe('validation_failed');
-            expect(response.body.errors.some((err) => err.message_key === 'validation.destination_id_invalid')).toBe(true);
+            expect(response.body.errors.some((err) => err.message_key === 'validation.member_default_location_id_invalid')).toBe(true);
             expect(accountsService.addUserToAccount).not.toHaveBeenCalled();
         });
 
-        it('POST /accounts/users surfaces the city-invalid-or-inactive service error', async () => {
+        // Empty string is not a "missing" value — it must be rejected as
+        // invalid by the validator, regardless of the active account
+        // type. This guards against `?? null` / `|| null` collapsing in
+        // form code that would otherwise let `""` reach the service as
+        // "no default" and bypass the logistics requirement.
+        it('POST /accounts/users rejects empty-string default_location_id as invalid (validator-level)', async () => {
+            const response = await request(app)
+                .post('/accounts/users')
+                .send({
+                    first_name: 'Empty',
+                    last_name: 'String',
+                    phone_number: '+963900005626',
+                    role: 'admin',
+                    default_location_id: '',
+                });
+
+            expect(response.status).toBe(400);
+            expect(response.body.message).toBe('validation_failed');
+            expect(response.body.errors.some((err) => err.message_key === 'validation.member_default_location_id_invalid')).toBe(true);
+            expect(accountsService.addUserToAccount).not.toHaveBeenCalled();
+        });
+
+        // The active account context in the default mock is operator
+        // (i.e. exempt from the requirement), so the empty-string body
+        // would otherwise reach the service with the field treated as
+        // absent. The validator must still surface "invalid", not pass
+        // through.
+        it('POST /accounts/users on a non-logistics (operator) active context still rejects empty-string default_location_id', async () => {
+            mockAccountContext = {
+                account: {
+                    _id: '69e3fe91f104639da44ca2af',
+                    name: 'Operator Account',
+                    account_type: 'operator',
+                    is_active: true,
+                },
+                activeMembership: {
+                    _id: '69e3fe91f104639da44ca300',
+                    role: 'admin',
+                    default_location_id: null,
+                },
+            };
+
+            const response = await request(app)
+                .post('/accounts/users')
+                .send({
+                    first_name: 'Empty',
+                    last_name: 'String',
+                    phone_number: '+963900005627',
+                    role: 'admin',
+                    default_location_id: '',
+                });
+
+            expect(response.status).toBe(400);
+            expect(response.body.message).toBe('validation_failed');
+            expect(response.body.errors.some((err) => err.message_key === 'validation.member_default_location_id_invalid')).toBe(true);
+            expect(accountsService.addUserToAccount).not.toHaveBeenCalled();
+        });
+
+        // Operator-admin path. Same shape as above; account-type
+        // resolution lives in the service, but the validator runs first
+        // and must still reject the empty string.
+        it('POST /accounts/:accountId/members on a logistics target rejects empty-string default_location_id as invalid', async () => {
+            const response = await request(app)
+                .post('/accounts/69e3fe91f104639da44ca2bf/members')
+                .send({
+                    first_name: 'Empty',
+                    last_name: 'String',
+                    phone_number: '+963900005628',
+                    role: 'driver',
+                    default_location_id: '',
+                });
+
+            expect(response.status).toBe(400);
+            expect(response.body.message).toBe('validation_failed');
+            expect(response.body.errors.some((err) => err.message_key === 'validation.member_default_location_id_invalid')).toBe(true);
+            expect(accountsService.addUserToAccount).not.toHaveBeenCalled();
+        });
+
+        // Edit path — same rule on the active-account variant.
+        it('PATCH /accounts/users/:userRoleId rejects empty-string default_location_id as invalid', async () => {
+            const response = await request(app)
+                .patch('/accounts/users/69e50ac60f0fe9a7a51c6968')
+                .send({
+                    role: 'driver',
+                    default_location_id: '',
+                });
+
+            expect(response.status).toBe(400);
+            expect(response.body.message).toBe('validation_failed');
+            expect(response.body.errors.some((err) => err.message_key === 'validation.member_default_location_id_invalid')).toBe(true);
+            expect(accountsService.editAccountMember).not.toHaveBeenCalled();
+        });
+
+        it('POST /accounts/users rejects retired default_ship_from_city_id field name', async () => {
+            const response = await request(app)
+                .post('/accounts/users')
+                .send({
+                    first_name: 'Old',
+                    last_name: 'Field',
+                    phone_number: '+963900005624',
+                    role: 'admin',
+                    default_ship_from_city_id: LOCATION_ID,
+                });
+
+            expect(response.status).toBe(400);
+            expect(response.body.message).toBe('validation_failed');
+            expect(response.body.errors.some((err) => err.message_key === 'validation.member_default_location_id_forbidden')).toBe(true);
+            expect(accountsService.addUserToAccount).not.toHaveBeenCalled();
+        });
+
+        it('POST /accounts/:accountId/members rejects retired default_ship_from_city_id field name on the operator-admin path', async () => {
+            const response = await request(app)
+                .post('/accounts/69e3fe91f104639da44ca2af/members')
+                .send({
+                    first_name: 'Old',
+                    last_name: 'Field',
+                    phone_number: '+963900005625',
+                    role: 'admin',
+                    default_ship_from_city_id: LOCATION_ID,
+                });
+
+            expect(response.status).toBe(400);
+            expect(response.body.message).toBe('validation_failed');
+            expect(response.body.errors.some((err) => err.message_key === 'validation.member_default_location_id_forbidden')).toBe(true);
+            expect(accountsService.addUserToAccount).not.toHaveBeenCalled();
+        });
+
+        it('POST /accounts/users surfaces the member_default_location_required service error', async () => {
             accountsService.addUserToAccount.mockRejectedValueOnce(
-                new Error('shipment_member_default_ship_from_city_invalid_or_inactive')
+                new Error('member_default_location_required')
             );
 
             const response = await request(app)
                 .post('/accounts/users')
                 .send({
-                    first_name: 'Inactive',
-                    last_name: 'City',
+                    first_name: 'No',
+                    last_name: 'Location',
                     phone_number: '+963900005615',
                     role: 'admin',
-                    default_ship_from_city_id: '69e3fe91f104639da44ca301',
                 });
 
             expect(response.status).toBe(400);
-            expect(response.body.message_key).toBe(
-                'validation.shipment_member_default_ship_from_city_invalid_or_inactive'
+            expect(response.body.message_key).toBe('validation.member_default_location_required');
+        });
+
+        it('POST /accounts/users surfaces the member_default_location_invalid_or_inactive service error', async () => {
+            accountsService.addUserToAccount.mockRejectedValueOnce(
+                new Error('member_default_location_invalid_or_inactive')
             );
+
+            const response = await request(app)
+                .post('/accounts/users')
+                .send({
+                    first_name: 'Bad',
+                    last_name: 'Location',
+                    phone_number: '+963900005616',
+                    role: 'admin',
+                    default_location_id: LOCATION_ID,
+                });
+
+            expect(response.status).toBe(400);
+            expect(response.body.message_key).toBe('validation.member_default_location_invalid_or_inactive');
+        });
+
+        it('POST /accounts/users surfaces the member_default_location_account_mismatch service error', async () => {
+            accountsService.addUserToAccount.mockRejectedValueOnce(
+                new Error('member_default_location_account_mismatch')
+            );
+
+            const response = await request(app)
+                .post('/accounts/users')
+                .send({
+                    first_name: 'Wrong',
+                    last_name: 'Account',
+                    phone_number: '+963900005617',
+                    role: 'admin',
+                    default_location_id: LOCATION_ID,
+                });
+
+            expect(response.status).toBe(400);
+            expect(response.body.message_key).toBe('validation.member_default_location_account_mismatch');
+        });
+
+        it('POST /accounts/users surfaces the member_default_location_destination_invalid service error', async () => {
+            accountsService.addUserToAccount.mockRejectedValueOnce(
+                new Error('member_default_location_destination_invalid')
+            );
+
+            const response = await request(app)
+                .post('/accounts/users')
+                .send({
+                    first_name: 'Bad',
+                    last_name: 'Destination',
+                    phone_number: '+963900005618',
+                    role: 'admin',
+                    default_location_id: LOCATION_ID,
+                });
+
+            expect(response.status).toBe(400);
+            expect(response.body.message_key).toBe('validation.member_default_location_destination_invalid');
+        });
+    });
+
+    describe('Member list responses — default_location hydration', () => {
+        const memberRow = {
+            _id: '69e50ac60f0fe9a7a51c6968',
+            role: 'operations',
+            is_active: true,
+            default_location_id: buildPopulatedDefaultLocation(),
+            user_id: {
+                _id: '69e50ac60f0fe9a7a51c6967',
+                first_name: 'Ahmad',
+                last_name: 'Ali',
+                phone_number: '+963900005601',
+                email: 'ahmad@example.com',
+                is_phone_verified: true,
+            },
+        };
+
+        it('GET /accounts/:accountId/members returns hydrated default_location and not the retired city fields', async () => {
+            accountsService.getAccountMembers.mockResolvedValueOnce([memberRow]);
+
+            const response = await request(app).get('/accounts/69e3fe91f104639da44ca2af/members');
+
+            expect(response.status).toBe(200);
+            expect(response.body.message_key).toBe('success.members_fetched');
+            expect(response.body.data.members).toHaveLength(1);
+            expect(response.body.data.members[0]).toMatchObject({
+                user_role_id: '69e50ac60f0fe9a7a51c6968',
+                role: 'operations',
+                is_active: true,
+                default_location_id: LOCATION_ID,
+                default_location: {
+                    id: LOCATION_ID,
+                    name: 'Damascus Hub',
+                    name_ar: 'مركز دمشق',
+                    is_active: true,
+                    destination_id: CITY_ID,
+                    destination: {
+                        id: CITY_ID,
+                        name: 'Damascus',
+                        name_ar: 'دمشق',
+                        type: 'city',
+                        is_active: true,
+                    },
+                },
+            });
+            expect(response.body.data.members[0]).not.toHaveProperty('default_ship_from_city_id');
+            expect(response.body.data.members[0]).not.toHaveProperty('default_ship_from_city');
+        });
+
+        it('GET /accounts/users returns hydrated default_location and not the retired city fields', async () => {
+            accountsService.getAccountMembers.mockResolvedValueOnce([memberRow]);
+
+            const response = await request(app).get('/accounts/users');
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.members[0]).toMatchObject({
+                default_location_id: LOCATION_ID,
+                default_location: {
+                    id: LOCATION_ID,
+                    destination: {
+                        id: CITY_ID,
+                        type: 'city',
+                    },
+                },
+            });
+            expect(response.body.data.members[0]).not.toHaveProperty('default_ship_from_city_id');
+            expect(response.body.data.members[0]).not.toHaveProperty('default_ship_from_city');
+        });
+
+        it('GET /accounts/users returns null default_location when membership has none', async () => {
+            const memberWithoutLocation = {
+                ...memberRow,
+                default_location_id: null,
+            };
+            accountsService.getAccountMembers.mockResolvedValueOnce([memberWithoutLocation]);
+
+            const response = await request(app).get('/accounts/users');
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.members[0]).toMatchObject({
+                default_location_id: null,
+                default_location: null,
+            });
         });
     });
 
@@ -674,7 +1020,7 @@ describe('Accounts endpoint requirements (spec suite)', () => {
                     first_name: 'Layla',
                     last_name: 'Khalil',
                     role: 'driver',
-                    default_ship_from_city_id: '69e3fe91f104639da44ca301',
+                    default_location_id: LOCATION_ID,
                 });
 
             expect(response.status).toBe(200);
@@ -684,19 +1030,42 @@ describe('Accounts endpoint requirements (spec suite)', () => {
                     account_id: '69e3fe91f104639da44ca2af',
                     user_role_id: '69e50ac60f0fe9a7a51c6968',
                     role: 'driver',
-                    default_ship_from_city_id: '69e3fe91f104639da44ca301',
+                    default_location_id: LOCATION_ID,
                 })
             );
         });
 
-        it('PATCH /accounts/users/:userRoleId rejects malformed default_ship_from_city_id', async () => {
+        it('PATCH /accounts/users/:userRoleId rejects malformed default_location_id', async () => {
             const response = await request(app)
                 .patch('/accounts/users/69e50ac60f0fe9a7a51c6968')
-                .send({ role: 'driver', default_ship_from_city_id: 'not-an-id' });
+                .send({ role: 'driver', default_location_id: 'not-an-id' });
 
             expect(response.status).toBe(400);
             expect(response.body.message).toBe('validation_failed');
+            expect(response.body.errors.some((err) => err.message_key === 'validation.member_default_location_id_invalid')).toBe(true);
             expect(accountsService.editAccountMember).not.toHaveBeenCalled();
+        });
+
+        it('PATCH /accounts/users/:userRoleId rejects retired default_ship_from_city_id field name', async () => {
+            const response = await request(app)
+                .patch('/accounts/users/69e50ac60f0fe9a7a51c6968')
+                .send({ role: 'driver', default_ship_from_city_id: LOCATION_ID });
+
+            expect(response.status).toBe(400);
+            expect(response.body.message).toBe('validation_failed');
+            expect(response.body.errors.some((err) => err.message_key === 'validation.member_default_location_id_forbidden')).toBe(true);
+            expect(accountsService.editAccountMember).not.toHaveBeenCalled();
+        });
+
+        it('PATCH /accounts/users/:userRoleId surfaces member_default_location_required service error', async () => {
+            accountsService.editAccountMember.mockRejectedValueOnce(new Error('member_default_location_required'));
+
+            const response = await request(app)
+                .patch('/accounts/users/69e50ac60f0fe9a7a51c6968')
+                .send({ role: 'driver', default_location_id: null });
+
+            expect(response.status).toBe(400);
+            expect(response.body.message_key).toBe('validation.member_default_location_required');
         });
 
         it('PATCH /accounts/users/:userRoleId/activate forwards active account id', async () => {

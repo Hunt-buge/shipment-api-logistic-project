@@ -22,12 +22,17 @@ jest.mock('../src/modules/user_roles/user_roles.service', () => ({
     updateMemberById: jest.fn(),
 }));
 
+jest.mock('../src/modules/locations/locations.repository', () => ({
+    findById: jest.fn(),
+}));
+
 jest.mock('../src/modules/destinations/destinations.repository', () => ({
     findById: jest.fn(),
 }));
 
 const accountsService = require('../src/modules/accounts/accounts.service');
 const userRolesService = require('../src/modules/user_roles/user_roles.service');
+const locationsRepository = require('../src/modules/locations/locations.repository');
 const destinationsRepository = require('../src/modules/destinations/destinations.repository');
 
 describe('Accounts service admin guard', () => {
@@ -94,6 +99,11 @@ describe('Accounts service admin guard', () => {
     });
 
     it('blocks changing the last active admin role away from admin', async () => {
+        const accountsRepository = require('../src/modules/accounts/accounts.repository');
+        accountsRepository.findById.mockResolvedValue({
+            _id: accountId,
+            account_type: 'operator',
+        });
         userRolesService.getUserRoleById.mockResolvedValue({
             _id: userRoleId,
             account_id: accountId,
@@ -126,18 +136,36 @@ describe('Accounts service admin guard', () => {
         expect(userRolesService.updateMemberRole).not.toHaveBeenCalled();
     });
 
-    it('persists default_ship_from_city_id when editing a member', async () => {
+    it('persists default_location_id when editing a member on a logistics account', async () => {
+        const accountsRepository = require('../src/modules/accounts/accounts.repository');
+        const logisticsAccountId = '69e3fe91f104639da44ca2bf';
+        const locationId = '69e3fe91f104639da44ca501';
+        const cityId = '69e3fe91f104639da44ca301';
+
+        accountsRepository.findById.mockResolvedValue({
+            _id: logisticsAccountId,
+            account_type: 'logistics',
+        });
+
         userRolesService.getUserRoleById.mockResolvedValue({
             _id: userRoleId,
-            account_id: accountId,
+            account_id: logisticsAccountId,
             user_id: { _id: userId },
             role: 'operations',
             is_active: true,
             is_deleted: false,
+            default_location_id: null,
+        });
+
+        locationsRepository.findById.mockResolvedValue({
+            _id: locationId,
+            account_id: logisticsAccountId,
+            is_active: true,
+            destination_id: cityId,
         });
 
         destinationsRepository.findById.mockResolvedValue({
-            _id: '69e3fe91f104639da44ca301',
+            _id: cityId,
             type: 'city',
             is_active: true,
         });
@@ -147,16 +175,121 @@ describe('Accounts service admin guard', () => {
         });
 
         await accountsService.editAccountMember({
-            account_id: accountId,
+            account_id: logisticsAccountId,
             user_role_id: userRoleId,
             role: 'operations',
-            default_ship_from_city_id: '69e3fe91f104639da44ca301',
+            default_location_id: locationId,
         });
 
         expect(userRolesService.updateMemberById).toHaveBeenCalledWith(userRoleId, {
             role: 'operations',
-            default_ship_from_city_id: '69e3fe91f104639da44ca301',
+            default_location_id: locationId,
         });
+    });
+
+    it('rejects logistics edit when existing membership has no default location and PATCH omits default_location_id', async () => {
+        const accountsRepository = require('../src/modules/accounts/accounts.repository');
+        const logisticsAccountId = '69e3fe91f104639da44ca2bf';
+
+        accountsRepository.findById.mockResolvedValue({
+            _id: logisticsAccountId,
+            account_type: 'logistics',
+        });
+
+        // The existing user_role row has no default_location_id (legacy
+        // record or membership that pre-dates the requirement). The
+        // effective post-edit state therefore stays null, which the
+        // logistics requirement must reject.
+        userRolesService.getUserRoleById.mockResolvedValue({
+            _id: userRoleId,
+            account_id: logisticsAccountId,
+            user_id: { _id: userId },
+            role: 'operations',
+            is_active: true,
+            is_deleted: false,
+            default_location_id: null,
+        });
+
+        await expect(
+            accountsService.editAccountMember({
+                account_id: logisticsAccountId,
+                user_role_id: userRoleId,
+                role: 'operations',
+                // default_location_id intentionally omitted
+            })
+        ).rejects.toThrow(/member_default_location_required/);
+
+        expect(locationsRepository.findById).not.toHaveBeenCalled();
+        expect(userRolesService.updateMemberById).not.toHaveBeenCalled();
+    });
+
+    it('rejects logistics edit when PATCH explicitly clears default_location_id with null', async () => {
+        const accountsRepository = require('../src/modules/accounts/accounts.repository');
+        const logisticsAccountId = '69e3fe91f104639da44ca2bf';
+        const existingLocationId = '69e3fe91f104639da44ca501';
+
+        accountsRepository.findById.mockResolvedValue({
+            _id: logisticsAccountId,
+            account_type: 'logistics',
+        });
+
+        userRolesService.getUserRoleById.mockResolvedValue({
+            _id: userRoleId,
+            account_id: logisticsAccountId,
+            user_id: { _id: userId },
+            role: 'operations',
+            is_active: true,
+            is_deleted: false,
+            default_location_id: existingLocationId,
+        });
+
+        await expect(
+            accountsService.editAccountMember({
+                account_id: logisticsAccountId,
+                user_role_id: userRoleId,
+                role: 'operations',
+                default_location_id: null,
+            })
+        ).rejects.toThrow(/member_default_location_required/);
+
+        expect(userRolesService.updateMemberById).not.toHaveBeenCalled();
+    });
+
+    it('allows logistics edit that omits default_location_id when the membership already has one (no-op for the field)', async () => {
+        const accountsRepository = require('../src/modules/accounts/accounts.repository');
+        const logisticsAccountId = '69e3fe91f104639da44ca2bf';
+        const existingLocationId = '69e3fe91f104639da44ca501';
+
+        accountsRepository.findById.mockResolvedValue({
+            _id: logisticsAccountId,
+            account_type: 'logistics',
+        });
+
+        userRolesService.getUserRoleById.mockResolvedValue({
+            _id: userRoleId,
+            account_id: logisticsAccountId,
+            user_id: { _id: userId },
+            role: 'operations',
+            is_active: true,
+            is_deleted: false,
+            default_location_id: existingLocationId,
+        });
+
+        userRolesService.updateMemberById.mockResolvedValue({ _id: userRoleId });
+
+        await accountsService.editAccountMember({
+            account_id: logisticsAccountId,
+            user_role_id: userRoleId,
+            role: 'driver',
+            // default_location_id intentionally omitted; membership stays as-is
+        });
+
+        // Field omitted from update — only role plumbed through.
+        expect(userRolesService.updateMemberById).toHaveBeenCalledWith(userRoleId, {
+            role: 'driver',
+        });
+        // No re-validation when the caller did not touch the field.
+        expect(locationsRepository.findById).not.toHaveBeenCalled();
     });
 });
 
@@ -249,10 +382,12 @@ describe('Accounts service operator role assignment', () => {
     });
 });
 
-describe('Accounts service member create — default_ship_from_city_id', () => {
+describe('Accounts service member create — default_location_id (logistics account)', () => {
     const accountsRepository = require('../src/modules/accounts/accounts.repository');
     const usersService = require('../src/modules/users/users.service');
     const logisticsAccountId = '69e3fe91f104639da44ca2bf';
+    const otherAccountId = '69e3fe91f104639da44ca2c0';
+    const locationId = '69e3fe91f104639da44ca501';
     const cityId = '69e3fe91f104639da44ca301';
     const newUserId = '69e50ac60f0fe9a7a51c6970';
 
@@ -270,12 +405,22 @@ describe('Accounts service member create — default_ship_from_city_id', () => {
         }));
     });
 
-    it('forwards default_ship_from_city_id to createUserRole when a valid active city is supplied', async () => {
+    function mockValidLocation() {
+        locationsRepository.findById.mockResolvedValue({
+            _id: locationId,
+            account_id: logisticsAccountId,
+            is_active: true,
+            destination_id: cityId,
+        });
         destinationsRepository.findById.mockResolvedValue({
             _id: cityId,
             type: 'city',
             is_active: true,
         });
+    }
+
+    it('forwards default_location_id to createUserRole when a valid active account-owned location with active city destination is supplied', async () => {
+        mockValidLocation();
 
         const result = await accountsService.addUserToAccount({
             account_id: logisticsAccountId,
@@ -283,60 +428,53 @@ describe('Accounts service member create — default_ship_from_city_id', () => {
             first_name: 'Layla',
             last_name: 'Khalil',
             role: 'driver',
-            default_ship_from_city_id: cityId,
+            default_location_id: locationId,
         });
 
+        expect(locationsRepository.findById).toHaveBeenCalledWith(locationId);
         expect(destinationsRepository.findById).toHaveBeenCalledWith(cityId);
         expect(userRolesService.createUserRole).toHaveBeenCalledWith({
             user_id: newUserId,
             account_id: logisticsAccountId,
             role: 'driver',
-            default_ship_from_city_id: cityId,
+            default_location_id: locationId,
         });
-        expect(result.user_role.default_ship_from_city_id).toBe(cityId);
+        expect(result.user_role.default_location_id).toBe(locationId);
     });
 
-    it('omits default_ship_from_city_id from createUserRole input when caller does not supply it (existing contract preserved)', async () => {
-        const result = await accountsService.addUserToAccount({
-            account_id: logisticsAccountId,
-            phone_number: '+963900005612',
-            first_name: 'Omar',
-            last_name: 'Hassan',
-            role: 'admin',
-        });
+    it('rejects logistics member create without default_location_id (undefined)', async () => {
+        await expect(
+            accountsService.addUserToAccount({
+                account_id: logisticsAccountId,
+                phone_number: '+963900005612',
+                first_name: 'Omar',
+                last_name: 'Hassan',
+                role: 'admin',
+            })
+        ).rejects.toThrow(/member_default_location_required/);
 
-        // No destination lookup, no extra field — same shape as before
-        // the create-default-city feature.
-        expect(destinationsRepository.findById).not.toHaveBeenCalled();
-        expect(userRolesService.createUserRole).toHaveBeenCalledWith({
-            user_id: newUserId,
-            account_id: logisticsAccountId,
-            role: 'admin',
-        });
-        expect(result.user_role).not.toHaveProperty('default_ship_from_city_id');
+        expect(locationsRepository.findById).not.toHaveBeenCalled();
+        expect(userRolesService.createUserRole).not.toHaveBeenCalled();
     });
 
-    it('passes an explicit null through to createUserRole (logistics create that intentionally clears the field)', async () => {
-        await accountsService.addUserToAccount({
-            account_id: logisticsAccountId,
-            phone_number: '+963900005613',
-            first_name: 'Yara',
-            last_name: 'Saleh',
-            role: 'operations',
-            default_ship_from_city_id: null,
-        });
+    it('rejects logistics member create with default_location_id explicitly null', async () => {
+        await expect(
+            accountsService.addUserToAccount({
+                account_id: logisticsAccountId,
+                phone_number: '+963900005613',
+                first_name: 'Yara',
+                last_name: 'Saleh',
+                role: 'operations',
+                default_location_id: null,
+            })
+        ).rejects.toThrow(/member_default_location_required/);
 
-        expect(destinationsRepository.findById).not.toHaveBeenCalled();
-        expect(userRolesService.createUserRole).toHaveBeenCalledWith({
-            user_id: newUserId,
-            account_id: logisticsAccountId,
-            role: 'operations',
-            default_ship_from_city_id: null,
-        });
+        expect(locationsRepository.findById).not.toHaveBeenCalled();
+        expect(userRolesService.createUserRole).not.toHaveBeenCalled();
     });
 
-    it('rejects creation when the supplied default city does not exist', async () => {
-        destinationsRepository.findById.mockResolvedValue(null);
+    it('rejects when the supplied location id does not exist', async () => {
+        locationsRepository.findById.mockResolvedValue(null);
 
         await expect(
             accountsService.addUserToAccount({
@@ -345,18 +483,19 @@ describe('Accounts service member create — default_ship_from_city_id', () => {
                 first_name: 'Test',
                 last_name: 'User',
                 role: 'driver',
-                default_ship_from_city_id: cityId,
+                default_location_id: locationId,
             })
-        ).rejects.toThrow(/shipment_member_default_ship_from_city_invalid_or_inactive/);
+        ).rejects.toThrow(/member_default_location_invalid_or_inactive/);
 
         expect(userRolesService.createUserRole).not.toHaveBeenCalled();
     });
 
-    it('rejects creation when the supplied destination is not a city', async () => {
-        destinationsRepository.findById.mockResolvedValue({
-            _id: cityId,
-            type: 'governorate',
+    it('rejects when the supplied location belongs to a different account', async () => {
+        locationsRepository.findById.mockResolvedValue({
+            _id: locationId,
+            account_id: otherAccountId,
             is_active: true,
+            destination_id: cityId,
         });
 
         await expect(
@@ -366,18 +505,19 @@ describe('Accounts service member create — default_ship_from_city_id', () => {
                 first_name: 'Test',
                 last_name: 'User',
                 role: 'driver',
-                default_ship_from_city_id: cityId,
+                default_location_id: locationId,
             })
-        ).rejects.toThrow(/shipment_member_default_ship_from_city_invalid_or_inactive/);
+        ).rejects.toThrow(/member_default_location_account_mismatch/);
 
         expect(userRolesService.createUserRole).not.toHaveBeenCalled();
     });
 
-    it('rejects creation when the supplied city is inactive', async () => {
-        destinationsRepository.findById.mockResolvedValue({
-            _id: cityId,
-            type: 'city',
+    it('rejects when the supplied location is inactive', async () => {
+        locationsRepository.findById.mockResolvedValue({
+            _id: locationId,
+            account_id: logisticsAccountId,
             is_active: false,
+            destination_id: cityId,
         });
 
         await expect(
@@ -387,10 +527,223 @@ describe('Accounts service member create — default_ship_from_city_id', () => {
                 first_name: 'Test',
                 last_name: 'User',
                 role: 'driver',
-                default_ship_from_city_id: cityId,
+                default_location_id: locationId,
             })
-        ).rejects.toThrow(/shipment_member_default_ship_from_city_invalid_or_inactive/);
+        ).rejects.toThrow(/member_default_location_invalid_or_inactive/);
 
         expect(userRolesService.createUserRole).not.toHaveBeenCalled();
+    });
+
+    it('rejects when the location has no destination_id', async () => {
+        locationsRepository.findById.mockResolvedValue({
+            _id: locationId,
+            account_id: logisticsAccountId,
+            is_active: true,
+            destination_id: null,
+        });
+
+        await expect(
+            accountsService.addUserToAccount({
+                account_id: logisticsAccountId,
+                phone_number: '+963900005617',
+                first_name: 'Test',
+                last_name: 'User',
+                role: 'driver',
+                default_location_id: locationId,
+            })
+        ).rejects.toThrow(/member_default_location_destination_invalid/);
+
+        expect(userRolesService.createUserRole).not.toHaveBeenCalled();
+    });
+
+    it('rejects when the destination is missing', async () => {
+        locationsRepository.findById.mockResolvedValue({
+            _id: locationId,
+            account_id: logisticsAccountId,
+            is_active: true,
+            destination_id: cityId,
+        });
+        destinationsRepository.findById.mockResolvedValue(null);
+
+        await expect(
+            accountsService.addUserToAccount({
+                account_id: logisticsAccountId,
+                phone_number: '+963900005618',
+                first_name: 'Test',
+                last_name: 'User',
+                role: 'driver',
+                default_location_id: locationId,
+            })
+        ).rejects.toThrow(/member_default_location_destination_invalid/);
+    });
+
+    it('rejects when the destination is inactive', async () => {
+        locationsRepository.findById.mockResolvedValue({
+            _id: locationId,
+            account_id: logisticsAccountId,
+            is_active: true,
+            destination_id: cityId,
+        });
+        destinationsRepository.findById.mockResolvedValue({
+            _id: cityId,
+            type: 'city',
+            is_active: false,
+        });
+
+        await expect(
+            accountsService.addUserToAccount({
+                account_id: logisticsAccountId,
+                phone_number: '+963900005619',
+                first_name: 'Test',
+                last_name: 'User',
+                role: 'driver',
+                default_location_id: locationId,
+            })
+        ).rejects.toThrow(/member_default_location_destination_invalid/);
+    });
+
+    it('rejects when the destination is not city-type', async () => {
+        locationsRepository.findById.mockResolvedValue({
+            _id: locationId,
+            account_id: logisticsAccountId,
+            is_active: true,
+            destination_id: cityId,
+        });
+        destinationsRepository.findById.mockResolvedValue({
+            _id: cityId,
+            type: 'governorate',
+            is_active: true,
+        });
+
+        await expect(
+            accountsService.addUserToAccount({
+                account_id: logisticsAccountId,
+                phone_number: '+963900005620',
+                first_name: 'Test',
+                last_name: 'User',
+                role: 'driver',
+                default_location_id: locationId,
+            })
+        ).rejects.toThrow(/member_default_location_destination_invalid/);
+    });
+});
+
+describe('Accounts service member create — default_location_id (customer account exemption)', () => {
+    const accountsRepository = require('../src/modules/accounts/accounts.repository');
+    const usersService = require('../src/modules/users/users.service');
+    const customerAccountId = '69e3fe91f104639da44ca2c1';
+    const newUserId = '69e50ac60f0fe9a7a51c6970';
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        accountsRepository.findById.mockResolvedValue({
+            _id: customerAccountId,
+            account_type: 'customer',
+        });
+        usersService.findOrCreateUserByPhoneNumber.mockResolvedValue({ _id: newUserId });
+        userRolesService.getUserRolesByUserId.mockResolvedValue([]);
+        userRolesService.createUserRole.mockImplementation(async (input) => ({
+            _id: '69e50ac60f0fe9a7a51c6971',
+            ...input,
+        }));
+    });
+
+    it('omits default_location_id when caller does not supply it', async () => {
+        const result = await accountsService.addUserToAccount({
+            account_id: customerAccountId,
+            phone_number: '+963900005701',
+            first_name: 'Customer',
+            last_name: 'User',
+            role: 'admin',
+        });
+
+        // Customer account: no default-location requirement, no destination
+        // lookup, and the field is not plumbed forward to createUserRole.
+        expect(locationsRepository.findById).not.toHaveBeenCalled();
+        expect(destinationsRepository.findById).not.toHaveBeenCalled();
+        expect(userRolesService.createUserRole).toHaveBeenCalledWith({
+            user_id: newUserId,
+            account_id: customerAccountId,
+            role: 'admin',
+        });
+        expect(result.user_role).not.toHaveProperty('default_location_id');
+    });
+
+    it('passes an explicit null through to createUserRole on a customer account', async () => {
+        await accountsService.addUserToAccount({
+            account_id: customerAccountId,
+            phone_number: '+963900005702',
+            first_name: 'Customer',
+            last_name: 'User',
+            role: 'operations',
+            default_location_id: null,
+        });
+
+        expect(locationsRepository.findById).not.toHaveBeenCalled();
+        expect(userRolesService.createUserRole).toHaveBeenCalledWith({
+            user_id: newUserId,
+            account_id: customerAccountId,
+            role: 'operations',
+            default_location_id: null,
+        });
+    });
+});
+
+describe('Accounts service member create — default_location_id (operator account exemption)', () => {
+    const accountsRepository = require('../src/modules/accounts/accounts.repository');
+    const usersService = require('../src/modules/users/users.service');
+    const operatorAccountId = '69e3fe91f104639da44ca2c2';
+    const newUserId = '69e50ac60f0fe9a7a51c6970';
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        accountsRepository.findById.mockResolvedValue({
+            _id: operatorAccountId,
+            account_type: 'operator',
+        });
+        usersService.findOrCreateUserByPhoneNumber.mockResolvedValue({ _id: newUserId });
+        userRolesService.getUserRolesByUserId.mockResolvedValue([]);
+        userRolesService.createUserRole.mockImplementation(async (input) => ({
+            _id: '69e50ac60f0fe9a7a51c6971',
+            ...input,
+        }));
+    });
+
+    it('allows operator member create without default_location_id (operator accounts are exempt)', async () => {
+        const result = await accountsService.addUserToAccount({
+            account_id: operatorAccountId,
+            phone_number: '+963900005801',
+            first_name: 'Operator',
+            last_name: 'Admin',
+            role: 'admin',
+        });
+
+        expect(locationsRepository.findById).not.toHaveBeenCalled();
+        expect(destinationsRepository.findById).not.toHaveBeenCalled();
+        expect(userRolesService.createUserRole).toHaveBeenCalledWith({
+            user_id: newUserId,
+            account_id: operatorAccountId,
+            role: 'admin',
+        });
+        expect(result.user_role).not.toHaveProperty('default_location_id');
+    });
+
+    it('allows operator member create with explicit null default_location_id', async () => {
+        await accountsService.addUserToAccount({
+            account_id: operatorAccountId,
+            phone_number: '+963900005802',
+            first_name: 'Operator',
+            last_name: 'Ops',
+            role: 'operations',
+            default_location_id: null,
+        });
+
+        expect(locationsRepository.findById).not.toHaveBeenCalled();
+        expect(userRolesService.createUserRole).toHaveBeenCalledWith({
+            user_id: newUserId,
+            account_id: operatorAccountId,
+            role: 'operations',
+            default_location_id: null,
+        });
     });
 });

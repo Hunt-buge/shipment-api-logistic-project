@@ -12,6 +12,15 @@ const createAccountValidation = [
         .withMessage(messageKeys.validation.accountTypeInvalid),
 ];
 
+// Hard-reject the retired field name. Clients must send `default_location_id`;
+// `default_ship_from_city_id` is no longer accepted on member create/edit
+// payloads. The validator surfaces this as a typed key so clients can
+// distinguish "wrong field name" from "valid id" / "invalid id".
+const rejectLegacyDefaultShipFromCity = body('default_ship_from_city_id')
+    .not()
+    .exists()
+    .withMessage(messageKeys.validation.memberDefaultLocationIdForbidden);
+
 const addUserToAccountValidation = [
     param('accountId')
         .isMongoId()
@@ -41,15 +50,17 @@ const addUserToAccountValidation = [
         .isIn(['admin', 'operations', 'driver'])
         .withMessage('validation.role_invalid'),
 
-    // Optional logistics-account default ship-from city. Same shape rule
-    // as editMemberValidation: must be a MongoId when provided, may be
-    // null/empty to leave the field unset. Cross-field validation
-    // (destination exists, type=city, is_active) lives server-side in
-    // the service so create + edit share the same rule.
-    body('default_ship_from_city_id')
-        .optional({ nullable: true, checkFalsy: true })
+    // Optional default location for the membership. The validator only
+    // enforces shape (MongoId); cross-field business rules — account
+    // ownership, active, destination active + city-type, and the
+    // logistics-account requirement — live server-side in the accounts
+    // service so create + edit share one rule.
+    body('default_location_id')
+        .optional({ nullable: true })
         .isMongoId()
-        .withMessage(messageKeys.validation.destinationIdInvalid),
+        .withMessage(messageKeys.validation.memberDefaultLocationIdInvalid),
+
+    rejectLegacyDefaultShipFromCity,
 ];
 
 const addUserToCurrentAccountValidation = [
@@ -77,10 +88,12 @@ const addUserToCurrentAccountValidation = [
         .isIn(['admin', 'operations', 'driver'])
         .withMessage(messageKeys.validation.roleInvalid),
 
-    body('default_ship_from_city_id')
-        .optional({ nullable: true, checkFalsy: true })
+    body('default_location_id')
+        .optional({ nullable: true })
         .isMongoId()
-        .withMessage(messageKeys.validation.destinationIdInvalid),
+        .withMessage(messageKeys.validation.memberDefaultLocationIdInvalid),
+
+    rejectLegacyDefaultShipFromCity,
 ];
 
 const accountIdParamValidation = [
@@ -112,10 +125,12 @@ const editMemberValidation = [
     body('phone_number').optional().trim().notEmpty().withMessage(messageKeys.validation.phoneNumberRequired),
     body('email').optional({ nullable: true, checkFalsy: true }).isEmail().withMessage('validation.email_invalid'),
     body('role').isIn(['admin', 'operations', 'driver']).withMessage('validation.role_invalid'),
-    body('default_ship_from_city_id')
+    body('default_location_id')
         .optional({ nullable: true })
         .isMongoId()
-        .withMessage(messageKeys.validation.destinationIdInvalid),
+        .withMessage(messageKeys.validation.memberDefaultLocationIdInvalid),
+
+    rejectLegacyDefaultShipFromCity,
 ];
 
 const memberActionValidation = [
@@ -133,10 +148,12 @@ const editCurrentAccountMemberValidation = [
     body('phone_number').optional().trim().notEmpty().withMessage(messageKeys.validation.phoneNumberRequired),
     body('email').optional({ nullable: true, checkFalsy: true }).isEmail().withMessage('validation.email_invalid'),
     body('role').isIn(['admin', 'operations', 'driver']).withMessage('validation.role_invalid'),
-    body('default_ship_from_city_id')
+    body('default_location_id')
         .optional({ nullable: true })
         .isMongoId()
-        .withMessage(messageKeys.validation.destinationIdInvalid),
+        .withMessage(messageKeys.validation.memberDefaultLocationIdInvalid),
+
+    rejectLegacyDefaultShipFromCity,
 ];
 
 const currentAccountMemberActionValidation = [

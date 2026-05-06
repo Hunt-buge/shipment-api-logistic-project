@@ -16,6 +16,52 @@ function toAccountResponse(account) {
     };
 }
 
+// Build the public destination shape used inside default_location.destination.
+// Returns null when the destination is not populated (raw ObjectId or missing).
+function toDestinationRef(destination) {
+    if (!destination || typeof destination !== 'object' || !destination._id) {
+        return null;
+    }
+    return {
+        id: destination._id,
+        name: destination.name,
+        name_ar: destination.name_ar,
+        type: destination.type,
+        is_active: destination.is_active,
+    };
+}
+
+// Build the public default_location shape returned by member-list responses
+// and the account-context endpoint. Accepts either a populated location
+// document (with optional populated destination_id) or a raw ObjectId. Only
+// emits a hydrated object when the populate produced a real location row;
+// otherwise null. Callers should also report the bare id alongside this.
+function toDefaultLocationRef(location) {
+    if (!location || typeof location !== 'object' || !location._id) {
+        return null;
+    }
+    return {
+        id: location._id,
+        name: location.name,
+        name_ar: location.name_ar,
+        is_active: location.is_active,
+        destination_id: location.destination_id && typeof location.destination_id === 'object' && location.destination_id._id
+            ? location.destination_id._id
+            : (location.destination_id || null),
+        destination: toDestinationRef(location.destination_id),
+    };
+}
+
+function toDefaultLocationId(location) {
+    if (!location) {
+        return null;
+    }
+    if (typeof location === 'object') {
+        return location._id || null;
+    }
+    return location;
+}
+
 async function listAccounts(req, res) {
     try {
         const accounts = await accountsService.listAccounts(req.query);
@@ -123,6 +169,25 @@ async function updateAccount(req, res) {
         });
     }
 }
+
+// Map service-thrown member-default-location errors to wire keys. Used by
+// both add and edit endpoints. Returns null when the error is not a
+// default-location error so callers can fall through to their own mapping.
+function mapMemberDefaultLocationError(error) {
+    switch (error && error.message) {
+        case 'member_default_location_required':
+            return messageKeys.validation.memberDefaultLocationRequired;
+        case 'member_default_location_invalid_or_inactive':
+            return messageKeys.validation.memberDefaultLocationInvalidOrInactive;
+        case 'member_default_location_account_mismatch':
+            return messageKeys.validation.memberDefaultLocationAccountMismatch;
+        case 'member_default_location_destination_invalid':
+            return messageKeys.validation.memberDefaultLocationDestinationInvalid;
+        default:
+            return null;
+    }
+}
+
 async function addUserToAccount(req, res) {
     try {
         const { accountId } = req.params;
@@ -132,7 +197,7 @@ async function addUserToAccount(req, res) {
             last_name,
             email,
             role,
-            default_ship_from_city_id,
+            default_location_id,
         } = req.body;
 
         const result = await accountsService.addUserToAccount({
@@ -142,7 +207,7 @@ async function addUserToAccount(req, res) {
             last_name,
             email,
             role,
-            default_ship_from_city_id,
+            default_location_id,
         });
 
         return res.status(201).json({
@@ -181,10 +246,11 @@ async function addUserToAccount(req, res) {
             });
         }
 
-        if (error.message === 'shipment_member_default_ship_from_city_invalid_or_inactive') {
+        const memberDefaultLocationKey = mapMemberDefaultLocationError(error);
+        if (memberDefaultLocationKey) {
             return res.status(400).json({
-                message_key: messageKeys.validation.shipmentMemberDefaultShipFromCityInvalidOrInactive,
-                message: mapReadableMessage(messageKeys.validation.shipmentMemberDefaultShipFromCityInvalidOrInactive),
+                message_key: memberDefaultLocationKey,
+                message: mapReadableMessage(memberDefaultLocationKey),
             });
         }
 
@@ -216,7 +282,7 @@ async function addUserToCurrentAccount(req, res) {
             last_name,
             email,
             role,
-            default_ship_from_city_id,
+            default_location_id,
         } = req.body;
 
         const result = await accountsService.addUserToAccount({
@@ -226,7 +292,7 @@ async function addUserToCurrentAccount(req, res) {
             last_name,
             email,
             role,
-            default_ship_from_city_id,
+            default_location_id,
         });
 
         return res.status(201).json({
@@ -265,10 +331,11 @@ async function addUserToCurrentAccount(req, res) {
             });
         }
 
-        if (error.message === 'shipment_member_default_ship_from_city_invalid_or_inactive') {
+        const memberDefaultLocationKey = mapMemberDefaultLocationError(error);
+        if (memberDefaultLocationKey) {
             return res.status(400).json({
-                message_key: messageKeys.validation.shipmentMemberDefaultShipFromCityInvalidOrInactive,
-                message: mapReadableMessage(messageKeys.validation.shipmentMemberDefaultShipFromCityInvalidOrInactive),
+                message_key: memberDefaultLocationKey,
+                message: mapReadableMessage(memberDefaultLocationKey),
             });
         }
 
@@ -285,6 +352,24 @@ async function addUserToCurrentAccount(req, res) {
     }
 }
 
+function toMemberResponse(ur) {
+    return {
+        user_role_id: ur._id,
+        role: ur.role,
+        is_active: ur.is_active,
+        default_location_id: toDefaultLocationId(ur.default_location_id),
+        default_location: toDefaultLocationRef(ur.default_location_id),
+        user: {
+            id: ur.user_id._id,
+            first_name: ur.user_id.first_name,
+            last_name: ur.user_id.last_name,
+            phone_number: ur.user_id.phone_number,
+            email: ur.user_id.email,
+            is_phone_verified: ur.user_id.is_phone_verified,
+        },
+    };
+}
+
 async function getAccountMembers(req, res) {
     try {
         const { accountId } = req.params;
@@ -294,30 +379,7 @@ async function getAccountMembers(req, res) {
             message_key: messageKeys.success.membersFetched,
             message: mapReadableMessage(messageKeys.success.membersFetched),
             data: {
-                members: members.map((ur) => ({
-                    user_role_id: ur._id,
-                    role: ur.role,
-                    is_active: ur.is_active,
-                    default_ship_from_city_id: ur.default_ship_from_city_id
-                        ? (ur.default_ship_from_city_id._id || ur.default_ship_from_city_id)
-                        : null,
-                    default_ship_from_city: ur.default_ship_from_city_id && ur.default_ship_from_city_id._id
-                        ? {
-                            id: ur.default_ship_from_city_id._id,
-                            name: ur.default_ship_from_city_id.name,
-                            name_ar: ur.default_ship_from_city_id.name_ar,
-                            is_active: ur.default_ship_from_city_id.is_active,
-                        }
-                        : null,
-                    user: {
-                        id: ur.user_id._id,
-                        first_name: ur.user_id.first_name,
-                        last_name: ur.user_id.last_name,
-                        phone_number: ur.user_id.phone_number,
-                        email: ur.user_id.email,
-                        is_phone_verified: ur.user_id.is_phone_verified,
-                    },
-                })),
+                members: members.map(toMemberResponse),
             },
         });
     } catch (error) {
@@ -335,30 +397,7 @@ async function getCurrentAccountMembers(req, res) {
             message_key: messageKeys.success.membersFetched,
             message: mapReadableMessage(messageKeys.success.membersFetched),
             data: {
-                members: members.map((ur) => ({
-                    user_role_id: ur._id,
-                    role: ur.role,
-                    is_active: ur.is_active,
-                    default_ship_from_city_id: ur.default_ship_from_city_id
-                        ? (ur.default_ship_from_city_id._id || ur.default_ship_from_city_id)
-                        : null,
-                    default_ship_from_city: ur.default_ship_from_city_id && ur.default_ship_from_city_id._id
-                        ? {
-                            id: ur.default_ship_from_city_id._id,
-                            name: ur.default_ship_from_city_id.name,
-                            name_ar: ur.default_ship_from_city_id.name_ar,
-                            is_active: ur.default_ship_from_city_id.is_active,
-                        }
-                        : null,
-                    user: {
-                        id: ur.user_id._id,
-                        first_name: ur.user_id.first_name,
-                        last_name: ur.user_id.last_name,
-                        phone_number: ur.user_id.phone_number,
-                        email: ur.user_id.email,
-                        is_phone_verified: ur.user_id.is_phone_verified,
-                    },
-                })),
+                members: members.map(toMemberResponse),
             },
         });
     } catch (error) {
@@ -370,7 +409,7 @@ async function getCurrentAccountMembers(req, res) {
 
 async function getAccountContext(req, res) {
     const membership = req.activeMembership;
-    const defaultShipFromCity = membership?.default_ship_from_city_id || null;
+    const defaultLocationRaw = membership?.default_location_id || null;
     const capabilities = resolveCapabilities({
         account: req.account,
         membership,
@@ -389,15 +428,8 @@ async function getAccountContext(req, res) {
             membership: {
                 membership_id: membership?._id || null,
                 role: membership?.role || null,
-                default_ship_from_city_id: defaultShipFromCity ? (defaultShipFromCity._id || defaultShipFromCity) : null,
-                default_ship_from_city: defaultShipFromCity
-                    ? {
-                        id: defaultShipFromCity._id,
-                        name: defaultShipFromCity.name,
-                        name_ar: defaultShipFromCity.name_ar,
-                        is_active: defaultShipFromCity.is_active,
-                    }
-                    : null,
+                default_location_id: toDefaultLocationId(defaultLocationRaw),
+                default_location: toDefaultLocationRef(defaultLocationRaw),
             },
             capabilities,
         },
@@ -407,7 +439,7 @@ async function getAccountContext(req, res) {
 async function editAccountMember(req, res) {
     try {
         const { accountId, userRoleId } = req.params;
-        const { first_name, last_name, phone_number, email, role, default_ship_from_city_id } = req.body;
+        const { first_name, last_name, phone_number, email, role, default_location_id } = req.body;
 
         await accountsService.editAccountMember({
             account_id: accountId,
@@ -417,7 +449,7 @@ async function editAccountMember(req, res) {
             phone_number,
             email,
             role,
-            default_ship_from_city_id,
+            default_location_id,
         });
 
         return res.status(200).json({
@@ -428,6 +460,14 @@ async function editAccountMember(req, res) {
             return res.status(400).json({
                 message_key: messageKeys.accounts.lastActiveAdminRequired,
                 message: mapReadableMessage(messageKeys.accounts.lastActiveAdminRequired),
+            });
+        }
+
+        const memberDefaultLocationKey = mapMemberDefaultLocationError(error);
+        if (memberDefaultLocationKey) {
+            return res.status(400).json({
+                message_key: memberDefaultLocationKey,
+                message: mapReadableMessage(memberDefaultLocationKey),
             });
         }
 
@@ -514,7 +554,7 @@ async function removeAccountMember(req, res) {
 async function editCurrentAccountMember(req, res) {
     try {
         const { userRoleId } = req.params;
-        const { first_name, last_name, phone_number, email, role, default_ship_from_city_id } = req.body;
+        const { first_name, last_name, phone_number, email, role, default_location_id } = req.body;
 
         await accountsService.editAccountMember({
             account_id: req.account._id,
@@ -524,7 +564,7 @@ async function editCurrentAccountMember(req, res) {
             phone_number,
             email,
             role,
-            default_ship_from_city_id,
+            default_location_id,
         });
 
         return res.status(200).json({ message: 'Member updated successfully' });
@@ -535,12 +575,15 @@ async function editCurrentAccountMember(req, res) {
                 message: mapReadableMessage(messageKeys.validation.phoneNumberInvalid),
             });
         }
-        if (error.message === 'shipment_member_default_ship_from_city_invalid_or_inactive') {
+
+        const memberDefaultLocationKey = mapMemberDefaultLocationError(error);
+        if (memberDefaultLocationKey) {
             return res.status(400).json({
-                message_key: messageKeys.validation.shipmentMemberDefaultShipFromCityInvalidOrInactive,
-                message: mapReadableMessage(messageKeys.validation.shipmentMemberDefaultShipFromCityInvalidOrInactive),
+                message_key: memberDefaultLocationKey,
+                message: mapReadableMessage(memberDefaultLocationKey),
             });
         }
+
         if (error.message === 'last_active_admin_required') {
             return res.status(400).json({
                 message_key: messageKeys.accounts.lastActiveAdminRequired,

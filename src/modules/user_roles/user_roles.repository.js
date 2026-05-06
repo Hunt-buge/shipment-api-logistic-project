@@ -1,5 +1,15 @@
 const UserRolesModel = require('./user_roles.model');
 
+// Populate path used wherever a membership is loaded for downstream
+// hydration. The shipment-from-city derivation rule lives at:
+//   membership.default_location_id (location)
+//     -> location.destination_id  (city destination)
+// so both layers must be present on the populated object.
+const DEFAULT_LOCATION_POPULATE = {
+  path: 'default_location_id',
+  populate: { path: 'destination_id' },
+};
+
 async function createUserRole(data) {
   return UserRolesModel.create(data);
 }
@@ -11,7 +21,7 @@ async function findUserRolesByUserId(userId) {
     is_deleted: { $ne: true },
   })
     .populate('account_id')
-    .populate('default_ship_from_city_id');
+    .populate(DEFAULT_LOCATION_POPULATE);
 }
 
 async function findUserRole({ user_id, account_id, role }) {
@@ -36,7 +46,7 @@ async function findUserRolesByAccountId(accountId, { includeInactive = true } = 
 
   return UserRolesModel.find(query)
     .populate('user_id')
-    .populate('default_ship_from_city_id');
+    .populate(DEFAULT_LOCATION_POPULATE);
 }
 
 async function findUserRoleById(userRoleId) {
