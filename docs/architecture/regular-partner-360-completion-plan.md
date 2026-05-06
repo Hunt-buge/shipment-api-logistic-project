@@ -18,7 +18,7 @@ This plan covers regular/off-platform partners represented by
 
 ## 2. Current Ground Truth
 
-Current implementation is complete through regular partner handoff:
+Current implementation covers the full Slice 1 + Slice 2 flow:
 
 - shipment create can store a local/off-platform `partner_id`
 - the shipment has no account-backed `route_chain` hops for a pure
@@ -32,15 +32,36 @@ Current implementation is complete through regular partner handoff:
 - `route_chain` is not mutated
 - `partner_id` grants no account standing
 
-Current post-handoff behavior is intentionally incomplete:
+Post-`transfer_to_partner` projection (unchanged from pre-Slice-1):
 
 - `current_holder.holder_type = 'partner'`
 - `current_status = 'in_transit'`
-- backend currently returns `next_action: null`
-- docs currently mark out-for-delivery after `transfer_to_partner` as
-  deferred
 
-That post-partner-handoff `null` is the gap this plan closes.
+Post-`transfer_to_partner` next action (Slice 1):
+
+- eligible admin/operations on the current Shanoo controlling account
+  receive `next_action.key = 'report_delivered'`
+- label is `Report Delivered` for `delivery_type = 'to_address'`
+- label is `Report Collected` for `delivery_type = 'pickup_location'`
+- endpoint stays `POST /shipments/:id/actions/report-delivered`
+- request body is `{}`; any field is rejected at the validator
+- drivers are intentionally ineligible — once custody is reported with
+  the off-platform partner, a Shanoo driver is no longer the current
+  holder
+- after a successful submit, `current_status = 'delivered'`,
+  `current_holder = { holder_type: 'recipient' }`, and `route_chain`,
+  `current_account_id`, and `partner_id` are unchanged
+
+Portal alignment (Slice 2):
+
+- `ShipmentDetailView` accepts the full backend `next_action` key union
+  including `report_delivered`, `transfer_to_partner`,
+  `receive_from_account`, `report_handover`, and `transfer_to_account`
+- the action card renders `nextAction.label` for both no-input and
+  driver-select branches; no key-based switching, no frontend
+  eligibility logic
+- the inner Confirm button on the driver-select branch reuses the
+  backend label rather than the previous hard-coded pickup copy
 
 ## 3. Scope Decisions
 
@@ -220,26 +241,28 @@ created
 
 Implementation slices:
 
-1. **Slice 1 — API regular partner outcome report**
-   - add `isRegularPartnerOutcomeReportEligible`
-   - reuse `POST /shipments/:id/actions/report-delivered`
-   - keep `isReportDeliveredEligible` separate
-   - add service, endpoint, detail-view integration, and scanner
+1. **Slice 1 — API regular partner outcome report (implemented)**
+   - added `isRegularPartnerOutcomeReportEligible`
+   - reused `POST /shipments/:id/actions/report-delivered`
+   - kept `isReportDeliveredEligible` separate
+   - added service, endpoint, detail-view integration, and scanner
      regression tests
-   - update route docs/comments for the widened report-delivered surface
+   - updated route docs/comments for the widened report-delivered
+     surface
 
-2. **Slice 2 — Portal 360 action alignment**
-   - widen `ShipmentDetailView` action typing to all backend
+2. **Slice 2 — Portal 360 action alignment (implemented)**
+   - widened `ShipmentDetailView` action typing to all backend
      `next_action` keys
-   - add action rendering/submission tests for missing no-input backend
-     actions
-   - cover role-specific `transfer_to_partner` labels
-   - cover `Report Delivered` and `Report Collected`
-   - fix stale driver-select copy while touching the action card, if it
-     still says pickup for `dispatch_to_driver`
+   - added action rendering/submission tests for the missing no-input
+     backend actions
+   - covered role-specific `transfer_to_partner` labels
+   - covered `Report Delivered` and `Report Collected`
+   - replaced the stale hard-coded pickup copy on the driver-select
+     branch with the backend `nextAction.label`
 
-3. **Slice 3 — Docs and verification sweep**
-   - update active architecture docs after implementation
+3. **Slice 3 — Docs and verification sweep (in progress)**
+   - update active architecture docs to reflect merged Slice 1/2
+     behavior
    - run focused API, portal, and scanner regression suites
    - run manual smoke for both `to_address` and `pickup_location`
      regular partner flows

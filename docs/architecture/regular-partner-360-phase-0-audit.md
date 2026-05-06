@@ -6,8 +6,28 @@ Scope: confirm assumptions in
 [regular-partner-360-completion-plan.md](regular-partner-360-completion-plan.md)
 against current code, fixtures, and tests before any Phase 1 implementation.
 
-This is an audit-only document. No implementation, portal, or mobile
-files were modified.
+This is an audit-only document. It captures the state of the codebase
+*before* Slice 1 and Slice 2 landed. It is preserved as the Phase 0
+baseline; the matrix and assumption checks below describe pre-Slice-1
+behavior.
+
+> **Post-Slice-1 / Slice-2 update.** Slice 1 added
+> `isRegularPartnerOutcomeReportEligible` and a second branch on
+> `report_delivered` (same key, same endpoint, label `Report Delivered`
+> for `to_address` and `Report Collected` for `pickup_location`). Slice
+> 2 widened the portal `NextActionKey` union to the full backend
+> contract. Where the audit predicted `next_action: null` post-handoff,
+> the merged behavior is now `next_action.key = 'report_delivered'` for
+> eligible admin/operations on the current Shanoo controlling account.
+> Drivers remain ineligible after partner handoff. For the current
+> contract see
+> [regular-partner-360-completion-plan.md](regular-partner-360-completion-plan.md)
+> and
+> [shipment-actions-button-plan.md § "Action: report_delivered (Path A / Path B)"](shipment-actions-button-plan.md).
+> The preserved audit matrix and Phase 1 file-change notes below still
+> contain pre-Slice-1 phrases such as post-handoff `next_action: null`
+> and deferred post-handoff behavior; those phrases are baseline
+> evidence, not the current contract.
 
 ## 1. Audit Matrix
 

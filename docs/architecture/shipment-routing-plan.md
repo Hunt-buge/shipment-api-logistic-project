@@ -259,6 +259,43 @@ current_account_id remains the current Shanoo account
 partner_id does not grant account standing
 ```
 
+### Local Partner Outcome Report
+
+After the local partner handoff above, the current Shanoo controlling account may report the off-platform partner's outcome — that the partner delivered the shipment to the recipient (`delivery_type = 'to_address'`) or that the recipient collected it from the partner's pickup point (`delivery_type = 'pickup_location'`). The customer is not the actor; the off-platform partner has no Shanoo account standing. The actor is the Shanoo account that still controls the shipment in the system.
+
+This action reuses `report_delivered` — same key, same endpoint, same empty body. Label varies by `delivery_type`:
+
+- `Report Delivered` for `to_address`
+- `Report Collected` for `pickup_location`
+
+The recorded event keeps the existing v3 vocabulary (no new event type is introduced):
+
+```json
+{
+  "event_type": "delivered",
+  "from_holder": {
+    "holder_type": "partner",
+    "partner_id": "local_partner_id"
+  },
+  "to_holder": {
+    "holder_type": "recipient"
+  }
+}
+```
+
+Result:
+
+```text
+current_status = delivered
+current_holder = recipient holder
+confirmation_state = reported
+current_account_id remains unchanged (recipient is non-account; applyAccountResponsibility is a no-op)
+partner_id remains unchanged
+route_chain remains unchanged
+```
+
+Standing and current control are unchanged by this action — they continue to come from `current_account_id` and route-chain rules, never from `partner_id`. See `shipment-actions-button-plan.md` § "Action: report_delivered (Path A / Path B)" for the eligibility and predicate disjunction details; the regular partner outcome branch is structurally disjoint from the prior-custodian Path A escape hatch on `isCurrentControllingAccount`.
+
 ### Real Account Transfer
 
 When the handoff is to a real Shanoo account holder:

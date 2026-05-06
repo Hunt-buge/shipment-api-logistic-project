@@ -318,7 +318,11 @@ V1 distinguishes three independent capabilities. They must not be conflated.
 
 A reported `transfer_to_account` does NOT prove that the receiver accepted custody. The receiver must still confirm via `receive_from_account` to record accepted custody (`received_at` stamped). A pending or active hop without `received_at` does not gain reporting authority just because reported transfer moved `current_account_id`.
 
-## Action: report_delivered (final-only)
+## Action: report_delivered (Path A: final-only escape hatch / Path B: regular partner outcome)
+
+`report_delivered` is the single shipment action key with two structurally disjoint branches that share the SAME endpoint, the same `key`, and the same client-facing not-eligible error key (`shipment_report_delivered_not_eligible`). The two predicates are mutually exclusive on `isCurrentControllingAccount` (Path A requires false; Path B requires true) so they cannot fire together. Clients only see "your action is not the current available action" and do not need to discriminate between the two ineligibility shapes.
+
+### Path A — final-only escape hatch (V1)
 
 V1 escape hatch for prior accepted custodians (origin or any non-cancelled `route_chain` hop with `received_at`) when a downstream receiver never confirms a reported transfer **and the route is exhausted (no pending downstream hop remains)**. When a pending downstream hop still exists, the cascade surfaces `report_handover` instead — see the next subsection.
 
@@ -351,6 +355,48 @@ Response shape:
   }
 }
 ```
+
+### Path B — regular partner outcome report (Slice 1)
+
+After `transfer_to_partner` has handed physical custody to a regular/off-platform partner, the current Shanoo controlling account reports the partner outcome (delivered to recipient, or collected at the partner's pickup point). The actor is the controlling Shanoo account — the customer is not the actor, and the off-platform partner has no Shanoo account standing.
+
+Same endpoint, same `key`, same empty body:
+
+```text
+POST /shipments/:id/actions/report-delivered
+```
+
+Records `event_type: 'delivered'` with `from_holder = { holder_type: 'partner', partner_id }` and `to_holder = { holder_type: 'recipient' }`. Backend confirmation derivation returns `'reported'`. Projection sets `current_status = 'delivered'`. **Does NOT mutate `route_chain`. Does NOT move `current_account_id` (recipient `to_holder` is non-account, so `applyAccountResponsibility` is a no-op). Does NOT change `partner_id`.**
+
+Eligibility (`isRegularPartnerOutcomeReportEligible`):
+
+- `shipment.current_status === 'in_transit'`.
+- `shipment.partner_id` is present.
+- `route_chain.hops` is empty (any non-cancelled OR cancelled hop blocks Path B; linked-partner traceability is not eligible).
+- `current_holder.holder_type === 'partner'` AND `current_holder.partner_id` matches `shipment.partner_id`.
+- active account IS `current_account_id` (the controlling Shanoo account).
+- admin / operations role only. Drivers are intentionally ineligible — once the partner becomes the current holder the Shanoo driver is no longer carrying the parcel.
+
+Label is delivery-type-aware (key/endpoint stay identical):
+
+- `Report Delivered` for `delivery_type === 'to_address'`.
+- `Report Collected` for `delivery_type === 'pickup_location'`.
+
+Response shape (label varies by `delivery_type`):
+
+```json
+{
+  "next_action": {
+    "key": "report_delivered",
+    "label": "Report Collected",
+    "endpoint": "/shipments/123/actions/report-delivered",
+    "method": "POST",
+    "requires": []
+  }
+}
+```
+
+The action does NOT introduce a new endpoint, event type, or `available_actions` payload, and scanner support is intentionally not widened — the scanner-result envelope continues to return read-only `shipment_view` for partner-handoff and post-handoff states (see "Scanner Boundary" in the regular partner 360 completion plan).
 
 ## Action: report_handover (multi-hop escape hatch)
 
@@ -453,32 +499,33 @@ It should reuse existing concepts where possible:
 
 ## Portal Behavior
 
-Shipment Detail should render a right-side card:
+Shipment Detail renders a right-side card that is a thin renderer of the backend `next_action`:
 
-- title: Available Action
-- if `next_action` exists, render it
-- if `next_action` is null, show a translated no-action state
+- if `next_action` exists, render it; the action card branches off `requires` only.
+- if `next_action` is null, show a translated no-action state.
 
-For admin/operations pickup:
+After Slice 2 the portal accepts the full backend action-key union — `pickup`, `receive_from_account`, `report_handover`, `report_delivered`, `transfer_to_account`, `transfer_to_partner`, `dispatch_to_driver`, `transfer_to_location`, `confirm_delivery`, `confirm_collection`. The component does NOT switch on `key`; it reads `endpoint`, `method`, `label`, and whatever `requires` descriptors the backend supplied. Same-key/same-endpoint role-aware or delivery-type-aware labels (e.g. `transfer_to_partner` admin "Report Handover" vs. driver "Confirm Handover"; `report_delivered` "Report Delivered" vs. "Report Collected") flow through unchanged.
 
-- show driver select labeled `Picked up by`
-- require selection before submit
-- submit to `next_action.endpoint`
-- refetch shipment detail on success
+For no-input actions (`requires: []` — the regular partner outcome report, `transfer_to_partner`, `receive_from_account`, `report_handover`, `transfer_to_account`, `transfer_to_location`, `confirm_delivery`, `confirm_collection`, and the driver pickup branch):
 
-For driver pickup:
+- render a single primary button using `next_action.label`.
+- submit to `next_action.endpoint` with body `{}`.
+- refetch shipment detail on success.
 
-- show `Confirm Pickup`
-- no driver selector
+For driver-select actions (`pickup` admin/operations and `dispatch_to_driver` admin/operations):
+
+- show the driver select labeled from the backend `requires` descriptor.
+- require selection before the inline Confirm submits.
+- submit `{ driver_user_id }` to `next_action.endpoint`.
+- the inline Confirm button copy uses `next_action.label` — it is no longer hard-coded to pickup-specific text, so `dispatch_to_driver` now reads "Dispatch to Driver" instead of "Confirm Pickup".
 
 Portal must not:
 
-- infer next action from status
-- infer authority from role/account type
-- decide reported vs confirmed
-- build event holder snapshots
-- expose internal ids in UI
-- show multiple actions in v1
+- infer next action from status, holder, account type, role, capability, `route_chain`, or `partner_id`.
+- decide reported vs confirmed.
+- build event holder snapshots.
+- expose internal ids in UI.
+- show an `available_actions` matrix — the single backend `next_action` remains the surface.
 
 ## Future Actions
 
@@ -488,15 +535,15 @@ Future actions should be added one at a time:
 
 1. `transfer_to_account` for the current controlling account reporting handoff to the next account-backed route participant. **(Implemented in V1.)**
 2. `receive_from_account` for the expected receiving account confirming receipt. **(Implemented in V1.)**
-3. `report_delivered` — V1 final-only escape hatch for a prior accepted custodian when no pending downstream hop remains. **(Implemented in V1.)**
+3. `report_delivered` — V1 final-only escape hatch for a prior accepted custodian when no pending downstream hop remains. **(Implemented in V1.)** Slice 1 of the regular partner 360 added a second branch on the same key + endpoint: the current Shanoo controlling account reports the off-platform partner's outcome after `transfer_to_partner`. See "Action: report_delivered (Path A / Path B)" above.
 4. `report_handover` — V1 multi-hop escape hatch for a prior accepted custodian when a pending downstream hop still exists. **(Implemented in V1.)**
 5. `transfer_to_partner` — regular/off-platform partner handoff (no account hop downstream). **(Implemented in V1.)**
-6. `dispatch_to_driver` — current controlling account dispatches a driver for last-mile delivery (`out_for_delivery` event). **(Implemented in V1 for in-account dispatch; partner-to-driver / off-platform partner dispatch after `transfer_to_partner` is deferred.)**
+6. `dispatch_to_driver` — current controlling account dispatches a driver for last-mile delivery (`out_for_delivery` event). **(Implemented in V1 for in-account dispatch.)** The partner-handoff branch is intentionally not coupled with dispatch: once a regular/off-platform partner is the current holder, the next action surface is the outcome report below, not a dispatch back into our network.
 7. `confirm_delivery` — receiver-side delivery confirmation that derives a faithful `from_holder` from event history. Deferred.
-8. `out-for-delivery` after `transfer_to_partner` — deferred. After `transfer_to_partner` completes, `current_holder` is the partner and `next_action` is intentionally null until this slice lands.
-9. `deliver` — deferred (depends on `out-for-delivery` and confirm/correction flows).
+8. Regular partner outcome reporting via `report_delivered` — **implemented in Slice 1**, same key, same endpoint, delivery-type-aware label. After regular partner handoff, eligible admin/operations on the current controlling Shanoo account see `report_delivered` with label `Report Delivered` for `to_address` and `Report Collected` for `pickup_location`; drivers do NOT receive the outcome report (the partner is the holder once handoff completes). No new endpoint, event type, or `available_actions` payload was introduced. The regular partner flow has no intermediate `out_for_delivery` transition; the parcel goes from `in_transit` (partner holder) directly to `delivered` (recipient holder) when the outcome report fires.
+9. `deliver` — deferred (depends on the receiver-side `confirm_delivery` flow and any future correction/dispute primitives).
 
-V1 cascade order: `pickup → receive_from_account → report_handover → report_delivered → transfer_to_account → transfer_to_partner → dispatch_to_driver`. Only one `next_action` is emitted per actor. Receive ranks above the report actions because confirming inbound receipt or accepting a pending hop is always the receiver's preferred path. `report_handover` ranks above `report_delivered` because the two predicates are mutually exclusive on the pending-downstream-hop clause (`report_handover` requires it; `report_delivered` requires its absence). Both report actions rank above transfer because their predicate requires the active account NOT be the current_account_id, so they never collide with the normal outbound handoff flow. `transfer_to_partner` ranks above `dispatch_to_driver` because they target the same "in_transit + current controller" slot but for different downstream recipient types (regular partner vs. dispatched driver); the predicates are mutually exclusive (`transfer_to_partner` requires `partner_id`, empty hops, and `current_holder = driver`; `dispatch_to_driver` excludes that exact shape).
+V1 cascade order: `pickup → receive_from_account → report_handover → report_delivered → transfer_to_account → transfer_to_partner → dispatch_to_driver`. Only one `next_action` is emitted per actor. Receive ranks above the report actions because confirming inbound receipt or accepting a pending hop is always the receiver's preferred path. `report_handover` ranks above Path A `report_delivered` because the two prior-custodian predicates are mutually exclusive on the pending-downstream-hop clause (`report_handover` requires it; Path A `report_delivered` requires its absence). Those prior-custodian report actions rank above transfer because their predicate requires the active account NOT be the `current_account_id`, so they never collide with the normal outbound handoff flow. `transfer_to_partner` ranks above `dispatch_to_driver` because they target the same "in_transit + current controller" slot but for different downstream recipient types (regular partner vs. dispatched driver); the predicates are mutually exclusive (`transfer_to_partner` requires `partner_id`, empty hops, and `current_holder = driver`; `dispatch_to_driver` excludes that exact shape). Within `report_delivered`, the resolver checks the prior-custodian Path A predicate first and the regular-partner outcome Path B second; the two predicates are structurally disjoint on `isCurrentControllingAccount` (Path A requires false; Path B requires true) so they cannot fire together. Path B also cannot collide with `transfer_to_partner`: Path B requires `current_holder = partner` after handoff, while `transfer_to_partner` requires `current_holder = driver` before handoff.
 
 ### Action: dispatch_to_driver
 
