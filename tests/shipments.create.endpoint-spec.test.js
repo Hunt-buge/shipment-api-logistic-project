@@ -370,3 +370,74 @@ describe('POST /shipments — response shape never leaks planned_account_id', ()
         expect(JSON.stringify(response.body)).not.toMatch(/planned_account_id/);
     });
 });
+
+// Slice 2 of the Default Location plan: shipment-create derives or
+// matches `from_city_id` against the active member's default location.
+// At the endpoint level we pin three things:
+//   1. The validator now allows `from_city_id` to be omitted (service
+//      mock decides what happens next).
+//   2. Empty string `from_city_id: ""` is still rejected by the
+//      validator (no `checkFalsy`), surfacing the existing
+//      `validation.from_city_id_invalid` key.
+//   3. Each service-level location-named error round-trips to its
+//      expected wire `message_key` through `mapCreateErrors`.
+describe('POST /shipments — Slice 2 from_city_id contract', () => {
+    it('validator allows from_city_id to be omitted (backend derives in the service layer)', async () => {
+        setupCreateMock();
+        const payload = buildPayload();
+        delete payload.from_city_id;
+
+        const response = await request(app).post('/shipments').send(payload);
+
+        expect(response.status).toBe(201);
+        expect(shipmentsService.createShipment).toHaveBeenCalledTimes(1);
+    });
+
+    it('validator rejects from_city_id: "" with validation.from_city_id_invalid (no checkFalsy)', async () => {
+        const response = await request(app)
+            .post('/shipments')
+            .send(buildPayload({ from_city_id: '' }));
+
+        expect(response.status).toBe(400);
+        expect(firstErrorMessageKey(response.body)).toBe('validation.from_city_id_invalid');
+        expect(shipmentsService.createShipment).not.toHaveBeenCalled();
+    });
+
+    const errorCases = [
+        ['member_default_location_required', 'validation.member_default_location_required'],
+        ['member_default_location_invalid_or_inactive', 'validation.member_default_location_invalid_or_inactive'],
+        ['member_default_location_account_mismatch', 'validation.member_default_location_account_mismatch'],
+        ['member_default_location_destination_invalid', 'validation.member_default_location_destination_invalid'],
+        ['shipment_from_city_id_required', 'validation.shipment_from_city_id_required'],
+        ['shipment_from_city_id_member_default_location_mismatch', 'validation.shipment_from_city_id_member_default_location_mismatch'],
+        ['from_city_id_invalid', 'validation.from_city_id_invalid'],
+    ];
+    it.each(errorCases)('maps service error %s to %s with 400', async (serviceError, wireKey) => {
+        shipmentsService.createShipment.mockRejectedValueOnce(new Error(serviceError));
+        const response = await request(app).post('/shipments').send(buildPayload());
+
+        expect(response.status).toBe(400);
+        expect(firstErrorMessageKey(response.body)).toBe(wireKey);
+    });
+
+    // Regression: shipment-create endpoint must not produce the retired
+    // ship-from-city wire keys. If the service throws those names —
+    // it should not, since Slice 2 stopped using them — the controller
+    // must NOT map them to a wire key, falling through to the generic
+    // shipment_operation_failed instead of a stable wire-facing alias.
+    const retiredCases = [
+        'shipment_member_default_ship_from_city_required',
+        'shipment_member_default_ship_from_city_invalid_or_inactive',
+        'shipment_from_city_context_mismatch',
+    ];
+    it.each(retiredCases)('does not map retired error %s to its old wire key', async (serviceError) => {
+        shipmentsService.createShipment.mockRejectedValueOnce(new Error(serviceError));
+        const response = await request(app).post('/shipments').send(buildPayload());
+
+        expect(response.status).toBe(400);
+        expect(firstErrorMessageKey(response.body)).not.toMatch(/shipment_member_default_ship_from_city|shipment_from_city_context_mismatch/);
+        // Falls through to the generic operation-failed bucket because
+        // mapCreateErrors no longer recognizes these names.
+        expect(firstErrorMessageKey(response.body)).toBe('validation.shipment_operation_failed');
+    });
+});

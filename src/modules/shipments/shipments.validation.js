@@ -156,7 +156,15 @@ const createShipmentValidation = [
         .notEmpty()
         .withMessage(messageKeys.validation.shipmentRecipientExternalIdInvalid),
 
-    body('from_city_id').isMongoId().withMessage('validation.from_city_id_invalid'),
+    // `from_city_id` is optional at the validator boundary so the
+    // service can derive it from the active member's default location.
+    // When the client supplies it, it must still be a valid MongoId —
+    // empty string is rejected (no `checkFalsy`), matching the same
+    // shape rule used for `default_location_id` on member create/edit.
+    body('from_city_id')
+        .optional({ nullable: true })
+        .isMongoId()
+        .withMessage('validation.from_city_id_invalid'),
     body('to_city_id').isMongoId().withMessage('validation.to_city_id_invalid'),
 
     // delivery_type is required for ALL shipments (customer + logistics).
