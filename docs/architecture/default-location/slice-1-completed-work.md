@@ -116,7 +116,9 @@ default_location.destination           -> hydrated city destination
 Shipments still do **not** have a `from_location_id`. Origin remains
 city-level on shipments; the Slice 2 builder will derive
 `from_city_id` from
-`activeMembership.default_location.destination_id`.
+`activeMembership.default_location_id.destination_id` (the populated
+membership field, not the response alias — see the distinction in
+§11 Slice 2).
 
 ## 4. Files Changed
 
@@ -133,10 +135,9 @@ city-level on shipments; the Slice 2 builder will derive
 | `tests/accounts.service.test.js` | Replaced `default_ship_from_city_id` service tests with the full `validateMemberDefaultLocation` matrix; added logistics-required-on-create cases (undefined and explicit null), the edit-time effective-state cases (omit + null + omit-with-existing-value), the customer-account exemption, and the new operator-account exemption block. | Locks the new validator behavior, the required-for-logistics rule on both create and edit, and the exempt account types. |
 | `tests/accounts.endpoint-spec.test.js` | Rewrote the membership fixture to a populated `default_location_id` shape; added member-list endpoint mock and tests; added validator-level rejection tests for the retired field name on create + edit; added empty-string rejection tests on `POST /accounts/users`, `POST /accounts/users` under operator override, `POST /accounts/:accountId/members`, and `PATCH /accounts/users/:userRoleId`; added 400-mapping coverage for each new service error. | End-to-end proof that the wire contract is location-only and that the validator catches the new shape problems before they reach the service. |
 
-Untracked docs in `docs/architecture/default-location/` —
-`audit-default-location.md` (Slice 1 audit) and
-`slice-1-builder-prompt.md` (the prompt that drove this slice). Neither
-is implementation code.
+The docs in `docs/architecture/default-location/` are handoff /
+planning artifacts and may be untracked until the approval / merge
+step. They are not implementation code.
 
 ## 5. Final Contract
 
@@ -430,18 +431,30 @@ same branch. Both fixes have dedicated tests.
 
 ### 10.3 Re-review verdict
 
-**Approved.** The fix-pass verification path passed (focused tests,
-full suite, grep checks, `git diff --check`), and the reviewer
-approved the post-fix state. The merge step (this commit) is the
-explicit final acceptance from the user.
+**Re-review approved the post-fix state.** Both original findings
+(§10.1, §10.2) were fixed on the same branch with dedicated tests,
+the fix-pass verification path passed (focused tests, full suite,
+grep checks, `git diff --check`), and final user acceptance was
+granted at the Slice 1 merge / approval step.
 
 ## 11. Deferred Work
 
 ### Slice 2 — Backend shipment-create derivation
 
+> **Field-name distinction (read first).** Slice 2 must consume the
+> *populated membership field* on the request — the path is
+> `activeMembership.default_location_id` and, with the populate
+> applied by `user_roles.repository.js`, its nested `destination_id`.
+> The wire-response alias `default_location` (with nested
+> `destination`) is the shape returned to clients in member-list and
+> account-context responses; do **not** make the backend service depend
+> on that response alias. The Slice 1 final contract in §5 documents
+> the response shape; this section documents the persistence /
+> populated shape the Slice 2 service should read.
+
 - Make `from_city_id` optional on `POST /shipments`.
 - In the shipment service, when `from_city_id` is omitted, derive
-  `String(activeMembership.default_location.destination_id)`. When
+  `String(activeMembership.default_location_id.destination_id)`. When
   supplied, reject mismatch.
 - Throw new typed errors (location-named): default-location-required,
   default-location-invalid, mismatch.
