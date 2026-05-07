@@ -54,3 +54,10 @@ Working scratchpad for lifecycle/code smells noticed while building the canonica
 - Why it smells: documenting unimplemented customer-account behavior as current truth would blur the Shanoo operational lifecycle with future product scope.
 - Scope guard: this means customer accounts only. Do not remove sender/recipient/person, regular partner, or other non-customer-account lifecycle concepts just because they are human-facing.
 - Better cleanup direction: keep customer-account lifecycle out of the canonical current-truth doc until it is implemented, then add it as its own reviewed section with code/test anchors.
+
+### Mobile scanner action-key dead branch
+
+- Current smell: `shanoo-mobile/src/features/scanner/components/ScannerActionConfirmScreen.tsx`'s `buildActionPayload` carries a legacy branch keyed on `action.key === "shipment.pickup_from_sender"` that builds a holder-shaped body (`to_holder_type`, `to_user_id`, `confirmation_method: "scan"`). The current backend (`resolveScannerPickupAction` in `shipments.service.js`) emits `key: 'pickup'`, never `'shipment.pickup_from_sender'`, so the legacy branch is unreachable in production.
+- Why it smells: (1) the dead branch is the only place the mobile constructs a holder-shaped body, contradicting the canonical "scanner/mobile never constructs holder snapshots" rule; (2) the mobile parser type (`ScannerAction.key: string`) admits arbitrary keys, but `buildActionPayload` switching on key suggests an unintended evolution toward client-side action-key dispatch; (3) the legacy key vocabulary (`shipment.pickup_from_sender`) is from a retired action-naming era and could mislead readers about current backend output.
+- Better cleanup direction: drop the legacy branch and let the empty-body default cover all current scanner actions. If a future scanner action genuinely needs a payload, the action object should carry the field schema explicitly (e.g., a `requires`-style descriptor) rather than the mobile dispatching on `action.key`.
+- Do not change during canonical-doc construction unless explicitly scoped; document current truth (empty-body submit) and clean up separately.

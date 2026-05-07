@@ -28,13 +28,13 @@ Current coverage:
 
 - This version covers the document skeleton, vocabulary, data shape,
   authority model, event projection matrix, confirmation-state
-  derivation, routing modes, lifecycle flows, and pickup-location
-  subsystem.
-- API endpoints, the `next_action` cascade, portal action-card
-  contract, scanner contract, reserved/deferred behavior,
-  compatibility boundaries, and historical notes are explicit pending
-  canonical coverage below. Until a pending section is populated, code
-  and tests remain authoritative for that topic.
+  derivation, routing modes, lifecycle flows, the pickup-location
+  subsystem, the API surface, the `next_action` cascade, the portal
+  action-card contract, and the scanner contract.
+- Reserved / deferred behavior, compatibility boundaries, and
+  historical notes are explicit pending canonical coverage below.
+  Until a pending section is populated, code and tests remain
+  authoritative for that topic.
 
 ## How To Update This Document
 
@@ -1610,13 +1610,429 @@ Anchor: `resolveTransferToLocationNextAction` and
 
 ## Portal Action Card Contract
 
-_Pending canonical coverage. Until this section is populated, code and
-tests remain authoritative._
+The portal action card is the rendering surface for the shipment
+detail page's `next_action`. It is a **thin renderer** of whatever
+descriptor the backend emits — no eligibility logic, no role gates,
+and no key-based switching live in the portal.
+
+Anchors:
+[`shanoo-portal/src/features/shipments/components/ShipmentDetailView.tsx`](../../../shanoo-portal/src/features/shipments/components/ShipmentDetailView.tsx)
+(`NextActionFieldDescriptor`, `NextActionKey`, `NextAction`,
+`ShipmentDetail`, `ShipmentActionCard`);
+[`shanoo-portal/src/features/shipments/components/ShipmentDetailView.test.tsx`](../../../shanoo-portal/src/features/shipments/components/ShipmentDetailView.test.tsx)
+`ShipmentDetailView — next_action card (Phase 2)`. The detail-view
+controller wiring is in
+[`shipments.controller.js`](../../src/modules/shipments/shipments.controller.js)
+inside `getShipmentDetailView`.
+
+### Detail Response Shape
+
+`GET /shipments/:id/view` returns a strict-standing detail envelope.
+The controller constructs the envelope with the shipment's
+context/routing data and then assigns `next_action` as a **top-level
+field on `data`**, not inside `data.context`:
+
+```json
+{
+  "data": {
+    "tracking_id": "...",
+    "current_status": { "key": "...", "label": "..." },
+    "from_city": "...",
+    "to_city": "...",
+    "package_count": 1,
+    "timeline": [ /* ... */ ],
+    "context": { /* recipient, sender, current_holder, delivery_type, … */ },
+    "next_action": null
+  }
+}
+```
+
+When emitted, `next_action` is the descriptor returned by
+`resolveShipmentNextAction`. The detail wiring is anchored at the
+`response.next_action = shipmentsService.resolveShipmentNextAction(...)`
+assignment inside `getShipmentDetailView`. Endpoint-spec coverage:
+[`tests/shipments.detail-view.endpoint-spec.test.js`](../../tests/shipments.detail-view.endpoint-spec.test.js).
+Top-level placement regression:
+[`tests/shipments.detail-view.routing-refs.test.js`](../../tests/shipments.detail-view.routing-refs.test.js).
+End-to-end real-resolver integration:
+[`tests/shipments.detail-view.next-action.integration.test.js`](../../tests/shipments.detail-view.next-action.integration.test.js).
+
+`next_action` shape (when not `null`):
+
+| Field | Source / shape |
+|---|---|
+| `key` | one of the action keys documented in § Next Action Cascade |
+| `label` | backend-supplied human label; may differ by role or `delivery_type` for the same key/endpoint |
+| `endpoint` | the action endpoint path (e.g., `/shipments/:id/actions/pickup`) |
+| `method` | always `'POST'` |
+| `requires` | array of `NextActionFieldDescriptor`; empty for no-input actions |
+
+`NextActionFieldDescriptor` shape (current truth):
+
+```ts
+{ key: string; type: 'driver_select'; label?: string; required?: boolean }
+```
+
+Only the `driver_select` descriptor is currently emitted.
+
+### Thin Renderer Rule
+
+The portal does **not** infer eligibility from any of:
+
+- `current_status`
+- `current_holder`
+- `delivery_type`
+- `route_chain.hops` shape
+- `partner_id` presence
+- account standing or current control
+- role (`admin` / `operations` / `driver`)
+- account type
+- capability flags
+
+It reads `nextAction.endpoint`, `nextAction.method`, `nextAction.label`,
+and the `nextAction.requires` array, and branches on whether `requires`
+contains a required `driver_user_id` / `driver_select` descriptor. The
+action key itself is part of the type union for compile-time
+completeness, but the renderer **does not switch on `key`**. Same
+key/endpoint may carry role-aware or `delivery_type`-aware labels; the
+portal uses backend `label` verbatim. (See § Next Action Cascade for
+the role-aware `transfer_to_partner` and `transfer_to_location` labels
+and the `delivery_type`-aware `report_delivered` Path B labels.)
+
+The component never constructs `from_holder` / `to_holder` snapshots
+or shipment-event payloads. Those are the action layer's
+responsibility (see § API Surface).
+
+### No-Action State
+
+When `next_action === null`, the action card renders a small muted
+no-action note and **does not** issue any submit. The note's text
+comes from the i18n key `shipments_detail.action_no_action`. No
+fetch is fired by the action card in this state — neither the
+`/accounts/users` call (driver list) nor any submit-side request.
+See `tests/ShipmentDetailView.test.tsx`
+"renders the no-action panel when next_action is null and never
+POSTs anything".
+
+### No-Input Action Branch
+
+When no required `driver_user_id` / `driver_select` descriptor is
+present (current backend no-input descriptors use `requires: []`),
+the card renders a single primary button:
+
+- Button text is `nextAction.label`. The portal does not maintain a
+  per-action label table; the backend label wins.
+- On click, the mutation submits via
+  `apiClient.request({ method: nextAction.method, url: nextAction.endpoint, data: {} })`.
+  The body is always `{}`; no field is added per action key.
+- No driver dropdown is rendered, no chevron, no location picker,
+  and no driver list is fetched. The `/accounts/users` query is
+  guarded by the `requiresDriverSelect` flag so it stays disabled.
+
+This branch covers every action whose backend descriptor has
+`requires: []`, including (current truth)
+`receive_from_account`, `report_handover`, `report_delivered` (both
+Path A and Path B), `transfer_to_account`, `transfer_to_partner`,
+`transfer_to_location`, `dispatch_to_driver` (driver branch),
+`confirm_delivery`, `confirm_collection`, and the driver branch of
+`pickup`.
+
+### Driver-Select Action Branch
+
+When `nextAction.requires` contains a descriptor with
+`{ key: 'driver_user_id', type: 'driver_select', required: true }`,
+the card renders a split-control trigger that opens an inline
+dropdown. The renderer recognises the descriptor by both its
+`key` and its `type`; an empty `requires` array does not satisfy
+the predicate.
+
+- **Driver list source.** While the dropdown is enabled
+  (`requiresDriverSelect && Boolean(accountId)`), the card fires
+  `apiClient.get('/accounts/users')`. The response is filtered to
+  members with `role === 'driver'`, `is_active === true`, and a
+  resolvable `user.id`. Inactive members and non-driver members are
+  excluded; raw user/role identifiers are not rendered to users.
+  Member sort is by display name.
+- **Selection alone does not submit.** Clicking a row toggles the
+  selected driver and enables the inline Confirm button; it does
+  not fire the mutation.
+- **Confirm submits `{ driver_user_id }`.** The mutation body is
+  `{ driver_user_id: selectedDriver.user.id }`. Method, URL, and
+  body are forwarded to `apiClient.request` exactly as
+  `nextAction.method` and `nextAction.endpoint` say; no other
+  fields are added.
+- **Trigger and inner-Confirm copy come from the backend label.**
+  The inner Confirm button reuses `nextAction.label` (with
+  `t('shipments_detail.action_submit')` as a generic fallback when
+  the backend label is empty). There is no per-key hard-coded
+  copy — the card displays whatever label the backend supplied.
+
+This branch covers the admin/operations branches of `pickup`
+(label `Record Pickup`) and `dispatch_to_driver` (label `Dispatch
+to Driver`). Both share the same `driver_user_id` descriptor
+shape.
+
+### Submit / Refresh / Error Behavior
+
+- **Mutation surface.** All submits go through `useMutation` calling
+  `apiClient.request({ method, url, data })` with exactly the
+  fields described above.
+- **Success refresh.** On success the mutation calls
+  `queryClient.invalidateQueries({ queryKey: detailQueryKey })`.
+  The detail view re-fetches, and the next render reflects the
+  updated `current_status` / `current_holder` / `next_action`.
+- **Selected-driver reset.** On success the selected-driver state
+  is cleared so the next dropdown open starts fresh.
+- **Error rendering.** On failure the mutation reads
+  `error.response?.data?.message_key` and `…?.message`, passes them
+  through `useApiMessageResolver`'s `resolveApiMessage`, and
+  surfaces the result inside the action card. When the backend did
+  not provide a key/message, the i18n key
+  `shipments_detail.action_error` is the generic fallback. Errors
+  do not refetch.
+
+### Portal Boundaries
+
+- The portal **never** constructs `from_holder` / `to_holder` event
+  snapshots, never assembles `shipment_events` rows, never decides
+  reported vs. confirmed, and never calls
+  `POST /shipments/:id/events`. Those are the action layer's
+  responsibility.
+- The portal **never** emits a multi-action payload. The detail
+  surface is a single backend-derived `next_action`; rendering
+  multiple simultaneous actions for one viewer is not part of the
+  contract.
+- The portal **never** maps action keys to localized copy itself.
+  All action labels come from the backend descriptor; only the
+  no-action and the generic submit/error fallbacks live in portal
+  i18n.
+- The portal **never** filters `next_action` by holder, status, or
+  any other shipment field — it renders whatever the backend
+  emitted, including `null`.
+- Compile-time type completeness lives in `NextActionKey`, but the
+  renderer is data-driven on `requires`. Backend additions of
+  same-shape descriptors do not require renderer changes.
 
 ## Scanner Contract
 
-_Pending canonical coverage. Until this section is populated, code and
-tests remain authoritative._
+The scanner contract is the mobile pre-flight surface that drivers
+use after scanning a shipment's tracking ID. It is **driver-only**,
+**informational** (the action endpoints revalidate every check on
+submit), and exposes a strict subset of the wider lifecycle action
+catalogue.
+
+Anchors:
+[`shipments.routes.js`](../../src/modules/shipments/shipments.routes.js)
+(routes `GET /shipments/by-tracking/:tracking_id/scanner-result`
+and `GET /shipments/by-tracking/:tracking_id`);
+[`shipments.controller.js`](../../src/modules/shipments/shipments.controller.js)
+(`getShipmentScannerResultByTrackingId`, `buildScannerActionEnvelope`,
+`buildScannerActionShipment`);
+[`shipments.service.js`](../../src/modules/shipments/shipments.service.js)
+(`resolveScannerAction`, `resolveScannerPickupAction`,
+`resolveScannerTransferToLocationAction`,
+`resolveScannerConfirmDeliveryAction`);
+[`shanoo-mobile/src/features/scanner/lib/scannerResult.types.ts`](../../../shanoo-mobile/src/features/scanner/lib/scannerResult.types.ts)
+(`ScannerAction`, `ScannerActionResult`, `ScannerShipmentViewResult`,
+`ALLOWED_SCANNER_ACTION_KEYS`, `isValidScannerAction`,
+`isScannerActionResult`, `isScannerResultResponse`);
+[`shanoo-mobile/src/features/scanner/lib/getScannerResult.api.ts`](../../../shanoo-mobile/src/features/scanner/lib/getScannerResult.api.ts);
+[`shanoo-mobile/src/features/scanner/lib/confirmScannerAction.api.ts`](../../../shanoo-mobile/src/features/scanner/lib/confirmScannerAction.api.ts);
+[`shanoo-mobile/src/features/scanner/screens/ScannerScreen.tsx`](../../../shanoo-mobile/src/features/scanner/screens/ScannerScreen.tsx);
+[`shanoo-mobile/src/features/scanner/components/ScannerActionConfirmScreen.tsx`](../../../shanoo-mobile/src/features/scanner/components/ScannerActionConfirmScreen.tsx);
+[`tests/shipments.scanner-result.pickup.test.js`](../../tests/shipments.scanner-result.pickup.test.js);
+[`tests/shipments.scanner-result.slice-4.test.js`](../../tests/shipments.scanner-result.slice-4.test.js).
+
+### Scanner Result Endpoint
+
+```text
+GET /shipments/by-tracking/:tracking_id/scanner-result
+```
+
+Route-layer authentication: `authMiddleware` + `requireAccountContext`
++ `requireAccountRoles(['admin', 'operations', 'driver'])`. The
+controller resolves the shipment by tracking id, asks
+`resolveScannerAction(result, context)` whether the active actor
+can act on it, and returns one of two envelopes (see § Result
+Envelope below).
+
+The companion endpoint
+`GET /shipments/by-tracking/:tracking_id` (without the
+`/scanner-result` suffix) returns the same read-only shipment view
+the scanner falls back to and is used by mobile flows that need
+the view directly. Both endpoints share the same role gate.
+
+### Result Envelope
+
+The scanner-result endpoint returns one of:
+
+```jsonc
+// action envelope
+{
+  "data": {
+    "result_type": "action",
+    "action": { "key": "...", "label": "...", "screen": "confirm",
+                "method": "POST", "endpoint": "/shipments/.../actions/..." },
+    "shipment": { /* scanner shipment summary */ }
+  }
+}
+
+// shipment_view envelope (read-only fallback)
+{
+  "data": {
+    "result_type": "shipment_view",
+    "shipment_view": { /* the same read-only shipment view */ }
+  }
+}
+```
+
+The action envelope's `shipment` is a slim summary built by
+`buildScannerActionShipment` (tracking id, from/to city, package
+count, optional `delivery_type`, `handover_method`, `current_holder`,
+`recipient`, `delivery_address`, `is_cod`, `cod_amount`, optional
+package list). The `shipment_view` envelope is the same payload
+emitted by `GET /shipments/by-tracking/:tracking_id`.
+
+The mobile parser
+[`isScannerResultResponse`](../../../shanoo-mobile/src/features/scanner/lib/scannerResult.types.ts)
+returns true only for one of these two shapes; anything else
+becomes `InvalidScannerResultResponseError` inside
+`getScannerResultByTrackingId`.
+
+**Pre-flight semantics.** The action envelope is informational — it
+tells the driver the action is currently available so the mobile
+client can offer a confirm screen. The action endpoints
+(`POST /shipments/:id/actions/<name>`) revalidate every eligibility
+predicate on submit. A stale or tampered scanner envelope cannot let
+an ineligible actor through.
+
+### Scanner Action Descriptor
+
+`resolveScannerAction` is a status-disjoint dispatcher
+(`'created'` → pickup, `'in_transit'` → transfer-to-location,
+`'out_for_delivery'` → confirm-delivery; everything else returns
+`null`). All three resolvers return descriptors with the same five
+fields:
+
+```ts
+{
+  key: 'pickup' | 'transfer_to_location' | 'confirm_delivery';
+  label: string;
+  screen: 'confirm';
+  method: 'POST';
+  endpoint: `/shipments/${id}/actions/${name}`;
+}
+```
+
+`buildScannerActionEnvelope` in the controller forwards exactly
+these five fields onto the envelope (`{ key, label, screen,
+method, endpoint }`) — same order, same names, same set. No extra
+field is added at the wire layer.
+
+### Supported Scanner Actions
+
+| Action key | Status precondition | Predicate / resolver | Driver gate | Mobile body | Endpoint emitted |
+|---|---|---|---|---|---|
+| `pickup` | `current_status === 'created'` | `resolvePickupFromSenderControllingAccount` resolves a controlling account; in `resolveScannerPickupAction` | active driver role on the controlling account | empty `{}` (current truth — see § Mobile Validation Boundary) | `/shipments/:id/actions/pickup` |
+| `transfer_to_location` | `current_status === 'in_transit'` | `isTransferToLocationEligible` (own-location custody, `pickup_location_id` set, no pending downstream hop, partner/location holder excluded, not in pickup-location collection state) | `activeMembership.role === 'driver'` AND active driver role on active account AND `current_holder.user_id` matches authenticated user | empty `{}` (server derives target from `shipment.pickup_location_id`) | `/shipments/:id/actions/transfer-to-location` |
+| `confirm_delivery` | `current_status === 'out_for_delivery'` | `isConfirmDeliveryEligible` (`delivery_type === 'to_address'`, active account is current controller, no pending downstream hop) | `activeMembership.role === 'driver'` AND active driver role on active account AND `current_holder.user_id` matches authenticated user | empty `{}` | `/shipments/:id/actions/confirm-delivery` |
+
+**Pinned by tests.** Pickup pre-flight is covered by
+[`tests/shipments.scanner-result.pickup.test.js`](../../tests/shipments.scanner-result.pickup.test.js).
+The `transfer_to_location` and `confirm_delivery` extensions are
+covered by
+[`tests/shipments.scanner-result.slice-4.test.js`](../../tests/shipments.scanner-result.slice-4.test.js).
+
+### Fallback / Non-Action Shapes
+
+`resolveScannerAction` returns `null` for every non-supported shape;
+the controller responds with the `shipment_view` envelope. Current
+fallthroughs documented and pinned by tests:
+
+- **Admin / operations actors.** `resolveScannerAction` short-
+  circuits to `null` when `activeMembership.role !== 'driver'`. Admin
+  and operations always receive `shipment_view`. (Anchor:
+  `resolveScannerAction` role check at the top of the function.)
+- **Non-current / non-standing drivers.** Per-action resolvers all
+  require `hasAccountStanding(shipment, account._id)` and (for
+  `transfer_to_location` / `confirm_delivery`) a match between
+  `current_holder.user_id` and the authenticated user. Drivers who
+  do not match fall through to `shipment_view`.
+- **Partner-handed-off shapes.** Once a regular partner becomes the
+  current holder (`current_holder.holder_type === 'partner'`),
+  `isTransferToLocationEligible` returns `false` (partner holder is
+  excluded), and `confirm_delivery` is status-disjoint
+  (`out_for_delivery`-only). Neither the regular partner outcome
+  report nor any `report_*` action is exposed to the scanner; the
+  envelope is `shipment_view`.
+- **Pending downstream account hop.** `isConfirmDeliveryEligible`
+  and `isTransferToLocationEligible` both require
+  `getExpectedRouteReceiverAccountId(shipment) === null`. When a
+  pending hop exists, the cascade falls through to
+  `shipment_view`.
+- **Pickup-location collection state.** Once the parcel is in the
+  collection state (`current_status === 'ready_for_pickup'` for the
+  pickup-location flow), `confirm_collection` is intentionally **not**
+  exposed via scanner; the envelope is `shipment_view`. Admin /
+  operations close the collection through the detail-view action
+  card (§ Portal Action Card Contract → No-Input Action Branch).
+- **Out-of-scope statuses.** Any `current_status` outside the three
+  supported (`created`, `in_transit`, `out_for_delivery`) — for
+  example `delivered`, `cancelled`, `returning` — returns `null`
+  from `resolveScannerAction` and falls through to `shipment_view`.
+
+### Mobile Validation Boundary
+
+The mobile client validates the scanner-result envelope before
+acting on it. The contract is enforced by
+`isValidScannerAction` in
+[`scannerResult.types.ts`](../../../shanoo-mobile/src/features/scanner/lib/scannerResult.types.ts):
+
+- **`ScannerAction.key` is an arbitrary backend-supplied string.**
+  The mobile type intentionally uses `string`, not a closed action-
+  key union; the parser does not enforce a fixed set of keys.
+- **Exact-key allowlist on the action object.** The action object
+  must contain **exactly** the keys
+  `{ endpoint, key, label, method, screen }` — no more, no less.
+  Extra fields (legacy `type`, `confirmation`, `confirmation_type`,
+  or any other arbitrary key) cause the parser to reject the
+  envelope. The constant `ALLOWED_SCANNER_ACTION_KEYS` is the
+  authoritative allowlist.
+- **Required field types.** `key`, `label`, `screen`, and `endpoint`
+  are non-empty strings; `method` is the literal string `"POST"`.
+- **`screen` permits known screens plus arbitrary strings at the
+  type layer**, but the mobile renderer
+  ([`ScannerScreen.tsx`](../../../shanoo-mobile/src/features/scanner/screens/ScannerScreen.tsx))
+  treats any value other than `'confirm'` as an explicit
+  unsupported state — it renders the
+  `scanner.action.unsupportedTitle` / `scanner.action.unsupportedBody`
+  panel and offers a "scan another" action. There is **no silent
+  fallback or implicit submit** for unknown screens.
+- **Envelope failure mode.** When the response does not satisfy
+  `isScannerResultResponse`, the mobile API helper throws
+  `InvalidScannerResultResponseError`, which the lookup error
+  surface presents to the user. The client never partially renders
+  an action.
+
+### Scanner Submit Boundary
+
+Scanner submission goes through `confirmScannerAction` in
+[`confirmScannerAction.api.ts`](../../../shanoo-mobile/src/features/scanner/lib/confirmScannerAction.api.ts).
+The helper forwards the descriptor's `method` and `endpoint`
+verbatim — mobile must not synthesize methods or URLs.
+
+For the three currently emitted scanner actions (`pickup`,
+`transfer_to_location`, `confirm_delivery`), the mobile body is the
+empty object `{}`. The action endpoints construct
+`from_holder` / `to_holder` snapshots server-side from the
+shipment's current state and the authenticated user; mobile **never
+constructs holder snapshots** or shipment-event payloads.
+
+(See `needs_cleanup.md` for a flagged dead-code branch in
+`ScannerActionConfirmScreen.tsx` that builds a holder-shaped body
+for an unused legacy action key — current backend never emits
+that key, so the live submit body for every supported scanner
+action is `{}`.)
 
 ## Pickup-Location Subsystem
 
@@ -1714,3 +2130,19 @@ tests remain authoritative._
   Path B split, the `dispatch_to_driver` driver no-reliance rule,
   and the `transfer_to_location` label/body/current-holder
   contract.
+- 2026-05-06 — Added the portal action-card contract and the
+  scanner contract. Pins the detail response shape and the
+  top-level `next_action` placement; the thin-renderer rule that
+  branches off `requires` and never on `key`; the no-action /
+  no-input / driver-select branches with their submit, refresh,
+  and error behaviors; the portal boundaries that forbid holder
+  snapshots, multi-action payloads, and per-key i18n. Documents
+  the scanner-result endpoint and its action-vs-`shipment_view`
+  envelope, the three currently supported driver-only scanner
+  actions (`pickup`, `transfer_to_location`, `confirm_delivery`)
+  with their preconditions and predicates, the fallback shapes
+  that resolve to `shipment_view` (admin/operations actors,
+  partner-held shipments, pending downstream account hops, the
+  pickup-location collection state, and any out-of-scope status),
+  and the mobile validation boundary including the action-object
+  exact-key allowlist and the explicit unsupported-`screen` state.
