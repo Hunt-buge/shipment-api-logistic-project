@@ -404,13 +404,24 @@ async function resolveCreateShipmentContext(payload, { account, membership }) {
         throw new Error('shipment_origin_account_context_mismatch');
     }
 
-    // Customer-origin exemption from the membership-default-location
-    // rule. Customer memberships do not carry `default_location_id`,
-    // so there is no membership authority to derive from and no city
-    // to match against. The customer must supply `from_city_id`
-    // directly. This is intentionally explicit — not a fallback.
-    if (explicitFromCityId === null) {
-        throw new Error('shipment_from_city_id_required');
+    // Slice 2 of the customer-create plan: replace the pre-Slice 2
+    // `shipment_from_city_id_required` requirement with backend
+    // derivation from the active account's single usable origin location.
+    // The Slice 1 resolver enforces:
+    //   * exactly one active origin location for the active account;
+    //   * destination exists, is active, type = 'city';
+    //   * location phone normalizes to a valid sender phone.
+    // Sender snapshot (`name`, `phone`, `company_name`) is derived too and
+    // returned via `_customer_origin_sender` so `createShipment` can
+    // replace the (forbidden) client-supplied sender on persistence.
+    const customerOrigin = await resolveCustomerOriginLocationContext({ account });
+    const derivedFromCityId = customerOrigin.from_city_id;
+
+    // Direct-API back-compat: a customer caller MAY supply `from_city_id`
+    // only when it equals the derived origin-location city. The portal
+    // must omit it. Mismatch is a hard reject — never silently overridden.
+    if (explicitFromCityId !== null && explicitFromCityId !== derivedFromCityId) {
+        throw new Error('shipment_from_city_id_origin_location_mismatch');
     }
 
     if (payload.fulfillment_type === 'private') {
@@ -420,11 +431,12 @@ async function resolveCreateShipmentContext(payload, { account, membership }) {
         return {
             origin_account_id: activeAccountId,
             current_account_id: payload.current_account_id ? String(payload.current_account_id) : null,
-            from_city_id: explicitFromCityId,
+            from_city_id: derivedFromCityId,
             fulfillment_type: 'private',
             route_chain_hops: routeChainHops,
             partner_id: partnerId,
             _is_logistics_context: false,
+            _customer_origin_sender: customerOrigin.sender,
         };
     }
 
@@ -438,11 +450,12 @@ async function resolveCreateShipmentContext(payload, { account, membership }) {
     return {
         origin_account_id: activeAccountId,
         current_account_id: payload.current_account_id ? String(payload.current_account_id) : null,
-        from_city_id: explicitFromCityId,
+        from_city_id: derivedFromCityId,
         fulfillment_type: payload.fulfillment_type,
         route_chain_hops: routeChainHops,
         partner_id: partnerId,
         _is_logistics_context: false,
+        _customer_origin_sender: customerOrigin.sender,
     };
 }
 
@@ -652,6 +665,52 @@ async function resolveShipmentSideContact({
     }
 }
 
+// Customer-origin recipient resolution + saved contact field refresh.
+// Customer shipment create persists submitted recipient details
+// (name, company_name, external_id, city_id = to_city_id, area,
+// address) onto the recipient's contact record so the next customer
+// create form can prefill from the latest saved values. Logistics
+// recipient resolution is unchanged and continues to flow through
+// `resolveShipmentSideContact` above.
+async function resolveCustomerRecipientContactQuickFill({
+    account_id,
+    contact_id,
+    external_id,
+    name,
+    phone_number,
+    company_name,
+    city_id,
+    area,
+    address,
+    session,
+}) {
+    try {
+        return await contactsService.resolveShipmentContactWithQuickFill(
+            {
+                account_id,
+                contact_id,
+                external_id,
+                name,
+                phone_number,
+                company_name,
+                city_id,
+                area,
+                address,
+            },
+            { session }
+        );
+    } catch (error) {
+        const mapping = SHIPMENT_CONTACT_ERROR_MAP.recipient || {};
+        const mapped = mapping[error.message];
+
+        if (mapped) {
+            throw new Error(mapped);
+        }
+
+        throw error;
+    }
+}
+
 // Initial current_holder is the origin account at create-time. v3 Phase 1
 // does not introduce account/location switching at create — sender/recipient
 // are person snapshots and never carry account/location authority, so the
@@ -682,7 +741,7 @@ async function createShipment(payload, { created_by, account, membership }) {
         throw new Error('shipment_legacy_lifecycle_unsupported');
     }
 
-    const effectivePayload = payload;
+    let effectivePayload = payload;
 
     // delivery_type is required for ALL shipments (customer + logistics)
     // AND must be a valid enum value. Defensive: route validator catches
@@ -712,9 +771,38 @@ async function createShipment(payload, { created_by, account, membership }) {
         ) {
             throw new Error('shipment_handover_method_required');
         }
+
+        // Slice 2 of the customer-create plan: customer accounts must not
+        // submit `sender` — the backend derives it from the active account
+        // origin location. The route validator rejects this at the wire
+        // layer; this is the defensive service-level guard for direct
+        // service callers (internal flows / tests) so the contract is
+        // identical at both entry points. Review fix (P2): reject any
+        // presence of the `sender` property on the payload — including
+        // `sender: null` — because "key absent" is the only acceptable
+        // shape. A null value is just as spoof-attempting as an object.
+        if (Object.prototype.hasOwnProperty.call(effectivePayload, 'sender')) {
+            throw new Error('shipment_sender_forbidden_for_account_origin');
+        }
     }
 
     const context = await resolveCreateShipmentContext(effectivePayload, { account, membership });
+
+    // Slice 2: customer accounts derive sender from the resolver. Replace
+    // the local `effectivePayload` (NOT the caller's `payload` object) so
+    // downstream sender reads — phone normalization, contact resolution,
+    // and persistence — see the derived snapshot. Logistics and any
+    // future non-customer paths pass through unchanged.
+    if (context._customer_origin_sender) {
+        effectivePayload = {
+            ...effectivePayload,
+            sender: {
+                name: context._customer_origin_sender.name,
+                phone: context._customer_origin_sender.phone,
+                company_name: context._customer_origin_sender.company_name,
+            },
+        };
+    }
 
     const senderPhone = ensureValidPhone(effectivePayload.sender.phone, 'shipment_sender_phone_invalid');
     const recipientPhone = ensureValidPhone(effectivePayload.recipient.phone, 'shipment_recipient_phone_invalid');
@@ -774,17 +862,58 @@ async function createShipment(payload, { created_by, account, membership }) {
                         acquired_at: createdAt,
                     });
 
-                    const senderContact = await resolveShipmentSideContact({
-                        side: 'sender',
-                        account_id: context.origin_account_id,
-                        contact_id: effectivePayload.sender?.contact_id || null,
-                        external_id: effectivePayload.sender?.external_id || null,
-                        name: effectivePayload.sender.name,
-                        phone_number: senderPhone,
-                        session,
-                    });
+                    // Slice 2 review fix (P1): customer-origin sender is a
+                    // backend-derived shipment SNAPSHOT only. The derived
+                    // sender carries no client-supplied contact_id /
+                    // external_id, and resolving it through
+                    // `resolveShipmentSideContact` would create / restore /
+                    // update sender contact rows from the derived phone —
+                    // mutating account-local contact memory as a side
+                    // effect of customer create. Skip sender contact
+                    // resolution and persist sender with `contact_id: null`
+                    // and `external_id: null` directly. Recipient contact
+                    // resolution is unaffected and runs unchanged below.
+                    // Logistics sender contact resolution is also unaffected.
+                    const senderContact = context._customer_origin_sender
+                        ? { contact_id: null }
+                        : await resolveShipmentSideContact({
+                            side: 'sender',
+                            account_id: context.origin_account_id,
+                            contact_id: effectivePayload.sender?.contact_id || null,
+                            external_id: effectivePayload.sender?.external_id || null,
+                            name: effectivePayload.sender.name,
+                            phone_number: senderPhone,
+                            session,
+                        });
 
-                    const recipientContact = await resolveShipmentSideContact({
+                    // Customer-origin shipment create refreshes the
+                    // recipient contact's saved fields (name,
+                    // company_name, external_id, city_id = to_city_id,
+                    // area, address) so the next customer-create form
+                    // can prefill from the latest saved values.
+                    // Logistics recipient resolution stays on the
+                    // strict shipment-side resolver, which preserves
+                    // the existing "no silent backfill" external_id
+                    // semantics and never writes address-memory fields.
+                    const recipientPayload = effectivePayload.recipient || {};
+                    const recipientExternalId = Object.prototype.hasOwnProperty.call(recipientPayload, 'external_id')
+                        ? recipientPayload.external_id
+                        : undefined;
+
+                    const recipientContact = context._customer_origin_sender
+                        ? await resolveCustomerRecipientContactQuickFill({
+                            account_id: context.origin_account_id,
+                            contact_id: recipientPayload.contact_id || null,
+                            external_id: recipientExternalId,
+                            name: recipientPayload.name,
+                            phone_number: recipientPhone,
+                            company_name: recipientPayload.company_name,
+                            city_id: effectivePayload.to_city_id,
+                            area: effectivePayload.area,
+                            address: effectivePayload.address,
+                            session,
+                        })
+                        : await resolveShipmentSideContact({
                         side: 'recipient',
                         account_id: context.origin_account_id,
                         contact_id: effectivePayload.recipient?.contact_id || null,

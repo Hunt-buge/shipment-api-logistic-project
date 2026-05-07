@@ -17,7 +17,12 @@ Source plan: [customer-create-shipment-plan.md](customer-create-shipment-plan.md
 - No driver assignment work.
 - No customer pickup-location UI in this slice set.
 - No prefix external-ID backend search.
-- No automatic contact address-memory write-back during shipment create.
+- Customer-origin shipment create refreshes the recipient contact
+  record's `name`, `company_name`, `external_id`, `city_id` (from
+  `to_city_id`), `area`, and `address` from the submitted values so the
+  next customer create form can prefill. Logistics shipment create does
+  NOT refresh recipient saved contact fields. Sender contact resolution is
+  not run for customer-origin (sender is account/location-derived).
 - No logistics create behavior changes except tests proving it still works.
 - No portal-submitted customer `sender`.
 - No portal-submitted customer `from_city_id`.
@@ -101,21 +106,39 @@ logistics create unchanged.
   - if supplied and mismatches, reject with
     `shipment_from_city_id_origin_location_mismatch`.
 - Keep existing `origin_account_id` mismatch behavior.
-- Preserve recipient contact resolution, including external-ID conflict and
-  no-silent-backfill behavior.
+- Customer-origin sender does NOT create / restore / update a contact
+  row (sender is account/location-derived; persisted with
+  `contact_id: null`, `external_id: null`).
+- Customer-origin recipient resolution refreshes the recipient contact's
+  saved fields on every successful create — `name`,
+  `company_name`, `external_id`, `city_id` (from `to_city_id`), `area`,
+  `address`. External id is mutable account-local metadata; per-account
+  uniqueness still enforced. See
+  `customer-create-shipment-plan.md` §5.6.
+- Logistics recipient resolution stays on the strict shipment-side
+  resolver — no saved-field refresh; existing external-ID conflict and
+  no-silent-backfill behavior preserved.
 - Preserve logistics default-location derivation and handover normalization.
 
 ### Acceptance Criteria
 
 - Customer create succeeds without `sender` and without `from_city_id`.
 - Persisted shipment has backend-derived sender and `from_city_id`.
-- Customer create rejects supplied `sender`.
+- Customer create rejects supplied `sender` (including `sender: null`).
 - Customer create accepts matching supplied `from_city_id` only for direct API
   compatibility.
 - Customer create rejects mismatched supplied `from_city_id`.
 - Customer private fulfillment works without partner/route chain.
 - Customer network fulfillment still requires explicit partner or route chain.
-- Logistics create tests remain green.
+- Customer create persists the recipient contact's `name`,
+  `company_name`, `external_id`, `city_id`, `area`, and `address` from
+  the submitted values (omitted optional fields preserved on existing recipient
+  contacts).
+- Customer create with a recipient `external_id` already owned by a
+  different active contact rejects with
+  `shipment_recipient_external_id_phone_conflict`.
+- Logistics create tests remain green; logistics never refreshes
+  recipient saved contact fields.
 
 ### Tests
 
@@ -167,8 +190,9 @@ payload-builder output. Do not depend on browser-only behavior for these basics.
 
 ### Goal
 
-Implement recipient/contact lookup exactly as specified, with no address-memory
-write-back.
+Implement recipient/contact lookup and prefill so the portal reads the
+contact's saved fields; the backend already refreshes those fields on every
+customer create (Slice 2).
 
 ### Implementation Scope
 
@@ -188,7 +212,9 @@ write-back.
 - Keep prefilled fields editable.
 - If phone and external ID resolve to different contacts, block with a clear
   conflict state.
-- Do not patch contact address memory during shipment create.
+- Backend customer create refreshes the recipient contact record on submit
+  (Slice 2 contract). The portal does NOT call a
+  separate contact-update endpoint during shipment create.
 
 ### Acceptance Criteria
 
@@ -196,12 +222,13 @@ write-back.
 - No external-ID lookup fires before 4 trimmed characters.
 - Contact prefill fills destination/address memory when present.
 - Destination remains required if contact has no `city_id`.
-- Edited address values affect only the shipment payload, not contact memory.
+- Edited recipient values are persisted onto the recipient contact by
+  the backend customer-create flow; the next form load reflects them.
 
 ### Tests
 
 Portal tests should cover lookup triggers, prefill behavior, conflict behavior,
-and no contact patch mutation on submit.
+and no separate contact PATCH call on submit.
 
 ## 8. Slice 5: Portal Shipment Details, Review, Submit, Success
 
@@ -274,7 +301,9 @@ contact architecture.
 - Existing logistics create behavior is unchanged.
 - No error keys or messages call the actor a "customer".
 - No customer create payload sends `sender` or `from_city_id` from the portal.
-- No shipment-create path mutates contact address memory.
+- Customer create refreshes the recipient contact record on every successful
+  create (per Slice 2). Logistics create does NOT refresh recipient saved
+  contact fields.
 - Final diff is limited to customer-create backend/portal/docs/test work.
 
 ### Suggested Test Commands

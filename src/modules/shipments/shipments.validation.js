@@ -92,8 +92,33 @@ const createShipmentValidation = [
         return true;
     }),
 
-    body('sender').isObject().withMessage('validation.sender_required'),
-    body('sender').custom((value) => {
+    // Slice 2 of the customer-create plan: sender is account-type-aware.
+    //   * non-customer (logistics, operator) → required, with the existing
+    //     name/phone subfield validation. Mirrors pre-Slice 2 behavior.
+    //   * customer → forbidden. The backend derives sender from the active
+    //     account origin location (see resolveCustomerOriginLocationContext);
+    //     a portal-supplied sender would otherwise be spoofable. The forbid
+    //     check fires below in the unconditional sender custom validator so
+    //     the rejection is surfaced even when the parent isObject() chain
+    //     is gated off.
+    body('sender')
+        .if((value, { req }) => String(req.account?.account_type || '') !== 'customer')
+        .isObject().withMessage('validation.sender_required'),
+    body('sender').custom((value, { req }) => {
+        const isCustomer = String(req.account?.account_type || '') === 'customer';
+        if (isCustomer) {
+            // Slice 2 review fix (P2): reject ANY presence of `sender` on
+            // a customer request — including `sender: null`. The backend
+            // derives sender from the active account origin location;
+            // "key absent" is the only acceptable shape. Distinguishing
+            // "absent" from "present-with-null" requires checking the raw
+            // request body since express-validator's `value` collapses
+            // both to `undefined` for the custom validator.
+            if (Object.prototype.hasOwnProperty.call(req.body || {}, 'sender')) {
+                throw new Error(messageKeys.validation.shipmentSenderForbiddenForAccountOrigin);
+            }
+            return true;
+        }
         if (!value || typeof value !== 'object') return true;
         const extras = Object.keys(value).filter((key) => !PERSON_SNAPSHOT_FIELDS.has(key));
         if (extras.length > 0) {
@@ -101,8 +126,11 @@ const createShipmentValidation = [
         }
         return true;
     }),
-    body('sender.name').trim().notEmpty().withMessage('validation.sender_name_required'),
+    body('sender.name')
+        .if((value, { req }) => String(req.account?.account_type || '') !== 'customer')
+        .trim().notEmpty().withMessage('validation.sender_name_required'),
     body('sender.phone')
+        .if((value, { req }) => String(req.account?.account_type || '') !== 'customer')
         .trim()
         .notEmpty()
         .withMessage('validation.sender_phone_required')

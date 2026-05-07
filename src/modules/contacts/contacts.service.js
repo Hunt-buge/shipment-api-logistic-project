@@ -665,6 +665,284 @@ async function resolveShipmentContact(
     }
 }
 
+// Resolve the recipient contact for a customer-origin shipment create AND
+// refresh the contact record with the latest submitted quick-fill values
+// (name, company_name, external_id, city_id, area, address) so the next
+// customer create form can prefill from the saved values. Phone remains
+// the identity anchor; external_id is mutable account-local metadata
+// (per-account uniqueness still enforced — a submitted external_id that
+// belongs to a different contact is rejected).
+//
+// Differs from `resolveShipmentContact` (which preserves the strict
+// shipment cross-check rules used by the logistics path):
+//   * accepts company_name / city_id / area / address;
+//   * always writes the submitted quick-fill fields onto the resolved
+//     contact (active, soft-deleted-restore, or new);
+//   * an external_id submitted while the phone-matched contact already
+//     stores a different value updates the contact instead of throwing
+//     `contact_external_id_mismatch` (subject to per-account
+//     uniqueness — if another active row owns the new external_id,
+//     surface `contact_duplicate_external_id` so the caller maps it to
+//     the existing recipient_external_id_taken wire key);
+//   * the phone-matched contact with no stored external_id + a
+//     submitted external_id sets it (no longer rejected as
+//     `contact_external_id_not_set_on_contact`);
+//   * an external_id that resolves to a different contact than the
+//     phone match still rejects with the existing
+//     `contact_external_id_phone_conflict` (phone-as-identity anchor
+//     is preserved).
+//
+// `undefined` quick-fill inputs preserve existing contact values; an
+// explicit `null` clears the field. `area` is always submitted on
+// to_address customer create, so the value is always written; `address`
+// is optional and is preserved when omitted.
+async function resolveShipmentContactWithQuickFill(
+    {
+        account_id,
+        contact_id,
+        name,
+        phone_number,
+        external_id,
+        company_name,
+        city_id,
+        area,
+        address,
+    },
+    options = {}
+) {
+    if (!account_id) {
+        throw new Error('contact_account_required');
+    }
+
+    const normalizedPhone = ensureValidPhone(phone_number);
+    const submittedName = typeof name === 'string' ? name.trim() : '';
+
+    if (!submittedName) {
+        throw new Error('contact_name_required');
+    }
+
+    const submittedExternalId = normalizeExternalIdInput(external_id);
+    const submittedCompanyName = (() => {
+        if (company_name === undefined) return undefined;
+        if (company_name === null) return null;
+        const trimmed = String(company_name).trim();
+        return trimmed === '' ? null : trimmed;
+    })();
+    const submittedArea = normalizeAddressTextInput(area);
+    const submittedAddress = normalizeAddressTextInput(address);
+    const validatedCityId = await resolveAndValidateCityId(city_id, options);
+
+    // Build a Mongoose-style update body that only touches fields the
+    // caller actually supplied. `undefined` skips a field; `null`
+    // clears it via $unset / $set: null per the existing contacts model
+    // conventions (city_id uses $set: null because the schema accepts
+    // null as a stored value; external_id uses $unset to keep the
+    // partial unique index off the row, mirroring updateContact).
+    function buildQuickFillUpdate({ overrideName }) {
+        const set = {};
+        const unset = {};
+
+        if (overrideName !== undefined) set.name = overrideName;
+
+        if (submittedExternalId === null) unset.external_id = '';
+        else if (submittedExternalId !== undefined) set.external_id = submittedExternalId;
+
+        if (submittedCompanyName === null) set.company_name = null;
+        else if (submittedCompanyName !== undefined) set.company_name = submittedCompanyName;
+
+        if (validatedCityId === null) set.city_id = null;
+        else if (validatedCityId !== undefined) set.city_id = validatedCityId;
+
+        if (submittedArea === null) set.area = null;
+        else if (submittedArea !== undefined) set.area = submittedArea;
+
+        if (submittedAddress === null) set.address = null;
+        else if (submittedAddress !== undefined) set.address = submittedAddress;
+
+        const update = {};
+        if (Object.keys(set).length > 0) update.$set = set;
+        if (Object.keys(unset).length > 0) update.$unset = unset;
+        return update;
+    }
+
+    if (contact_id) {
+        const existing = await contactsRepository.findById(contact_id, options);
+
+        if (!existing || existing.is_deleted) {
+            throw new Error('contact_not_found');
+        }
+
+        if (String(existing.account_id) !== String(account_id)) {
+            throw new Error('contact_not_found');
+        }
+
+        if (existing.phone_number !== normalizedPhone) {
+            throw new Error('contact_phone_mismatch');
+        }
+
+        // Quick-fill external_id is mutable. Cross-account uniqueness is
+        // still enforced — if another active row already owns the
+        // submitted external_id, reject before attempting the write.
+        if (typeof submittedExternalId === 'string') {
+            await ensureExternalIdAvailableInAccount(
+                { account_id, external_id: submittedExternalId, excludeId: existing._id },
+                options
+            );
+        }
+
+        const update = buildQuickFillUpdate({
+            overrideName: existing.name !== submittedName ? submittedName : undefined,
+        });
+
+        if (update.$set || update.$unset) {
+            try {
+                await contactsRepository.updateById(existing._id, update, options);
+            } catch (error) {
+                if (isDuplicateKeyError(error)) {
+                    throw buildContactDuplicateKeyError(error);
+                }
+                throw error;
+            }
+        }
+
+        return { contact_id: existing._id };
+    }
+
+    const existingByPhone = await contactsRepository.findByAccountAndPhone(
+        { account_id, phone_number: normalizedPhone },
+        options
+    );
+
+    let existingByExternalId = null;
+    if (typeof submittedExternalId === 'string') {
+        existingByExternalId = await contactsRepository.findByAccountAndExternalId(
+            { account_id, external_id: submittedExternalId },
+            options
+        );
+    }
+
+    if (
+        existingByExternalId
+        && existingByPhone
+        && String(existingByExternalId._id) !== String(existingByPhone._id)
+    ) {
+        // Submitted external_id is taken by a different active row in
+        // this account. Per the customer recipient quick-fill contract,
+        // this is a hard reject (do not silently move an external_id
+        // from another contact).
+        throw new Error('contact_external_id_phone_conflict');
+    }
+
+    if (existingByExternalId && !existingByPhone) {
+        // External_id is owned by a contact whose phone differs from
+        // the submitted phone. Phone is the identity anchor → reject.
+        throw new Error('contact_external_id_phone_conflict');
+    }
+
+    if (existingByPhone && !existingByPhone.is_deleted) {
+        const update = buildQuickFillUpdate({
+            overrideName: existingByPhone.name !== submittedName ? submittedName : undefined,
+        });
+
+        if (update.$set || update.$unset) {
+            try {
+                await contactsRepository.updateById(existingByPhone._id, update, options);
+            } catch (error) {
+                if (isDuplicateKeyError(error)) {
+                    throw buildContactDuplicateKeyError(error);
+                }
+                throw error;
+            }
+        }
+
+        return { contact_id: existingByPhone._id };
+    }
+
+    const linked_user_id = await resolveLinkedUserIdForPhone(normalizedPhone, options);
+
+    if (existingByPhone && existingByPhone.is_deleted) {
+        const set = {
+            name: submittedName,
+            phone_number: normalizedPhone,
+            linked_user_id,
+            is_deleted: false,
+        };
+        const unset = {};
+
+        // Customer-origin recipient refresh preserves omitted optional
+        // fields. Only an explicit null clears external_id; omitted
+        // external_id leaves the restored contact's existing value alone.
+        if (typeof submittedExternalId === 'string') {
+            set.external_id = submittedExternalId;
+        } else if (submittedExternalId === null) {
+            unset.external_id = '';
+        }
+
+        if (submittedCompanyName === null) set.company_name = null;
+        else if (submittedCompanyName !== undefined) set.company_name = submittedCompanyName;
+
+        if (validatedCityId === null) set.city_id = null;
+        else if (validatedCityId !== undefined) set.city_id = validatedCityId;
+
+        if (submittedArea === null) set.area = null;
+        else if (submittedArea !== undefined) set.area = submittedArea;
+
+        if (submittedAddress === null) set.address = null;
+        else if (submittedAddress !== undefined) set.address = submittedAddress;
+
+        const update = { $set: set };
+        if (Object.keys(unset).length > 0) update.$unset = unset;
+
+        try {
+            const restored = await contactsRepository.updateById(
+                existingByPhone._id,
+                update,
+                options
+            );
+            return { contact_id: restored._id };
+        } catch (error) {
+            if (isDuplicateKeyError(error)) {
+                throw buildContactDuplicateKeyError(error);
+            }
+            throw error;
+        }
+    }
+
+    const data = {
+        account_id,
+        name: submittedName,
+        phone_number: normalizedPhone,
+        linked_user_id,
+        is_deleted: false,
+    };
+
+    if (typeof submittedExternalId === 'string') {
+        data.external_id = submittedExternalId;
+    }
+    if (submittedCompanyName !== undefined) {
+        data.company_name = submittedCompanyName;
+    }
+    if (validatedCityId !== undefined) {
+        data.city_id = validatedCityId;
+    }
+    if (submittedArea !== undefined) {
+        data.area = submittedArea;
+    }
+    if (submittedAddress !== undefined) {
+        data.address = submittedAddress;
+    }
+
+    try {
+        const created = await contactsRepository.createContact(data, options);
+        return { contact_id: created._id };
+    } catch (error) {
+        if (isDuplicateKeyError(error)) {
+            throw buildContactDuplicateKeyError(error);
+        }
+        throw error;
+    }
+}
+
 // Called after successful OTP verification. Best-effort: never throws back into
 // the auth flow. Links contacts whose phone_number matches the verified user's
 // phone_number (both stored as normalized) and whose linked_user_id is null.
@@ -701,5 +979,6 @@ module.exports = {
     updateContact,
     deleteContact,
     resolveShipmentContact,
+    resolveShipmentContactWithQuickFill,
     linkVerifiedUserToContactsByPhone,
 };

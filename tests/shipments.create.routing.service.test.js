@@ -56,12 +56,17 @@ jest.mock('../src/modules/package_types/package_types.service', () => ({
 jest.mock('../src/modules/locations/locations.service', () => ({}));
 jest.mock('../src/modules/locations/locations.repository', () => ({
     findById: jest.fn(),
+    // Slice 1 / Slice 2 of the customer-create plan: customer-origin
+    // create resolves `from_city_id` and the sender snapshot from the
+    // active account's single usable origin location.
+    findActiveByAccountId: jest.fn(),
 }));
 
 jest.mock('../src/modules/users/users.repository', () => ({}));
 
 jest.mock('../src/modules/contacts/contacts.service', () => ({
     resolveShipmentContact: jest.fn(),
+    resolveShipmentContactWithQuickFill: jest.fn(),
 }));
 
 jest.mock('../src/modules/partners/partners.service', () => ({
@@ -151,6 +156,7 @@ function setupBaseMocks() {
     });
 
     contactsService.resolveShipmentContact.mockResolvedValue({ contact_id: null });
+    contactsService.resolveShipmentContactWithQuickFill.mockResolvedValue({ contact_id: null });
 
     shipmentsRepository.createShipment.mockImplementation(async (data) => ({
         ...data,
@@ -182,6 +188,31 @@ function setupBaseMocks() {
         const err = new Error('partner_not_found');
         throw err;
     });
+
+    // Slice 2 of the customer-create plan: customer-origin shipment
+    // create resolves the active origin location for `from_city_id` +
+    // sender snapshot derivation. The default fixture returns one
+    // usable active location whose destination is `FROM_CITY_ID`, so
+    // existing customer-context tests that pass `from_city_id:
+    // FROM_CITY_ID` continue to match. Tests that exercise the
+    // resolver's failure branches override this fixture inline.
+    locationsRepository.findActiveByAccountId.mockImplementation(async (account_id) => {
+        if (String(account_id) === ACTIVE_CUSTOMER_ID) {
+            return [{
+                _id: '507f1f77bcf86cd799439701',
+                account_id: ACTIVE_CUSTOMER_ID,
+                is_active: true,
+                destination_id: {
+                    _id: FROM_CITY_ID,
+                    type: 'city',
+                    is_active: true,
+                },
+                phone_number: '+963900000099',
+                contact_name: 'Origin Contact',
+            }];
+        }
+        return [];
+    });
 }
 
 function basePayload(overrides = {}) {
@@ -201,6 +232,18 @@ function basePayload(overrides = {}) {
     };
 }
 
+// Slice 2 of the customer-create plan: customer-origin create no longer
+// accepts a client-supplied `sender` — the backend derives sender from
+// the active account origin location resolver. The defensive
+// service-level guard inside `createShipment` rejects supplied sender
+// for customer accounts. This helper drops `sender` from the base
+// payload so customer-context tests exercise the post-Slice 2 contract.
+function customerPayload(overrides = {}) {
+    const payload = basePayload(overrides);
+    delete payload.sender;
+    return payload;
+}
+
 beforeEach(() => {
     jest.clearAllMocks();
     setupBaseMocks();
@@ -209,7 +252,7 @@ beforeEach(() => {
 describe('createShipment — explicit-routing-required (no hidden operator default)', () => {
     it('rejects a customer + network create with neither route_chain nor partner_id', async () => {
         await expect(
-            shipmentsService.createShipment(basePayload(), {
+            shipmentsService.createShipment(customerPayload(), {
                 created_by: CREATED_BY_USER_ID,
                 account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
             })
@@ -220,7 +263,7 @@ describe('createShipment — explicit-routing-required (no hidden operator defau
     it('rejects a customer + network + request_pickup with neither route_chain nor partner_id (no operator-default fallback)', async () => {
         await expect(
             shipmentsService.createShipment(
-                basePayload({ handover_method: 'request_pickup' }),
+                customerPayload({ handover_method: 'request_pickup' }),
                 {
                     created_by: CREATED_BY_USER_ID,
                     account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
@@ -237,7 +280,7 @@ describe('createShipment — explicit-routing-required (no hidden operator defau
         // service used to hit when delegating to the network fulfillment
         // resolver. After Phase 2 it must never be called from create.
         await shipmentsService.createShipment(
-            basePayload({
+            customerPayload({
                 handover_method: 'request_pickup',
                 route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] },
             }),
@@ -258,7 +301,7 @@ describe('createShipment — account-backed route_chain persists hops', () => {
         ];
 
         await shipmentsService.createShipment(
-            basePayload({ route_chain: { hops } }),
+            customerPayload({ route_chain: { hops } }),
             {
                 created_by: CREATED_BY_USER_ID,
                 account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
@@ -282,7 +325,7 @@ describe('createShipment — account-backed route_chain persists hops', () => {
         const MISSING_ID = '507f1f77bcf86cd7994390de';
         await expect(
             shipmentsService.createShipment(
-                basePayload({
+                customerPayload({
                     route_chain: { hops: [{ index: 0, account_id: MISSING_ID, status: 'active' }] },
                 }),
                 {
@@ -302,7 +345,7 @@ describe('createShipment — account-backed route_chain persists hops', () => {
 
         await expect(
             shipmentsService.createShipment(
-                basePayload({
+                customerPayload({
                     route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'active' }] },
                 }),
                 {
@@ -322,7 +365,7 @@ describe('createShipment — account-backed route_chain persists hops', () => {
 
         await expect(
             shipmentsService.createShipment(
-                basePayload({
+                customerPayload({
                     route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'active' }] },
                 }),
                 {
@@ -337,7 +380,7 @@ describe('createShipment — account-backed route_chain persists hops', () => {
 describe('createShipment — local partner persists partner_id without standing implications', () => {
     it('persists partner_id when the customer selects a local/off-platform partner alone', async () => {
         await shipmentsService.createShipment(
-            basePayload({ partner_id: PARTNER_ID }),
+            customerPayload({ partner_id: PARTNER_ID }),
             {
                 created_by: CREATED_BY_USER_ID,
                 account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
@@ -361,7 +404,7 @@ describe('createShipment — local partner persists partner_id without standing 
 
         await expect(
             shipmentsService.createShipment(
-                basePayload({ partner_id: PARTNER_ID }),
+                customerPayload({ partner_id: PARTNER_ID }),
                 {
                     created_by: CREATED_BY_USER_ID,
                     account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
@@ -381,7 +424,7 @@ describe('createShipment — local partner persists partner_id without standing 
 
         await expect(
             shipmentsService.createShipment(
-                basePayload({ partner_id: PARTNER_ID }),
+                customerPayload({ partner_id: PARTNER_ID }),
                 {
                     created_by: CREATED_BY_USER_ID,
                     account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
@@ -395,7 +438,7 @@ describe('createShipment — partner_id × route_chain coexistence rule', () => 
     it('rejects partner_id alongside a route_chain when partner has no linked_account_id', async () => {
         await expect(
             shipmentsService.createShipment(
-                basePayload({
+                customerPayload({
                     partner_id: PARTNER_ID,
                     route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'active' }] },
                 }),
@@ -418,7 +461,7 @@ describe('createShipment — partner_id × route_chain coexistence rule', () => 
 
         await expect(
             shipmentsService.createShipment(
-                basePayload({
+                customerPayload({
                     partner_id: PARTNER_ID,
                     route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'active' }] },
                 }),
@@ -440,7 +483,7 @@ describe('createShipment — partner_id × route_chain coexistence rule', () => 
         }));
 
         await shipmentsService.createShipment(
-            basePayload({
+            customerPayload({
                 partner_id: PARTNER_ID,
                 route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'active' }] },
             }),
@@ -461,7 +504,7 @@ describe('createShipment — partner_id × route_chain coexistence rule', () => 
 describe('createShipment — reported_by_account_id uses active account, not any planned fallback', () => {
     it('seeds the create event with reported_by_account_id = active account id', async () => {
         await shipmentsService.createShipment(
-            basePayload({ partner_id: PARTNER_ID }),
+            customerPayload({ partner_id: PARTNER_ID }),
             {
                 created_by: CREATED_BY_USER_ID,
                 account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
@@ -621,7 +664,7 @@ describe('createShipment — origin_account_id context mismatch', () => {
     it('rejects when a customer payload supplies an origin_account_id different from the active account', async () => {
         await expect(
             shipmentsService.createShipment(
-                basePayload({ origin_account_id: '507f1f77bcf86cd7994390de' }),
+                customerPayload({ origin_account_id: '507f1f77bcf86cd7994390de' }),
                 {
                     created_by: CREATED_BY_USER_ID,
                     account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
@@ -668,7 +711,7 @@ describe('createShipment — logistics fulfillment_type contract', () => {
 
 describe('createShipment — delivery_type required at service level', () => {
     it('rejects when delivery_type is missing (defensive against route validator bypass)', async () => {
-        const payload = basePayload();
+        const payload = customerPayload();
         delete payload.delivery_type;
         await expect(
             shipmentsService.createShipment(payload, {
@@ -682,7 +725,7 @@ describe('createShipment — delivery_type required at service level', () => {
     it('rejects when delivery_type is an unsupported enum value', async () => {
         await expect(
             shipmentsService.createShipment(
-                basePayload({ delivery_type: 'banana' }),
+                customerPayload({ delivery_type: 'banana' }),
                 {
                     created_by: CREATED_BY_USER_ID,
                     account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
@@ -694,7 +737,7 @@ describe('createShipment — delivery_type required at service level', () => {
 
 describe('createShipment — customer handover_method required at service level', () => {
     it('rejects a customer create when handover_method is missing (defensive)', async () => {
-        const payload = basePayload({ partner_id: PARTNER_ID });
+        const payload = customerPayload({ partner_id: PARTNER_ID });
         delete payload.handover_method;
         await expect(
             shipmentsService.createShipment(payload, {
@@ -708,7 +751,7 @@ describe('createShipment — customer handover_method required at service level'
     it('rejects a customer create when handover_method is an unsupported enum value', async () => {
         await expect(
             shipmentsService.createShipment(
-                basePayload({ handover_method: 'teleport', partner_id: PARTNER_ID }),
+                customerPayload({ handover_method: 'teleport', partner_id: PARTNER_ID }),
                 {
                     created_by: CREATED_BY_USER_ID,
                     account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
@@ -1073,24 +1116,29 @@ describe('createShipment — Slice 2 default-location derive/match', () => {
     });
 });
 
-// Slice 2 — customer-origin path is explicitly exempt from the
-// membership default-location rule. Customer memberships do not
-// carry `default_location_id` (Slice 1), so the customer must supply
-// `from_city_id` directly. Missing or empty triggers the new
-// shipment-from-city-required error rather than a member-default
-// error.
-describe('createShipment — Slice 2 customer-origin exemption from member default location', () => {
-    it('rejects a customer-origin create that omits from_city_id with shipment_from_city_id_required', async () => {
-        const payload = basePayload({ partner_id: PARTNER_ID });
+// Customer-create plan Slice 2: customer-origin path is exempt from the
+// membership default-location rule (customer memberships don't carry
+// `default_location_id`). Pre-Slice 2 the customer was required to
+// supply `from_city_id` directly; from Slice 2 the backend derives it
+// from the active account's single usable origin location resolver.
+// Empty-string `from_city_id` remains invalid regardless of origin path.
+describe('createShipment — customer-origin exemption from member default location', () => {
+    it('succeeds for a customer-origin create that omits from_city_id by deriving via the origin-location resolver', async () => {
+        const payload = customerPayload({ partner_id: PARTNER_ID });
         delete payload.from_city_id;
 
-        await expect(
-            shipmentsService.createShipment(payload, {
-                created_by: CREATED_BY_USER_ID,
-                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
-            })
-        ).rejects.toThrow('shipment_from_city_id_required');
-        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+        await shipmentsService.createShipment(payload, {
+            created_by: CREATED_BY_USER_ID,
+            account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer', name: 'Acme Co' },
+        });
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.from_city_id).toBe(FROM_CITY_ID);
+        expect(persisted.origin_account_id).toBe(ACTIVE_CUSTOMER_ID);
+        // Sender snapshot derived from the origin location resolver.
+        expect(persisted.sender.name).toBe('Origin Contact');
+        expect(persisted.sender.phone).toBe('+963900000099');
+        expect(persisted.sender.company_name).toBe('Acme Co');
     });
 
     it('rejects a customer-origin create with from_city_id: "" as invalid (not as required)', async () => {
@@ -1101,7 +1149,7 @@ describe('createShipment — Slice 2 customer-origin exemption from member defau
         // through the route validator.
         await expect(
             shipmentsService.createShipment(
-                basePayload({ partner_id: PARTNER_ID, from_city_id: '' }),
+                customerPayload({ partner_id: PARTNER_ID, from_city_id: '' }),
                 {
                     created_by: CREATED_BY_USER_ID,
                     account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
@@ -1116,7 +1164,7 @@ describe('createShipment — Slice 2 customer-origin exemption from member defau
         // never surface here. The customer supplies from_city_id
         // explicitly and proceeds.
         await shipmentsService.createShipment(
-            basePayload({ partner_id: PARTNER_ID }),
+            customerPayload({ partner_id: PARTNER_ID }),
             {
                 created_by: CREATED_BY_USER_ID,
                 account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
@@ -1128,5 +1176,169 @@ describe('createShipment — Slice 2 customer-origin exemption from member defau
         const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
         expect(persisted.from_city_id).toBe(FROM_CITY_ID);
         expect(persisted.origin_account_id).toBe(ACTIVE_CUSTOMER_ID);
+    });
+});
+
+// Customer-create plan Slice 2: backend customer-create contract.
+//   * customer create may omit `sender` AND `from_city_id`; the backend
+//     derives both from the active account origin location resolver.
+//   * a customer-supplied matching `from_city_id` is accepted (direct
+//     API back-compat); a mismatch is rejected.
+//   * a customer-supplied `sender` is rejected defensively at the service
+//     layer too — not just at the validator.
+//   * customer + network still requires explicit routing.
+describe('createShipment — Slice 2 customer-create contract', () => {
+    it('persists backend-derived sender and from_city_id when customer omits both', async () => {
+        const payload = customerPayload({ partner_id: PARTNER_ID });
+        delete payload.from_city_id;
+
+        await shipmentsService.createShipment(payload, {
+            created_by: CREATED_BY_USER_ID,
+            account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer', name: 'Acme Co' },
+        });
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.from_city_id).toBe(FROM_CITY_ID);
+        expect(persisted.sender).toEqual(expect.objectContaining({
+            name: 'Origin Contact',
+            phone: '+963900000099',
+            company_name: 'Acme Co',
+        }));
+        // Customer accounts derive sender; no contact_id / external_id
+        // is carried because client-side sender is forbidden.
+        expect(persisted.sender.contact_id).toBeNull();
+        expect(persisted.sender.external_id).toBeNull();
+    });
+
+    it('falls back to account.name for sender.name when origin location has no contact_name', async () => {
+        locationsRepository.findActiveByAccountId.mockResolvedValueOnce([{
+            _id: '507f1f77bcf86cd799439701',
+            account_id: ACTIVE_CUSTOMER_ID,
+            is_active: true,
+            destination_id: { _id: FROM_CITY_ID, type: 'city', is_active: true },
+            phone_number: '+963900000099',
+            contact_name: '',
+        }]);
+
+        const payload = customerPayload({ partner_id: PARTNER_ID });
+        delete payload.from_city_id;
+
+        await shipmentsService.createShipment(payload, {
+            created_by: CREATED_BY_USER_ID,
+            account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer', name: 'Acme Co' },
+        });
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.sender.name).toBe('Acme Co');
+    });
+
+    it('accepts a customer-supplied from_city_id when it matches the derived origin city', async () => {
+        const payload = customerPayload({ partner_id: PARTNER_ID, from_city_id: FROM_CITY_ID });
+
+        await shipmentsService.createShipment(payload, {
+            created_by: CREATED_BY_USER_ID,
+            account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer', name: 'Acme Co' },
+        });
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.from_city_id).toBe(FROM_CITY_ID);
+    });
+
+    it('rejects a customer-supplied from_city_id that mismatches the derived origin city with shipment_from_city_id_origin_location_mismatch', async () => {
+        const OTHER_CITY = '507f1f77bcf86cd799439999';
+
+        await expect(
+            shipmentsService.createShipment(
+                customerPayload({ partner_id: PARTNER_ID, from_city_id: OTHER_CITY }),
+                {
+                    created_by: CREATED_BY_USER_ID,
+                    account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer', name: 'Acme Co' },
+                }
+            )
+        ).rejects.toThrow('shipment_from_city_id_origin_location_mismatch');
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('rejects a customer-supplied sender at the service layer with shipment_sender_forbidden_for_account_origin', async () => {
+        const payload = basePayload({ partner_id: PARTNER_ID });
+        // basePayload includes `sender`; customerPayload would strip it.
+        // We use basePayload here intentionally so the service-level
+        // defensive guard fires — proving the service rejects supplied
+        // sender even when a direct caller bypasses the route validator.
+
+        await expect(
+            shipmentsService.createShipment(payload, {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer', name: 'Acme Co' },
+            })
+        ).rejects.toThrow('shipment_sender_forbidden_for_account_origin');
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+        // Resolver must not be consulted when the service rejects the
+        // supplied sender — the guard fires before context resolution.
+        expect(locationsRepository.findActiveByAccountId).not.toHaveBeenCalled();
+    });
+
+    it('rejects a customer payload with `sender: null` at the service layer (review fix P2)', async () => {
+        // The Slice 2 service guard checks property presence, not value
+        // truthiness — `sender: null` carries the same spoof intent as a
+        // sender object and must be rejected. "Key absent" is the only
+        // acceptable customer shape.
+        const payload = customerPayload({ partner_id: PARTNER_ID });
+        payload.sender = null;
+        expect(Object.prototype.hasOwnProperty.call(payload, 'sender')).toBe(true);
+
+        await expect(
+            shipmentsService.createShipment(payload, {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer', name: 'Acme Co' },
+            })
+        ).rejects.toThrow('shipment_sender_forbidden_for_account_origin');
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+        expect(locationsRepository.findActiveByAccountId).not.toHaveBeenCalled();
+    });
+
+    it('still throws shipment_routing_required for customer + network with neither route_chain nor partner_id', async () => {
+        await expect(
+            shipmentsService.createShipment(
+                customerPayload({ fulfillment_type: 'network', handover_method: 'request_pickup' }),
+                {
+                    created_by: CREATED_BY_USER_ID,
+                    account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer', name: 'Acme Co' },
+                }
+            )
+        ).rejects.toThrow('shipment_routing_required');
+    });
+
+    it('propagates resolver failures to the caller (e.g. shipment_origin_location_required)', async () => {
+        locationsRepository.findActiveByAccountId.mockResolvedValueOnce([]);
+
+        await expect(
+            shipmentsService.createShipment(
+                customerPayload({ partner_id: PARTNER_ID }),
+                {
+                    created_by: CREATED_BY_USER_ID,
+                    account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer', name: 'Acme Co' },
+                }
+            )
+        ).rejects.toThrow('shipment_origin_location_required');
+    });
+
+    it('does NOT consult the customer-origin resolver on a logistics create (logistics behavior unchanged)', async () => {
+        await shipmentsService.createShipment(
+            basePayload({ origin_account_id: ACTIVE_LOGISTICS_ID, route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] } }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+                membership: buildLogisticsMembership(),
+            }
+        );
+
+        expect(locationsRepository.findActiveByAccountId).not.toHaveBeenCalled();
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.from_city_id).toBe(FROM_CITY_ID);
+        // Logistics creates persist the client-supplied sender unchanged.
+        expect(persisted.sender.name).toBe('Sender');
+        expect(persisted.sender.phone).toBe('+963900000001');
     });
 });

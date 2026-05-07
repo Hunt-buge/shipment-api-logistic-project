@@ -69,8 +69,14 @@ function buildApp() {
 }
 
 function buildPayload(overrides = {}) {
-    return {
-        sender: { name: 'Sender', phone: '0931234567' },
+    // Customer-create plan Slice 2: customer accounts must not submit
+    // `sender` — the backend derives it from the active account origin
+    // location resolver. Default to the customer account context (the
+    // middleware mock falls back to customer); only include `sender` for
+    // logistics-context tests so the validator does not reject it as
+    // forbidden. Test bodies that want to assert the customer-rejection
+    // path supply `sender` via `overrides`.
+    const base = {
         recipient: { name: 'Recipient', phone: '0937654321' },
         from_city_id: '507f1f77bcf86cd799439020',
         to_city_id: '507f1f77bcf86cd799439021',
@@ -83,8 +89,11 @@ function buildPayload(overrides = {}) {
         is_cod: false,
         cod_amount: 0,
         fulfillment_type: 'private',
-        ...overrides,
     };
+    if (mockLogisticsContext) {
+        base.sender = { name: 'Sender', phone: '0931234567' };
+    }
+    return { ...base, ...overrides };
 }
 
 // validateRequest emits { message: 'validation_failed', errors: [{message_key,...}] }
@@ -439,5 +448,78 @@ describe('POST /shipments — Slice 2 from_city_id contract', () => {
         // Falls through to the generic operation-failed bucket because
         // mapCreateErrors no longer recognizes these names.
         expect(firstErrorMessageKey(response.body)).toBe('validation.shipment_operation_failed');
+    });
+});
+
+// Customer-create plan Slice 2: account-type-aware sender validation.
+//   * customer accounts MUST NOT submit `sender`. Supplied sender is
+//     rejected at the validator with shipment_sender_forbidden_for_account_origin.
+//   * logistics accounts still require `sender` (existing contract).
+//   * each new service-level Slice 2 error round-trips to its wire key
+//     via mapCreateErrors.
+describe('POST /shipments — Slice 2 sender contract', () => {
+    it('customer create without sender passes validation through to the service', async () => {
+        setupCreateMock();
+        const payload = buildPayload();
+        // Default mock context is customer; buildPayload() omits sender
+        // for customer context. Sanity-check the helper.
+        expect(payload.sender).toBeUndefined();
+
+        const response = await request(app).post('/shipments').send(payload);
+
+        expect(response.status).toBe(201);
+        expect(shipmentsService.createShipment).toHaveBeenCalledTimes(1);
+    });
+
+    it('customer create with sender is rejected by the validator with shipment_sender_forbidden_for_account_origin', async () => {
+        const response = await request(app)
+            .post('/shipments')
+            .send(buildPayload({ sender: { name: 'Spoofed', phone: '0931234567' } }));
+
+        expect(response.status).toBe(400);
+        expect(firstErrorMessageKey(response.body)).toBe('validation.shipment_sender_forbidden_for_account_origin');
+        expect(shipmentsService.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('customer create with `sender: null` is rejected by the validator (review fix P2)', async () => {
+        // Property presence — even with `null` value — counts as a
+        // supplied sender. The validator must reject it the same way it
+        // rejects a sender object, because `null` carries the same
+        // spoof-attempt semantic as a fabricated person snapshot.
+        const response = await request(app)
+            .post('/shipments')
+            .send(buildPayload({ sender: null }));
+
+        expect(response.status).toBe(400);
+        expect(firstErrorMessageKey(response.body)).toBe('validation.shipment_sender_forbidden_for_account_origin');
+        expect(shipmentsService.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('logistics create without sender still fails with the existing sender_required validator', async () => {
+        mockLogisticsContext = true;
+        const payload = buildPayload({ origin_account_id: '507f1f77bcf86cd799439055', fulfillment_type: 'network', handover_method: undefined });
+        delete payload.sender;
+
+        const response = await request(app).post('/shipments').send(payload);
+
+        expect(response.status).toBe(400);
+        expect(firstErrorMessageKey(response.body)).toBe('validation.sender_required');
+        expect(shipmentsService.createShipment).not.toHaveBeenCalled();
+    });
+
+    const sliceErrorCases = [
+        ['shipment_origin_location_required', 'validation.shipment_origin_location_required'],
+        ['shipment_origin_location_ambiguous', 'validation.shipment_origin_location_ambiguous'],
+        ['shipment_origin_location_destination_invalid', 'validation.shipment_origin_location_destination_invalid'],
+        ['shipment_origin_location_phone_required', 'validation.shipment_origin_location_phone_required'],
+        ['shipment_from_city_id_origin_location_mismatch', 'validation.shipment_from_city_id_origin_location_mismatch'],
+        ['shipment_sender_forbidden_for_account_origin', 'validation.shipment_sender_forbidden_for_account_origin'],
+    ];
+    it.each(sliceErrorCases)('maps service error %s to %s with 400', async (serviceError, wireKey) => {
+        shipmentsService.createShipment.mockRejectedValueOnce(new Error(serviceError));
+        const response = await request(app).post('/shipments').send(buildPayload());
+
+        expect(response.status).toBe(400);
+        expect(firstErrorMessageKey(response.body)).toBe(wireKey);
     });
 });

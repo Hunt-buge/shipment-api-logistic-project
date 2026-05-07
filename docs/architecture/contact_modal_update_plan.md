@@ -2,6 +2,10 @@
 
 Date: 2026-05-06
 
+Status: Historical planning note. The canonical current contract is
+[`contacts.md`](contacts.md). Where this temporary plan conflicts with
+`contacts.md`, `contacts.md` wins.
+
 ## 1. Goal
 
 Add a lean contact-address memory flow for customer shipment creation.
@@ -44,14 +48,16 @@ The saved contact address is the owning account's current known address for that
 During customer shipment creation, resolve contacts within the active
 account only.
 
-Match by:
+Lookup/prefill may search by:
 
-1. exact `external_id`, when provided; or
-2. normalized `phone_number`, when `external_id` is absent.
+1. exact `external_id`; or
+2. normalized `phone_number`.
 
-If both `external_id` and phone are provided and they resolve to two
-different contacts in the same account, fail with an explicit conflict.
-Do not guess, merge, or silently switch contacts.
+On shipment submit, phone remains the identity anchor. If `external_id` and
+phone resolve to two different active contacts in the same account, fail with an
+explicit conflict. Otherwise, customer-origin create may write the submitted
+`external_id` onto the phone-matched recipient contact. Do not guess, merge, or
+silently switch contacts.
 
 ## 5. Shipment Create Behavior
 
@@ -61,7 +67,8 @@ When a contact is resolved for a customer shipment:
 - Prefill contact name, company, phone, `city_id`, `area`, and address in the shipment form
 - Keep all prefilled fields editable
 - On submit, store immutable shipment snapshots from the submitted values
-- Update the account contact's current saved address from the submitted `city_id`, `area`, and address
+- Update the recipient contact record from the submitted `name`,
+  `company_name`, `external_id`, `city_id`, `area`, and `address`
 
 Contact updates after shipment creation must not mutate historical
 shipments.
@@ -117,14 +124,21 @@ The following slices must be implemented in order. Each slice must be verified (
 
 **Slice 3: Service Logic (DONE — see Slice 2 above)**
 - Contact create/edit/restore now persist `city_id` / `area` / `address` when the caller supplies them, and leave existing values untouched when they don't. Address memory is the *current* address only — no history collection, no list of saved addresses.
-- `resolveShipmentContact` is intentionally **not** changed in this slice: the shipment-create flow does not yet read or write contact address memory. That is Slice 4.
+- At the time of this slice, `resolveShipmentContact` was intentionally **not**
+  changed. Customer-origin shipment-create recipient refresh is handled later by
+  the shipment integration contract recorded in `contacts.md`.
 
 **Slice 4: Shipment Integration**
-- Update shipment-create logic to prefill destination fields from contact address memory if present.
-- Ensure prefill is a convenience only; operator can override before submit.
-- The backend does not auto-update contact address memory on shipment submit. The API only updates contact address memory if the request explicitly includes updated address fields.
-- Update tests for prefill and explicit update flows.
-- Update docs as needed to clarify that contact address memory is only updated when explicitly requested.
+- Backend customer-origin shipment create now refreshes the recipient contact
+  record from submitted values. Sender is account/location-derived and is not a
+  contact. Logistics shipment create remains on the strict resolver and does
+  not refresh saved recipient fields.
+- Portal customer create still needs to prefill destination fields from saved
+  contact fields when present.
+- Ensure prefill is a convenience only; the user can override before submit.
+- The portal must not call a separate contact-update endpoint during shipment
+  create.
+- Update tests for prefill and customer-origin recipient refresh flows.
 
 **Note:** Portal/UI integration is deferred and not part of this plan. When the customer portal shipment flow is built, it must follow these architectural rules. If future portal work for other account types would conflict with these rules, it must be called out and resolved at that time. The backend must enforce all rules regardless of portal implementation.
 

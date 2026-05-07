@@ -34,6 +34,14 @@ jest.mock('../src/modules/locations/locations.service', () => ({
     getLocationById: jest.fn(),
 }));
 
+jest.mock('../src/modules/locations/locations.repository', () => ({
+    findById: jest.fn(),
+    // Customer-create plan Slice 2 / Slice 1 resolver: customer-origin
+    // create resolves `from_city_id` and the sender snapshot from the
+    // active account's single usable origin location.
+    findActiveByAccountId: jest.fn(),
+}));
+
 jest.mock('../src/modules/contacts/contacts.repository', () => ({
     createContact: jest.fn(),
     findById: jest.fn(),
@@ -57,6 +65,7 @@ const accountsService = require('../src/modules/accounts/accounts.service');
 const destinationsRepository = require('../src/modules/destinations/destinations.repository');
 const packageTypesService = require('../src/modules/package_types/package_types.service');
 const locationsService = require('../src/modules/locations/locations.service');
+const locationsRepository = require('../src/modules/locations/locations.repository');
 const contactsRepository = require('../src/modules/contacts/contacts.repository');
 const usersRepository = require('../src/modules/users/users.repository');
 
@@ -112,8 +121,14 @@ function buildPayload(overrides = {}) {
         from_city_id: FROM_CITY_ID,
         to_city_id: TO_CITY_ID,
         delivery_type: 'to_address',
-        handover_method: 'drop_off',
-        fulfillment_type: 'private',
+        // Customer-create plan Slice 2: customer accounts must NOT
+        // submit `sender`. This file's tests target sender + recipient
+        // contact resolution, which only runs for sender on
+        // non-customer (logistics) origin paths after Slice 2. The
+        // build context below is therefore a logistics admin; logistics
+        // create normalizes handover_method to null and requires
+        // network fulfillment.
+        fulfillment_type: 'network',
         origin_account_id: ACTIVE_ACCOUNT_ID,
         package_type_id: PACKAGE_TYPE_ID,
         package_count: 1,
@@ -128,10 +143,22 @@ function buildContext(overrides = {}) {
         created_by: CREATED_BY,
         account: {
             _id: ACTIVE_ACCOUNT_ID,
-            account_type: 'customer',
+            account_type: 'logistics',
             is_active: true,
         },
-        membership: { role: 'admin' },
+        membership: {
+            role: 'admin',
+            default_location_id: {
+                _id: '507f1f77bcf86cd799439701',
+                account_id: ACTIVE_ACCOUNT_ID,
+                is_active: true,
+                destination_id: {
+                    _id: FROM_CITY_ID,
+                    type: 'city',
+                    is_active: true,
+                },
+            },
+        },
         ...overrides,
     };
 }
@@ -160,7 +187,7 @@ describe('shipments.service.createShipment contact integration', () => {
         ]);
         accountsService.getAccountById.mockResolvedValue({
             _id: ACTIVE_ACCOUNT_ID,
-            account_type: 'customer',
+            account_type: 'logistics',
             is_active: true,
         });
         destinationsRepository.findById.mockImplementation(async (id) => ({
@@ -675,5 +702,594 @@ describe('shipments.service.createShipment contact integration', () => {
             // Single attempt: NOT retried as a tracking-generation failure.
             expect(shipmentsRepository.createShipment).toHaveBeenCalledTimes(1);
         });
+    });
+});
+
+// Customer-create plan Slice 2 — review fix coverage.
+//
+// Customer-origin create derives the sender snapshot from the active
+// account's origin location; sender contact resolution must NOT run for
+// the derived sender (would otherwise mutate account-local contact
+// memory as a side effect of customer create). Recipient contact
+// resolution still runs unchanged.
+//
+// The describe block above intentionally targets the LOGISTICS sender
+// resolution path (customer accounts no longer submit sender). This
+// block keeps customer-side contact integration coverage explicit so
+// the recipient-still-runs / sender-skipped contract is observable.
+describe('shipments.service.createShipment customer-origin contact integration', () => {
+    const CUSTOMER_ACCOUNT_NAME = 'Acme Co';
+    const ORIGIN_LOCATION_PHONE = '+963900000099';
+
+    let session;
+
+    function customerBuildPayload(overrides = {}) {
+        // Customer create requires handover_method (the logistics-shaped
+        // parent buildPayload omits it). delete `sender` because customer
+        // accounts must not submit sender, and `from_city_id` because
+        // customer create derives it from the origin-location resolver.
+        // Default to private fulfillment so customer tests don't depend
+        // on partner / route_chain mocks for the routing path.
+        const payload = buildPayload({
+            handover_method: 'drop_off',
+            fulfillment_type: 'private',
+            ...overrides,
+        });
+        delete payload.sender;
+        delete payload.from_city_id;
+        return payload;
+    }
+
+    function customerBuildContext(overrides = {}) {
+        return {
+            created_by: CREATED_BY,
+            account: {
+                _id: ACTIVE_ACCOUNT_ID,
+                account_type: 'customer',
+                is_active: true,
+                name: CUSTOMER_ACCOUNT_NAME,
+            },
+            membership: { role: 'admin' },
+            ...overrides,
+        };
+    }
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+
+        session = {
+            withTransaction: jest.fn(async (fn) => fn()),
+            endSession: jest.fn(async () => {}),
+        };
+
+        jest.spyOn(mongoose, 'startSession').mockResolvedValue(session);
+
+        shipmentsRepository.existsByTrackingId.mockResolvedValue(false);
+        shipmentsRepository.createShipment.mockImplementation(async (data) => ({
+            _id: SHIPMENT_ID,
+            ...data,
+        }));
+        shipmentEventsRepository.createShipmentEvent.mockResolvedValue({ _id: 'log-1' });
+        shipmentPackagesRepository.createMany.mockResolvedValue([
+            { _id: 'pkg-1', package_index: 1, package_tracking_id: '123456789012-01' },
+        ]);
+        accountsService.getAccountById.mockResolvedValue({
+            _id: ACTIVE_ACCOUNT_ID,
+            account_type: 'customer',
+            is_active: true,
+            name: CUSTOMER_ACCOUNT_NAME,
+        });
+        destinationsRepository.findById.mockImplementation(async (id) => ({
+            _id: id,
+            type: 'city',
+            is_active: true,
+        }));
+        packageTypesService.getPackageTypeById.mockResolvedValue({ _id: PACKAGE_TYPE_ID, is_active: true });
+        locationsService.getLocationById.mockResolvedValue(null);
+
+        // Customer-origin resolver fixture: one usable active origin
+        // location whose destination is FROM_CITY_ID.
+        locationsRepository.findActiveByAccountId.mockImplementation(async (account_id) => {
+            if (String(account_id) === ACTIVE_ACCOUNT_ID) {
+                return [{
+                    _id: '507f1f77bcf86cd799439701',
+                    account_id: ACTIVE_ACCOUNT_ID,
+                    is_active: true,
+                    destination_id: { _id: FROM_CITY_ID, type: 'city', is_active: true },
+                    phone_number: ORIGIN_LOCATION_PHONE,
+                    contact_name: 'Origin Contact',
+                }];
+            }
+            return [];
+        });
+
+        contactsRepository.findByAccountAndPhone.mockResolvedValue(null);
+        contactsRepository.findByAccountAndExternalId.mockResolvedValue(null);
+        contactsRepository.findById.mockResolvedValue(null);
+        contactsRepository.createContact.mockImplementation(async (data) => ({
+            _id: data.phone_number === RECIPIENT_NORMALIZED ? RECIPIENT_CONTACT_ID : SENDER_CONTACT_ID,
+            ...data,
+        }));
+        contactsRepository.updateById.mockImplementation(async (id, update) => ({
+            _id: id,
+            ...((update && update.$set) || update),
+        }));
+        usersRepository.findByPhoneNumber.mockResolvedValue(null);
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    it('persists derived sender with contact_id null and external_id null (review fix P1)', async () => {
+        await shipmentsService.createShipment(
+            customerBuildPayload(),
+            customerBuildContext()
+        );
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.sender.name).toBe('Origin Contact');
+        expect(persisted.sender.phone).toBe(ORIGIN_LOCATION_PHONE);
+        expect(persisted.sender.company_name).toBe(CUSTOMER_ACCOUNT_NAME);
+        expect(persisted.sender.contact_id).toBeNull();
+        expect(persisted.sender.external_id).toBeNull();
+    });
+
+    it('does NOT touch contacts repository for the derived sender (no createContact / no findByAccountAndPhone for sender phone)', async () => {
+        await shipmentsService.createShipment(
+            customerBuildPayload(),
+            customerBuildContext()
+        );
+
+        // Sender phone (the origin-location phone) MUST NOT appear in
+        // any contacts-repository write. Only the recipient phone may.
+        const createContactPhones = contactsRepository.createContact.mock.calls.map(([data]) => data.phone_number);
+        expect(createContactPhones).not.toContain(ORIGIN_LOCATION_PHONE);
+
+        const findByPhoneArgs = contactsRepository.findByAccountAndPhone.mock.calls.map((args) => args[1] || args[0]);
+        // findByAccountAndPhone signature: (account_id, phone_number)
+        const phonesQueried = contactsRepository.findByAccountAndPhone.mock.calls.map((args) => args[1]);
+        expect(phonesQueried).not.toContain(ORIGIN_LOCATION_PHONE);
+        // Lint-quiet — keep `findByPhoneArgs` referenced.
+        expect(Array.isArray(findByPhoneArgs)).toBe(true);
+    });
+
+    it('still runs recipient contact resolution for customer create (creates a new recipient contact)', async () => {
+        await shipmentsService.createShipment(
+            customerBuildPayload(),
+            customerBuildContext()
+        );
+
+        expect(contactsRepository.createContact).toHaveBeenCalledTimes(1);
+        const [recipientCreateArgs] = contactsRepository.createContact.mock.calls[0];
+        expect(recipientCreateArgs.phone_number).toBe(RECIPIENT_NORMALIZED);
+        expect(recipientCreateArgs.account_id).toBe(ACTIVE_ACCOUNT_ID);
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.recipient.contact_id).toBe(RECIPIENT_CONTACT_ID);
+        expect(persisted.recipient.phone).toBe(RECIPIENT_NORMALIZED);
+    });
+
+    it('rejects a customer-supplied `sender: null` payload at the service guard (review fix P2)', async () => {
+        const payload = customerBuildPayload();
+        payload.sender = null;
+
+        await expect(
+            shipmentsService.createShipment(payload, customerBuildContext())
+        ).rejects.toThrow('shipment_sender_forbidden_for_account_origin');
+
+        expect(contactsRepository.createContact).not.toHaveBeenCalled();
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    // ----- Recipient contact quick-fill refresh (per plan §5.6) -----
+
+    it('creates a new recipient contact with all submitted quick-fill fields (name, company, external_id, city_id, area, address)', async () => {
+        const payload = customerBuildPayload({
+            recipient: {
+                name: 'Latest Recipient',
+                phone: '0937654321',
+                company_name: 'Latest Co',
+            },
+            recipient_external_id: 'rec-ext-1',
+            area: 'Mezzeh',
+            address: '5 Some Street',
+        });
+
+        await shipmentsService.createShipment(payload, customerBuildContext());
+
+        // Sender contact resolution is skipped for customer-origin
+        // (P1); only the recipient is created.
+        expect(contactsRepository.createContact).toHaveBeenCalledTimes(1);
+        const [recipientData] = contactsRepository.createContact.mock.calls[0];
+        expect(recipientData).toEqual(expect.objectContaining({
+            account_id: ACTIVE_ACCOUNT_ID,
+            phone_number: RECIPIENT_NORMALIZED,
+            name: 'Latest Recipient',
+            company_name: 'Latest Co',
+            external_id: 'rec-ext-1',
+            city_id: TO_CITY_ID,
+            area: 'Mezzeh',
+            address: '5 Some Street',
+        }));
+    });
+
+    it('updates the active phone-matched recipient contact with the latest submitted quick-fill values', async () => {
+        contactsRepository.findByAccountAndPhone.mockResolvedValue({
+            _id: RECIPIENT_CONTACT_ID,
+            account_id: ACTIVE_ACCOUNT_ID,
+            phone_number: RECIPIENT_NORMALIZED,
+            name: 'Old Name',
+            company_name: 'Old Co',
+            external_id: 'rec-old-ext',
+            city_id: 'old-city-id',
+            area: 'Old Area',
+            address: 'Old Address',
+            is_deleted: false,
+        });
+
+        const payload = customerBuildPayload({
+            recipient: {
+                name: 'New Name',
+                phone: '0937654321',
+                company_name: 'New Co',
+            },
+            recipient_external_id: 'rec-new-ext',
+            area: 'New Area',
+            address: 'New Address',
+        });
+
+        await shipmentsService.createShipment(payload, customerBuildContext());
+
+        // No new contact row is created; the existing recipient is updated.
+        expect(contactsRepository.createContact).not.toHaveBeenCalled();
+
+        // updateById was called for the recipient with the full set of
+        // submitted quick-fill fields.
+        const recipientUpdate = contactsRepository.updateById.mock.calls.find(
+            ([id]) => String(id) === RECIPIENT_CONTACT_ID
+        );
+        expect(recipientUpdate).toBeTruthy();
+        const [, update] = recipientUpdate;
+        expect(update.$set).toEqual(expect.objectContaining({
+            name: 'New Name',
+            company_name: 'New Co',
+            external_id: 'rec-new-ext',
+            city_id: TO_CITY_ID,
+            area: 'New Area',
+            address: 'New Address',
+        }));
+    });
+
+    it('preserves recipient contact fields that the customer did NOT submit (omitted optional fields)', async () => {
+        contactsRepository.findByAccountAndPhone.mockResolvedValue({
+            _id: RECIPIENT_CONTACT_ID,
+            account_id: ACTIVE_ACCOUNT_ID,
+            phone_number: RECIPIENT_NORMALIZED,
+            name: 'Recipient Name',
+            company_name: 'Stored Co',
+            external_id: 'stored-ext',
+            city_id: 'stored-city-id',
+            area: 'Stored Area',
+            address: 'Stored Address',
+            is_deleted: false,
+        });
+
+        // Submit ONLY name, phone, area + (top-level) to_city_id. No
+        // company_name, no external_id, no address. The contact's
+        // existing values for the omitted fields must be preserved.
+        const payload = customerBuildPayload({
+            recipient: { name: 'Recipient Name', phone: '0937654321' },
+            area: 'New Area',
+            // address intentionally omitted
+        });
+
+        await shipmentsService.createShipment(payload, customerBuildContext());
+
+        const recipientUpdate = contactsRepository.updateById.mock.calls.find(
+            ([id]) => String(id) === RECIPIENT_CONTACT_ID
+        );
+        // updateById may be called only when at least one quick-fill
+        // field actually changes. city_id (= to_city_id) and area are
+        // the changed fields here; name is unchanged so it's not in
+        // $set.
+        expect(recipientUpdate).toBeTruthy();
+        const [, update] = recipientUpdate;
+        const setKeys = Object.keys(update.$set || {});
+        expect(setKeys).toEqual(expect.arrayContaining(['city_id', 'area']));
+        // None of the omitted fields should appear in $set or $unset.
+        const unsetKeys = Object.keys(update.$unset || {});
+        expect(setKeys).not.toContain('company_name');
+        expect(setKeys).not.toContain('external_id');
+        expect(setKeys).not.toContain('address');
+        expect(unsetKeys).not.toContain('company_name');
+        expect(unsetKeys).not.toContain('external_id');
+        expect(unsetKeys).not.toContain('address');
+    });
+
+    it('rejects a recipient external_id already owned by a different active contact in the same account', async () => {
+        contactsRepository.findByAccountAndPhone.mockResolvedValue({
+            _id: RECIPIENT_CONTACT_ID,
+            account_id: ACTIVE_ACCOUNT_ID,
+            phone_number: RECIPIENT_NORMALIZED,
+            name: 'Recipient Name',
+            is_deleted: false,
+        });
+        contactsRepository.findByAccountAndExternalId.mockResolvedValue({
+            _id: OTHER_CONTACT_ID,
+            account_id: ACTIVE_ACCOUNT_ID,
+            phone_number: '+963900000007',
+            external_id: 'taken-ext',
+            is_deleted: false,
+        });
+
+        const payload = customerBuildPayload({
+            recipient: { name: 'Recipient Name', phone: '0937654321' },
+            recipient_external_id: 'taken-ext',
+            area: 'Mezzeh',
+        });
+
+        await expect(
+            shipmentsService.createShipment(payload, customerBuildContext())
+        ).rejects.toThrow('shipment_recipient_external_id_phone_conflict');
+
+        expect(contactsRepository.updateById).not.toHaveBeenCalled();
+        expect(contactsRepository.createContact).not.toHaveBeenCalled();
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('updates the recipient external_id when the phone-matched contact stored a different value (mutable quick-fill)', async () => {
+        // Pre-Slice 2 (logistics) behavior would have rejected with
+        // shipment_recipient_external_id_mismatch. Customer quick-fill
+        // semantics treat external_id as mutable account-local
+        // metadata, so the stored value is overwritten.
+        contactsRepository.findByAccountAndPhone.mockResolvedValue({
+            _id: RECIPIENT_CONTACT_ID,
+            account_id: ACTIVE_ACCOUNT_ID,
+            phone_number: RECIPIENT_NORMALIZED,
+            name: 'Recipient Name',
+            external_id: 'old-ext',
+            is_deleted: false,
+        });
+        // The submitted external_id is unused elsewhere.
+        contactsRepository.findByAccountAndExternalId.mockResolvedValue(null);
+
+        const payload = customerBuildPayload({
+            recipient: { name: 'Recipient Name', phone: '0937654321' },
+            recipient_external_id: 'new-ext',
+            area: 'Mezzeh',
+        });
+
+        await shipmentsService.createShipment(payload, customerBuildContext());
+
+        const recipientUpdate = contactsRepository.updateById.mock.calls.find(
+            ([id]) => String(id) === RECIPIENT_CONTACT_ID
+        );
+        expect(recipientUpdate).toBeTruthy();
+        const [, update] = recipientUpdate;
+        expect(update.$set.external_id).toBe('new-ext');
+    });
+
+    it('persists `recipient.contact_id` and `recipient.external_id` on the shipment snapshot from the resolved/updated contact', async () => {
+        contactsRepository.findByAccountAndPhone.mockResolvedValue({
+            _id: RECIPIENT_CONTACT_ID,
+            account_id: ACTIVE_ACCOUNT_ID,
+            phone_number: RECIPIENT_NORMALIZED,
+            name: 'Recipient Name',
+            external_id: 'rec-ext',
+            is_deleted: false,
+        });
+
+        const payload = customerBuildPayload({
+            recipient: { name: 'Recipient Name', phone: '0937654321' },
+            recipient_external_id: 'rec-ext',
+            area: 'Mezzeh',
+        });
+
+        await shipmentsService.createShipment(payload, customerBuildContext());
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.recipient.contact_id).toBe(RECIPIENT_CONTACT_ID);
+        expect(persisted.recipient.external_id).toBe('rec-ext');
+    });
+
+    it('restores a soft-deleted phone-matched recipient and writes all submitted quick-fill fields', async () => {
+        contactsRepository.findByAccountAndPhone.mockResolvedValue({
+            _id: RECIPIENT_CONTACT_ID,
+            account_id: ACTIVE_ACCOUNT_ID,
+            phone_number: RECIPIENT_NORMALIZED,
+            name: 'Old Name',
+            external_id: 'stale-ext',
+            is_deleted: true,
+        });
+
+        const payload = customerBuildPayload({
+            recipient: { name: 'Restored Name', phone: '0937654321', company_name: 'Restored Co' },
+            recipient_external_id: 'restored-ext',
+            area: 'Mezzeh',
+            address: '7 Some Street',
+        });
+
+        await shipmentsService.createShipment(payload, customerBuildContext());
+
+        const recipientUpdate = contactsRepository.updateById.mock.calls.find(
+            ([id]) => String(id) === RECIPIENT_CONTACT_ID
+        );
+        expect(recipientUpdate).toBeTruthy();
+        const [, update] = recipientUpdate;
+        expect(update.$set).toEqual(expect.objectContaining({
+            name: 'Restored Name',
+            phone_number: RECIPIENT_NORMALIZED,
+            is_deleted: false,
+            company_name: 'Restored Co',
+            external_id: 'restored-ext',
+            city_id: TO_CITY_ID,
+            area: 'Mezzeh',
+            address: '7 Some Street',
+        }));
+    });
+
+    it('preserves recipient external_id on soft-deleted restore when external_id is omitted', async () => {
+        contactsRepository.findByAccountAndPhone.mockResolvedValue({
+            _id: RECIPIENT_CONTACT_ID,
+            account_id: ACTIVE_ACCOUNT_ID,
+            phone_number: RECIPIENT_NORMALIZED,
+            name: 'Old Name',
+            external_id: 'stale-but-preserved-ext',
+            is_deleted: true,
+        });
+
+        const payload = customerBuildPayload({
+            recipient: { name: 'Restored Name', phone: '0937654321' },
+            area: 'Mezzeh',
+        });
+
+        await shipmentsService.createShipment(payload, customerBuildContext());
+
+        const recipientUpdate = contactsRepository.updateById.mock.calls.find(
+            ([id]) => String(id) === RECIPIENT_CONTACT_ID
+        );
+        expect(recipientUpdate).toBeTruthy();
+        const [, update] = recipientUpdate;
+        expect(update.$set).toEqual(expect.objectContaining({
+            name: 'Restored Name',
+            phone_number: RECIPIENT_NORMALIZED,
+            is_deleted: false,
+            city_id: TO_CITY_ID,
+            area: 'Mezzeh',
+        }));
+        expect(update.$set).not.toHaveProperty('external_id');
+        expect(update.$unset || {}).not.toHaveProperty('external_id');
+    });
+
+    it('clears recipient external_id on soft-deleted restore when external_id is explicit null', async () => {
+        contactsRepository.findByAccountAndPhone.mockResolvedValue({
+            _id: RECIPIENT_CONTACT_ID,
+            account_id: ACTIVE_ACCOUNT_ID,
+            phone_number: RECIPIENT_NORMALIZED,
+            name: 'Old Name',
+            external_id: 'clear-me-ext',
+            is_deleted: true,
+        });
+
+        const payload = customerBuildPayload({
+            recipient: { name: 'Restored Name', phone: '0937654321' },
+            recipient_external_id: null,
+            area: 'Mezzeh',
+        });
+
+        await shipmentsService.createShipment(payload, customerBuildContext());
+
+        const recipientUpdate = contactsRepository.updateById.mock.calls.find(
+            ([id]) => String(id) === RECIPIENT_CONTACT_ID
+        );
+        expect(recipientUpdate).toBeTruthy();
+        const [, update] = recipientUpdate;
+        expect(update.$set).toEqual(expect.objectContaining({
+            name: 'Restored Name',
+            phone_number: RECIPIENT_NORMALIZED,
+            is_deleted: false,
+            city_id: TO_CITY_ID,
+            area: 'Mezzeh',
+        }));
+        expect(update.$set).not.toHaveProperty('external_id');
+        expect(update.$unset).toEqual(expect.objectContaining({ external_id: '' }));
+    });
+});
+
+// Logistics regression: the strict shipment-side resolver still runs
+// for both sender AND recipient on logistics origin, and never writes
+// customer-origin recipient saved fields.
+describe('shipments.service.createShipment logistics recipient resolution unchanged', () => {
+    let session;
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+
+        session = {
+            withTransaction: jest.fn(async (fn) => fn()),
+            endSession: jest.fn(async () => {}),
+        };
+
+        jest.spyOn(mongoose, 'startSession').mockResolvedValue(session);
+
+        shipmentsRepository.existsByTrackingId.mockResolvedValue(false);
+        shipmentsRepository.createShipment.mockImplementation(async (data) => ({
+            _id: SHIPMENT_ID,
+            ...data,
+        }));
+        shipmentEventsRepository.createShipmentEvent.mockResolvedValue({ _id: 'log-1' });
+        shipmentPackagesRepository.createMany.mockResolvedValue([
+            { _id: 'pkg-1', package_index: 1, package_tracking_id: '123456789012-01' },
+        ]);
+        accountsService.getAccountById.mockResolvedValue({
+            _id: ACTIVE_ACCOUNT_ID,
+            account_type: 'logistics',
+            is_active: true,
+        });
+        destinationsRepository.findById.mockImplementation(async (id) => ({
+            _id: id,
+            type: 'city',
+            is_active: true,
+        }));
+        packageTypesService.getPackageTypeById.mockResolvedValue({ _id: PACKAGE_TYPE_ID, is_active: true });
+        locationsService.getLocationById.mockResolvedValue(null);
+
+        contactsRepository.findByAccountAndPhone.mockResolvedValue(null);
+        contactsRepository.findByAccountAndExternalId.mockResolvedValue(null);
+        contactsRepository.findById.mockResolvedValue(null);
+        contactsRepository.createContact.mockImplementation(async (data) => ({
+            _id: data.phone_number === SENDER_NORMALIZED ? SENDER_CONTACT_ID : RECIPIENT_CONTACT_ID,
+            ...data,
+        }));
+        contactsRepository.updateById.mockImplementation(async (id, update) => ({
+            _id: id,
+            ...((update && update.$set) || update),
+        }));
+        usersRepository.findByPhoneNumber.mockResolvedValue(null);
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    it('does NOT write customer-origin saved recipient fields onto the recipient contact for logistics create', async () => {
+        // Logistics submits sender + recipient. The strict shipment-side
+        // resolver creates a fresh recipient contact (no phone match)
+        // with name/phone/external_id only — never city_id / area /
+        // address.
+        await shipmentsService.createShipment(
+            buildPayload({ area: 'Mezzeh', address: '5 Some Street' }),
+            buildContext()
+        );
+
+        const recipientCreate = contactsRepository.createContact.mock.calls.find(
+            ([data]) => data.phone_number === RECIPIENT_NORMALIZED
+        );
+        expect(recipientCreate).toBeTruthy();
+        const [recipientData] = recipientCreate;
+        // Customer-origin saved recipient fields must NOT be written by
+        // the logistics resolver.
+        expect(recipientData.city_id).toBeUndefined();
+        expect(recipientData.area).toBeUndefined();
+        expect(recipientData.address).toBeUndefined();
+    });
+
+    it('still rejects logistics recipient external_id mismatch with the existing strict semantics (no silent backfill / mutate)', async () => {
+        contactsRepository.findByAccountAndPhone.mockResolvedValue({
+            _id: RECIPIENT_CONTACT_ID,
+            account_id: ACTIVE_ACCOUNT_ID,
+            phone_number: RECIPIENT_NORMALIZED,
+            name: 'Recipient Name',
+            external_id: 'stored-ext',
+            is_deleted: false,
+        });
+
+        await expect(
+            shipmentsService.createShipment(
+                buildPayload({ recipient_external_id: 'submitted-mismatched-ext' }),
+                buildContext()
+            )
+        ).rejects.toThrow('shipment_recipient_external_id_mismatch');
     });
 });

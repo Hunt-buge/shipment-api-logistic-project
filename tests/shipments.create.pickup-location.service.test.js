@@ -58,12 +58,17 @@ jest.mock('../src/modules/package_types/package_types.service', () => ({
 jest.mock('../src/modules/locations/locations.service', () => ({}));
 jest.mock('../src/modules/locations/locations.repository', () => ({
     findById: jest.fn(),
+    // Slice 1 / Slice 2 of the customer-create plan: customer-origin
+    // create resolves `from_city_id` and the sender snapshot from the
+    // active account's single usable origin location.
+    findActiveByAccountId: jest.fn(),
 }));
 
 jest.mock('../src/modules/users/users.repository', () => ({}));
 
 jest.mock('../src/modules/contacts/contacts.service', () => ({
     resolveShipmentContact: jest.fn(),
+    resolveShipmentContactWithQuickFill: jest.fn(),
 }));
 
 jest.mock('../src/modules/partners/partners.service', () => ({
@@ -150,6 +155,7 @@ function setupBaseMocks() {
     });
 
     contactsService.resolveShipmentContact.mockResolvedValue({ contact_id: null });
+    contactsService.resolveShipmentContactWithQuickFill.mockResolvedValue({ contact_id: null });
 
     shipmentsRepository.createShipment.mockImplementation(async (data) => ({
         ...data,
@@ -183,6 +189,29 @@ function setupBaseMocks() {
     });
 
     locationsRepository.findById.mockResolvedValue(null);
+
+    // Customer-create Slice 2: default origin-location resolver fixture.
+    // Returns one usable active origin location whose destination is
+    // `FROM_CITY_ID` so customer-context tests that pass
+    // `from_city_id: FROM_CITY_ID` continue to match. Tests exercising
+    // resolver failure branches override this fixture inline.
+    locationsRepository.findActiveByAccountId.mockImplementation(async (account_id) => {
+        if (String(account_id) === ACTIVE_CUSTOMER_ID) {
+            return [{
+                _id: '507f1f77bcf86cd799439701',
+                account_id: ACTIVE_CUSTOMER_ID,
+                is_active: true,
+                destination_id: {
+                    _id: FROM_CITY_ID,
+                    type: 'city',
+                    is_active: true,
+                },
+                phone_number: '+963900000099',
+                contact_name: 'Origin Contact',
+            }];
+        }
+        return [];
+    });
 }
 
 function basePayload(overrides = {}) {
@@ -201,6 +230,17 @@ function basePayload(overrides = {}) {
     };
 }
 
+// Customer-create Slice 2: customer accounts must NOT submit `sender`
+// (the backend derives it from the origin-location resolver). The
+// service-level defensive guard rejects supplied sender for customer
+// accounts. Customer-context tests use this helper to drop sender from
+// the base payload.
+function customerPayload(overrides = {}) {
+    const payload = basePayload(overrides);
+    delete payload.sender;
+    return payload;
+}
+
 beforeEach(() => {
     jest.clearAllMocks();
     setupBaseMocks();
@@ -211,7 +251,7 @@ describe('createShipment — pickup_location_id business validation', () => {
         // Default mock: locationsRepository.findById returns null.
         await expect(
             shipmentsService.createShipment(
-                basePayload({
+                customerPayload({
                     partner_id: PARTNER_ID,
                     pickup_location_id: PICKUP_LOCATION_ID,
                 }),
@@ -234,7 +274,7 @@ describe('createShipment — pickup_location_id business validation', () => {
 
         await expect(
             shipmentsService.createShipment(
-                basePayload({
+                customerPayload({
                     pickup_location_id: PICKUP_LOCATION_ID,
                     route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] },
                 }),
@@ -256,7 +296,7 @@ describe('createShipment — pickup_location_id business validation', () => {
 
         await expect(
             shipmentsService.createShipment(
-                basePayload({
+                customerPayload({
                     pickup_location_id: PICKUP_LOCATION_ID,
                     route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] },
                 }),
@@ -278,7 +318,7 @@ describe('createShipment — pickup_location_id business validation', () => {
 
         await expect(
             shipmentsService.createShipment(
-                basePayload({
+                customerPayload({
                     partner_id: PARTNER_ID,
                     pickup_location_id: PICKUP_LOCATION_ID,
                 }),
@@ -301,7 +341,7 @@ describe('createShipment — pickup_location_id business validation', () => {
 
         await expect(
             shipmentsService.createShipment(
-                basePayload({
+                customerPayload({
                     pickup_location_id: PICKUP_LOCATION_ID,
                     route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] },
                 }),
@@ -322,7 +362,7 @@ describe('createShipment — pickup_location_id business validation', () => {
         });
 
         await shipmentsService.createShipment(
-            basePayload({
+            customerPayload({
                 pickup_location_id: PICKUP_LOCATION_ID,
                 route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] },
             }),
@@ -383,7 +423,7 @@ describe('createShipment — pickup_location_id business validation', () => {
 
         await expect(
             shipmentsService.createShipment(
-                basePayload({
+                customerPayload({
                     partner_id: PARTNER_ID,
                     pickup_location_id: PICKUP_LOCATION_ID,
                     route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'cancelled' }] },
@@ -410,7 +450,7 @@ describe('createShipment — pickup_location_id business validation', () => {
 
         await expect(
             shipmentsService.createShipment(
-                basePayload({
+                customerPayload({
                     pickup_location_id: PICKUP_LOCATION_ID,
                     route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'cancelled' }] },
                 }),
@@ -432,7 +472,7 @@ describe('createShipment — pickup_location_id business validation', () => {
 
         await expect(
             shipmentsService.createShipment(
-                basePayload({
+                customerPayload({
                     pickup_location_id: PICKUP_LOCATION_ID,
                     route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] },
                 }),
@@ -457,7 +497,7 @@ describe('createShipment — pickup_location_id business validation', () => {
 
         await expect(
             shipmentsService.createShipment(
-                basePayload({
+                customerPayload({
                     pickup_location_id: PICKUP_LOCATION_ID,
                     route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'cancelled' }] },
                 }),
@@ -473,7 +513,7 @@ describe('createShipment — pickup_location_id business validation', () => {
 describe('createShipment — pickup_location_id absence and delivery_type interactions', () => {
     it('to_address: accepts a missing pickup_location_id (still optional)', async () => {
         await shipmentsService.createShipment(
-            basePayload({ delivery_type: 'to_address', area: 'Mezzeh', partner_id: PARTNER_ID }),
+            customerPayload({ delivery_type: 'to_address', area: 'Mezzeh', partner_id: PARTNER_ID }),
             {
                 created_by: CREATED_BY_USER_ID,
                 account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
@@ -487,7 +527,7 @@ describe('createShipment — pickup_location_id absence and delivery_type intera
     it('pickup_location: accepts a missing pickup_location_id when only a local partner is selected', async () => {
         // Local partner is the pickup party — no concrete location needed.
         await shipmentsService.createShipment(
-            basePayload({ partner_id: PARTNER_ID }),
+            customerPayload({ partner_id: PARTNER_ID }),
             {
                 created_by: CREATED_BY_USER_ID,
                 account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
@@ -511,7 +551,7 @@ describe('createShipment — pickup_location_id absence and delivery_type intera
 
         await expect(
             shipmentsService.createShipment(
-                basePayload({
+                customerPayload({
                     delivery_type: 'to_address',
                     area: 'Mezzeh',
                     pickup_location_id: PICKUP_LOCATION_ID,

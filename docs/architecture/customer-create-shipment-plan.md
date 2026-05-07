@@ -198,10 +198,12 @@ The customer portal must not submit:
 - `active_assignment`
 - any other lifecycle projection field.
 
-Recipient `external_id` is allowed for customer create. It follows the existing
-contacts architecture: phone remains the identity anchor, external ID is an
-account-local cross-check, and shipment create must not silently backfill an
-external ID onto an existing active contact that lacks one.
+Recipient `external_id` is allowed for customer create. For customer-origin
+recipient resolution, phone remains the identity anchor and `external_id` is an
+account-local saved contact field: a submitted value is written onto the
+phone-matched recipient contact unless that value already belongs to a different
+active contact in the same account. Logistics create keeps the existing strict
+shipment cross-check behavior.
 
 ### 5.4 Delivery type scope
 
@@ -228,20 +230,54 @@ For `Ship with Carrier`:
 - local/off-platform partner sends `partner_id` only;
 - backend still validates partner/account/routing integrity.
 
-### 5.6 Contact address-memory policy
+### 5.6 Recipient contact refresh
 
-This plan chooses no automatic contact address-memory write-back during customer
-shipment create.
+Customer-origin shipment create refreshes the recipient contact record from
+the submitted recipient details so the next customer-create form can prefill
+from the latest saved values. This is the intended product behavior;
+earlier drafts of this plan said the opposite — that wording was wrong and
+has been replaced.
 
-A matched contact may prefill destination, area, and address. If the customer
-edits those values before submit, the shipment snapshot uses the submitted
-values, but the contact's saved `city_id`, `area`, and `address` are not mutated
-as a side effect of shipment create.
+On every successful customer create, the resolved recipient contact is
+written with:
 
-This deliberately diverges from the future-looking write-back wording in
-`contact_modal_update_plan.md` Slice 4. For this customer-create slice, this doc
-wins: address-memory write-back is out of scope unless a separate explicit
-contact update UX/API is added.
+- `name` — submitted recipient name
+- `company_name` — submitted recipient company (when supplied)
+- `external_id` — submitted recipient external id (when supplied)
+- `city_id` — derived from shipment `to_city_id`
+- `area` — submitted shipment area (always written for `to_address`)
+- `address` — submitted shipment address (when supplied)
+
+For existing recipient contacts, including soft-deleted rows restored by
+customer-origin create, `undefined` (omitted) optional inputs preserve the
+existing contact value. Explicit `null` clears the field where validation allows
+it.
+
+External id is mutable account-local saved contact data, not a protected
+shipment cross-check on the customer-origin recipient path. Phone remains the
+identity anchor:
+
+- a submitted external id that is unused (or already on the phone-matched
+  contact) is set on the recipient contact;
+- a submitted external id that resolves to a different active contact in
+  the same account is rejected with `contact_external_id_phone_conflict`
+  (mapped to `shipment_recipient_external_id_phone_conflict`);
+- a submitted external id whose per-account uniqueness collides at write
+  time surfaces `contact_duplicate_external_id` (mapped to
+  `shipment_recipient_external_id_taken`);
+- the existing strict shipment cross-check rules (no silent backfill,
+  reject mismatch) continue to apply for **logistics** create — only the
+  customer-origin recipient path uses the saved-contact refresh semantics.
+
+Sender contact resolution is **not** affected. Customer-origin sender is
+account/location-derived and the customer flow does not create, restore,
+or update a sender contact row (see [§4.1](#41-customer-account-is-ship-from-authority)).
+Logistics recipient resolution is also unchanged: it stays on the strict
+shipment-side resolver with no saved-contact field refresh.
+
+This refines the future-looking write-back wording in
+`contact_modal_update_plan.md` Slice 4. For customer recipient contact refresh,
+this doc wins.
 
 ## 6. Portal Flow
 
@@ -289,14 +325,17 @@ On contact match:
 - fill `recipient.contact_id`;
 - prefill full name, company name, destination, area, and address when present;
 - keep fields editable before submit;
-- do not patch contact address memory during shipment create.
+- do not call a separate contact-update endpoint during shipment create;
+- on submit, the backend customer-create flow refreshes the recipient contact
+  record from the submitted values.
 
 Conflict behavior:
 
 - if phone and external ID resolve to different contacts, block create and show
   a clear conflict error;
-- if a phone-resolved contact has no stored external ID, do not silently
-  backfill that external ID through shipment create.
+- if the phone-resolved contact has no stored external ID, the submitted
+  external ID is saved onto that recipient contact by the backend customer-create
+  flow.
 
 ### 6.3 Step 2: Shipment details
 
@@ -361,8 +400,16 @@ Backend tests:
 - customer network fulfillment requires explicit partner or route chain;
 - linked partner persists `partner_id` plus route-chain hop;
 - local partner persists `partner_id` without route-chain hop;
-- edited recipient address values on shipment submit do not mutate the matched
-  contact's saved `city_id`, `area`, or `address`;
+- customer create refreshes the matched recipient contact's `name`,
+  `company_name`, `external_id`, `city_id` (from `to_city_id`), `area`,
+  and `address` from the submitted values;
+- omitted optional recipient fields preserve existing values on existing
+  recipient contacts;
+- a submitted recipient `external_id` that belongs to a different active
+  contact in the same account is rejected with
+  `shipment_recipient_external_id_phone_conflict`;
+- logistics shipment create does NOT refresh recipient saved contact fields
+  and continues to use the strict shipment cross-check rules;
 - logistics create tests remain unchanged.
 
 Portal tests:
@@ -388,7 +435,12 @@ Portal tests:
 - Pickup and handover action implementation.
 - Customer pickup-location UI/semantics.
 - Prefix/autocomplete external ID backend search.
-- Automatic contact address-memory updates during shipment create.
+- Saved recipient contact field refresh for **logistics** shipment create
+  (logistics keeps the strict shipment cross-check rules; customer-origin
+  recipient refresh is in scope per [§5.6](#56-recipient-contact-refresh)).
+- Sender contact write-back for any account type (sender for customer is
+  account/location-derived; sender for logistics keeps the strict
+  shipment cross-check).
 - Changing logistics create behavior.
 - Migrating existing customer accounts to force a location outside the shipment
   create enforcement path.

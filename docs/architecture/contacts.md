@@ -19,16 +19,17 @@ In scope for this doc:
 - Shipment-create resolution of `sender.contact_id` and `recipient.contact_id`.
 - Linking a contact to a verified user via `linked_user_id`.
 - API surface and authorization.
-- Optional **address memory** on contacts and shipment-create auto-prefill from it (see Architectural Goals below).
+- Optional saved address fields on contacts and shipment-create usage of those fields (see Architectural Goals below).
 
 Out of scope: anything not currently implemented in `src/modules/contacts` or `src/modules/shipments` (see [§14 Non-Goals / Deferred Behavior](#14-non-goals--deferred-behavior)).
 
 ### Architectural Goals
 
-The following decisions are recorded here as the architectural source of truth for the address-memory feature. Some pieces are implemented; others are upcoming. Once a goal is fully wired, the matching sections of this doc must describe the current behavior (per [§15](#15-update-rules)).
+The following decisions are recorded here as the architectural source of truth for saved contact address fields and shipment-create contact resolution. Some portal pieces are still upcoming, but backend shipment-create behavior described here must match current code (per [§15](#15-update-rules)).
 
 - **Address memory on contacts (implemented at the model + service layer).** A contact carries an optional current address memory: `city_id`, `area`, `address`. Persisted by [§5 Create / Restore Behavior](#5-create--restore-behavior) and [§7 Edit Behavior](#7-edit-behavior); validated per [§4 Address-memory inputs](#address-memory-inputs). The contact carries the *current* memory only — there is no history of past addresses.
-- **Shipment-create prefill on known-contact selection (not yet implemented).** When a known contact is selected during shipment create — matched by `phone_number` or `external_id` — the shipment's destination `city_id`, `area`, and `address` fields will be prefilled from the contact's saved address memory, if present. The operator can override any prefilled value before submit; the prefill is a convenience, not a constraint. Backend wiring for this lives in `resolveShipmentContact` and shipment-create and is tracked in `contact_modal_update_plan.md` (Slice 4).
+- **Customer-origin shipment create refreshes the recipient contact record.** For customer-origin shipments, sender is account/location-derived and is not resolved as a contact. The recipient is resolved by phone/optional `contact_id` and the submitted recipient fields are written back to that same account-local contact record: `name`, `company_name`, `external_id`, `city_id` (from shipment `to_city_id`), `area`, and `address`. This makes the next customer create form able to prefill from the latest saved values once the portal lookup UI consumes those fields.
+- **Logistics shipment create stays strict.** Logistics sender and recipient resolution uses the strict shipment contact resolver. In that path, `external_id` is a cross-check and logistics create does not refresh saved recipient address fields.
 - **No shipping-preference memory.** Contacts do **not** store a pickup-vs-delivery preference, and shipment create never auto-selects between pickup and delivery from contact history or prior shipments. The operator must always choose pickup or delivery explicitly on every shipment.
 
 ---
@@ -87,7 +88,7 @@ Source: [contacts.service.js — `ensureValidPhone`](../../src/modules/contacts/
   - field absent in the payload → no change (existing value preserved on edit / restore);
   - field set to `null` → cleared (stored as `null`); the destinations lookup is skipped for `null` `city_id`;
   - field set to a string → trimmed and stored as-is. Empty string is a valid stored value distinct from `null`.
-- These fields are **never** required for create or edit and **never** auto-populated from any other source — only the explicit input writes them.
+- These fields are **never** required for contact create or edit. They are written only from explicit contact API input or explicit customer-origin shipment create input (`to_city_id`, `area`, `address`).
 
 Callers comparing a phone against `users.phone_number` (e.g. the linked-user lookup) must also normalize first; the service does this defensively even when the auth flow already normalized.
 
@@ -171,11 +172,13 @@ Source: [contacts.service.js — `deleteContact`, `createContact`, `resolveShipm
 
 ## 9. Shipment Integration
 
-Source: [shipments.validation.js](../../src/modules/shipments/shipments.validation.js), [shipments.service.js — `resolveShipmentSideContact` + `createShipment`](../../src/modules/shipments/shipments.service.js), [contacts.service.js — `resolveShipmentContact`](../../src/modules/contacts/contacts.service.js).
+Source: [shipments.validation.js](../../src/modules/shipments/shipments.validation.js), [shipments.service.js — `resolveShipmentSideContact`, `resolveCustomerRecipientContactQuickFill`, and `createShipment`](../../src/modules/shipments/shipments.service.js), [contacts.service.js — `resolveShipmentContact` and `resolveShipmentContactWithQuickFill`](../../src/modules/contacts/contacts.service.js).
 
 ### Wire shape (current)
 
-Shipment `create` carries **nested** sender and recipient person snapshots. Top-level contact ids are explicitly forbidden by the validator.
+Shipment `create` carries **nested** person snapshots. Top-level contact ids are explicitly forbidden by the validator.
+
+For logistics create, the request supplies both `sender` and `recipient`:
 
 ```jsonc
 {
@@ -196,6 +199,11 @@ Shipment `create` carries **nested** sender and recipient person snapshots. Top-
 }
 ```
 
+For customer-origin create, the request supplies `recipient` only. The portal must
+not submit `sender`; the backend derives the sender snapshot from the active
+account's origin location and persists it with `contact_id: null` and
+`external_id: null`.
+
 Forbidden (rejected at the validator):
 
 - top-level `sender_contact_id`
@@ -204,16 +212,35 @@ Forbidden (rejected at the validator):
 
 The vocabulary is `sender` and `recipient`. There is no `receiver` field anywhere in the current code.
 
-### Resolution per side
+### Logistics resolution
 
-For each side independently, inside the same transaction as the shipment insert (`options.session` is forwarded):
+For logistics shipment create, each side resolves independently inside the same
+transaction as the shipment insert (`options.session` is forwarded):
 
 1. Validate and normalize the submitted phone (`shipment_sender_phone_invalid` / `shipment_recipient_phone_invalid` on failure).
 2. Call `resolveShipmentContact({ account_id, contact_id, name, phone_number, external_id })`. The `account_id` used here is the shipment's `origin_account_id`.
-3. The returned `{ contact_id }` is written into the shipment's `sender.contact_id` / `recipient.contact_id`.
-4. The shipment's `sender` / `recipient` snapshot is built from the **submitted** values (normalized phone + trimmed name + optional `company_name` / `external_id`). The snapshot is immutable; later contact edits do not change it.
+3. Write the returned `{ contact_id }` into the shipment's `sender.contact_id` / `recipient.contact_id`.
+4. Build the shipment `sender` / `recipient` snapshot from the submitted values (normalized phone + trimmed name + optional `company_name` / `external_id`).
 
-Per-side errors thrown by `resolveShipmentContact` are translated by `SHIPMENT_CONTACT_ERROR_MAP` to side-specific shipment errors (e.g. `contact_phone_mismatch` → `shipment_sender_contact_phone_mismatch`).
+This is the strict shipment resolver: it may create or restore a contact, and it
+may update the contact name, but it does not refresh saved address fields and it
+does not silently backfill `external_id` onto an active contact.
+
+### Customer-origin resolution
+
+For customer-origin shipment create:
+
+1. The sender is not resolved through contacts. It is derived from the account's origin location and persisted as a shipment snapshot with `contact_id: null` and `external_id: null`.
+2. The recipient phone is validated and normalized (`shipment_recipient_phone_invalid` on failure).
+3. The recipient is resolved through `resolveShipmentContactWithQuickFill({ account_id, contact_id, name, phone_number, external_id, company_name, city_id, area, address })`, where `city_id` is the shipment `to_city_id`.
+4. The resolved recipient contact is created, restored, or updated in the same transaction. The written contact fields are `name`, `company_name`, `external_id`, `city_id`, `area`, and `address`.
+5. The shipment recipient snapshot is still built from the submitted shipment values and remains immutable. Later contact edits do not change historical shipments.
+
+For existing recipient contacts, including soft-deleted rows restored by
+customer-origin create, omitted optional recipient fields preserve the current
+contact value. Explicit `null` clears fields where validation allows it.
+
+Per-side errors thrown by either shipment contact resolver are translated by `SHIPMENT_CONTACT_ERROR_MAP` to side-specific shipment errors (e.g. `contact_phone_mismatch` → `shipment_sender_contact_phone_mismatch`).
 
 ### Snapshot vs contact
 
@@ -223,20 +250,22 @@ The shipment renders `sender` / `recipient` from its **own immutable snapshot**.
 
 ## 10. Explicit `contact_id` Validation
 
-When `sender.contact_id` or `recipient.contact_id` is supplied:
+When logistics `sender.contact_id` / `recipient.contact_id`, or customer-origin
+`recipient.contact_id`, is supplied:
 
 - The contact must exist, belong to the active account (`origin_account_id`), and not be soft-deleted — otherwise `contact_not_found`.
 - The contact's stored `phone_number` must equal the submitted normalized phone — otherwise `contact_phone_mismatch`.
-- If `external_id` is submitted on the same side, it must equal the contact's stored `external_id` — otherwise `contact_external_id_mismatch`.
-- If the submitted `name` differs from the contact's stored name, the contact's name is updated in-place. The shipment snapshot still stores the submitted name verbatim.
+- In the strict logistics resolver, if `external_id` is submitted on the same side, it must equal the contact's stored `external_id` — otherwise `contact_external_id_mismatch`.
+- In the customer-origin recipient resolver, a submitted `external_id` may update the selected contact as long as the value is not already owned by another active contact in the same account.
+- If the submitted `name` differs from the contact's stored name, the resolver updates the contact name in-place. The shipment snapshot still stores the submitted name verbatim.
 
-There is no "guess" path: explicit `contact_id` never silently swaps to a different contact, and never silently writes a missing `external_id` onto the row.
+There is no "guess" path: explicit `contact_id` never silently swaps to a different contact.
 
 ---
 
 ## 11. `external_id` Rules
 
-Two surfaces use `external_id`, with **different strictness**:
+Three surfaces use `external_id`, with **different strictness**:
 
 ### Contacts API (create / update)
 
@@ -245,7 +274,7 @@ Two surfaces use `external_id`, with **different strictness**:
 - `createContact` may set it on a new row or set/clear it during restore-from-soft-deleted.
 - `updateContact` may set, change, or clear it independently.
 
-### Shipment create
+### Logistics shipment create
 
 Phone is the identity anchor; `external_id` is a *cross-check*, not a way to mutate the contact.
 
@@ -259,6 +288,22 @@ Phone is the identity anchor; `external_id` is a *cross-check*, not a way to mut
 | New contact created from shipment, `external_id` submitted but already taken in this account (E11000 on partial index). | Fail: `contact_duplicate_external_id` → `shipment_<side>_external_id_taken`. |
 
 To attach an `external_id` to an existing contact, callers must use `PATCH /contacts/:id` — not the shipment flow.
+
+### Customer-origin recipient shipment create
+
+Phone is still the identity anchor, but `external_id` is saved contact data on
+the recipient contact. A submitted value is written onto the resolved recipient
+contact unless it is already owned by a different active contact in the same
+account.
+
+| Situation                                                                                                        | Behavior                                                                 |
+|------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------|
+| Active phone-matched contact has no stored `external_id`, and shipment submits one.                             | OK. Set the submitted `external_id` on that recipient contact.           |
+| Active phone-matched contact carries a different stored `external_id`, and the submitted value is unused.        | OK. Update the contact to the submitted `external_id`.                    |
+| Submitted `external_id` resolves to a different active contact than `phone_number` / `contact_id`.               | Fail: `contact_external_id_phone_conflict` → `shipment_recipient_external_id_phone_conflict`. |
+| Per-account unique index collides at write time.                                                                 | Fail: `contact_duplicate_external_id` → `shipment_recipient_external_id_taken`. |
+| Shipment omits optional `external_id` for an active contact.                                                     | Preserve the existing contact value.                                     |
+| Soft-deleted phone-matched contact, restoring; submitted `external_id` present → `$set`; explicit `null` → `$unset`; omitted → preserve. | OK; restored row reflects the submitted intent without erasing omitted fields. |
 
 ---
 
@@ -306,7 +351,8 @@ Every contacts route requires, in order:
 
 A `linked_user_id` does **not** grant access through this surface — only `user_roles` does.
 
-Shipment integration does **not** flow through these routes — it goes through `resolveShipmentContact` from inside `shipments.service.createShipment`.
+Shipment integration does **not** flow through these routes — it goes through
+the shipment contact resolvers from inside `shipments.service.createShipment`.
 
 ---
 
@@ -314,7 +360,8 @@ Shipment integration does **not** flow through these routes — it goes through 
 
 Explicitly **not** part of contacts today:
 
-- **Shipment-create prefill from contact address memory.** The model, validation, and service-layer persistence of `city_id` / `area` / `address` on contacts are in place ([§2](#2-current-data-model), [§4](#4-normalization-rules), [§5](#5-create--restore-behavior), [§7](#7-edit-behavior)), but the shipment-create flow does **not yet** read those fields to prefill destination fields. That wiring is tracked in `contact_modal_update_plan.md` (Slice 4).
+- **Logistics shipment-create saved-address refresh.** Logistics shipment create keeps the strict shipment contact resolver and does not refresh saved recipient address fields. Customer-origin recipient create does refresh the recipient contact record; see [§9](#9-shipment-integration).
+- **Portal shipment-create prefill UI.** Backend contact fields and customer-origin recipient refresh are in place. The portal still needs to consume `contact.city_id`, `contact.area`, and `contact.address` during customer create lookup so the form can prefill from the latest saved values.
 - **Pickup / delivery preference memory on contacts.** No shipping-mode preference is stored on a contact, and shipment create never auto-selects between pickup and delivery from contact history or prior shipments. The operator chooses the mode explicitly on every shipment. This is a deliberate architectural decision, not deferred work — it is **not** planned to change.
 - **Address history on contacts.** Only the *current* address memory is kept. There is no per-contact log of past addresses; a new write to `city_id` / `area` / `address` simply overwrites the previous memory. There is no multi-address picker, address label/type, or default-address selector.
 - **Operator account access to contacts.** Operator accounts are denied at the route gate.

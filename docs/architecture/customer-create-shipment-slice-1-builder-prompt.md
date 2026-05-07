@@ -64,7 +64,9 @@ Hard rules:
 - Do not change shipment lifecycle statuses, actions, projections, scanner behavior, next_action, assignment, or custody logic.
 - Do not expose customer pickup-location UI or semantics.
 - Do not implement prefix/autocomplete external-ID search.
-- Do not add contact address-memory write-back.
+- Do not add contact address-memory write-back. (Note: this rule applied
+  to Slice 1 only — Slice 2 introduces customer recipient contact refresh
+  per `customer-create-shipment-plan.md` §5.6.)
 - Do not require a location at `/accounts` creation time.
 - Do not add migrations.
 - Do not silently choose among multiple active origin locations.
