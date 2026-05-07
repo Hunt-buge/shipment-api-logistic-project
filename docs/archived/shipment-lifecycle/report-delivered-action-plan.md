@@ -1,5 +1,7 @@
 # report_delivered + report_handover Action Plan
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 Date: May 4, 2026 (initial plan); revised May 5, 2026 (multi-hop bug
 fix and Path B receive).
 

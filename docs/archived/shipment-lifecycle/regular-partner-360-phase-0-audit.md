@@ -1,5 +1,7 @@
 # Regular Partner 360 — Phase 0 Audit
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 Date: 2026-05-06
 
 Scope: confirm assumptions in

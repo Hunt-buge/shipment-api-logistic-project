@@ -77,10 +77,13 @@ Example:
 
 ```text
 Read these first, in order:
-1. docs/architecture/shipment-routing-plan.md
-2. docs/architecture/audit-for-routechain.md
-3. docs/architecture/shipment-routechain-builder-prompts.md
-4. Current git diff
+1. docs/architecture/shipment-lifecycle-architecture.md
+2. Current git diff
+
+Archived lifecycle docs are for archaeology only. Do not read them
+by default; consult them only when investigating whether a behavior
+is current drift, old planning intent, or a copied documentation
+error.
 ```
 
 ### 4. Hard Rules

@@ -1,5 +1,7 @@
 # Shipment Lifecycle V3 Phase 2A Event Command Plan
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 Date: May 2, 2026
 
 Scope: backend implementation plan for the Phase 2A event command layer only. This phase appends clean happy-path `shipment_events` rows through `POST /shipments/:id/events`.

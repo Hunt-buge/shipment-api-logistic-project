@@ -1,5 +1,7 @@
 # Shipment Actions Button Plan
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 Date: May 3, 2026
 
 Updated: May 4, 2026 - account custody action names and reliance rules clarified.

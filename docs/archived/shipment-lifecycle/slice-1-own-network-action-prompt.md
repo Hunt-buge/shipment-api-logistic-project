@@ -1,5 +1,7 @@
 # Slice 1 Own-Network Action Builder Prompt
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 Date: 2026-05-05
 
 Use this prompt after `own-network-terminal-actions-plan.md` is approved.

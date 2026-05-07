@@ -1,5 +1,7 @@
 # Shipment Routing Plan
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 Date: May 3, 2026
 
 Scope: shipment create-time routing and partner selection. This plan intentionally does not define shipment action buttons. Post-pickup actions are handled separately in [shipment-actions-button-plan.md](shipment-actions-button-plan.md) after routing is stable.

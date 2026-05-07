@@ -1,5 +1,7 @@
 # Shipment Lifecycle Phase 1 Acceptance Checklist
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 > **V3 supplement (May 2026).** The original Phase 1 checklist below was authored
 > for the V1 lifecycle ("V1 Phase 1 — locked V1 vocabulary"). The v3 plan
 > (`shipment-lifecycle-v3-implementation-plan.md`) introduces a new Phase 1

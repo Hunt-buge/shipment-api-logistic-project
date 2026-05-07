@@ -1,5 +1,7 @@
 # Shipment Module Requirements (v1)
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 ## 1. Overview
 Shipment is the core entity.
 A shipment is not a label.

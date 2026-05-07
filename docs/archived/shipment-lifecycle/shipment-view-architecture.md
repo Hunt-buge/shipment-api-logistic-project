@@ -1,5 +1,7 @@
 # Shipment View Architecture
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 The Shipment View is a read-only informational screen with exactly two visibility levels:
 
 1. **Base View**: shown for every valid shipment, including uninvolved/public viewers.

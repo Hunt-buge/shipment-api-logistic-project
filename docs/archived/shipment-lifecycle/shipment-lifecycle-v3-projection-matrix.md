@@ -1,5 +1,7 @@
 # Shipment Lifecycle V3 Projection Matrix
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 Date: May 2, 2026
 
 Scope: Phase 2 projection behavior for shipment lifecycle v3. This document reformats the existing projection matrix for business review. It does not change projection logic, add event types, define endpoints, or implement code.

@@ -1,5 +1,7 @@
 # Shipment V3 Current Response Shapes
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 Date: May 2, 2026
 
 This documents current response shapes only. Later V3 phases may change these shapes as projection/event APIs are introduced.

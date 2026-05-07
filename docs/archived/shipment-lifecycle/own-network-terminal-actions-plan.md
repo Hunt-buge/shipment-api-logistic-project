@@ -1,5 +1,7 @@
 # Own-Network Terminal Actions Plan
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 Date: 2026-05-05
 
 > **Implementation status (2026-05-06).** This remains the planning doc

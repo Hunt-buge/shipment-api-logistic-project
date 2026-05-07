@@ -1,5 +1,7 @@
 # Shipment Routechain Builder Prompts
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 Date: May 3, 2026
 
 Use these prompts to take the route-chain implementation all the way through without compatibility drift. These prompts are intentionally phased, but the implementation is a clean coordinated cut: do not ship a partial state that preserves `planned_account_id` beside `route_chain`.
