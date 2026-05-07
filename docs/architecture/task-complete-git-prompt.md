@@ -31,6 +31,7 @@ Repo: `<absolute repo path>`
 Approved source branch: `<branch name>`
 Target branch: `<branch name, usually main>`
 Action: `<commit only | commit and push branch | commit, push, merge, and push target>`
+Branch cleanup: `<yes | no>`
 Commit message: `<approved commit message>`
 Approved files:
 - `<path>`
@@ -57,6 +58,8 @@ Hard rules:
 - No force push.
 - No `git reset --hard`.
 - No destructive checkout commands.
+- No force branch deletion (`git branch -D`).
+- Only delete the approved source branch after the target branch push succeeds.
 - Stop immediately if the working tree does not match the approved scope.
 ```
 
@@ -87,9 +90,14 @@ Workflow:
     - pull the target branch with `--ff-only`;
     - merge the approved source branch;
     - push the target branch.
-11. Final report must include repo, source branch, target branch if merged,
-    commit hash, merge commit hash if any, pushed branches, checks run, and final
-    `git status --short --branch`.
+11. If branch cleanup is `yes`, and only after the target branch push succeeds:
+    - verify the source branch is merged into the target branch;
+    - delete the local source branch with safe delete (`git branch -d`);
+    - delete the remote source branch;
+    - report both deletion results.
+12. Final report must include repo, source branch, target branch if merged,
+    commit hash, merge commit hash if any, pushed branches, branch cleanup result,
+    checks run, and final `git status --short --branch`.
 ```
 
 ## 5. Stop Conditions
@@ -107,6 +115,9 @@ Stop conditions:
 - Target branch cannot pull cleanly.
 - Merge conflict.
 - Push is blocked by permissions or remote policy.
+- Source branch is not shown as merged into the target branch when branch cleanup is requested.
+- Safe local branch delete refuses deletion.
+- Remote branch delete is blocked by permissions or remote policy.
 ```
 
 The steward should report the blocker with exact command output and wait for the
@@ -120,6 +131,9 @@ Default policy:
 - Do not push directly to a default branch unless the job card explicitly asks for
   merge and target push.
 - If the user says "merge" and no target branch is specified, target `main`.
+- Delete feature branches after successful merge and successful target push when
+  branch cleanup is requested.
+- Use safe local deletion (`git branch -d`), not force deletion.
 - Never use force push.
 
 ## 7. Prompt Template
@@ -137,6 +151,7 @@ Repo: `<absolute repo path>`
 Approved source branch: `<branch name>`
 Target branch: `<branch name>`
 Action: `<commit only | commit and push branch | commit, push, merge, and push target>`
+Branch cleanup: `<yes | no>`
 Commit message: `<approved commit message>`
 
 Approved files:
@@ -154,6 +169,8 @@ Hard rules:
 - No force push.
 - No `git reset --hard`.
 - No destructive checkout commands.
+- No force branch deletion (`git branch -D`).
+- Only delete the approved source branch after the target branch push succeeds.
 - Stop immediately if the working tree does not match the approved scope.
 
 Workflow:
@@ -169,8 +186,13 @@ Workflow:
 9. Merge only if explicitly requested by the Action line.
 10. If merging, update target with `git pull --ff-only`, merge the source branch,
     and push the target branch.
-11. Report repo, source branch, target branch if merged, commit hash, merge commit
-    hash if any, pushed branches, checks run, and final `git status --short --branch`.
+11. If `Branch cleanup` is `yes`, and only after the target branch push succeeds,
+    verify the source branch is merged, delete the local source branch with
+    `git branch -d`, delete the remote source branch, and report both deletion
+    results.
+12. Report repo, source branch, target branch if merged, commit hash, merge commit
+    hash if any, pushed branches, branch cleanup result, checks run, and final
+    `git status --short --branch`.
 
 Stop conditions:
 - Current branch is not the approved source branch.
@@ -182,4 +204,7 @@ Stop conditions:
 - Target branch cannot pull cleanly.
 - Merge conflict.
 - Push is blocked by permissions or remote policy.
+- Source branch is not shown as merged into the target branch when branch cleanup is requested.
+- Safe local branch delete refuses deletion.
+- Remote branch delete is blocked by permissions or remote policy.
 ```
