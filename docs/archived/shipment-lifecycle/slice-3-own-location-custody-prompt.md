@@ -1,5 +1,7 @@
 # Slice 3 Own-Location Custody Builder Prompt
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 Date: 2026-05-06
 
 > **Post-Slice-3 contract correction (2026-05-06).** The original prompt

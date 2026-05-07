@@ -1,5 +1,7 @@
 # Shipment Lifecycle V3 Phase 2A Event Command Matrix
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 Date: May 2, 2026
 
 Scope: review matrix for Phase 2A event command implementation only. This matrix covers `POST /shipments/:id/events` for operator-admin happy-path event recording. Client-facing movement flows use `/shipments/:id/actions/*`. This matrix does not cover projection, shipment state mutation, scanner actions, failure, returns, corrections, disputes, or cancellation.

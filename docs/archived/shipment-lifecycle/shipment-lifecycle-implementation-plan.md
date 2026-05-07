@@ -1,5 +1,7 @@
 # Shipment Lifecycle & Custody V1 Implementation Plan
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 > **Historical naming notice (May 2026).** This V1 plan was authored when the
 > event-store collection was named `shipment_transfer_logs` and was framed as a
 > transfer-log audit table. It has since been renamed to `shipment_events`

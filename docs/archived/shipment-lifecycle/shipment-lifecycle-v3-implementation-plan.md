@@ -1,5 +1,7 @@
 # Shipment Lifecycle v3 Implementation Plan
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 Date: May 1, 2026
 
 Scope: planning only. This document is the full backend implementation plan for `shanoo-api` shipment lifecycle v3. It does not implement code.

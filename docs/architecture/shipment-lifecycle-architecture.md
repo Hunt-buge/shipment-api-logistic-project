@@ -19,22 +19,21 @@ Authority order:
   shipment lifecycle behavior. A reader of this document plus the code
   has everything they need.
 - **Old lifecycle docs remain historical source material.** Existing
-  plans, audits, prompts, and v1/v3 transition notes remain in
-  `docs/architecture/` until an explicit archival cleanup moves the
-  lifecycle-specific ones to `docs/architecture/archived/`. No
-  deletions at any point.
+  plans, audits, prompts, and v1/v3 transition notes live in
+  `docs/archived/shipment-lifecycle/`. Two lifecycle PDF exports were
+  removed because they were personal reading copies, not archive
+  material.
 
 Current coverage:
 
-- This version covers the document skeleton, vocabulary, data shape,
-  authority model, event projection matrix, confirmation-state
+- This document covers the full canonical surface: vocabulary, data
+  shape, authority model, event projection matrix, confirmation-state
   derivation, routing modes, lifecycle flows, the pickup-location
   subsystem, the API surface, the `next_action` cascade, the portal
-  action-card contract, and the scanner contract.
-- Reserved / deferred behavior, compatibility boundaries, and
-  historical notes are explicit pending canonical coverage below.
-  Until a pending section is populated, code and tests remain
-  authoritative for that topic.
+  action-card contract, the scanner contract, reserved / deferred
+  behavior, compatibility boundaries, and historical notes.
+- No section is pending. Code and tests remain authoritative; this
+  document is updated when they change.
 
 ## How To Update This Document
 
@@ -736,7 +735,7 @@ The server is the only authority for the recorded value:
   derivation. Actions with an explicit service-only confirmation
   override document their action-local rule here and in the relevant
   action section. Per-action eligibility lives in § Next Action
-  Cascade (pending canonical coverage).
+  Cascade.
 
 ### Derivation Matrix
 
@@ -2080,25 +2079,378 @@ Surface and § Next Action Cascade.
 
 ## Reserved / Deferred
 
-_Pending canonical coverage. Until this section is populated, code and
-tests remain authoritative._
+This section enumerates lifecycle vocabulary, behaviors, and surfaces
+that exist in the codebase or the schema but are **not** part of
+current operational behavior. It is not a roadmap; it is the line
+between "implemented and pinned by tests" and "out of scope for
+current truth."
+
+### Deferred Event Types
+
+The `SHIPMENT_EVENT_TYPES` enum (in
+[`shipment_lifecycle.constants.js`](../../src/modules/shipments/shipment_lifecycle.constants.js))
+includes six event types that are **not** part of the current
+operational lifecycle: `delivery_attempted`, `delivery_failed`,
+`return_started`, `returned`, `corrected`, `disputed`. The action
+layer does not emit them, and projection has no handler for them
+(see § Event Projection Matrix → Event To Projection Matrix). The
+enum entries exist for forward compatibility; this document treats
+them as deferred until code or tests introduce them.
+
+Projection behavior for unsupported / deferred event types: the
+`HANDLERS` map in `shipment_events.projection.js` exposes only the
+five happy-path handlers (`created`, `picked_up`, `transferred`,
+`out_for_delivery`, `delivered`). `projectShipment` silently skips
+any other `event_type` — projection is unchanged. Stored deferred
+rows do not move the read model.
+
+Confirmation derivation behavior for non-emitted deferred events:
+`deriveConfirmationState` short-circuits to `'reported'` for any
+`event_type` not in `{ picked_up, transferred, out_for_delivery,
+delivered }`. The action layer does not produce these event types
+today, and there is no test pinning the derivation result for
+them. Treat the derivation behavior for deferred event types as
+**unknown / needs follow-up** until code or tests introduce them.
+
+### Deferred Correction / Dispute Layer
+
+The schema admits a correction layer that the projection engine
+does not yet honor:
+
+- `shipment_events.corrects_event_id` (in
+  [`shipment_events.model.js`](../../src/modules/shipments/shipment_events.model.js))
+  exists and is documented to be set on `event_type === 'corrected'`
+  rows; the projection skips the corrected event in favor of the
+  corrector. The current implementation does not honor that semantic
+  because `corrected` is not in `HANDLERS`.
+- `CONFIRMATION_STATES` includes `'rejected'`, `'disputed'`, and
+  `'corrected'`. The projection's `ADVANCING_CONFIRMATION_STATES`
+  filter excludes these values (see § Event Projection Matrix →
+  Advancing Confirmation-State Filter). Rows with these
+  `confirmation_state` values do not advance the read model today.
+- The wire-layer event-command validator restricts client-supplied
+  `confirmation_state` to `{ 'reported', 'confirmed' }`. Deferred
+  values cannot enter the system through the validator-protected
+  path.
+
+A future correction/dispute layer will introduce its own projection
+rules; this document is updated when that happens.
+
+### Deferred Return / Failure Lifecycle
+
+The status enum includes `delivery_failed`, `returning`, and
+`returned`; the event-type enum includes `delivery_attempted`,
+`delivery_failed`, `return_started`, and `returned`. There is no
+populated operational action flow in this document for these
+states. They are documented as deferred until code and tests
+introduce a return / failure path.
+
+### `awaiting_pickup` Status
+
+`awaiting_pickup` is in `SHIPMENT_STATUSES` (see § Vocabulary →
+Statuses). The current `createShipment` path always writes
+`current_status: 'created'` at create time; no code path produces
+`awaiting_pickup` today. `applyCreated` would preserve the baseline
+status if a future create path wrote it. Treat
+`awaiting_pickup` as a reserved status for a future intake-state
+distinction; it is not produced by current code.
+
+### Deferred `confirm_collection` Driver Branch
+
+`confirm_collection` is admin/operations only at the route gate and
+inside `performConfirmCollectionAction`. A driver branch for
+recipient-collection confirmation is not implemented; surface and
+predicate would have to be added before such a branch could exist.
+The scanner contract (see § Scanner Contract → Fallback / Non-Action
+Shapes) explicitly does not expose `confirm_collection`.
+
+### Scanner Surface Boundaries
+
+The current scanner surface (see § Scanner Contract → Supported
+Scanner Actions) emits exactly three action keys: `pickup`,
+`transfer_to_location`, `confirm_delivery`. The following are
+deliberately **not** exposed via the scanner-result endpoint and
+are not part of current scanner truth:
+
+- `transfer_to_partner`
+- `transfer_to_account` and `receive_from_account`
+- `report_handover`
+- `report_delivered` (Path A escape hatch and Path B regular partner
+  outcome report)
+- `dispatch_to_driver`
+- `confirm_collection`
+
+Those actions remain outside the scanner surface. Eligible actors use
+the detail-view action card or the relevant action endpoint. Mobile
+clients calling
+`GET /shipments/by-tracking/:tracking_id/scanner-result` for those
+shapes receive a `shipment_view` envelope.
+
+### Customer-Account Lifecycle
+
+Customer-account lifecycle is **explicitly out of canonical current
+truth**. The current operational lifecycle covers Shanoo
+admin/operations actors, drivers, location holders, regular/
+off-platform partner holders via `partner_id`, and person-side
+sender/recipient holder snapshots. Customer-account-driven
+lifecycle behavior is not implemented; this document does not
+describe it as current behavior. `needs_cleanup.md` records this
+scope rule so future doc edits do not drift into describing
+unimplemented customer-account flows.
+
+### Other Reserved Items
+
+- `ASSIGNMENT_TYPES` and `active_assignment` exist on the shipment
+  schema; they are not part of the lifecycle's current `next_action`
+  / event surface and are out of scope here.
+- `status_reason_code` exists on the shipment schema with a `null`
+  default; no code path writes it in the happy-path lifecycle today.
+  It is reserved for future status-reason annotation.
+- The deferred-state derivation for non-emitted event types
+  (`delivery_attempted`, `delivery_failed`, `return_started`,
+  `returned`, `corrected`, `disputed`) is **unknown / needs
+  follow-up** as documented above.
 
 ## Compatibility Boundaries
 
-_Pending canonical coverage. Until this section is populated, code and
-tests remain authoritative._
+This section pins what integrations can rely on today and what they
+cannot. It is the contract that older docs and any future
+integrators should treat as authoritative for the current
+implementation.
+
+### Event Log Compatibility
+
+- v3 `shipment_events` rows do **not** carry pre-v3 fields. The
+  schema in
+  [`shipment_events.model.js`](../../src/modules/shipments/shipment_events.model.js)
+  removes `action`, `status_before`, `status_after`,
+  `confirmation_method`, `proof_ref`, `reason_code`,
+  `override_reason`, `confirmed_by_user_id`, and `confirmed_at`.
+  Integrations must read the current schema directly; legacy field
+  names are not retained for compatibility.
+- Status, current holder, current account, and last-event timestamp
+  are **projection outputs on the shipment record**, not event-row
+  status fields. Integrations must read them from the shipment, not
+  from individual event rows. See § Data Shape → Shipment Event
+  Record.
+- Per-shipment ordering authority is `sequence_no`, not array
+  position and not document timestamps. The unique
+  `(shipment_id, sequence_no)` index is the contract.
+
+### Projection Compatibility
+
+- `projectShipment` writes only the four projection fields
+  (`PHASE_2B_PROJECTION_FIELDS`):
+  `current_status`, `current_holder`, `current_account_id`,
+  `last_event_at`. Anything else returned in the projection delta
+  is preserved unchanged from the baseline.
+- `route_chain`, `partner_id`, `origin_account_id`, sender/recipient
+  snapshots, `delivery_type`, `pickup_location_id`, pricing fields,
+  package-row counts, and fulfillment fields are **not projection
+  outputs**. Integrations must not expect projection to derive,
+  rewrite, or otherwise touch these fields.
+- Only events with `confirmation_state ∈ { 'reported', 'confirmed' }`
+  advance projection. See § Event Projection Matrix → Advancing
+  Confirmation-State Filter. Integrations that expect deferred
+  states to move the read model are operating outside the contract.
+
+### Action Surface Compatibility
+
+- Client-facing lifecycle mutations go through
+  `POST /shipments/:id/actions/<business-action-name>`. Each action
+  endpoint enforces its own eligibility predicate and constructs
+  `from_holder` / `to_holder` server-side.
+- `POST /shipments/:id/events` is the **operator-admin recording
+  surface**. It is NOT the portal/mobile lifecycle path. Integrations
+  must not bypass the action endpoints to record lifecycle events
+  through `/events` — they would skip every action-layer eligibility
+  predicate (current control, expected receiver, driver actor,
+  accepted custody, partner-shape gating, etc.).
+- The action layer is the only authority that builds holder
+  snapshots. Clients (portal, mobile, third-party integrations
+  calling action endpoints) must not construct `from_holder` /
+  `to_holder` payloads. The action endpoints' empty-body and
+  driver-select validators reject any field they did not expect.
+- `confirmation_state` is server-derived. Client-supplied advisory
+  values are accepted only when in `{ 'reported', 'confirmed' }`,
+  and the persisted value is whatever
+  `deriveConfirmationState` decides.
+
+### `next_action` Compatibility
+
+- The detail view emits **one `next_action`** (or `null`). The
+  cascade is `resolveShipmentNextAction`. Integrations that read
+  detail responses must not expect more than one action descriptor.
+- There is **no** `available_actions` payload. The action surface
+  is intentionally a single-emission cascade; this document does
+  not promise a multi-action matrix and one is not planned in
+  current truth.
+- Detail-view clients must remain thin renderers of whatever
+  `next_action` carries. Scanner clients must follow the scanner-result
+  contract in § Scanner Compatibility. Integrations that decide
+  eligibility client-side will diverge from the cascade and from
+  per-action predicates the moment the cascade evolves; clients must
+  rely on the backend's emitted descriptor.
+
+### Portal Compatibility
+
+- The portal action card (see § Portal Action Card Contract)
+  branches only on the `requires` array. Same-key/same-endpoint
+  descriptors with role-aware or `delivery_type`-aware labels are
+  rendered identically because the renderer does not switch on
+  `key`.
+- Backend label, method, and endpoint are the source of truth.
+  Portal i18n holds only the no-action and submit/error fallback
+  strings; per-action labels come from the backend.
+- Backend additions of new descriptor shapes that share the
+  existing `requires` patterns require **no portal change**. Adding
+  a new descriptor type (a `requires` field type other than
+  `driver_select`) is a breaking change for the renderer.
+
+### Scanner Compatibility
+
+- The scanner-result envelope shape is one of two:
+  `result_type: 'action'` or `result_type: 'shipment_view'`. No
+  third envelope type. Mobile parses these via
+  `isScannerResultResponse`; any other shape is
+  `InvalidScannerResultResponseError`.
+- The action object emitted by the scanner-result endpoint has
+  **exactly five fields**: `key`, `label`, `screen`, `method`,
+  `endpoint`. The mobile parser's `ALLOWED_SCANNER_ACTION_KEYS`
+  enforces this allowlist; legacy fields (`type`, `confirmation`,
+  `confirmation_type`) and any other extra field invalidate the
+  envelope. Future additions of object-level fields are a breaking
+  change for mobile.
+- `ScannerAction.key` is an arbitrary string at the type layer and
+  the parser does not enforce a closed action-key set. New scanner
+  action keys can be added by backend without mobile-side type
+  changes.
+- Unknown `screen` values are **explicit unsupported state**, not
+  implicit submit. Mobile shows the unsupported panel and offers
+  "scan another"; integrations must not assume mobile will silently
+  fall back to a submit.
+
+### Routing Compatibility
+
+- The **account-backed network partner** flow (`route_chain.hops[]`)
+  and the **regular/off-platform partner** flow (`partner_id`) are
+  distinct route modes (see § Routing Modes). They share lifecycle
+  vocabulary but are governed by separate predicates and produce
+  different events. Integrations must not collapse them.
+- `partner_id` grants no Shanoo standing of its own (see § Authority
+  Model → Partner References). A regular/off-platform partner is
+  not a Shanoo lifecycle actor.
+- `current_account_id` moves only through `applyAccountResponsibility`
+  on `account` `to_holder` events. Integrations that rely on
+  driver/location/partner/recipient/sender to_holders to move
+  account control are operating outside the contract.
+
+### Pickup-Location Compatibility
+
+- `pickup_location` is a **delivery mode/subsystem selector**, not
+  authority. It selects the recipient-collection branch through
+  the lifecycle and toggles two projection auto-transition rules
+  (see § Pickup-Location Subsystem). It does not by itself create
+  or move account control.
+- The two projection routes to `'ready_for_pickup'` (final
+  account-hop branch and location-holder branch) are stable. Both
+  fire on reported and confirmed shapes. Integrations that read
+  `current_status` to drive recipient collection can rely on the
+  status; the user-facing display label is **"Ready for Collection"**.
+
+### Explicit Non-Promises
+
+The following are **not** part of the current contract:
+
+- No multi-action / `available_actions` payload.
+- No customer-account lifecycle behavior.
+- No requirement to archive, move, or delete older lifecycle docs
+  for the canonical doc to be authoritative. Historical material
+  remains in place; see § Historical Notes.
 
 ## Historical Notes
 
-_Pending canonical coverage. Until this section is populated, code and
-tests remain authoritative._
+This canonical document is the **current-truth entry point** for
+shipment lifecycle behavior. Older lifecycle plans, audits, prompts,
+phase notes, and v1/v3 transition documents now live under
+`docs/archived/shipment-lifecycle/` as **historical / source
+material**. They are preserved because they describe how today's
+behavior was reached, which is sometimes useful when reading old
+PRs, commits, or incident notes.
+
+Reading rules:
+
+- The canonical doc is the **single entry point**. A reader plus
+  the code and tests has everything they need to understand
+  current behavior.
+- **Code and tests remain authoritative.** When the canonical doc
+  disagrees with the implementation, the canonical doc is wrong and
+  must be updated.
+- **Older docs may contain stale terminology, planned behavior, or
+  pre-v3 assumptions.** They are not authoritative. If an older doc
+  says something that conflicts with this canonical document or the
+  code, treat the canonical document and the code as authoritative.
+- **Older lifecycle docs are archived, not authoritative.** The
+  archived Markdown docs remain source material only. Two lifecycle
+  PDF exports were removed because they were personal reading copies,
+  not useful archive material.
+- Common stale markers in older docs include phase-era constant
+  names, the legacy `available_actions` planning vocabulary, the
+  retired `planned_account_id` field name, and the pre-v3 holder
+  type set. Any such mention in an older doc is historical context,
+  not current contract.
+
+### Older Lifecycle Doc Disposition
+
+Each lifecycle-related Markdown document listed below lives under
+`docs/archived/shipment-lifecycle/` and carries a brief historical-note
+banner pointing back to this canonical document. The banner is
+informational; it does not rewrite the document. The disposition column
+captures the document's current role.
+
+| Older lifecycle doc | Current role | Historical banner present |
+|---|---|---|
+| [shipment-lifecycle-v3.md](../archived/shipment-lifecycle/shipment-lifecycle-v3.md) | conceptual v3 model — predates this canonical doc | yes |
+| [shipment-lifecycle-v3-event-recording-contract.md](../archived/shipment-lifecycle/shipment-lifecycle-v3-event-recording-contract.md) | v3 Phase 2A event-recording contract; superseded by § Event Projection Matrix and § API Surface | yes |
+| [shipment-lifecycle-v3-projection-matrix.md](../archived/shipment-lifecycle/shipment-lifecycle-v3-projection-matrix.md) | v3 Phase 2A/2B projection plan; superseded by § Event Projection Matrix | yes |
+| [shipment-lifecycle-v3-phase-2a-event-command-matrix.md](../archived/shipment-lifecycle/shipment-lifecycle-v3-phase-2a-event-command-matrix.md) | Phase 2A review checklist; superseded by § API Surface → Raw Event Command | yes |
+| [shipment-lifecycle-v3-phase-2a-event-command-plan.md](../archived/shipment-lifecycle/shipment-lifecycle-v3-phase-2a-event-command-plan.md) | Phase 2A scope plan; implementation-complete | yes |
+| [shipment-lifecycle-v3-implementation-plan.md](../archived/shipment-lifecycle/shipment-lifecycle-v3-implementation-plan.md) | v3 migration strategy; engineer-facing migration record | yes |
+| [shipment-lifecycle-v3-phase-1-builder-prompt.md](../archived/shipment-lifecycle/shipment-lifecycle-v3-phase-1-builder-prompt.md) | v3 Phase 1 implementation prompt; control doc | yes |
+| [shipment-routing-plan.md](../archived/shipment-lifecycle/shipment-routing-plan.md) | route_chain / partner_id routing plan; superseded by § Routing Modes | yes |
+| [shipment-actions-button-plan.md](../archived/shipment-lifecycle/shipment-actions-button-plan.md) | next_action cascade plan; superseded by § Next Action Cascade and § API Surface | yes |
+| [shipment-view-architecture.md](../archived/shipment-lifecycle/shipment-view-architecture.md) | detail-view visibility plan; superseded by § Portal Action Card Contract → Detail Response Shape | yes |
+| [shipment-v3-current-response-shapes.md](../archived/shipment-lifecycle/shipment-v3-current-response-shapes.md) | snapshot of v3 response shapes; the doc itself flags drift risk | yes |
+| [shipment-routechain-builder-prompts.md](../archived/shipment-lifecycle/shipment-routechain-builder-prompts.md) | route-chain implementation prompts; references a previously deleted audit doc | yes |
+| [own-network-terminal-actions-plan.md](../archived/shipment-lifecycle/own-network-terminal-actions-plan.md) | own-network terminal action plan; implementation-complete | yes |
+| [regular-partner-360-completion-plan.md](../archived/shipment-lifecycle/regular-partner-360-completion-plan.md) | regular-partner 360 plan; implementation-complete | yes |
+| [regular-partner-360-phase-0-audit.md](../archived/shipment-lifecycle/regular-partner-360-phase-0-audit.md) | pre-implementation audit baseline | yes |
+| [report-delivered-action-plan.md](../archived/shipment-lifecycle/report-delivered-action-plan.md) | report_delivered Path A plan; predates Path B (regular partner outcome) | yes |
+| [slice-1-own-network-action-prompt.md](../archived/shipment-lifecycle/slice-1-own-network-action-prompt.md) | own-network implementation prompt; control doc | yes |
+| [slice-2-own-network-collection-prompt.md](../archived/shipment-lifecycle/slice-2-own-network-collection-prompt.md) | own-network implementation prompt; control doc | yes |
+| [slice-3-own-location-custody-prompt.md](../archived/shipment-lifecycle/slice-3-own-location-custody-prompt.md) | own-network implementation prompt; control doc | yes |
+| [audit-logistic-happy-path.md](../archived/shipment-lifecycle/audit-logistic-happy-path.md) | pre-implementation own-network audit; superseded | yes |
+| [shipment-lifecycle-implementation-plan.md](../archived/shipment-lifecycle/shipment-lifecycle-implementation-plan.md) | V1 plan (event store named `shipment_transfer_logs`); historical | yes |
+| [shipment-lifecycle-phase-1-acceptance-checklist.md](../archived/shipment-lifecycle/shipment-lifecycle-phase-1-acceptance-checklist.md) | V1 acceptance checklist with v3 supplement; historical | yes |
+| [shipment-v1.md](../archived/shipment-lifecycle/shipment-v1.md) | V1 data model; historical | yes |
+| [shipment-lifecycle-architecture-structure-audit.md](../archived/shipment-lifecycle/shipment-lifecycle-architecture-structure-audit.md) | structure audit that produced this canonical document; planning artifact | yes |
+
+Adjacent foundation docs (`auth.md`, `capability-model.md`,
+`contacts.md`, `conventions.md`, `identity.md`, `partners.md`,
+`portal.md`) are **not** lifecycle-history material; they are
+active references that this document links to where appropriate.
+They do **not** receive a historical banner.
+
+Future-roadmap docs (`smart-timeline-plan.md`) are **not** historical
+either; they are forward-pointers to unimplemented work and are
+out of canonical scope.
 
 ## Change Log
 
 - 2026-05-06 — Created the document skeleton, vocabulary, data shape,
   and authority model. Lifecycle flows, projection rules, action
-  endpoints, and the portal/mobile contracts are explicitly marked as
-  pending canonical coverage. No existing docs were edited or archived.
+  endpoints, and the portal/mobile contracts were left for later
+  documentation slices. No existing docs were edited or archived.
 - 2026-05-06 — Added event projection matrix and confirmation-state
   derivation. Documents `projectShipment`'s advancing-state filter,
   the per-event projection contract (including the
@@ -2146,3 +2498,24 @@ tests remain authoritative._
   pickup-location collection state, and any out-of-scope status),
   and the mobile validation boundary including the action-object
   exact-key allowlist and the explicit unsupported-`screen` state.
+- 2026-05-06 — Closed out the canonical document. Populates
+  reserved / deferred behavior (deferred event types, the
+  correction / dispute layer, the return / failure lifecycle,
+  the reserved `awaiting_pickup` status, scanner non-actions,
+  customer-account-lifecycle out-of-scope rule, and other
+  reserved fields), compatibility boundaries (event log,
+  projection, action surface, `next_action`, portal, scanner,
+  routing, and pickup-location boundaries plus explicit
+  non-promises), and historical notes (canonical entry-point
+  rule, reading rules for older docs, and a per-doc disposition
+  table covering 24 lifecycle-related historical documents).
+  Older lifecycle Markdown documents listed in the disposition table
+  are moved to `docs/archived/shipment-lifecycle/` with a short
+  historical-note banner pointing back to this canonical document;
+  two lifecycle PDF reading copies are removed. Updates the top
+  "Current coverage" bullets to remove the pending-coverage language.
+  Final verification confirms no pending markers remain, no
+  `available_actions` payload, customer-account lifecycle appears only
+  as an explicit non-current boundary, no process vocabulary appears in
+  canonical prose, and every referenced code, test, and doc anchor
+  exists.

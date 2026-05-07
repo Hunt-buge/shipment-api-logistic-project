@@ -1,5 +1,7 @@
 # Shipment Lifecycle v3 Phase 1 Builder Prompt
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 Use this prompt to implement only Phase 1 of Shipment Lifecycle v3 in `shanoo-api`.
 
 Do not implement Phase 2 or later. Do not add projection behavior, event-command endpoints, correction/dispute workflows, scanner behavior, portal behavior, mobile behavior, or compatibility bridges.

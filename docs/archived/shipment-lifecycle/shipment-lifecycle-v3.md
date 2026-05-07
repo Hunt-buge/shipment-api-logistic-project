@@ -1,5 +1,7 @@
 # Shipment Lifecycle & Custody Architecture v3
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 ## 1. Purpose
 
 This document defines the v3 shipment lifecycle and custody model for Shanoo's decentralized logistics coordination model.

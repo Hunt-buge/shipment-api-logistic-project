@@ -4,7 +4,7 @@ This document defines the canonical architecture for `partners`.
 
 `partners` are account-scoped organizations an account works with for shipment handling. They are distinct from `accounts`, `contacts`, `users`, and `user_roles`.
 
-Identity structure lives in [identity.md](identity.md). Contact behavior lives in [contacts.md](contacts.md). Authentication behavior lives in [auth.md](auth.md). Shipment lifecycle behavior lives in [shipment-lifecycle-v3.md](shipment-lifecycle-v3.md).
+Identity structure lives in [identity.md](identity.md). Contact behavior lives in [contacts.md](contacts.md). Authentication behavior lives in [auth.md](auth.md). Shipment lifecycle behavior lives in [shipment-lifecycle-architecture.md](shipment-lifecycle-architecture.md).
 
 ## 1. Purpose
 
@@ -212,9 +212,9 @@ A partner may be used to represent:
 - last-mile source organization
 - shipment-handling organization known by the owning account
 
-Shipment lifecycle rules remain governed by [shipment-lifecycle-v3.md](shipment-lifecycle-v3.md).
+Shipment lifecycle rules remain governed by [shipment-lifecycle-architecture.md](shipment-lifecycle-architecture.md).
 
-Shipment create-time routing rules are defined in [shipment-routing-plan.md](shipment-routing-plan.md).
+Shipment create-time routing rules are defined in [shipment-lifecycle-architecture.md](shipment-lifecycle-architecture.md).
 
 For routing:
 

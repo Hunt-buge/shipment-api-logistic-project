@@ -1,5 +1,7 @@
 # Shipment Lifecycle V3 Event Recording Contract
 
+> **Historical note.** This document is source material. For current shipment lifecycle truth, use [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md); code and tests remain authoritative.
+
 Date: May 2, 2026
 
 Scope: Event recording rules that must be settled before production projection is wired as authoritative. Phase 2A/2B is intentionally restricted to the happy-path delivery lifecycle: `created`, `picked_up`, `transferred`, `out_for_delivery`, and `delivered`. Failure, return, correction, dispute, and cancellation behavior stays documented as deferred work. This document is grounded in the current v3 architecture, implementation plan, projection matrix, and live `shipment_events` code. It does not implement code.
