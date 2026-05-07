@@ -1,5 +1,6 @@
 const contactsRepository = require('./contacts.repository');
 const usersRepository = require('../users/users.repository');
+const destinationsRepository = require('../destinations/destinations.repository');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
 
 // Returns the normalized phone (already validated) or throws contact_phone_invalid.
@@ -31,6 +32,48 @@ function normalizeExternalIdInput(value) {
 
     const trimmed = typeof value === 'string' ? value.trim() : String(value).trim();
     return trimmed === '' ? null : trimmed;
+}
+
+// Normalize a free-text address-memory string (`area` / `address`). Returns:
+// - undefined: caller did not specify the field (no-op)
+// - null:      caller explicitly cleared the field
+// - string:    trimmed value (may be empty string — both empty and null are
+//              valid representations of "no value", and the model stores them
+//              as given for round-trippability)
+function normalizeAddressTextInput(value) {
+    if (value === undefined) {
+        return undefined;
+    }
+
+    if (value === null) {
+        return null;
+    }
+
+    return typeof value === 'string' ? value.trim() : String(value).trim();
+}
+
+// Resolve a city_id input. Returns undefined when caller did not specify the
+// field, null when caller explicitly cleared it, or the validated city id
+// (string) when present. Throws contact_city_id_invalid if the id does not
+// resolve to an active destination of type 'city' — the same source of truth
+// shipment create uses for from/to city ids (see shipments.service.validateCity).
+async function resolveAndValidateCityId(value, options = {}) {
+    if (value === undefined) {
+        return undefined;
+    }
+
+    if (value === null) {
+        return null;
+    }
+
+    const cityId = String(value);
+    const destination = await destinationsRepository.findById(cityId);
+
+    if (!destination || destination.type !== 'city' || !destination.is_active) {
+        throw new Error('contact_city_id_invalid');
+    }
+
+    return cityId;
 }
 
 // Resolves the verified user id (if any) for a (already-normalized) phone.
@@ -93,7 +136,16 @@ async function createContact(payload, options = {}) {
         throw new Error('contact_payload_invalid');
     }
 
-    const { account_id, name, phone_number, company_name, external_id } = payload;
+    const {
+        account_id,
+        name,
+        phone_number,
+        company_name,
+        external_id,
+        city_id,
+        area,
+        address,
+    } = payload;
 
     if (!account_id) {
         throw new Error('contact_account_required');
@@ -105,6 +157,13 @@ async function createContact(payload, options = {}) {
 
     const normalizedPhone = ensureValidPhone(phone_number);
     const normalizedExternalId = normalizeExternalIdInput(external_id);
+
+    // Address-memory inputs. city_id is validated against the destinations
+    // collection (must exist, be type 'city', and active) — same rule shipment
+    // create applies to from/to city ids. Skipped when the field is absent.
+    const resolvedCityId = await resolveAndValidateCityId(city_id, options);
+    const normalizedArea = normalizeAddressTextInput(area);
+    const normalizedAddress = normalizeAddressTextInput(address);
 
     const existingByPhone = await contactsRepository.findByAccountAndPhone(
         { account_id, phone_number: normalizedPhone },
@@ -159,6 +218,18 @@ async function createContact(payload, options = {}) {
             set.company_name = normalizedCompanyName;
         }
 
+        if (resolvedCityId !== undefined) {
+            set.city_id = resolvedCityId;
+        }
+
+        if (normalizedArea !== undefined) {
+            set.area = normalizedArea;
+        }
+
+        if (normalizedAddress !== undefined) {
+            set.address = normalizedAddress;
+        }
+
         const unset = {};
 
         if (normalizedExternalId === null) {
@@ -196,6 +267,18 @@ async function createContact(payload, options = {}) {
 
     if (normalizedExternalId) {
         data.external_id = normalizedExternalId;
+    }
+
+    if (resolvedCityId !== undefined) {
+        data.city_id = resolvedCityId;
+    }
+
+    if (normalizedArea !== undefined) {
+        data.area = normalizedArea;
+    }
+
+    if (normalizedAddress !== undefined) {
+        data.address = normalizedAddress;
     }
 
     try {
@@ -321,6 +404,18 @@ async function updateContact({ id, account_id, update }, options = {}) {
             set.phone_number = normalizedPhone;
             set.linked_user_id = await resolveLinkedUserIdForPhone(normalizedPhone, options);
         }
+    }
+
+    if (update.city_id !== undefined) {
+        set.city_id = await resolveAndValidateCityId(update.city_id, options);
+    }
+
+    if (update.area !== undefined) {
+        set.area = normalizeAddressTextInput(update.area);
+    }
+
+    if (update.address !== undefined) {
+        set.address = normalizeAddressTextInput(update.address);
     }
 
     const hasSet = Object.keys(set).length > 0;

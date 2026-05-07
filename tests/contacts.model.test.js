@@ -58,4 +58,68 @@ describe('contacts.model schema indexes', () => {
         const obj = doc.toObject();
         expect(Object.prototype.hasOwnProperty.call(obj, 'external_id')).toBe(false);
     });
+
+    describe('address memory fields', () => {
+        const paths = ContactsModel.schema.paths;
+
+        it('declares city_id as an optional ObjectId reference to destinations (default null, not required)', () => {
+            const cityIdPath = paths.city_id;
+            expect(cityIdPath).toBeTruthy();
+            expect(cityIdPath.instance).toBe('ObjectId');
+            expect(cityIdPath.options.ref).toBe('destinations');
+            expect(cityIdPath.options.required).toBeFalsy();
+            expect(cityIdPath.defaultValue).toBeNull();
+        });
+
+        it('declares area as an optional trimmed string (default null, not required)', () => {
+            const areaPath = paths.area;
+            expect(areaPath).toBeTruthy();
+            expect(areaPath.instance).toBe('String');
+            expect(areaPath.options.required).toBeFalsy();
+            expect(areaPath.options.trim).toBe(true);
+            expect(areaPath.defaultValue).toBeNull();
+        });
+
+        it('declares address as an optional trimmed string (default null, not required)', () => {
+            const addressPath = paths.address;
+            expect(addressPath).toBeTruthy();
+            expect(addressPath.instance).toBe('String');
+            expect(addressPath.options.required).toBeFalsy();
+            expect(addressPath.options.trim).toBe(true);
+            expect(addressPath.defaultValue).toBeNull();
+        });
+
+        it('does not require any address-memory field at construction time', () => {
+            const doc = new ContactsModel({
+                account_id: '507f1f77bcf86cd799439001',
+                name: 'Ali',
+                phone_number: '0991234567',
+            });
+
+            const error = doc.validateSync();
+            expect(error).toBeUndefined();
+        });
+
+        it('defaults city_id, area, and address to null when not provided', () => {
+            const doc = new ContactsModel({
+                account_id: '507f1f77bcf86cd799439001',
+                name: 'Ali',
+                phone_number: '0991234567',
+            });
+
+            expect(doc.city_id).toBeNull();
+            expect(doc.area).toBeNull();
+            expect(doc.address).toBeNull();
+        });
+
+        it('does not declare any uniqueness or partial index on the address-memory fields', () => {
+            const addressIndex = findIndex(
+                indexes,
+                (fields) => Object.prototype.hasOwnProperty.call(fields, 'address')
+                    || Object.prototype.hasOwnProperty.call(fields, 'area')
+                    || Object.prototype.hasOwnProperty.call(fields, 'city_id')
+            );
+            expect(addressIndex).toBeUndefined();
+        });
+    });
 });

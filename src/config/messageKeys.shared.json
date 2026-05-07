@@ -180,6 +180,7 @@
         "contactPayloadInvalid": "validation.contact_payload_invalid",
         "contactUpdateFieldNotAllowed": "validation.contact_update_field_not_allowed",
         "contactPhoneMismatch": "validation.contact_phone_mismatch",
+        "contactCityIdInvalid": "validation.contact_city_id_invalid",
         "shipmentSenderContactIdInvalid": "validation.shipment_sender_contact_id_invalid",
         "shipmentRecipientContactIdInvalid": "validation.shipment_recipient_contact_id_invalid",
         "shipmentSenderExternalIdInvalid": "validation.shipment_sender_external_id_invalid",

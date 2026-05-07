@@ -13,6 +13,7 @@ const ERROR_MESSAGE_KEY_MAP = {
     contact_external_id_mismatch: messageKeys.validation.contactExternalIdMismatch,
     contact_payload_invalid: messageKeys.validation.contactPayloadInvalid,
     contact_phone_mismatch: messageKeys.validation.contactPhoneMismatch,
+    contact_city_id_invalid: messageKeys.validation.contactCityIdInvalid,
 };
 
 function resolveErrorStatus(error) {
@@ -60,6 +61,9 @@ function formatContact(contact) {
         company_name: contact.company_name ?? null,
         external_id: contact.external_id ?? null,
         linked_user_id: contact.linked_user_id ?? null,
+        city_id: contact.city_id ?? null,
+        area: contact.area ?? null,
+        address: contact.address ?? null,
         is_deleted: contact.is_deleted,
         created_at: contact.created_at,
         updated_at: contact.updated_at,
@@ -69,7 +73,15 @@ function formatContact(contact) {
 async function createContact(req, res) {
     try {
         const account_id = req.account._id;
-        const { name, phone_number, company_name, external_id } = req.body;
+        const {
+            name,
+            phone_number,
+            company_name,
+            external_id,
+            city_id,
+            area,
+            address,
+        } = req.body;
 
         const contact = await contactsService.createContact({
             account_id,
@@ -77,6 +89,9 @@ async function createContact(req, res) {
             phone_number,
             company_name,
             external_id,
+            city_id,
+            area,
+            address,
         });
 
         return res.status(201).json({

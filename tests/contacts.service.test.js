@@ -13,19 +13,35 @@ jest.mock('../src/modules/users/users.repository', () => ({
     findByPhoneNumber: jest.fn(),
 }));
 
+jest.mock('../src/modules/destinations/destinations.repository', () => ({
+    findById: jest.fn(),
+}));
+
 const contactsService = require('../src/modules/contacts/contacts.service');
 const contactsRepository = require('../src/modules/contacts/contacts.repository');
 const usersRepository = require('../src/modules/users/users.repository');
+const destinationsRepository = require('../src/modules/destinations/destinations.repository');
 
 const ACCOUNT_A = '507f1f77bcf86cd799439001';
 const ACCOUNT_B = '507f1f77bcf86cd799439002';
 const CONTACT_ID = '507f1f77bcf86cd799439010';
 const OTHER_CONTACT_ID = '507f1f77bcf86cd799439011';
 const USER_ID = '507f1f77bcf86cd799439020';
+const CITY_ID = '507f1f77bcf86cd799439030';
+const OTHER_CITY_ID = '507f1f77bcf86cd799439031';
 
 const NORMALIZED_PHONE = '+963991234567';
 const RAW_PHONE_LOCAL = '0991234567';
 const NORMALIZED_PHONE_2 = '+963991111111';
+
+function mockActiveCity(id = CITY_ID) {
+    destinationsRepository.findById.mockImplementation(async (cityId) => {
+        if (String(cityId) === String(id)) {
+            return { _id: id, type: 'city', is_active: true };
+        }
+        return null;
+    });
+}
 
 describe('contacts.service', () => {
     beforeEach(() => {
@@ -43,6 +59,7 @@ describe('contacts.service', () => {
         contactsRepository.findActiveByAccount.mockResolvedValue([]);
         contactsRepository.findById.mockResolvedValue(null);
         usersRepository.findByPhoneNumber.mockResolvedValue(null);
+        destinationsRepository.findById.mockResolvedValue(null);
     });
 
     describe('createContact', () => {
@@ -301,6 +318,179 @@ describe('contacts.service', () => {
                     NORMALIZED_PHONE,
                     expect.objectContaining({ session })
                 );
+            });
+        });
+
+        describe('address memory', () => {
+            it('omits city_id, area, and address from the create payload when the caller does not provide them', async () => {
+                await contactsService.createContact({
+                    account_id: ACCOUNT_A,
+                    name: 'Ali',
+                    phone_number: RAW_PHONE_LOCAL,
+                });
+
+                const data = contactsRepository.createContact.mock.calls[0][0];
+                expect(Object.prototype.hasOwnProperty.call(data, 'city_id')).toBe(false);
+                expect(Object.prototype.hasOwnProperty.call(data, 'area')).toBe(false);
+                expect(Object.prototype.hasOwnProperty.call(data, 'address')).toBe(false);
+                // The destinations lookup must be skipped entirely when city_id is absent.
+                expect(destinationsRepository.findById).not.toHaveBeenCalled();
+            });
+
+            it('persists trimmed area, address, and a validated city_id', async () => {
+                mockActiveCity();
+
+                await contactsService.createContact({
+                    account_id: ACCOUNT_A,
+                    name: 'Ali',
+                    phone_number: RAW_PHONE_LOCAL,
+                    city_id: CITY_ID,
+                    area: '  Mezzeh  ',
+                    address: '  Building 5, Apt 3  ',
+                });
+
+                expect(destinationsRepository.findById).toHaveBeenCalledWith(CITY_ID);
+                expect(contactsRepository.createContact).toHaveBeenCalledWith(
+                    expect.objectContaining({
+                        city_id: CITY_ID,
+                        area: 'Mezzeh',
+                        address: 'Building 5, Apt 3',
+                    }),
+                    expect.any(Object)
+                );
+            });
+
+            it('rejects when city_id does not resolve to any destination', async () => {
+                destinationsRepository.findById.mockResolvedValue(null);
+
+                await expect(
+                    contactsService.createContact({
+                        account_id: ACCOUNT_A,
+                        name: 'Ali',
+                        phone_number: RAW_PHONE_LOCAL,
+                        city_id: CITY_ID,
+                    })
+                ).rejects.toThrow('contact_city_id_invalid');
+                expect(contactsRepository.createContact).not.toHaveBeenCalled();
+            });
+
+            it('rejects when city_id resolves to a destination whose type is not city', async () => {
+                destinationsRepository.findById.mockResolvedValue({
+                    _id: CITY_ID,
+                    type: 'governorate',
+                    is_active: true,
+                });
+
+                await expect(
+                    contactsService.createContact({
+                        account_id: ACCOUNT_A,
+                        name: 'Ali',
+                        phone_number: RAW_PHONE_LOCAL,
+                        city_id: CITY_ID,
+                    })
+                ).rejects.toThrow('contact_city_id_invalid');
+                expect(contactsRepository.createContact).not.toHaveBeenCalled();
+            });
+
+            it('rejects when city_id resolves to an inactive city', async () => {
+                destinationsRepository.findById.mockResolvedValue({
+                    _id: CITY_ID,
+                    type: 'city',
+                    is_active: false,
+                });
+
+                await expect(
+                    contactsService.createContact({
+                        account_id: ACCOUNT_A,
+                        name: 'Ali',
+                        phone_number: RAW_PHONE_LOCAL,
+                        city_id: CITY_ID,
+                    })
+                ).rejects.toThrow('contact_city_id_invalid');
+                expect(contactsRepository.createContact).not.toHaveBeenCalled();
+            });
+
+            it('writes city_id: null on create when the caller explicitly passes null', async () => {
+                await contactsService.createContact({
+                    account_id: ACCOUNT_A,
+                    name: 'Ali',
+                    phone_number: RAW_PHONE_LOCAL,
+                    city_id: null,
+                    area: null,
+                    address: null,
+                });
+
+                // Explicit nulls flow through; no destinations lookup is performed.
+                expect(destinationsRepository.findById).not.toHaveBeenCalled();
+                const data = contactsRepository.createContact.mock.calls[0][0];
+                expect(data.city_id).toBeNull();
+                expect(data.area).toBeNull();
+                expect(data.address).toBeNull();
+            });
+
+            it('persists address memory on restore from soft-deleted when the new submission carries it', async () => {
+                mockActiveCity();
+                contactsRepository.findByAccountAndPhone.mockResolvedValue({
+                    _id: CONTACT_ID,
+                    account_id: ACCOUNT_A,
+                    phone_number: NORMALIZED_PHONE,
+                    is_deleted: true,
+                    name: 'Old',
+                    city_id: null,
+                    area: null,
+                    address: null,
+                });
+
+                await contactsService.createContact({
+                    account_id: ACCOUNT_A,
+                    name: 'New Name',
+                    phone_number: RAW_PHONE_LOCAL,
+                    city_id: CITY_ID,
+                    area: 'Mezzeh',
+                    address: 'Bldg 5',
+                });
+
+                expect(contactsRepository.createContact).not.toHaveBeenCalled();
+                expect(contactsRepository.updateById).toHaveBeenCalledWith(
+                    CONTACT_ID,
+                    expect.objectContaining({
+                        $set: expect.objectContaining({
+                            is_deleted: false,
+                            name: 'New Name',
+                            city_id: CITY_ID,
+                            area: 'Mezzeh',
+                            address: 'Bldg 5',
+                        }),
+                    }),
+                    expect.any(Object)
+                );
+            });
+
+            it('does NOT touch existing city_id / area / address on restore when the new submission omits them', async () => {
+                contactsRepository.findByAccountAndPhone.mockResolvedValue({
+                    _id: CONTACT_ID,
+                    account_id: ACCOUNT_A,
+                    phone_number: NORMALIZED_PHONE,
+                    is_deleted: true,
+                    name: 'Old',
+                    city_id: OTHER_CITY_ID,
+                    area: 'Old Area',
+                    address: 'Old Address',
+                });
+
+                await contactsService.createContact({
+                    account_id: ACCOUNT_A,
+                    name: 'New Name',
+                    phone_number: RAW_PHONE_LOCAL,
+                });
+
+                const update = contactsRepository.updateById.mock.calls[0][1];
+                const set = update.$set || {};
+                expect(Object.prototype.hasOwnProperty.call(set, 'city_id')).toBe(false);
+                expect(Object.prototype.hasOwnProperty.call(set, 'area')).toBe(false);
+                expect(Object.prototype.hasOwnProperty.call(set, 'address')).toBe(false);
+                // The destinations lookup must not run for an absent city_id.
+                expect(destinationsRepository.findById).not.toHaveBeenCalled();
             });
         });
     });
@@ -576,6 +766,147 @@ describe('contacts.service', () => {
                         update: { phone_number: '0991111111' },
                     })
                 ).rejects.toThrow('contact_duplicate_phone');
+            });
+        });
+
+        describe('address memory edits', () => {
+            beforeEach(() => {
+                contactsRepository.findById.mockResolvedValue({
+                    _id: CONTACT_ID,
+                    account_id: ACCOUNT_A,
+                    phone_number: NORMALIZED_PHONE,
+                    is_deleted: false,
+                    city_id: null,
+                    area: null,
+                    address: null,
+                });
+            });
+
+            it('persists trimmed area, address, and a validated city_id on edit', async () => {
+                mockActiveCity();
+
+                await contactsService.updateContact({
+                    id: CONTACT_ID,
+                    account_id: ACCOUNT_A,
+                    update: {
+                        city_id: CITY_ID,
+                        area: '  Mezzeh  ',
+                        address: '  Bldg 5  ',
+                    },
+                });
+
+                expect(destinationsRepository.findById).toHaveBeenCalledWith(CITY_ID);
+                expect(contactsRepository.updateById).toHaveBeenCalledWith(
+                    CONTACT_ID,
+                    {
+                        $set: {
+                            city_id: CITY_ID,
+                            area: 'Mezzeh',
+                            address: 'Bldg 5',
+                        },
+                    },
+                    expect.any(Object)
+                );
+            });
+
+            it('clears city_id, area, and address when the caller passes null', async () => {
+                await contactsService.updateContact({
+                    id: CONTACT_ID,
+                    account_id: ACCOUNT_A,
+                    update: {
+                        city_id: null,
+                        area: null,
+                        address: null,
+                    },
+                });
+
+                expect(destinationsRepository.findById).not.toHaveBeenCalled();
+                expect(contactsRepository.updateById).toHaveBeenCalledWith(
+                    CONTACT_ID,
+                    {
+                        $set: {
+                            city_id: null,
+                            area: null,
+                            address: null,
+                        },
+                    },
+                    expect.any(Object)
+                );
+            });
+
+            it('rejects edit when city_id does not resolve to any destination', async () => {
+                destinationsRepository.findById.mockResolvedValue(null);
+
+                await expect(
+                    contactsService.updateContact({
+                        id: CONTACT_ID,
+                        account_id: ACCOUNT_A,
+                        update: { city_id: CITY_ID },
+                    })
+                ).rejects.toThrow('contact_city_id_invalid');
+                expect(contactsRepository.updateById).not.toHaveBeenCalled();
+            });
+
+            it('rejects edit when city_id resolves to a non-city destination', async () => {
+                destinationsRepository.findById.mockResolvedValue({
+                    _id: CITY_ID,
+                    type: 'neighborhood',
+                    is_active: true,
+                });
+
+                await expect(
+                    contactsService.updateContact({
+                        id: CONTACT_ID,
+                        account_id: ACCOUNT_A,
+                        update: { city_id: CITY_ID },
+                    })
+                ).rejects.toThrow('contact_city_id_invalid');
+            });
+
+            it('rejects edit when city_id resolves to an inactive city', async () => {
+                destinationsRepository.findById.mockResolvedValue({
+                    _id: CITY_ID,
+                    type: 'city',
+                    is_active: false,
+                });
+
+                await expect(
+                    contactsService.updateContact({
+                        id: CONTACT_ID,
+                        account_id: ACCOUNT_A,
+                        update: { city_id: CITY_ID },
+                    })
+                ).rejects.toThrow('contact_city_id_invalid');
+            });
+
+            it('does not touch address-memory fields the caller did not include', async () => {
+                await contactsService.updateContact({
+                    id: CONTACT_ID,
+                    account_id: ACCOUNT_A,
+                    update: { name: 'Renamed' },
+                });
+
+                expect(destinationsRepository.findById).not.toHaveBeenCalled();
+                const update = contactsRepository.updateById.mock.calls[0][1];
+                const set = update.$set || {};
+                expect(Object.prototype.hasOwnProperty.call(set, 'city_id')).toBe(false);
+                expect(Object.prototype.hasOwnProperty.call(set, 'area')).toBe(false);
+                expect(Object.prototype.hasOwnProperty.call(set, 'address')).toBe(false);
+                expect(set.name).toBe('Renamed');
+            });
+
+            it('allows empty strings on area and address (treated as the trimmed value, not null)', async () => {
+                await contactsService.updateContact({
+                    id: CONTACT_ID,
+                    account_id: ACCOUNT_A,
+                    update: { area: '   ', address: '' },
+                });
+
+                expect(contactsRepository.updateById).toHaveBeenCalledWith(
+                    CONTACT_ID,
+                    { $set: { area: '', address: '' } },
+                    expect.any(Object)
+                );
             });
         });
     });

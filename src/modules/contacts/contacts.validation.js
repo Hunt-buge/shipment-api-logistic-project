@@ -7,6 +7,9 @@ const ALLOWED_UPDATE_FIELDS = new Set([
     'phone_number',
     'company_name',
     'external_id',
+    'city_id',
+    'area',
+    'address',
 ]);
 
 function normalizeAndValidatePhone(value) {
@@ -30,6 +33,16 @@ const createContactValidation = [
 
     body('company_name').optional({ nullable: true }).isString().trim(),
     body('external_id').optional({ nullable: true }).isString().trim(),
+
+    // Optional address memory. city_id is checked for shape here; existence /
+    // active / type=='city' is enforced in the service against the destinations
+    // repository (same source of truth as shipment create).
+    body('city_id')
+        .optional({ nullable: true })
+        .isMongoId()
+        .withMessage(messageKeys.validation.contactCityIdInvalid),
+    body('area').optional({ nullable: true }).isString().trim(),
+    body('address').optional({ nullable: true }).isString().trim(),
 ];
 
 const listContactsValidation = [
@@ -74,6 +87,13 @@ const updateContactValidation = [
 
     body('company_name').optional({ nullable: true }).isString().trim(),
     body('external_id').optional({ nullable: true }).isString().trim(),
+
+    body('city_id')
+        .optional({ nullable: true })
+        .isMongoId()
+        .withMessage(messageKeys.validation.contactCityIdInvalid),
+    body('area').optional({ nullable: true }).isString().trim(),
+    body('address').optional({ nullable: true }).isString().trim(),
 ];
 
 const contactIdValidation = [
