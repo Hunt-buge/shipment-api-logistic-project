@@ -37,6 +37,10 @@ async function countActiveByAccountId(account_id) {
     return await LocationsModel.countDocuments({ account_id, is_active: true });
 }
 
+async function findActiveByAccountId(account_id) {
+    return await LocationsModel.find({ account_id, is_active: true }).sort({ name: 1 });
+}
+
 async function countByAccountId(account_id) {
     return await LocationsModel.countDocuments({ account_id });
 }
@@ -53,6 +57,7 @@ module.exports = {
     findAll,
     findByAccountAndName,
     countActiveByAccountId,
+    findActiveByAccountId,
     countByAccountId,
     updateById,
 };
