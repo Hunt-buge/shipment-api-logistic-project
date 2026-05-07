@@ -293,11 +293,10 @@ const shipmentsSchema = new mongoose.Schema(
             enum: DELIVERY_TYPES,
             required: true,
         },
-        // Customer-facing intake behavior. Required at the validation
-        // layer for customer-created shipments only. Logistics-created
-        // shipments persist null because the logistics account is
-        // already creating/owning/operating the shipment and does not
-        // hand it into the network. Allow null at the schema level.
+        // Customer-facing intake behavior for customer network handoff.
+        // Private-fleet customer shipments and logistics-created
+        // shipments persist null because no external carrier handoff is
+        // being modeled at create time. Allow null at the schema level.
         handover_method: {
             type: String,
             enum: [...HANDOVER_METHODS, null],

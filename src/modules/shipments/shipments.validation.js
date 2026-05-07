@@ -202,12 +202,16 @@ const createShipmentValidation = [
         .exists({ values: 'falsy' }).withMessage('validation.delivery_type_invalid')
         .bail()
         .isIn(DELIVERY_TYPES).withMessage('validation.delivery_type_invalid'),
-    // handover_method is customer-facing intake behavior. Required for
-    // customer-created shipments only. Logistics-created shipments must
+    // handover_method is customer-facing intake behavior for customer
+    // network handoff only. Private-fleet customer shipments do not hand
+    // the parcel to another carrier, and logistics-created shipments must
     // not be forced to send a fake `request_pickup` / `drop_off`; the
-    // service layer normalizes any logistics-supplied value to null.
+    // service layer normalizes non-applicable values to null.
     body('handover_method')
-        .if((value, { req }) => String(req.account?.account_type || '') === 'customer')
+        .if((value, { req }) => (
+            String(req.account?.account_type || '') === 'customer'
+            && String(req.body?.fulfillment_type || '') !== 'private'
+        ))
         .exists({ values: 'falsy' }).withMessage(messageKeys.validation.shipmentHandoverMethodInvalid)
         .bail()
         .isIn(HANDOVER_METHODS).withMessage(messageKeys.validation.shipmentHandoverMethodInvalid),

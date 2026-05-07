@@ -260,10 +260,10 @@ describe('createShipment — explicit-routing-required (no hidden operator defau
         expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
     });
 
-    it('rejects a customer + network + request_pickup with neither route_chain nor partner_id (no operator-default fallback)', async () => {
+    it('rejects a customer + network + drop_off with neither route_chain nor partner_id (no operator-default fallback)', async () => {
         await expect(
             shipmentsService.createShipment(
-                customerPayload({ handover_method: 'request_pickup' }),
+                customerPayload({ handover_method: 'drop_off' }),
                 {
                     created_by: CREATED_BY_USER_ID,
                     account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
@@ -281,7 +281,7 @@ describe('createShipment — explicit-routing-required (no hidden operator defau
         // resolver. After Phase 2 it must never be called from create.
         await shipmentsService.createShipment(
             customerPayload({
-                handover_method: 'request_pickup',
+                handover_method: 'drop_off',
                 route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] },
             }),
             {
@@ -735,8 +735,8 @@ describe('createShipment — delivery_type required at service level', () => {
     });
 });
 
-describe('createShipment — customer handover_method required at service level', () => {
-    it('rejects a customer create when handover_method is missing (defensive)', async () => {
+describe('createShipment — customer network handover_method required at service level', () => {
+    it('rejects a customer network create when handover_method is missing (defensive)', async () => {
         const payload = customerPayload({ partner_id: PARTNER_ID });
         delete payload.handover_method;
         await expect(
@@ -748,7 +748,7 @@ describe('createShipment — customer handover_method required at service level'
         expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
     });
 
-    it('rejects a customer create when handover_method is an unsupported enum value', async () => {
+    it('rejects a customer network create when handover_method is an unsupported enum value', async () => {
         await expect(
             shipmentsService.createShipment(
                 customerPayload({ handover_method: 'teleport', partner_id: PARTNER_ID }),
@@ -758,6 +758,115 @@ describe('createShipment — customer handover_method required at service level'
                 }
             )
         ).rejects.toThrow('shipment_handover_method_required');
+    });
+
+    it('persists handover_method as null for customer private fulfillment when omitted', async () => {
+        const payload = customerPayload({ fulfillment_type: 'private' });
+        delete payload.handover_method;
+
+        await shipmentsService.createShipment(payload, {
+            created_by: CREATED_BY_USER_ID,
+            account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+        });
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.fulfillment_type).toBe('private');
+        expect(persisted.handover_method).toBeNull();
+    });
+
+    it('normalizes customer private handover_method to null if a direct caller supplies one', async () => {
+        await shipmentsService.createShipment(
+            customerPayload({ fulfillment_type: 'private', handover_method: 'drop_off' }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+            }
+        );
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.fulfillment_type).toBe('private');
+        expect(persisted.handover_method).toBeNull();
+    });
+});
+
+// Customer sender-forbidden guard runs for EVERY customer create —
+// private and network — and rejects before origin-location resolution
+// runs. The fix moved the guard out of the customer-network-only
+// handover block so a private direct service caller can no longer
+// sneak `sender` past the validator.
+describe('createShipment — customer sender-forbidden guard runs for every customer create', () => {
+    it('rejects a customer PRIVATE create with a supplied sender BEFORE the origin-location resolver runs', async () => {
+        const payload = customerPayload({ fulfillment_type: 'private' });
+        delete payload.handover_method;
+        // Sneak a `sender` onto the payload — must be rejected.
+        payload.sender = { name: 'Spoof', phone: '+963900000099' };
+
+        await expect(
+            shipmentsService.createShipment(payload, {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+            })
+        ).rejects.toThrow('shipment_sender_forbidden_for_account_origin');
+
+        // Hard contract: the guard must short-circuit before the
+        // origin-location resolver even looks up the active customer
+        // location, and before any persistence runs. Otherwise a
+        // missing/ambiguous origin location would mask the sender error.
+        expect(locationsRepository.findActiveByAccountId).not.toHaveBeenCalled();
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('rejects a customer PRIVATE create where `sender` is explicitly null (presence, not truthiness)', async () => {
+        const payload = customerPayload({ fulfillment_type: 'private' });
+        delete payload.handover_method;
+        // `sender: null` is presence — same spoof shape, must be rejected.
+        payload.sender = null;
+
+        await expect(
+            shipmentsService.createShipment(payload, {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+            })
+        ).rejects.toThrow('shipment_sender_forbidden_for_account_origin');
+
+        expect(locationsRepository.findActiveByAccountId).not.toHaveBeenCalled();
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('rejects a customer NETWORK create with a supplied sender (existing contract, still enforced)', async () => {
+        const payload = customerPayload({
+            fulfillment_type: 'network',
+            handover_method: 'drop_off',
+            partner_id: PARTNER_ID,
+        });
+        payload.sender = { name: 'Spoof', phone: '+963900000099' };
+
+        await expect(
+            shipmentsService.createShipment(payload, {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+            })
+        ).rejects.toThrow('shipment_sender_forbidden_for_account_origin');
+
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('does NOT reject a logistics create that submits sender (sender remains required for logistics)', async () => {
+        await shipmentsService.createShipment(
+            basePayload({
+                fulfillment_type: 'network',
+                handover_method: undefined,
+                partner_id: PARTNER_ID,
+            }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics' },
+                membership: buildLogisticsMembership(),
+            }
+        );
+        // Logistics path must persist normally — the customer guard
+        // must not bleed across account types.
+        expect(shipmentsRepository.createShipment).toHaveBeenCalledTimes(1);
     });
 });
 
@@ -1300,7 +1409,7 @@ describe('createShipment — Slice 2 customer-create contract', () => {
     it('still throws shipment_routing_required for customer + network with neither route_chain nor partner_id', async () => {
         await expect(
             shipmentsService.createShipment(
-                customerPayload({ fulfillment_type: 'network', handover_method: 'request_pickup' }),
+                customerPayload({ fulfillment_type: 'network', handover_method: 'drop_off' }),
                 {
                     created_by: CREATED_BY_USER_ID,
                     account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer', name: 'Acme Co' },

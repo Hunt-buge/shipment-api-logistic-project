@@ -724,14 +724,16 @@ describe('shipments.service.createShipment customer-origin contact integration',
     let session;
 
     function customerBuildPayload(overrides = {}) {
-        // Customer create requires handover_method (the logistics-shaped
-        // parent buildPayload omits it). delete `sender` because customer
+        // Customer private creators must NOT send handover_method — that
+        // field only applies to customer network creators. The
+        // logistics-shaped parent `buildPayload` does not include it,
+        // and this helper defaults to private fulfillment, so the
+        // payload omits it by default. delete `sender` because customer
         // accounts must not submit sender, and `from_city_id` because
         // customer create derives it from the origin-location resolver.
-        // Default to private fulfillment so customer tests don't depend
-        // on partner / route_chain mocks for the routing path.
+        // Network-shaped customer tests can pass `fulfillment_type:
+        // 'network'` + `handover_method: 'drop_off'` via `overrides`.
         const payload = buildPayload({
-            handover_method: 'drop_off',
             fulfillment_type: 'private',
             ...overrides,
         });

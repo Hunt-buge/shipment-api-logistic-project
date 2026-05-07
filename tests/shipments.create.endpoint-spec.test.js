@@ -83,7 +83,6 @@ function buildPayload(overrides = {}) {
         delivery_type: 'to_address',
         // `area` is validator-required for to_address delivery_type.
         area: 'Mezzeh',
-        handover_method: 'drop_off',
         package_type_id: '507f1f77bcf86cd799439022',
         package_count: 1,
         is_cod: false,
@@ -117,7 +116,7 @@ function buildShipmentResponseFixture(overrides = {}) {
         from_city_id: '507f1f77bcf86cd799439020',
         to_city_id: '507f1f77bcf86cd799439021',
         delivery_type: 'to_address',
-        handover_method: 'drop_off',
+        handover_method: null,
         pickup_location_id: null,
         package_type_id: '507f1f77bcf86cd799439022',
         package_count: 1,
@@ -193,7 +192,7 @@ describe('POST /shipments — customer + network (routing required)', () => {
         shipmentsService.createShipment.mockRejectedValueOnce(new Error('shipment_routing_required'));
         const response = await request(app)
             .post('/shipments')
-            .send(buildPayload({ fulfillment_type: 'network', handover_method: 'request_pickup' }));
+            .send(buildPayload({ fulfillment_type: 'network', handover_method: 'drop_off' }));
 
         expect(response.status).toBe(400);
         expect(firstErrorMessageKey(response.body)).toBe('validation.shipment_routing_required');
@@ -210,7 +209,7 @@ describe('POST /shipments — customer + network (routing required)', () => {
             .post('/shipments')
             .send(buildPayload({
                 fulfillment_type: 'network',
-                handover_method: 'request_pickup',
+                handover_method: 'drop_off',
                 route_chain: {
                     hops: [{ index: 0, account_id: HOP_ACCOUNT_ID, status: 'pending' }],
                 },
@@ -234,7 +233,7 @@ describe('POST /shipments — customer + network (routing required)', () => {
             .post('/shipments')
             .send(buildPayload({
                 fulfillment_type: 'network',
-                handover_method: 'request_pickup',
+                handover_method: 'drop_off',
                 partner_id: PARTNER_ID,
             }));
 
@@ -257,7 +256,7 @@ describe('POST /shipments — customer + network (routing required)', () => {
             .post('/shipments')
             .send(buildPayload({
                 fulfillment_type: 'network',
-                handover_method: 'request_pickup',
+                handover_method: 'drop_off',
                 partner_id: PARTNER_ID,
                 route_chain: {
                     hops: [{ index: 0, account_id: HOP_ACCOUNT_ID, status: 'pending' }],
@@ -273,7 +272,7 @@ describe('POST /shipments — customer + network (routing required)', () => {
             .post('/shipments')
             .send(buildPayload({
                 fulfillment_type: 'network',
-                handover_method: 'request_pickup',
+                handover_method: 'drop_off',
                 partner_id: PARTNER_ID,
                 route_chain: {
                     hops: [{ index: 0, account_id: HOP_ACCOUNT_ID, status: 'pending' }],
@@ -290,7 +289,7 @@ describe('POST /shipments — customer + network (routing required)', () => {
             .post('/shipments')
             .send(buildPayload({
                 fulfillment_type: 'network',
-                handover_method: 'request_pickup',
+                handover_method: 'drop_off',
                 delivery_type: 'pickup_location',
                 area: undefined,
                 partner_id: PARTNER_ID,
@@ -300,6 +299,45 @@ describe('POST /shipments — customer + network (routing required)', () => {
         expect(response.status).toBe(400);
         expect(firstErrorMessageKey(response.body))
             .toBe('validation.shipment_pickup_location_local_partner_forbidden');
+    });
+});
+
+// Customer network handover_method is required at the wire layer:
+// the validator rejects an omitted value with
+// `validation.shipment_handover_method_invalid` BEFORE the controller
+// reaches the service, so `shipmentsService.createShipment` never runs.
+describe('POST /shipments — customer + network handover_method validator', () => {
+    it('rejects a customer + network payload that omits handover_method even when routing is valid', async () => {
+        const response = await request(app)
+            .post('/shipments')
+            .send(buildPayload({
+                fulfillment_type: 'network',
+                // handover_method intentionally omitted
+                partner_id: PARTNER_ID,
+            }));
+
+        expect(response.status).toBe(400);
+        expect(firstErrorMessageKey(response.body)).toBe(
+            'validation.shipment_handover_method_invalid',
+        );
+        // Wire-layer guard: the service must not be reached.
+        expect(shipmentsService.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('rejects a customer + network payload whose handover_method is an unsupported enum value', async () => {
+        const response = await request(app)
+            .post('/shipments')
+            .send(buildPayload({
+                fulfillment_type: 'network',
+                handover_method: 'teleport',
+                partner_id: PARTNER_ID,
+            }));
+
+        expect(response.status).toBe(400);
+        expect(firstErrorMessageKey(response.body)).toBe(
+            'validation.shipment_handover_method_invalid',
+        );
+        expect(shipmentsService.createShipment).not.toHaveBeenCalled();
     });
 });
 
@@ -361,7 +399,7 @@ describe('POST /shipments — service-side route_chain hop / partner errors map 
             .post('/shipments')
             .send(buildPayload({
                 fulfillment_type: 'network',
-                handover_method: 'request_pickup',
+                handover_method: 'drop_off',
                 route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_ID, status: 'pending' }] },
             }));
 

@@ -40,9 +40,9 @@ Current shipment create behavior is not customer-create ready:
   with a typed setup error when the derived customer location has no valid phone.
 
 Logistics create remains unchanged. In particular, logistics handover remains
-normalized away by the existing validation/service split: `handover_method` is
-required only for customer accounts in `createShipmentValidation`, and logistics
-persistence stores it as `null` in the create service.
+normalized away by the existing validation/service split. `handover_method` is
+required only for customer network shipments; customer private shipments omit it
+and persist `null`, and logistics persistence also stores it as `null`.
 
 ## 3. Core Rules
 
@@ -131,8 +131,9 @@ Update `createShipmentValidation` so sender validation follows account type:
   `shipment_sender_forbidden_for_account_origin`.
 
 This mirrors the existing account-type-aware pattern already used for
-`handover_method`, but with the opposite shape: customer handover is required,
-customer sender is forbidden.
+`handover_method`, but with the opposite shape: customer network handover is
+required, customer private handover is not applicable, and customer sender is
+forbidden.
 
 ### 5.2 Customer origin resolver
 
@@ -184,7 +185,7 @@ The customer portal should submit:
 - `cod_amount`
 - optional `reference_number`
 - `fulfillment_type`
-- `handover_method`
+- `handover_method` only when `fulfillment_type === "network"`
 - optional `partner_id`
 - optional `route_chain`
 
@@ -220,8 +221,8 @@ Customer UI delivery method maps to backend fulfillment:
 
 | UI option | Backend fields |
 | --- | --- |
-| `Private Fleet` | `fulfillment_type: "private"`, `handover_method: "drop_off"`, no required partner or route chain |
-| `Ship with Carrier` | `fulfillment_type: "network"`, `handover_method: "request_pickup"`, selected partner required |
+| `Private Fleet` | `fulfillment_type: "private"`, no `handover_method`, no required partner or route chain |
+| `Ship with Carrier` | `fulfillment_type: "network"`, `handover_method: "drop_off"` for v1, selected partner required |
 
 For `Ship with Carrier`:
 
@@ -229,6 +230,9 @@ For `Ship with Carrier`:
   `route_chain` hop for `partner.linked_account_id`;
 - local/off-platform partner sends `partner_id` only;
 - backend still validates partner/account/routing integrity.
+- `request_pickup` is intentionally not the customer portal default in v1. It
+  has backend lifecycle meaning for pickup/claim flows and should only be sent
+  when the product explicitly supports carrier pickup from the origin.
 
 ### 5.6 Recipient contact refresh
 
@@ -423,8 +427,9 @@ Portal tests:
 - external ID lookup fires only after 4 trimmed characters;
 - contact match pre-fills recipient destination, area, and address;
 - destination comes from contact/user input, not customer account location;
-- Private Fleet payload maps to private fulfillment;
-- Ship with Carrier payload maps to network fulfillment and selected partner;
+- Private Fleet payload maps to private fulfillment with no handover method;
+- Ship with Carrier payload maps to network fulfillment, drop-off handover, and
+  selected partner;
 - review screen displays backend-derived sender/origin and recipient destination
   correctly.
 

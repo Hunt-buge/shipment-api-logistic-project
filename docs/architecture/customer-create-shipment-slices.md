@@ -167,8 +167,8 @@ full UX submission path yet.
   - lifecycle projection fields.
 - Model v1 delivery type as `to_address` only.
 - Model delivery method mapping:
-  - Private Fleet -> `fulfillment_type: "private"`, `handover_method: "drop_off"`
-  - Ship with Carrier -> `fulfillment_type: "network"`, `handover_method: "request_pickup"`
+  - Private Fleet -> `fulfillment_type: "private"`, no `handover_method`
+  - Ship with Carrier -> `fulfillment_type: "network"`, `handover_method: "drop_off"`
 - Add setup-state loading for the active account origin location if needed for
   portal blocking/copy, but backend remains authoritative.
 

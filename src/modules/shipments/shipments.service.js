@@ -756,33 +756,45 @@ async function createShipment(payload, { created_by, account, membership }) {
         throw new Error('shipment_delivery_type_required');
     }
 
+    // Customer sender contract (Slice 2 of the customer-create plan):
+    // customer accounts must NEVER submit `sender`, regardless of
+    // fulfillment_type. The backend derives the sender snapshot from
+    // the active account origin location. The route validator rejects
+    // this at the wire layer; this is the defensive service-level
+    // guard for direct service callers (internal flows / tests) so the
+    // contract is identical at both entry points. Review fix (P2):
+    // reject any presence of the `sender` property on the payload —
+    // including `sender: null` — because "key absent" is the only
+    // acceptable shape. A null value is just as spoof-attempting as an
+    // object. Runs BEFORE `resolveCreateShipmentContext(...)` so a
+    // supplied sender on a private customer create is rejected before
+    // the origin-location resolver runs.
+    const isCustomerCreate = String(account?.account_type || '') === 'customer';
+    if (
+        isCustomerCreate
+        && Object.prototype.hasOwnProperty.call(effectivePayload, 'sender')
+    ) {
+        throw new Error('shipment_sender_forbidden_for_account_origin');
+    }
+
     // handover_method rules (V3):
-    //   * customer creator → required AND must be a valid enum value
-    //     (request_pickup | drop_off). Missing or out-of-enum throws.
+    //   * customer network creator → required AND must be a valid enum
+    //     value (request_pickup | drop_off). Missing or out-of-enum
+    //     throws.
+    //   * customer private creator → not applicable. Persist null.
     //   * non-customer creator (logistics, operator) → field is ignored
     //     entirely. We do NOT validate it. The persist site below
     //     normalizes whatever was sent to null. This prevents a
     //     logistics-supplied "request_pickup" from being treated as
     //     intake/lifecycle state.
-    if (String(account?.account_type || '') === 'customer') {
+    const isCustomerNetworkCreate =
+        isCustomerCreate && effectivePayload.fulfillment_type !== 'private';
+    if (isCustomerNetworkCreate) {
         if (
             !effectivePayload.handover_method
             || !CREATE_HANDOVER_METHODS.includes(effectivePayload.handover_method)
         ) {
             throw new Error('shipment_handover_method_required');
-        }
-
-        // Slice 2 of the customer-create plan: customer accounts must not
-        // submit `sender` — the backend derives it from the active account
-        // origin location. The route validator rejects this at the wire
-        // layer; this is the defensive service-level guard for direct
-        // service callers (internal flows / tests) so the contract is
-        // identical at both entry points. Review fix (P2): reject any
-        // presence of the `sender` property on the payload — including
-        // `sender: null` — because "key absent" is the only acceptable
-        // shape. A null value is just as spoof-attempting as an object.
-        if (Object.prototype.hasOwnProperty.call(effectivePayload, 'sender')) {
-            throw new Error('shipment_sender_forbidden_for_account_origin');
         }
     }
 
@@ -944,12 +956,12 @@ async function createShipment(payload, { created_by, account, membership }) {
                             to_city_id: effectivePayload.to_city_id,
                             delivery_type: effectivePayload.delivery_type,
                             // V3: handover_method is customer-facing
-                            // intake behavior. Persist the validated
-                            // value for customer-created shipments;
-                            // normalize to null for any other account
-                            // type (logistics, operator) regardless of
-                            // what the client sent.
+                            // intake behavior for customer network
+                            // handoff only. Private-fleet customer
+                            // shipments and non-customer shipments
+                            // persist null regardless of client input.
                             handover_method: String(account?.account_type || '') === 'customer'
+                                && context.fulfillment_type !== 'private'
                                 ? effectivePayload.handover_method
                                 : null,
                             // pickup_location_id is a concrete optional
