@@ -212,6 +212,74 @@ async function resolveActiveMemberDefaultLocationDestinationId({ membership, acc
     return String(destination._id);
 }
 
+// Slice 1 of the customer-create plan: foundation for the customer-origin
+// shipment-create resolver. Given the active customer account, find the
+// single usable active origin location, validate its destination and
+// phone, and return the derived `from_city_id` plus the sender snapshot
+// the create path will eventually persist.
+//
+// Rules (mirrors the customer-create plan):
+//   1. Account has exactly one active origin location, otherwise
+//      `shipment_origin_location_required` (zero) or
+//      `shipment_origin_location_ambiguous` (more than one).
+//   2. Location.destination_id resolves to an active destination of
+//      type `city`, otherwise `shipment_origin_location_destination_invalid`.
+//   3. Location.phone_number normalizes to a valid phone, otherwise
+//      `shipment_origin_location_phone_required`.
+//
+// Slice 1 does not wire this resolver into the main create path; that
+// is Slice 2 work. It is exported from `module.exports` so focused
+// tests can drive it directly without exercising the full create
+// pipeline.
+async function resolveCustomerOriginLocationContext({ account }) {
+    if (!account || !account._id) {
+        throw new Error('shipment_origin_location_required');
+    }
+
+    const activeLocations = await locationsRepository.findActiveByAccountId(account._id);
+
+    if (!Array.isArray(activeLocations) || activeLocations.length === 0) {
+        throw new Error('shipment_origin_location_required');
+    }
+
+    if (activeLocations.length > 1) {
+        throw new Error('shipment_origin_location_ambiguous');
+    }
+
+    const location = activeLocations[0];
+
+    if (!location.destination_id) {
+        throw new Error('shipment_origin_location_destination_invalid');
+    }
+
+    let destination = location.destination_id;
+    if (isRawObjectIdLike(destination)) {
+        destination = await destinationsRepository.findById(String(destination));
+    }
+    if (!destination || destination.type !== 'city' || destination.is_active !== true) {
+        throw new Error('shipment_origin_location_destination_invalid');
+    }
+
+    const normalizedPhone = normalizePhoneNumber(location.phone_number);
+    if (!normalizedPhone || !isValidPhoneNumber(normalizedPhone)) {
+        throw new Error('shipment_origin_location_phone_required');
+    }
+
+    const accountName = typeof account.name === 'string' ? account.name : '';
+    const contactName = typeof location.contact_name === 'string' && location.contact_name.trim()
+        ? location.contact_name
+        : null;
+
+    return {
+        from_city_id: String(destination._id),
+        sender: {
+            company_name: accountName,
+            phone: normalizedPhone,
+            name: contactName || accountName,
+        },
+    };
+}
+
 // Normalize the optional payload `route_chain` into a plain hop list. The
 // request validator already enforces shape/bounds/ordering; this helper
 // just produces a stable shape the service layer can persist directly.
@@ -4736,4 +4804,8 @@ module.exports = {
     // exposed for focused testing of the pickup-from-sender / request_pickup
     // current-control rule (route_chain expected-receiver semantics).
     resolvePickupFromSenderControllingAccount,
+    // Slice 1 of the customer-create plan: exposed as a foundation
+    // helper so focused service tests can drive the customer-origin
+    // location resolver before Slice 2 wires it into createShipment.
+    resolveCustomerOriginLocationContext,
 };

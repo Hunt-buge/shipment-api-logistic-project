@@ -118,6 +118,18 @@ function mapCreateErrors(error) {
         member_default_location_destination_invalid: messageKeys.validation.memberDefaultLocationDestinationInvalid,
         shipment_from_city_id_required: messageKeys.validation.shipmentFromCityIdRequired,
         shipment_from_city_id_member_default_location_mismatch: messageKeys.validation.shipmentFromCityIdMemberDefaultLocationMismatch,
+        // Slice 1 of the customer-create plan introduces the neutral
+        // origin-location vocabulary used by the customer-origin
+        // resolver. The resolver is not wired into the create path yet,
+        // but the controller mappings live alongside the existing
+        // shipment-create error mappings so they translate uniformly
+        // once Slice 2 wires the resolver in.
+        shipment_origin_location_required: messageKeys.validation.shipmentOriginLocationRequired,
+        shipment_origin_location_ambiguous: messageKeys.validation.shipmentOriginLocationAmbiguous,
+        shipment_origin_location_destination_invalid: messageKeys.validation.shipmentOriginLocationDestinationInvalid,
+        shipment_origin_location_phone_required: messageKeys.validation.shipmentOriginLocationPhoneRequired,
+        shipment_from_city_id_origin_location_mismatch: messageKeys.validation.shipmentFromCityIdOriginLocationMismatch,
+        shipment_sender_forbidden_for_account_origin: messageKeys.validation.shipmentSenderForbiddenForAccountOrigin,
         // Empty-string / unparsable `from_city_id` reaches the service
         // when a direct caller bypasses the route validator. Map it to
         // the same wire key the validator emits so the contract is
