@@ -780,14 +780,29 @@ async function resolveShipmentContactWithQuickFill(
             throw new Error('contact_phone_mismatch');
         }
 
-        // Quick-fill external_id is mutable. Cross-account uniqueness is
+        // Quick-fill external_id is mutable. Per-account uniqueness is
         // still enforced — if another active row already owns the
-        // submitted external_id, reject before attempting the write.
+        // submitted external_id, the phone (identity anchor) and the
+        // submitted external_id resolve to two different contacts in
+        // this account. That's a phone-vs-external_id conflict, not a
+        // partial-index uniqueness collision, so it must surface as
+        // `contact_external_id_phone_conflict` (→
+        // `shipment_recipient_external_id_phone_conflict`) — matching
+        // the phone-anchor branch below and the contract documented
+        // in `docs/architecture/contacts.md`. The original
+        // `ensureExternalIdAvailableInAccount` helper threw
+        // `contact_duplicate_external_id` (→
+        // `shipment_recipient_external_id_taken`); that error key
+        // remains reserved for genuine partial-index collisions
+        // surfaced by the E11000 backstop on write.
         if (typeof submittedExternalId === 'string') {
-            await ensureExternalIdAvailableInAccount(
-                { account_id, external_id: submittedExternalId, excludeId: existing._id },
+            const conflict = await contactsRepository.findByAccountAndExternalId(
+                { account_id, external_id: submittedExternalId },
                 options
             );
+            if (conflict && String(conflict._id) !== String(existing._id)) {
+                throw new Error('contact_external_id_phone_conflict');
+            }
         }
 
         const update = buildQuickFillUpdate({

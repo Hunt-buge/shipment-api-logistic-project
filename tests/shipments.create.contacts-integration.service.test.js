@@ -1007,6 +1007,82 @@ describe('shipments.service.createShipment customer-origin contact integration',
         expect(unsetKeys).not.toContain('address');
     });
 
+    it('rejects an explicit recipient.contact_id whose submitted external_id is owned by a different active contact (Slice 2 conflict-fix)', async () => {
+        // Bug fix: pre-fix, the explicit `contact_id` path used
+        // ensureExternalIdAvailableInAccount and surfaced
+        // contact_duplicate_external_id (→ shipment_recipient_external_id_taken),
+        // which is the wrong wire key — it implies a write-time index
+        // collision rather than a phone/identity conflict. Per
+        // `docs/architecture/contacts.md` and the recipient quick-fill
+        // contract, when the submitted external_id is owned by a
+        // different active contact in the same account this is a
+        // phone-vs-external_id conflict and must surface as
+        // shipment_recipient_external_id_phone_conflict.
+        contactsRepository.findById.mockResolvedValue({
+            _id: RECIPIENT_CONTACT_ID,
+            account_id: ACTIVE_ACCOUNT_ID,
+            phone_number: RECIPIENT_NORMALIZED,
+            name: 'Recipient Name',
+            external_id: null,
+            is_deleted: false,
+        });
+        // The submitted external_id resolves to a different active
+        // contact in the same account (the "phone identity owned by
+        // another row" case).
+        contactsRepository.findByAccountAndExternalId.mockResolvedValue({
+            _id: OTHER_CONTACT_ID,
+            account_id: ACTIVE_ACCOUNT_ID,
+            phone_number: '+963900000007',
+            external_id: 'taken-ext',
+            is_deleted: false,
+        });
+
+        const payload = customerBuildPayload({
+            recipient: { name: 'Recipient Name', phone: '0937654321' },
+            recipient_contact_id: RECIPIENT_CONTACT_ID,
+            recipient_external_id: 'taken-ext',
+            area: 'Mezzeh',
+        });
+
+        await expect(
+            shipmentsService.createShipment(payload, customerBuildContext())
+        ).rejects.toThrow('shipment_recipient_external_id_phone_conflict');
+
+        expect(contactsRepository.updateById).not.toHaveBeenCalled();
+        expect(contactsRepository.createContact).not.toHaveBeenCalled();
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('reserves shipment_recipient_external_id_taken for write-time partial-index collisions (E11000), distinct from the phone-conflict path', async () => {
+        // No active contact owns the submitted external_id at lookup
+        // time (so no phone-conflict is raised) — but the contact write
+        // hits an E11000 partial-unique-index collision (e.g. a
+        // concurrent insert won the race). The keyPattern points at
+        // `external_id` so it round-trips to
+        // shipment_recipient_external_id_taken, NOT
+        // shipment_recipient_external_id_phone_conflict. Keeps the two
+        // contracts distinguishable and prevents the conflict-fix from
+        // collapsing them.
+        contactsRepository.findByAccountAndPhone.mockResolvedValue(null);
+        contactsRepository.findByAccountAndExternalId.mockResolvedValue(null);
+        const e11000 = Object.assign(new Error('E11000 duplicate key'), {
+            code: 11000,
+            keyPattern: { external_id: 1 },
+            keyValue: { external_id: 'race-ext' },
+        });
+        contactsRepository.createContact.mockRejectedValue(e11000);
+
+        const payload = customerBuildPayload({
+            recipient: { name: 'Recipient Name', phone: '0937654321' },
+            recipient_external_id: 'race-ext',
+            area: 'Mezzeh',
+        });
+
+        await expect(
+            shipmentsService.createShipment(payload, customerBuildContext())
+        ).rejects.toThrow('shipment_recipient_external_id_taken');
+    });
+
     it('rejects a recipient external_id already owned by a different active contact in the same account', async () => {
         contactsRepository.findByAccountAndPhone.mockResolvedValue({
             _id: RECIPIENT_CONTACT_ID,
