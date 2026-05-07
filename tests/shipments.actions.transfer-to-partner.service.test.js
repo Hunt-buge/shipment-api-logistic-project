@@ -98,6 +98,30 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
         });
     });
 
+    it('customer origin admin sees transfer_to_partner with label "Report Handover" for a local/off-platform partner customer network shipment after pickup', () => {
+        // Slice 6: customer create derives current_account_id to the
+        // customer origin so post-pickup admin/ops actions surface.
+        // This pins the customer-origin shape for the local-partner
+        // path: active actor is admin on the customer origin, partner_id
+        // present, route_chain hops empty, current_holder is the
+        // picked-up driver. The resolver must surface `transfer_to_partner`
+        // with the unified "Report Handover" admin label.
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPartnerShipment(),
+            account: { _id: ACCOUNT_A, account_type: 'customer' },
+            user: { user_id: ADMIN_USER_ID },
+            userRoles: [],
+            activeMembership: { role: 'admin' },
+        });
+        expect(action).toEqual({
+            key: 'transfer_to_partner',
+            label: 'Report Handover',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-partner`,
+            method: 'POST',
+            requires: [],
+        });
+    });
+
     it('operations sees transfer_to_partner with label "Report Handover"', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildPartnerShipment(),

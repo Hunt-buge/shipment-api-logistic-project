@@ -54,8 +54,11 @@ and persist `null`, and logistics persistence also stores it as `null`.
 - Customer shipment create requires exactly one usable active customer location.
 - The destination city is the recipient/contact city, not the customer account
   city.
-- Customer create only creates the shipment; lifecycle progression remains out
-  of scope.
+- Customer create only creates the shipment, but it must seed lifecycle
+  ownership correctly so the existing post-create actions can operate.
+- The final customer lifecycle truth does not belong in
+  `shipment-lifecycle-architecture.md` until this customer-create work is
+  complete and the temporary planning docs are archived.
 
 ## 4. Authority Model
 
@@ -83,6 +86,16 @@ when it equals the derived customer-location city. If it differs, reject with
 Existing `origin_account_id` behavior stays symmetric with current service
 rules: omit it normally; if supplied, it must equal the active customer account
 or the request fails with the existing account-context mismatch error.
+
+Customer-created shipments must also initialize lifecycle current-control to
+the origin account at create time. The portal must not submit
+`current_account_id`; the backend derives it from the authenticated active
+customer account. This is creation-time lifecycle seeding, not a new lifecycle
+action.
+
+Without this seed, customer-origin shipments can be visible by standing but have
+no current controller after pickup, which suppresses the existing handoff and
+dispatch actions.
 
 ### 4.2 Customer location readiness
 
@@ -194,6 +207,7 @@ The customer portal must not submit:
 - `sender`
 - `from_city_id`
 - `origin_account_id`
+- `current_account_id`
 - `current_status`
 - `current_holder`
 - `active_assignment`
@@ -234,7 +248,39 @@ For `Ship with Carrier`:
   has backend lifecycle meaning for pickup/claim flows and should only be sent
   when the product explicitly supports carrier pickup from the origin.
 
-### 5.6 Recipient contact refresh
+### 5.6 Customer post-create lifecycle readiness
+
+Customer shipment create must initialize enough lifecycle state for existing
+actions to work after creation:
+
+- `current_holder` starts as the customer origin account, as with other create
+  flows;
+- `current_account_id` is backend-derived as the customer origin account for
+  private and network customer shipments;
+- portal payloads must not submit lifecycle projection fields, including
+  `current_account_id`.
+
+Expected post-create action behavior after pickup:
+
+- Private Fleet: origin admin/operations can dispatch/start delivery using the
+  existing dispatch flow.
+- Ship with Carrier, linked/account-backed partner: origin admin/operations can
+  report the outbound handoff to the linked account-backed route hop. Keep the
+  existing backend action key/endpoint for account handoff, but use the
+  customer-facing label `Report Handover`.
+- Ship with Carrier, local/off-platform partner: origin admin/operations can
+  report handoff to the partner through the existing partner handoff action,
+  already labeled `Report Handover`.
+- Driver behavior for account-backed handoff remains deferred to mobile work;
+  do not invent driver account-route handoff semantics in this slice.
+
+This does not move the final customer lifecycle contract into
+`shipment-lifecycle-architecture.md` yet. Once customer create and the immediate
+post-create action surfaces are complete and reviewed, the final truth should be
+folded into the lifecycle architecture doc and the temporary customer planning
+docs archived.
+
+### 5.7 Recipient contact refresh
 
 Customer-origin shipment create refreshes the recipient contact record from
 the submitted recipient details so the next customer-create form can prefill
@@ -377,6 +423,11 @@ Submit creates the shipment and then shows the success state with:
 - Create Another;
 - View Shipment.
 
+After successful customer create, the portal must refresh the shipment list
+state so returning to the list shows the newly created shipment without a manual
+browser refresh. Use the same shipment-list query family as the existing list
+view and prove the customer create path invalidates/refetches it.
+
 ## 7. Testing Plan
 
 Backend tests:
@@ -402,8 +453,14 @@ Backend tests:
   `shipment_from_city_id_origin_location_mismatch`;
 - customer private fulfillment persists without partner or route chain;
 - customer network fulfillment requires explicit partner or route chain;
+- customer private and network create persist `current_account_id` as the
+  customer origin account;
 - linked partner persists `partner_id` plus route-chain hop;
 - local partner persists `partner_id` without route-chain hop;
+- after pickup, origin admin/operations see a `Report Handover` action for
+  customer network shipments with selected partner routing;
+- after pickup, origin admin/operations can dispatch private-fleet customer
+  shipments through the existing dispatch flow;
 - customer create refreshes the matched recipient contact's `name`,
   `company_name`, `external_id`, `city_id` (from `to_city_id`), `area`,
   and `address` from the submitted values;
@@ -432,12 +489,17 @@ Portal tests:
   selected partner;
 - review screen displays backend-derived sender/origin and recipient destination
   correctly.
+- successful customer create refreshes the shipment list query state so the
+  newly created shipment appears when returning to the list without a manual
+  browser refresh.
 
 ## 8. Out Of Scope
 
-- Full lifecycle action cycle.
+- Full lifecycle action cycle beyond the immediate post-create readiness needed
+  for pickup, handoff, and dispatch surfaces.
 - Driver assignment.
-- Pickup and handover action implementation.
+- New pickup or handover action implementation beyond wiring customer-created
+  shipments into existing actions.
 - Customer pickup-location UI/semantics.
 - Prefix/autocomplete external ID backend search.
 - Saved recipient contact field refresh for **logistics** shipment create

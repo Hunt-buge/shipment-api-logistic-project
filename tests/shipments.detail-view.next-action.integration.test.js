@@ -201,7 +201,7 @@ describe('GET /shipments/:id/view — post-pickup logistics A with B pending hop
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual({
             key: 'transfer_to_account',
-            label: 'Handover Shipment',
+            label: 'Report Handover',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-account`,
             method: 'POST',
             requires: [],

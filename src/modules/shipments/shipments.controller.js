@@ -130,6 +130,11 @@ function mapCreateErrors(error) {
         shipment_origin_location_phone_required: messageKeys.validation.shipmentOriginLocationPhoneRequired,
         shipment_from_city_id_origin_location_mismatch: messageKeys.validation.shipmentFromCityIdOriginLocationMismatch,
         shipment_sender_forbidden_for_account_origin: messageKeys.validation.shipmentSenderForbiddenForAccountOrigin,
+        // Slice 6 P1 fix: customer creators must NOT submit
+        // `current_account_id`. Backend derives lifecycle control from
+        // the active customer account. Mirrors the sender-forbidden
+        // contract — same shape, same wire vocabulary family.
+        shipment_current_account_id_forbidden_for_account_origin: messageKeys.validation.shipmentCurrentAccountIdForbiddenForAccountOrigin,
         // Empty-string / unparsable `from_city_id` reaches the service
         // when a direct caller bypasses the route validator. Map it to
         // the same wire key the validator emits so the contract is

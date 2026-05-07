@@ -377,6 +377,196 @@ describe('createShipment — account-backed route_chain persists hops', () => {
     });
 });
 
+// Customer create now derives `current_account_id` from the active
+// customer account so post-pickup admin/ops actions surface for the
+// origin (mirrors the logistics-origin pattern). The portal must
+// continue to omit `current_account_id` from the wire payload — these
+// tests pin the backend derivation, not a portal behavior change.
+describe('createShipment — customer current_account_id derivation', () => {
+    it('persists current_account_id as the customer origin for a private customer create', async () => {
+        const payload = customerPayload({ fulfillment_type: 'private' });
+        delete payload.handover_method;
+
+        await shipmentsService.createShipment(payload, {
+            created_by: CREATED_BY_USER_ID,
+            account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+        });
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.fulfillment_type).toBe('private');
+        expect(persisted.origin_account_id).toBe(ACTIVE_CUSTOMER_ID);
+        expect(persisted.current_account_id).toBe(ACTIVE_CUSTOMER_ID);
+    });
+
+    it('persists current_account_id as the customer origin for a customer + linked/account-backed network create', async () => {
+        const payload = customerPayload({
+            route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] },
+        });
+
+        await shipmentsService.createShipment(payload, {
+            created_by: CREATED_BY_USER_ID,
+            account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+        });
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.fulfillment_type).toBe('network');
+        expect(persisted.origin_account_id).toBe(ACTIVE_CUSTOMER_ID);
+        expect(persisted.current_account_id).toBe(ACTIVE_CUSTOMER_ID);
+        // Defensive: the linked-account hop must NOT be substituted for
+        // current_account_id at create time. The hop becomes the
+        // controller only after a reported transfer.
+        expect(persisted.current_account_id).not.toBe(HOP_ACCOUNT_A_ID);
+    });
+
+    it('persists current_account_id as the customer origin for a customer + local/off-platform partner network create', async () => {
+        const payload = customerPayload({ partner_id: PARTNER_ID });
+
+        await shipmentsService.createShipment(payload, {
+            created_by: CREATED_BY_USER_ID,
+            account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+        });
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.fulfillment_type).toBe('network');
+        expect(persisted.partner_id).toBe(PARTNER_ID);
+        expect(persisted.origin_account_id).toBe(ACTIVE_CUSTOMER_ID);
+        expect(persisted.current_account_id).toBe(ACTIVE_CUSTOMER_ID);
+        // partner_id grants no Shanoo standing — it must NOT be
+        // substituted for current_account_id.
+        expect(persisted.current_account_id).not.toBe(PARTNER_ID);
+    });
+});
+
+// Slice 6 P1 fix — customer create must reject any caller-supplied
+// `current_account_id`. The portal already omits the field (it is a
+// lifecycle projection field per the customer-create plan), but the
+// service is the defensive boundary for direct service / API callers.
+// Allowing override would let a caller poison lifecycle control and
+// break post-pickup admin/ops actions. Mirrors the
+// `shipment_sender_forbidden_for_account_origin` guard shape:
+// presence-only (including `null`).
+describe('createShipment — customer current_account_id is forbidden on the wire (rejects any caller-supplied value)', () => {
+    it('rejects a customer PRIVATE create that supplies a mismatched current_account_id (does not persist)', async () => {
+        const payload = customerPayload({
+            fulfillment_type: 'private',
+            current_account_id: HOP_ACCOUNT_A_ID,
+        });
+        delete payload.handover_method;
+
+        await expect(
+            shipmentsService.createShipment(payload, {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+            })
+        ).rejects.toThrow('shipment_current_account_id_forbidden_for_account_origin');
+
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('rejects a customer LINKED/account-backed network create that supplies a mismatched current_account_id (does not persist)', async () => {
+        const payload = customerPayload({
+            current_account_id: HOP_ACCOUNT_B_ID,
+            route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] },
+        });
+
+        await expect(
+            shipmentsService.createShipment(payload, {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+            })
+        ).rejects.toThrow('shipment_current_account_id_forbidden_for_account_origin');
+
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('rejects a customer LOCAL/off-platform partner network create that supplies a mismatched current_account_id (does not persist)', async () => {
+        const payload = customerPayload({
+            partner_id: PARTNER_ID,
+            current_account_id: HOP_ACCOUNT_A_ID,
+        });
+
+        await expect(
+            shipmentsService.createShipment(payload, {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+            })
+        ).rejects.toThrow('shipment_current_account_id_forbidden_for_account_origin');
+
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('rejects a customer create that supplies `current_account_id: null` — presence is the spoof shape, not just a mismatched value', async () => {
+        const payload = customerPayload({ fulfillment_type: 'private' });
+        delete payload.handover_method;
+        payload.current_account_id = null;
+
+        await expect(
+            shipmentsService.createShipment(payload, {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+            })
+        ).rejects.toThrow('shipment_current_account_id_forbidden_for_account_origin');
+
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('rejects even an exact-match supplied `current_account_id` (the field must NOT appear on the wire at all for customer creates)', async () => {
+        const payload = customerPayload({
+            fulfillment_type: 'private',
+            current_account_id: ACTIVE_CUSTOMER_ID,
+        });
+        delete payload.handover_method;
+
+        await expect(
+            shipmentsService.createShipment(payload, {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+            })
+        ).rejects.toThrow('shipment_current_account_id_forbidden_for_account_origin');
+
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('omitted current_account_id still derives the customer origin (private)', async () => {
+        const payload = customerPayload({ fulfillment_type: 'private' });
+        delete payload.handover_method;
+
+        await shipmentsService.createShipment(payload, {
+            created_by: CREATED_BY_USER_ID,
+            account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+        });
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.current_account_id).toBe(ACTIVE_CUSTOMER_ID);
+    });
+
+    it('omitted current_account_id still derives the customer origin (linked/account-backed network)', async () => {
+        const payload = customerPayload({
+            route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] },
+        });
+
+        await shipmentsService.createShipment(payload, {
+            created_by: CREATED_BY_USER_ID,
+            account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+        });
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.current_account_id).toBe(ACTIVE_CUSTOMER_ID);
+    });
+
+    it('omitted current_account_id still derives the customer origin (local/off-platform partner network)', async () => {
+        const payload = customerPayload({ partner_id: PARTNER_ID });
+
+        await shipmentsService.createShipment(payload, {
+            created_by: CREATED_BY_USER_ID,
+            account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+        });
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.current_account_id).toBe(ACTIVE_CUSTOMER_ID);
+    });
+});
+
 describe('createShipment — local partner persists partner_id without standing implications', () => {
     it('persists partner_id when the customer selects a local/off-platform partner alone', async () => {
         await shipmentsService.createShipment(
@@ -390,10 +580,12 @@ describe('createShipment — local partner persists partner_id without standing 
         const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
         expect(persisted.partner_id).toBe(PARTNER_ID);
         expect(persisted.route_chain).toEqual({ hops: [] });
-        // partner_id never moves account responsibility: current_account_id
-        // is left at whatever the create context computed (null in this
-        // path) and is NEVER set to the partner.
-        expect(persisted.current_account_id).toBeNull();
+        // partner_id never moves account responsibility. The customer
+        // create context now derives `current_account_id` to the
+        // customer origin so post-pickup admin/ops actions surface; the
+        // partner is NEVER substituted for it.
+        expect(persisted.current_account_id).toBe(ACTIVE_CUSTOMER_ID);
+        expect(persisted.current_account_id).not.toBe(PARTNER_ID);
     });
 
     it('rejects an unknown partner_id', async () => {
@@ -627,7 +819,7 @@ describe('resolveShipmentNextAction — logistics A post-pickup with B pending h
         });
         expect(action).toEqual({
             key: 'transfer_to_account',
-            label: 'Handover Shipment',
+            label: 'Report Handover',
             endpoint: '/shipments/507f1f77bcf86cd799439030/actions/transfer-to-account',
             method: 'POST',
             requires: [],

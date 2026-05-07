@@ -6,14 +6,16 @@ Deliver one clean outcome: customer accounts can create shipments from the porta
 
 This is not a lifecycle project. The finished result is only successful shipment
 creation for customer accounts, with backend-derived sender/origin, recipient-owned
-destination, correct private/network fulfillment mapping, and no regressions to
+destination, correct private/network fulfillment mapping, enough post-create
+lifecycle ownership for existing actions to surface, and no regressions to
 logistics create.
 
 Source plan: [customer-create-shipment-plan.md](customer-create-shipment-plan.md).
 
 ## 2. Non-Negotiables
 
-- No lifecycle action work.
+- No new lifecycle action work. Customer create may seed lifecycle ownership so
+  existing pickup, handoff, and dispatch actions can operate.
 - No driver assignment work.
 - No customer pickup-location UI in this slice set.
 - No prefix external-ID backend search.
@@ -26,6 +28,8 @@ Source plan: [customer-create-shipment-plan.md](customer-create-shipment-plan.md
 - No logistics create behavior changes except tests proving it still works.
 - No portal-submitted customer `sender`.
 - No portal-submitted customer `from_city_id`.
+- No portal-submitted customer lifecycle projection fields, including
+  `current_account_id`.
 - No error keys or user-facing errors that call the actor a "customer".
 - Every slice must leave the repo in a testable state.
 
@@ -39,6 +43,9 @@ The work is complete only when:
 - recipient destination is selected from contact memory or user input;
 - Private Fleet creates private fulfillment without routing;
 - Ship with Carrier creates network fulfillment with selected partner routing;
+- customer-created shipments have origin current-control after create so
+  existing post-pickup actions surface correctly;
+- successful customer create refreshes the shipments list state;
 - missing origin setup fails with neutral, typed errors;
 - logistics shipment create still passes existing behavior and tests;
 - portal tests cover the customer create path and regression boundaries.
@@ -164,6 +171,7 @@ full UX submission path yet.
   - `sender`
   - `from_city_id`
   - `origin_account_id`
+  - `current_account_id`
   - lifecycle projection fields.
 - Model v1 delivery type as `to_address` only.
 - Model delivery method mapping:
@@ -276,7 +284,62 @@ Complete the customer create UX end-to-end.
 Portal tests should cover validation, payload shape for both delivery methods,
 review rendering, submit success, and reset/navigation actions.
 
-## 9. Slice 6: End-To-End Hardening And Regression Sweep
+## 9. Slice 6: Customer Post-Create Readiness And List Refresh
+
+### Goal
+
+Fix customer-origin post-create readiness and prove the portal refreshes the
+shipment list after customer create.
+
+### Implementation Scope
+
+- Backend create must derive `current_account_id` as the customer origin account
+  for customer private and customer network shipments.
+- Portal must continue omitting all lifecycle projection fields, including
+  `current_account_id`.
+- Existing handoff action keys/endpoints stay unchanged.
+- For account-backed customer network handoff, use the user-facing label
+  `Report Handover` for admin/operations while keeping the existing backend
+  action key.
+- Local/off-platform partner handoff continues through the existing partner
+  handoff action, already labeled `Report Handover` for admin/operations.
+- After customer create success, the portal must invalidate/refetch the
+  shipment-list query family so the newly created shipment appears without a
+  manual browser refresh.
+- Do not add driver account-route handoff behavior; defer driver semantics to
+  mobile lifecycle work.
+- Do not move final customer lifecycle truth into
+  `shipment-lifecycle-architecture.md` in this slice. That doc is updated after
+  customer create is complete and temporary planning docs are ready to archive.
+
+### Acceptance Criteria
+
+- Customer private create persists `current_account_id` as the origin customer
+  account.
+- Customer linked/account-backed network create persists `current_account_id`
+  as the origin customer account.
+- Customer local/off-platform partner network create persists
+  `current_account_id` as the origin customer account.
+- After pickup, origin admin/operations see `Report Handover` for linked
+  account-backed customer network handoff.
+- After pickup, origin admin/operations see `Report Handover` for local partner
+  customer network handoff.
+- After pickup, origin admin/operations can dispatch private-fleet customer
+  shipments through the existing dispatch flow.
+- Customer create success refreshes the shipments list query state.
+- Logistics create and logistics lifecycle action tests remain green.
+
+### Tests
+
+- Add backend create tests for customer private, linked network, and local
+  partner network `current_account_id` persistence.
+- Add backend next-action tests for the customer-origin post-pickup admin/ops
+  action surfaces above.
+- Add portal tests proving customer create success invalidates/refetches the
+  shipment list query family.
+- Keep existing logistics create and action regression tests green.
+
+## 10. Slice 7: Final Hardening And Regression Sweep
 
 ### Goal
 
@@ -316,7 +379,7 @@ coverage is:
 - portal customer create shipment component/model tests;
 - portal logistics create shipment regression tests.
 
-## 10. Slice Order Rules
+## 11. Slice Order Rules
 
 - Do not start portal submit work before Slice 2 backend contract is green.
 - Do not wire review/submit before recipient lookup and payload-builder tests are

@@ -552,6 +552,11 @@ describe('POST /shipments — Slice 2 sender contract', () => {
         ['shipment_origin_location_phone_required', 'validation.shipment_origin_location_phone_required'],
         ['shipment_from_city_id_origin_location_mismatch', 'validation.shipment_from_city_id_origin_location_mismatch'],
         ['shipment_sender_forbidden_for_account_origin', 'validation.shipment_sender_forbidden_for_account_origin'],
+        // Slice 6 P1 fix — customer current_account_id forbidden contract.
+        // The route validator accepts the field shape (optional MongoId,
+        // shared with the logistics admin path), so the rejection lives
+        // in the service and is round-tripped by `mapCreateErrors`.
+        ['shipment_current_account_id_forbidden_for_account_origin', 'validation.shipment_current_account_id_forbidden_for_account_origin'],
     ];
     it.each(sliceErrorCases)('maps service error %s to %s with 400', async (serviceError, wireKey) => {
         shipmentsService.createShipment.mockRejectedValueOnce(new Error(serviceError));
@@ -559,5 +564,34 @@ describe('POST /shipments — Slice 2 sender contract', () => {
 
         expect(response.status).toBe(400);
         expect(firstErrorMessageKey(response.body)).toBe(wireKey);
+    });
+});
+
+// Slice 6 P1 fix — when a customer payload carries the forbidden
+// `current_account_id`, the request reaches the service (validator
+// accepts the optional MongoId), the service rejects with the new
+// service-level error, and the controller surfaces the wire key.
+// Unlike sender-forbidden (validator-level), this rejection is service-
+// owned so the test asserts that the request gets through validation
+// but `shipmentsService.createShipment` IS reached and throws.
+describe('POST /shipments — Slice 6 customer current_account_id contract', () => {
+    it('a customer payload that supplies current_account_id is rejected end-to-end with the new wire key', async () => {
+        shipmentsService.createShipment.mockRejectedValueOnce(
+            new Error('shipment_current_account_id_forbidden_for_account_origin'),
+        );
+
+        const response = await request(app)
+            .post('/shipments')
+            .send(buildPayload({ current_account_id: '507f1f77bcf86cd799439077' }));
+
+        expect(response.status).toBe(400);
+        expect(firstErrorMessageKey(response.body)).toBe(
+            'validation.shipment_current_account_id_forbidden_for_account_origin',
+        );
+        // Service is reached because the validator owns the optional
+        // MongoId shape only — the customer-vs-logistics rule is the
+        // service's responsibility (mirrors how the from-city / origin-
+        // account guards are enforced).
+        expect(shipmentsService.createShipment).toHaveBeenCalledTimes(1);
     });
 });

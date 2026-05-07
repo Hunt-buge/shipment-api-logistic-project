@@ -404,6 +404,19 @@ async function resolveCreateShipmentContext(payload, { account, membership }) {
         throw new Error('shipment_origin_account_context_mismatch');
     }
 
+    // Slice 6 P1 fix: customer creators must NOT submit
+    // `current_account_id`. Backend derives lifecycle control from the
+    // active customer account so post-pickup admin/ops actions surface
+    // for the origin. Allowing payload override would let a direct
+    // service / API caller poison `current_account_id` and break
+    // post-pickup action authority. Mirrors the sender-forbidden
+    // contract: presence (including `null`) is the spoof shape, so the
+    // guard rejects the property's presence rather than just a
+    // mismatched value.
+    if (Object.prototype.hasOwnProperty.call(payload, 'current_account_id')) {
+        throw new Error('shipment_current_account_id_forbidden_for_account_origin');
+    }
+
     // Slice 2 of the customer-create plan: replace the pre-Slice 2
     // `shipment_from_city_id_required` requirement with backend
     // derivation from the active account's single usable origin location.
@@ -428,9 +441,20 @@ async function resolveCreateShipmentContext(payload, { account, membership }) {
         // Customer private fulfillment: routing is optional. The customer
         // may carry the shipment themselves with no account-backed
         // route_chain or local partner.
+        //
+        // current_account_id is ALWAYS the customer origin — the
+        // customer-supplied-current_account_id guard above (Slice 6 P1)
+        // hard-rejects any caller-provided value. Defaulting to the
+        // origin keeps the V1 next_action cascade able to surface
+        // post-pickup actions for origin admin/ops; the picked_up event
+        // has a driver to_holder, so applyAccountResponsibility leaves
+        // current_account_id where it is. If we ever let it start null,
+        // the origin would lose `isCurrentControllingAccount` after
+        // pickup and dispatch / partner-handoff would be silently
+        // suppressed.
         return {
             origin_account_id: activeAccountId,
-            current_account_id: payload.current_account_id ? String(payload.current_account_id) : null,
+            current_account_id: activeAccountId,
             from_city_id: derivedFromCityId,
             fulfillment_type: 'private',
             route_chain_hops: routeChainHops,
@@ -447,9 +471,15 @@ async function resolveCreateShipmentContext(payload, { account, membership }) {
         throw new Error('shipment_routing_required');
     }
 
+    // Customer + network: current_account_id is ALWAYS the customer
+    // origin. Without this, after pickup the origin would lose current
+    // control and admin/ops would never see `transfer_to_account`
+    // (linked / account-backed partner) or `transfer_to_partner` (local
+    // / off-platform partner). Caller-provided values are rejected by
+    // the customer-create guard above (Slice 6 P1).
     return {
         origin_account_id: activeAccountId,
-        current_account_id: payload.current_account_id ? String(payload.current_account_id) : null,
+        current_account_id: activeAccountId,
         from_city_id: derivedFromCityId,
         fulfillment_type: payload.fulfillment_type,
         route_chain_hops: routeChainHops,
@@ -2910,7 +2940,12 @@ function resolveTransferToAccountNextAction({ shipment, account, role, shipmentI
 
     return {
         key: 'transfer_to_account',
-        label: 'Handover Shipment',
+        // Admin/operations display label aligned with `transfer_to_partner`
+        // (also "Report Handover"): outbound account handoff is the same
+        // operator action from the user's perspective regardless of whether
+        // the next leg is a Shanoo account or an off-platform partner.
+        // The backend action key/endpoint is unchanged.
+        label: 'Report Handover',
         endpoint: `/shipments/${shipmentId}/actions/transfer-to-account`,
         method: 'POST',
         requires: [],

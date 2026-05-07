@@ -111,6 +111,35 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         expect(action?.key).not.toBe('transfer_to_location');
     });
 
+    it('customer origin admin sees dispatch_to_driver for a private-fleet customer shipment after pickup', () => {
+        // Slice 6: customer create derives current_account_id to the
+        // customer origin. Private-fleet customer shipments have no
+        // route_chain hops and no partner_id, so after pickup the
+        // dispatch cascade must surface for origin admin/ops.
+        const shipment = {
+            _id: SHIPMENT_ID,
+            current_status: 'in_transit',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_A,
+            current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+            route_chain: { hops: [] },
+            partner_id: null,
+            fulfillment_type: 'private',
+        };
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            account: { _id: ACCOUNT_A, account_type: 'customer' },
+            user: { user_id: ADMIN_USER_ID },
+            userRoles: [],
+            activeMembership: { role: 'admin' },
+        });
+        expect(action?.key).toBe('dispatch_to_driver');
+        expect(action?.label).toBe('Dispatch to Driver');
+        expect(action?.endpoint).toBe(
+            `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
+        );
+    });
+
     it('B operations under the same eligibility (no pickup_location_id) also falls through to dispatch_to_driver', () => {
         const shipment = {
             _id: SHIPMENT_ID,

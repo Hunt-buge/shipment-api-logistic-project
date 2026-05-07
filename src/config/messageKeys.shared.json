@@ -138,6 +138,7 @@
         "shipmentOriginLocationPhoneRequired": "validation.shipment_origin_location_phone_required",
         "shipmentFromCityIdOriginLocationMismatch": "validation.shipment_from_city_id_origin_location_mismatch",
         "shipmentSenderForbiddenForAccountOrigin": "validation.shipment_sender_forbidden_for_account_origin",
+        "shipmentCurrentAccountIdForbiddenForAccountOrigin": "validation.shipment_current_account_id_forbidden_for_account_origin",
         "shipmentFromCityNotFound": "validation.shipment_from_city_not_found",
         "shipmentFromCityNotCity": "validation.shipment_from_city_not_city",
         "shipmentFromCityNotActive": "validation.shipment_from_city_not_active",

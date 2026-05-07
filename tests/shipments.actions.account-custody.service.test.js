@@ -104,7 +104,39 @@ describe('resolveShipmentNextAction — V1 account custody cascade', () => {
         });
         expect(action).toEqual({
             key: 'transfer_to_account',
-            label: 'Handover Shipment',
+            label: 'Report Handover',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-account`,
+            method: 'POST',
+            requires: [],
+        });
+    });
+
+    it('customer origin admin/ops sees transfer_to_account with label "Report Handover" after pickup of a linked/account-backed customer network shipment', () => {
+        // Slice 6: customer create derives current_account_id to the
+        // customer origin so post-pickup admin/ops actions surface.
+        // This test pins the customer-origin shape: active actor is
+        // admin on the customer origin, route_chain has one pending
+        // logistics hop, current_holder is the picked-up driver. The
+        // resolver must surface `transfer_to_account` with the new
+        // unified "Report Handover" admin label.
+        const shipment = buildShipment({
+            current_account_id: ORIGIN_CUSTOMER,
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: HOP_A, status: 'pending', received_at: null },
+                ],
+            },
+        });
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            account: { _id: ORIGIN_CUSTOMER, account_type: 'customer' },
+            user: { user_id: ADMIN_USER },
+            userRoles: [],
+            activeMembership: { role: 'admin' },
+        });
+        expect(action).toEqual({
+            key: 'transfer_to_account',
+            label: 'Report Handover',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-account`,
             method: 'POST',
             requires: [],
