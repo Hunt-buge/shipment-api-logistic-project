@@ -1089,6 +1089,41 @@ hops.
 - `route_chain` is mutated by the action orchestrators via the
   `afterProjectionWrite` hook, never by `projectShipment` itself.
 
+### Linked-Partner Traceability
+
+Route mode: linked-partner traceability. This is **not** a separate
+operational lifecycle from the account-backed route-chain flow; it is
+an account-backed route-chain shipment with an additional `partner_id`
+label/reference for traceability.
+
+Path:
+
+```
+created → pickup → in_transit → transfer_to_account
+        → receive_from_account
+        → … account-backed closure by delivery_type
+```
+
+- `route_chain.hops[]` carries the authority, standing, and handoff
+  sequence. `partner_id` is label / traceability only.
+- The partner record's `linked_account_id` must match one of the
+  supplied route-chain hop `account_id` values at create time; if it
+  does not, the create-time coexistence rule rejects the shape.
+- `current_account_id` moves only when an event's `to_holder` is an
+  `account` holder. The presence of `partner_id` never moves control
+  and never grants standing.
+- `transfer_to_partner` and regular-partner `report_delivered` Path B
+  are not eligible for this route mode because those predicates require
+  `route_chain.hops.length === 0`.
+- Closure follows the account-backed branch for the shipment's
+  `delivery_type`: `confirm_delivery` for `to_address`, or
+  `confirm_collection` after the final-hop `ready_for_pickup`
+  transition for `pickup_location`.
+- Regular/off-platform partner semantics do not apply. If a future
+  feature makes a linked partner operationally different from an
+  account-backed hop, that behavior must be introduced in code/tests
+  first and this section must be updated in the same change.
+
 ### Prior-Custodian report_handover
 
 Anchors: `performReportHandoverAction` and
