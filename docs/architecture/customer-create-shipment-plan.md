@@ -1,0 +1,394 @@
+# Customer Account Create Shipment Plan
+
+## 1. Purpose And Scope
+
+This document defines the target implementation plan for customer-account
+shipment creation. It is intentionally limited to creating the shipment record.
+It does not cover the full shipment lifecycle, driver actions, custody actions,
+or post-create operational flows.
+
+Primary source material:
+
+- [contacts.md](contacts.md)
+- [shipment-lifecycle-architecture.md](shipment-lifecycle-architecture.md)
+- [contact_modal_update_plan.md](contact_modal_update_plan.md), as historical
+  source material only where it conflicts with this plan.
+
+Current code and tests remain authoritative for existing behavior. This document
+names the required behavior changes explicitly so builders do not mistake target
+behavior for already-shipped behavior.
+
+## 2. Current-Code Mismatches This Plan Intentionally Changes
+
+Current shipment create behavior is not customer-create ready:
+
+- Customer-origin create currently requires client-supplied `from_city_id` and
+  throws `shipment_from_city_id_required` when it is omitted. This plan changes
+  that contract: customer `from_city_id` must be resolved by the backend from
+  the active customer account location.
+- Shipment validation currently requires `sender`, `sender.name`, and
+  `sender.phone` unconditionally. This plan changes that contract for customer
+  accounts only: customer callers must not submit sender; the backend derives
+  the sender snapshot.
+- Customer account creation currently accepts only `name` and `account_type`;
+  it does not prove that a customer location exists. This plan does not require
+  a migration of existing customers. Instead, shipment create becomes the hard
+  enforcement boundary for customer location readiness, and the portal blocks or
+  nudges before submission when setup is incomplete.
+- Location `phone_number` is currently optional in the schema. This plan does
+  not require a model-level migration. Instead, customer shipment create fails
+  with a typed setup error when the derived customer location has no valid phone.
+
+Logistics create remains unchanged. In particular, logistics handover remains
+normalized away by the existing validation/service split: `handover_method` is
+required only for customer accounts in `createShipmentValidation`, and logistics
+persistence stores it as `null` in the create service.
+
+## 3. Core Rules
+
+- Customer create is a separate create surface from logistics create.
+- Logistics create behavior must remain unchanged.
+- The portal must not invent or submit customer sender details.
+- The backend resolves customer sender and origin city from the active customer
+  account and its active customer location.
+- Customer shipment create requires exactly one usable active customer location.
+- The destination city is the recipient/contact city, not the customer account
+  city.
+- Customer create only creates the shipment; lifecycle progression remains out
+  of scope.
+
+## 4. Authority Model
+
+### 4.1 Customer account is ship-from authority
+
+For customer-created shipments, the customer account is the origin authority.
+The backend must derive:
+
+- `origin_account_id` from the authenticated active customer account;
+- `from_city_id` from the active customer account location's `destination_id`;
+- `sender.company_name` from the active customer account name;
+- `sender.phone` from the active customer account location phone;
+- `sender.name` from `location.contact_name || account.name` only as a
+  server-derived compatibility value for the current shipment schema.
+
+The portal must not submit `sender` for customer create. If a customer request
+includes `sender`, reject it with `shipment_sender_forbidden_for_account_origin` rather
+than silently ignoring spoofable sender data.
+
+The portal should not submit `from_city_id` for customer create. For direct API
+backward compatibility, the backend may accept a supplied `from_city_id` only
+when it equals the derived customer-location city. If it differs, reject with
+`shipment_from_city_id_origin_location_mismatch`.
+
+Existing `origin_account_id` behavior stays symmetric with current service
+rules: omit it normally; if supplied, it must equal the active customer account
+or the request fails with the existing account-context mismatch error.
+
+### 4.2 Customer location readiness
+
+A usable customer origin location means:
+
+- exactly one active location belongs to the active customer account;
+- that location has a `destination_id`;
+- the destination exists, is active, and has type `city`;
+- the location has a valid phone number for the derived sender snapshot.
+
+Current code already prevents creating a second active customer location by
+checking `countActiveByAccountId` during location creation. Still, the shipment
+resolver must not assume perfect data. If it finds zero active locations, more
+than one active location, a bad destination, or a missing/invalid phone, it must
+fail with a typed setup error instead of choosing arbitrarily.
+
+This shipment slice does not make `/accounts` creation atomic with location
+creation and does not migrate existing zero-location customers. The hard backend
+enforcement is at `POST /shipments`; the portal should surface the missing setup
+state before the user reaches submit.
+
+### 4.3 Contact is ship-to authority
+
+For customer-created shipments, the recipient/contact owns the destination
+details:
+
+- `to_city_id` comes from recipient input or the matched contact's `city_id`;
+- if contact lookup returns `city_id`, the portal pre-fills destination from
+  `contact.city_id`;
+- if the recipient is new or the matched contact has no saved `city_id`, the
+  customer must choose destination manually;
+- `area` and `address` come from recipient input, optionally pre-filled from
+  contact address memory;
+- the customer account location must never be used as destination.
+
+## 5. Backend Contract Changes
+
+### 5.1 Conditional customer validation
+
+Update `createShipmentValidation` so sender validation follows account type:
+
+- non-customer shipment create keeps the existing `sender`, `sender.name`, and
+  `sender.phone` requirements;
+- customer shipment create does not require `sender`;
+- customer shipment create rejects a supplied `sender` object with
+  `shipment_sender_forbidden_for_account_origin`.
+
+This mirrors the existing account-type-aware pattern already used for
+`handover_method`, but with the opposite shape: customer handover is required,
+customer sender is forbidden.
+
+### 5.2 Customer origin resolver
+
+Replace the current customer-origin `from_city_id` requirement in the shipment
+create service with a customer-location resolver:
+
+- load active locations for the active customer account;
+- require exactly one usable active location;
+- derive `from_city_id` from that location's `destination_id`;
+- synthesize the sender snapshot from account/location data before persistence;
+- compare optional client-supplied `from_city_id` against the derived city and
+  reject mismatches;
+- keep logistics default-location derivation/matching unchanged.
+
+Required new service errors:
+
+| Error | Meaning |
+| --- | --- |
+| `shipment_origin_location_required` | Active account has no active origin location. |
+| `shipment_origin_location_ambiguous` | Active account has more than one active origin location. |
+| `shipment_origin_location_destination_invalid` | Origin location has no usable active city destination. |
+| `shipment_origin_location_phone_required` | Origin location has no valid sender phone. |
+| `shipment_from_city_id_origin_location_mismatch` | Supplied `from_city_id` differs from the backend-derived origin city. |
+| `shipment_sender_forbidden_for_account_origin` | Request attempted to submit sender data for an account-derived sender. |
+
+Add matching `messageKeys` and controller mappings so the portal can show setup
+and validation errors without parsing raw messages.
+
+Message copy for these errors must use neutral wording such as "account",
+"workspace", "origin location", or "sender details". Do not call the actor a
+"customer" in error keys or user-facing error messages.
+
+### 5.3 Customer request payload
+
+The customer portal should submit:
+
+- `recipient.name`
+- `recipient.phone`
+- optional `recipient.contact_id`
+- optional `recipient.company_name`
+- optional `recipient.external_id`
+- `to_city_id`
+- `delivery_type`
+- `area` when `delivery_type === "to_address"`
+- optional `address`
+- `package_type_id`
+- `package_count`
+- `is_cod`
+- `cod_amount`
+- optional `reference_number`
+- `fulfillment_type`
+- `handover_method`
+- optional `partner_id`
+- optional `route_chain`
+
+The customer portal must not submit:
+
+- `sender`
+- `from_city_id`
+- `origin_account_id`
+- `current_status`
+- `current_holder`
+- `active_assignment`
+- any other lifecycle projection field.
+
+Recipient `external_id` is allowed for customer create. It follows the existing
+contacts architecture: phone remains the identity anchor, external ID is an
+account-local cross-check, and shipment create must not silently backfill an
+external ID onto an existing active contact that lacks one.
+
+### 5.4 Delivery type scope
+
+Customer portal v1 supports `delivery_type: "to_address"` only. The UI should not
+expose pickup-location delivery in this slice.
+
+The backend should not remove or break existing `pickup_location` support in this
+shipment slice. Customer pickup-location semantics are out of scope for this
+portal implementation and need a separate product decision before being exposed.
+
+### 5.5 Delivery method mapping
+
+Customer UI delivery method maps to backend fulfillment:
+
+| UI option | Backend fields |
+| --- | --- |
+| `Private Fleet` | `fulfillment_type: "private"`, `handover_method: "drop_off"`, no required partner or route chain |
+| `Ship with Carrier` | `fulfillment_type: "network"`, `handover_method: "request_pickup"`, selected partner required |
+
+For `Ship with Carrier`:
+
+- linked/account-backed partner sends `partner_id` plus one pending
+  `route_chain` hop for `partner.linked_account_id`;
+- local/off-platform partner sends `partner_id` only;
+- backend still validates partner/account/routing integrity.
+
+### 5.6 Contact address-memory policy
+
+This plan chooses no automatic contact address-memory write-back during customer
+shipment create.
+
+A matched contact may prefill destination, area, and address. If the customer
+edits those values before submit, the shipment snapshot uses the submitted
+values, but the contact's saved `city_id`, `area`, and `address` are not mutated
+as a side effect of shipment create.
+
+This deliberately diverges from the future-looking write-back wording in
+`contact_modal_update_plan.md` Slice 4. For this customer-create slice, this doc
+wins: address-memory write-back is out of scope unless a separate explicit
+contact update UX/API is added.
+
+## 6. Portal Flow
+
+### 6.1 Entry point
+
+The shipment list Create button should be available when:
+
+- active account has `shipments.create`;
+- active account type is `customer` or `logistics`.
+
+Dialog selection:
+
+- logistics account opens the existing logistics create dialog;
+- customer account opens the new customer create dialog.
+
+For customer accounts, the portal should check whether the account has a usable
+origin location before letting the user submit. If setup is missing, show a clear
+setup-required state or CTA instead of letting the final submit fail without
+context. The backend remains the source of truth and must enforce the same rule.
+
+### 6.2 Step 1: Recipient details
+
+Fields:
+
+- External ID
+- Phone
+- Full Name
+- Company Name
+- Destination
+- Delivery Type, fixed to Delivery to Address for v1
+- Area
+- Address
+
+Lookup behavior:
+
+- phone lookup starts as soon as the existing Syrian phone validator says the
+  phone is valid;
+- external ID lookup starts after at least 4 trimmed characters;
+- v1 uses existing exact contact lookup behavior;
+- prefix/autocomplete external ID search is out of scope unless a new backend
+  search contract is added.
+
+On contact match:
+
+- fill `recipient.contact_id`;
+- prefill full name, company name, destination, area, and address when present;
+- keep fields editable before submit;
+- do not patch contact address memory during shipment create.
+
+Conflict behavior:
+
+- if phone and external ID resolve to different contacts, block create and show
+  a clear conflict error;
+- if a phone-resolved contact has no stored external ID, do not silently
+  backfill that external ID through shipment create.
+
+### 6.3 Step 2: Shipment details
+
+Fields:
+
+- Package Type
+- Quantity
+- Reference Number
+- Delivery Method
+- Delivery Partner when delivery method is `Ship with Carrier`
+
+Validation:
+
+- package type is required;
+- quantity is required and must be an integer greater than or equal to 1;
+- reference number is optional;
+- delivery partner is required only for `Ship with Carrier`.
+
+### 6.4 Step 3: Review
+
+Review must show:
+
+- sender derived from customer account/location;
+- recipient name and phone;
+- route as customer origin city to recipient destination city;
+- carrier or private fleet selection;
+- delivery type, area, and address;
+- package quantity and type;
+- COD amount when applicable.
+
+Submit creates the shipment and then shows the success state with:
+
+- tracking ID;
+- Print;
+- Create Another;
+- View Shipment.
+
+## 7. Testing Plan
+
+Backend tests:
+
+- customer create succeeds when `sender` and `from_city_id` are omitted and the
+  active customer account has exactly one usable active location;
+- customer create fails with `shipment_origin_location_required` when the
+  customer account has no active location;
+- customer create fails with `shipment_origin_location_ambiguous` when data
+  corruption leaves multiple active customer locations;
+- customer create fails with `shipment_origin_location_destination_invalid`
+  when the customer location destination is missing, inactive, or not a city;
+- customer create fails with `shipment_origin_location_phone_required` when
+  the customer location has no valid phone;
+- customer create derives `from_city_id` from the customer location
+  `destination_id`;
+- customer create derives sender company from account name and sender phone from
+  customer location phone;
+- customer create rejects supplied `sender` with `shipment_sender_forbidden_for_account_origin`;
+- customer create accepts a supplied `from_city_id` only when it matches the
+  derived customer location city;
+- customer create rejects mismatched `from_city_id` with
+  `shipment_from_city_id_origin_location_mismatch`;
+- customer private fulfillment persists without partner or route chain;
+- customer network fulfillment requires explicit partner or route chain;
+- linked partner persists `partner_id` plus route-chain hop;
+- local partner persists `partner_id` without route-chain hop;
+- edited recipient address values on shipment submit do not mutate the matched
+  contact's saved `city_id`, `area`, or `address`;
+- logistics create tests remain unchanged.
+
+Portal tests:
+
+- customer account with `shipments.create` sees Create Shipment;
+- logistics account still opens the existing logistics dialog;
+- customer create does not submit `sender` or `from_city_id`;
+- missing customer origin-location setup blocks or clearly explains create before
+  final submit;
+- phone lookup fires only when phone is valid;
+- external ID lookup fires only after 4 trimmed characters;
+- contact match pre-fills recipient destination, area, and address;
+- destination comes from contact/user input, not customer account location;
+- Private Fleet payload maps to private fulfillment;
+- Ship with Carrier payload maps to network fulfillment and selected partner;
+- review screen displays backend-derived sender/origin and recipient destination
+  correctly.
+
+## 8. Out Of Scope
+
+- Full lifecycle action cycle.
+- Driver assignment.
+- Pickup and handover action implementation.
+- Customer pickup-location UI/semantics.
+- Prefix/autocomplete external ID backend search.
+- Automatic contact address-memory updates during shipment create.
+- Changing logistics create behavior.
+- Migrating existing customer accounts to force a location outside the shipment
+  create enforcement path.
