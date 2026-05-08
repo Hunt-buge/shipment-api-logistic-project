@@ -278,6 +278,34 @@ async function updateShipmentRouteChain(id, hops, options = {}) {
     );
 }
 
+// Slice 2 of the Delivery Run lifecycle correction. Lists driver-held
+// in_transit shipments scoped to a (account, driver) pair so the
+// `start_delivery_run` action can fan out `out_for_delivery` events
+// across the eligible held parcels in a single account context.
+//
+// The query is intentionally narrow:
+//   - `current_account_id` MUST equal the active account (no cross-
+//     account batching for a multi-account driver);
+//   - `current_holder.user_id` MUST equal the authenticated user;
+//   - `current_holder.holder_type` MUST be `'driver'` (account-held or
+//     location-held shipments are not eligible — those need
+//     `dispatch_to_driver` first).
+// The status filter is `'in_transit'` so already-out-for-delivery and
+// already-delivered shipments are excluded by the database, not by a
+// service-layer skip-with-reason. Per-shipment eligibility (delivery
+// type, route responsibility) is still re-checked in the service so the
+// skipped-with-reason payload remains consistent with what a single
+// dispatch would have rejected.
+async function listShipmentsHeldByDriver({ account_id, driver_user_id }) {
+    if (!account_id || !driver_user_id) return [];
+    return ShipmentsModel.find({
+        current_status: 'in_transit',
+        current_account_id: account_id,
+        'current_holder.holder_type': 'driver',
+        'current_holder.user_id': driver_user_id,
+    }).sort({ created_at: 1 });
+}
+
 module.exports = {
     createShipment,
     findById,
@@ -288,6 +316,7 @@ module.exports = {
     updateShipmentProjection,
     updateShipmentRouteChain,
     listShipments,
+    listShipmentsHeldByDriver,
     // Exported for unit testing of the search-rule and list-scoping contracts.
     buildSearchOrClauses,
     buildListQuery,

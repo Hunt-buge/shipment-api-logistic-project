@@ -464,6 +464,25 @@ const dispatchToDriverActionValidation = [
     body('driver_user_id').optional().isMongoId().withMessage(messageKeys.validation.shipmentDispatchDriverInvalid),
 ];
 
+// POST /shipments/actions/start-delivery-run. Slice 2 of the Delivery
+// Run lifecycle correction. Route-level driver action — there is no
+// shipment id at the URL because the run scopes to (active account,
+// authenticated driver). The body must be empty; the action takes no
+// per-shipment selection (the backend lists eligible held shipments
+// itself and skips ineligible ones with typed reasons).
+const startDeliveryRunActionValidation = [
+    body().custom((value) => {
+        if (value === undefined || value === null) return true;
+        if (typeof value !== 'object' || Array.isArray(value)) {
+            throw new Error(messageKeys.validation.shipmentActionPayloadInvalid);
+        }
+        if (Object.keys(value).length > 0) {
+            throw new Error(messageKeys.validation.shipmentActionFieldNotAllowed);
+        }
+        return true;
+    }),
+];
+
 // POST /shipments/:id/actions/transfer-to-location. The action executes
 // the shipment's predetermined location transfer; the receiving location
 // is derived server-side (see `performTransferToLocationAction`). The
@@ -657,6 +676,7 @@ module.exports = {
     pickupActionValidation,
     accountCustodyActionValidation,
     dispatchToDriverActionValidation,
+    startDeliveryRunActionValidation,
     transferToLocationActionValidation,
     recordShipmentEventValidation,
     // exported for tests / service-side defensive validation

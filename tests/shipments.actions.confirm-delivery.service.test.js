@@ -24,9 +24,34 @@ jest.mock('../src/modules/user_roles/user_roles.repository', () => ({
     findUserRole: jest.fn(),
     findUserRolesByUserId: jest.fn(),
 }));
+jest.mock('../src/modules/delivery_runs/delivery_runs.repository', () => ({
+    findCurrentRunByDriverAccount: jest.fn(),
+    endRunIfNotEnded: jest.fn(),
+    createRun: jest.fn(),
+}));
 
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
+const deliveryRunsRepository = require('../src/modules/delivery_runs/delivery_runs.repository');
+
+// Default the run gate to "active run exists, not expired" so the
+// existing Slice-1 driver tests do not have to be rewritten — the
+// dedicated Slice-2 active-run-gate suite at the bottom of this file
+// flips the mock per-test to exercise the missing/expired branches.
+// `ACCOUNT_A` and `DRIVER_USER_ID` are declared further down — define
+// the helper as a closure that reads them at call time.
+function buildActiveRun(overrides = {}) {
+    const now = new Date();
+    return {
+        _id: '507f1f77bcf86cd799439ab1',
+        account_id: ACCOUNT_A,
+        driver_user_id: DRIVER_USER_ID,
+        started_at: now,
+        expires_at: new Date(now.getTime() + 60 * 60 * 1000),
+        ended_at: null,
+        ...overrides,
+    };
+}
 
 const SHIPMENT_ID = '507f1f77bcf86cd799439030';
 const ACCOUNT_A = '507f1f77bcf86cd799439500';
@@ -90,6 +115,12 @@ function buildOwnNetworkOutForDeliveryShipment(overrides = {}) {
 
 beforeEach(() => {
     jest.clearAllMocks();
+    // Default the Slice 2 run gate to "current row exists, not
+    // expired" so existing Slice-1 driver tests stay focused on
+    // confirm_delivery semantics. The Slice-2 active-run-gate suite
+    // below overrides this per-test to exercise the missing/expired
+    // branches against the real production-reachable shapes.
+    deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildActiveRun());
 });
 
 // =====================================================================
@@ -508,5 +539,140 @@ describe('performConfirmDeliveryAction', () => {
         expect(captured.message).not.toBe('shipment_transfer_to_account_not_eligible');
         expect(captured.message).not.toBe('shipment_report_delivered_not_eligible');
         expect(captured.message).toBe('shipment_confirm_delivery_not_eligible');
+    });
+});
+
+// =====================================================================
+// Slice 2 — driver active-run gate on performConfirmDeliveryAction
+// =====================================================================
+//
+// A driver can confirm delivery only inside an active, non-expired
+// delivery run scoped to (active account, driver). The gate is
+// driver-only — admin/operations confirmations are unaffected.
+describe('performConfirmDeliveryAction — Slice 2 driver active-run gate', () => {
+    function setupDriverHolderShipment() {
+        const shipment = buildOwnNetworkOutForDeliveryShipment();
+        shipmentsRepository.findById.mockResolvedValue(shipment);
+        const recordSpy = jest
+            .spyOn(shipmentsService, 'recordShipmentEvent')
+            .mockImplementation(async (_id, payload) => ({
+                event: { _id: 'evt_cd', event_type: 'delivered', confirmation_state: 'reported' },
+                projection: {
+                    current_status: 'delivered',
+                    current_holder: { holder_type: 'recipient', acquired_at: new Date() },
+                    current_account_id: shipment.current_account_id,
+                    last_event_at: new Date(),
+                },
+            }));
+        return { shipment, recordSpy };
+    }
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    it('rejects driver confirm with `_required` when no current run row exists for the (account, driver) pair', async () => {
+        const { recordSpy } = setupDriverHolderShipment();
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(null);
+
+        await expect(
+            shipmentsService.performConfirmDeliveryAction(
+                SHIPMENT_ID,
+                {},
+                driverContext(ACCOUNT_A, DRIVER_USER_ID)
+            )
+        ).rejects.toThrow('shipment_confirm_delivery_run_required');
+        expect(recordSpy).not.toHaveBeenCalled();
+    });
+
+    it('looks up the current run scoped to (active account, authenticated driver) — without a now filter', async () => {
+        setupDriverHolderShipment();
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildActiveRun());
+
+        await shipmentsService.performConfirmDeliveryAction(
+            SHIPMENT_ID,
+            {},
+            driverContext(ACCOUNT_A, DRIVER_USER_ID)
+        );
+
+        expect(deliveryRunsRepository.findCurrentRunByDriverAccount).toHaveBeenCalledTimes(1);
+        // The new repository contract takes only `(account_id,
+        // driver_user_id)` — the expiry check happens in the service
+        // so the same row drives both `_required` and `_expired`
+        // failure shapes.
+        expect(deliveryRunsRepository.findCurrentRunByDriverAccount).toHaveBeenCalledWith({
+            account_id: ACCOUNT_A,
+            driver_user_id: DRIVER_USER_ID,
+        });
+    });
+
+    it('admin/ops confirmation does NOT consult the run gate (driver-only)', async () => {
+        setupDriverHolderShipment();
+        // Even if the run lookup is configured to throw, admin/ops must
+        // succeed because the gate is driver-only.
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockRejectedValue(
+            new Error('repository_should_not_be_called')
+        );
+
+        await shipmentsService.performConfirmDeliveryAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(ACCOUNT_A)
+        );
+        expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
+    });
+
+    it('rejects driver confirm with `_expired` when the current row is non-ended but `expires_at` is in the past (production-reachable)', async () => {
+        // This is the exact shape the production repository returns:
+        // a row with `ended_at: null` whose TTL has elapsed. The
+        // start_delivery_run service ends it lazily; in the meantime
+        // confirm_delivery surfaces a distinct `_expired` key so the
+        // client can prompt "your run expired; start a new one"
+        // instead of the generic "you must start a delivery run".
+        const { recordSpy } = setupDriverHolderShipment();
+        const past = new Date(Date.now() - 60 * 60 * 1000);
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(
+            buildActiveRun({ expires_at: past })
+        );
+
+        await expect(
+            shipmentsService.performConfirmDeliveryAction(
+                SHIPMENT_ID,
+                {},
+                driverContext(ACCOUNT_A, DRIVER_USER_ID)
+            )
+        ).rejects.toThrow('shipment_confirm_delivery_run_expired');
+        expect(recordSpy).not.toHaveBeenCalled();
+    });
+
+    it('rejects driver confirm with `_expired` when expires_at is missing on the row (defensive)', async () => {
+        const { recordSpy } = setupDriverHolderShipment();
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(
+            buildActiveRun({ expires_at: null })
+        );
+
+        await expect(
+            shipmentsService.performConfirmDeliveryAction(
+                SHIPMENT_ID,
+                {},
+                driverContext(ACCOUNT_A, DRIVER_USER_ID)
+            )
+        ).rejects.toThrow('shipment_confirm_delivery_run_expired');
+        expect(recordSpy).not.toHaveBeenCalled();
+    });
+
+    it('admits driver confirm when a current, non-expired run exists', async () => {
+        const { recordSpy } = setupDriverHolderShipment();
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildActiveRun());
+
+        await shipmentsService.performConfirmDeliveryAction(
+            SHIPMENT_ID,
+            {},
+            driverContext(ACCOUNT_A, DRIVER_USER_ID)
+        );
+
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+        const [, payload] = recordSpy.mock.calls[0];
+        expect(payload.event_type).toBe('delivered');
     });
 });

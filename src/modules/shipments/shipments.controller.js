@@ -1768,12 +1768,66 @@ async function performDispatchToDriverAction(req, res) {
     }
 }
 
+// Slice 2 — start_delivery_run handler. Route-level driver action: the
+// request has no shipment id; the response carries the active run state
+// plus per-shipment fan-out results (`started` / `skipped` / `error`).
+const SHIPMENT_START_DELIVERY_RUN_ERROR_KEY_MAP = {
+    shipment_start_delivery_run_role_invalid: messageKeys.validation.shipmentStartDeliveryRunRoleInvalid,
+    shipment_start_delivery_run_not_eligible: messageKeys.validation.shipmentStartDeliveryRunNotEligible,
+    shipment_action_payload_invalid: messageKeys.validation.shipmentActionPayloadInvalid,
+    shipment_action_field_not_allowed: messageKeys.validation.shipmentActionFieldNotAllowed,
+};
+
+function resolveStartDeliveryRunActionStatus(error) {
+    if (error.message === 'shipment_event_no_standing') return 403;
+    if (error.message === 'shipment_start_delivery_run_role_invalid') return 403;
+    if (error.message === 'shipment_start_delivery_run_not_eligible') return 403;
+    return 400;
+}
+
+async function performStartDeliveryRunAction(req, res) {
+    try {
+        const initiated_by_user_id = req.user?.user_id;
+        const result = await shipmentsService.performStartDeliveryRunAction(
+            req.body || {},
+            {
+                account: req.account,
+                user: req.user,
+                userRoles: req.userRoles,
+                activeMembership: req.activeMembership,
+                initiated_by_user_id,
+            }
+        );
+
+        return res.status(201).json({
+            message_key: messageKeys.success.shipmentDeliveryRunStarted,
+            message: mapReadableMessage(messageKeys.success.shipmentDeliveryRunStarted),
+            data: {
+                delivery_run: result.run,
+                run_created: result.run_created,
+                results: result.results,
+            },
+        });
+    } catch (error) {
+        const mappedKey = SHIPMENT_START_DELIVERY_RUN_ERROR_KEY_MAP[error.message]
+            || SHIPMENT_EVENT_ERROR_KEY_MAP[error.message]
+            || messageKeys.validation.shipmentOperationFailed;
+        const status = resolveStartDeliveryRunActionStatus(error);
+        return res.status(status).json({
+            message_key: mappedKey,
+            message: mapReadableMessage(mappedKey),
+        });
+    }
+}
+
 // Slice 1 own-network terminal action handler. Server-derived event
 // payload (`delivered` to a recipient to_holder) and the same
 // { event, shipment_projection } envelope as the other action endpoints.
 const SHIPMENT_CONFIRM_DELIVERY_ERROR_KEY_MAP = {
     shipment_confirm_delivery_not_eligible: messageKeys.validation.shipmentConfirmDeliveryNotEligible,
     shipment_confirm_delivery_role_invalid: messageKeys.validation.shipmentConfirmDeliveryRoleInvalid,
+    shipment_confirm_delivery_run_required: messageKeys.validation.shipmentConfirmDeliveryRunRequired,
+    shipment_confirm_delivery_run_expired: messageKeys.validation.shipmentConfirmDeliveryRunExpired,
     shipment_action_payload_invalid: messageKeys.validation.shipmentActionPayloadInvalid,
     shipment_action_field_not_allowed: messageKeys.validation.shipmentActionFieldNotAllowed,
 };
@@ -2007,6 +2061,7 @@ module.exports = {
     performReportHandoverAction,
     performTransferToPartnerAction,
     performDispatchToDriverAction,
+    performStartDeliveryRunAction,
     performConfirmDeliveryAction,
     performConfirmCollectionAction,
     performTransferToLocationAction,

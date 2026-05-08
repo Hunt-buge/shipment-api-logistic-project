@@ -17,6 +17,7 @@ const {
     pickupActionValidation,
     accountCustodyActionValidation,
     dispatchToDriverActionValidation,
+    startDeliveryRunActionValidation,
     transferToLocationActionValidation,
     recordShipmentEventValidation,
 } = require('./shipments.validation');
@@ -365,6 +366,68 @@ router.post(
     dispatchToDriverActionValidation,
     validateRequest,
     shipmentsController.performDispatchToDriverAction
+);
+
+/**
+ * @swagger
+ * /shipments/actions/start-delivery-run:
+ *   post:
+ *     summary: Slice 2 — driver starts a delivery run and fans out out_for_delivery to held shipments
+ *     description: |
+ *       Route-level driver action. Creates (or reuses) the active
+ *       delivery run for the (active account, authenticated driver)
+ *       pair, then records an `out_for_delivery` event for every
+ *       eligible held shipment.
+ *
+ *       This endpoint has NO shipment id — the run scopes to the
+ *       authenticated driver and the active account. Scanning a single
+ *       shipment must NOT start a run.
+ *
+ *       Driver-only. Body MUST be empty.
+ *
+ *       Eligibility for a held shipment to move to `out_for_delivery`:
+ *       - `current_status === 'in_transit'`;
+ *       - `current_holder.holder_type === 'driver'`;
+ *       - `current_holder.user_id === authenticated user`;
+ *       - `current_account_id === active account`;
+ *       - `delivery_type === 'to_address'`;
+ *       - no pending downstream account hop;
+ *       - no partner-handoff shape;
+ *       - no planned location-dropoff (`pickup_location_id` unset);
+ *       - not in pickup-location collection state.
+ *
+ *       Ineligible held shipments are returned in the `results` array
+ *       with `status: 'skipped'` and a typed `reason`. One skipped
+ *       shipment does NOT prevent the run from starting or other
+ *       eligible shipments from advancing.
+ *
+ *       This action does NOT mutate `route_chain`, does NOT close /
+ *       cancel / supersede route hops, and does NOT add a new event
+ *       type. The recorded event is the existing `out_for_delivery`.
+ *
+ *       Confirm Delivery now requires an active, non-expired run for
+ *       the same (account, driver) pair — see
+ *       `POST /shipments/{id}/actions/confirm-delivery`.
+ *     tags: [Shipments]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             additionalProperties: false
+ *             example: {}
+ */
+router.post(
+    '/actions/start-delivery-run',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['driver']),
+    startDeliveryRunActionValidation,
+    validateRequest,
+    shipmentsController.performStartDeliveryRunAction
 );
 
 /**
