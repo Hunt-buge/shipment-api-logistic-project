@@ -145,8 +145,10 @@ Roles:
 
 - admin/operations may dispatch to a selected active driver in the current
   controlling account;
-- driver self-path requires deeper audit before implementation, because it must
-  not become a shortcut around proper custody.
+- driver self-dispatch is not part of corrected `dispatch_to_driver`; driver
+  "Start Delivery" belongs to the separate `start_delivery` action;
+- re-dispatch from one driver holder to another is not part of
+  `dispatch_to_driver`; driver takeover belongs to `take_over_delivery`.
 
 Important compatibility note:
 

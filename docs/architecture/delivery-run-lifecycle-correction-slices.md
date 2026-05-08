@@ -79,8 +79,7 @@ An audit document or report with:
   be added.
 - The audit decides whether Slice 1 can safely keep the existing action key
   `dispatch_to_driver`.
-- The audit confirms whether driver self-dispatch should remain in Slice 1 or
-  be deferred to `start_delivery`.
+- The audit confirms driver self-dispatch is deferred to `start_delivery`.
 - The audit identifies every stale `next_action` label/order/eligibility case
   that Slice 1 must address.
 
@@ -101,8 +100,10 @@ Change `dispatch_to_driver` so it transfers custody to a driver while preserving
 - changes `current_holder` to the selected driver;
 - preserves `current_account_id`;
 - does not mutate route-chain state;
-- remains admin/operations controlled unless Slice 0 proves the driver path is
-  safe and needed.
+- is admin/operations controlled in Slice 1;
+- rejects driver callers because driver `Start Delivery` belongs to Slice 2;
+- rejects re-dispatch when `current_holder.holder_type === "driver"` because
+  driver-to-driver movement belongs to Slice 5's `take_over_delivery`.
 
 ### Backend areas to inspect before prompting
 
@@ -131,9 +132,9 @@ Change `dispatch_to_driver` so it transfers custody to a driver while preserving
 - old tests expecting out-for-delivery from dispatch are updated or replaced.
 - `resolveShipmentNextAction` surfaces the corrected action for the correct
   admin/operations shape;
-- driver-facing stale `Start Delivery` behavior is either removed from
-  `dispatch_to_driver` or explicitly deferred based on Slice 0's approved
-  decision.
+- driver-facing stale `Start Delivery` behavior is removed from
+  `dispatch_to_driver` and deferred to Slice 2;
+- driver-held shipments do not surface `dispatch_to_driver` for re-dispatch.
 
 ### Explicit non-goals
 
