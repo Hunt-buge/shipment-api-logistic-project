@@ -1712,7 +1712,10 @@ async function performTransferToPartnerAction(req, res) {
 // Custody-handoff dispatch handler. Server-derived event payload
 // (`transferred` to the dispatched driver, preserving `in_transit`) and
 // the same { event, shipment_projection } envelope as the other action
-// endpoints.
+// endpoints. Two branches share the underlying service action:
+// admin/ops dispatch a selected active driver via `driver_user_id`; a
+// driver picks up custody for themselves with an empty body or a
+// `driver_user_id` equal to the authenticated user.
 const SHIPMENT_DISPATCH_TO_DRIVER_ERROR_KEY_MAP = {
     shipment_dispatch_to_driver_not_eligible: messageKeys.validation.shipmentDispatchToDriverNotEligible,
     shipment_dispatch_to_driver_role_invalid: messageKeys.validation.shipmentDispatchToDriverRoleInvalid,

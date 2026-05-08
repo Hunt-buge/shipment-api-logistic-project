@@ -1,5 +1,8 @@
-// V1 last-mile dispatch — POST /shipments/:id/actions/dispatch-to-driver
-// endpoint wiring + error mapping.
+// Custody-handoff dispatch — POST /shipments/:id/actions/dispatch-to-driver
+// endpoint wiring + error mapping. Both admin/ops and driver actors are
+// accepted: admin/ops dispatch a selected driver; drivers self-pickup
+// custody. Either way the recorded event is `transferred`, status stays
+// `in_transit`, and the holder becomes the driver.
 
 const express = require('express');
 const request = require('supertest');
@@ -111,16 +114,67 @@ describe('POST /shipments/:id/actions/dispatch-to-driver', () => {
         expect(shipmentsService.performDispatchToDriverAction).toHaveBeenCalledTimes(1);
     });
 
-    it('driver actor is rejected by the route gate (driver branch removed in Slice 1)', async () => {
+    it('driver self-pickup — empty body returns 201 with a transferred event preserving in_transit', async () => {
         setDriverContext();
-        mockRoleStatus = 'forbidden';
+        // Auth middleware sets req.user.user_id to '507f1f77bcf86cd799439011';
+        // the driver picks up custody for themselves.
+        const AUTH_DRIVER_USER_ID = '507f1f77bcf86cd799439011';
+        shipmentsService.performDispatchToDriverAction.mockResolvedValue({
+            event: { _id: 'evt_d', event_type: 'transferred', confirmation_state: 'confirmed' },
+            projection: {
+                current_status: 'in_transit',
+                current_account_id: ACTIVE_ACCOUNT,
+                current_holder: { holder_type: 'driver', user_id: AUTH_DRIVER_USER_ID, acquired_at: new Date() },
+                last_event_at: new Date(),
+            },
+        });
 
         const response = await request(app)
             .post(`/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`)
             .send({});
 
-        expect(response.status).toBe(403);
-        expect(shipmentsService.performDispatchToDriverAction).not.toHaveBeenCalled();
+        expect(response.status).toBe(201);
+        expect(response.body.data.event.event_type).toBe('transferred');
+        expect(response.body.data.shipment_projection.current_status).toBe('in_transit');
+        expect(response.body.data.shipment_projection.current_holder.user_id).toBe(AUTH_DRIVER_USER_ID);
+        expect(shipmentsService.performDispatchToDriverAction).toHaveBeenCalledTimes(1);
+    });
+
+    it('driver self-pickup with own user_id in body — returns 201 with a transferred event', async () => {
+        setDriverContext();
+        const AUTH_DRIVER_USER_ID = '507f1f77bcf86cd799439011';
+        shipmentsService.performDispatchToDriverAction.mockResolvedValue({
+            event: { _id: 'evt_d2', event_type: 'transferred', confirmation_state: 'confirmed' },
+            projection: {
+                current_status: 'in_transit',
+                current_account_id: ACTIVE_ACCOUNT,
+                current_holder: { holder_type: 'driver', user_id: AUTH_DRIVER_USER_ID, acquired_at: new Date() },
+                last_event_at: new Date(),
+            },
+        });
+
+        const response = await request(app)
+            .post(`/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`)
+            .send({ driver_user_id: AUTH_DRIVER_USER_ID });
+
+        expect(response.status).toBe(201);
+        expect(response.body.data.event.event_type).toBe('transferred');
+    });
+
+    it('driver supplying a different user_id maps to 400 shipment_dispatch_driver_invalid', async () => {
+        setDriverContext();
+        shipmentsService.performDispatchToDriverAction.mockRejectedValueOnce(
+            new Error('shipment_dispatch_driver_invalid')
+        );
+
+        const response = await request(app)
+            .post(`/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`)
+            .send({ driver_user_id: OTHER_DRIVER_USER_ID });
+
+        expect(response.status).toBe(400);
+        expect(response.body.message_key).toBe(
+            'validation.shipment_dispatch_driver_invalid'
+        );
     });
 
     it('admin missing driver_user_id → 400 mapped to shipment_dispatch_driver_user_id_required', async () => {

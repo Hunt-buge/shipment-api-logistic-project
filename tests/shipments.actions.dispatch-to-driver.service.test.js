@@ -1,12 +1,16 @@
 // Custody-handoff dispatch — service-level eligibility, resolver labels,
 // and orchestrator tests for dispatch_to_driver.
 //
-// Slice 1 semantics: admin/operations transfer driver custody while
-// preserving `in_transit`. The recorded event is `transferred`, not
-// `out_for_delivery`. Drivers do not call dispatch_to_driver; the route
-// gate and the orchestrator both reject driver actors. Re-dispatch is
-// blocked when the shipment is already driver-held (driver-to-driver
-// custody movement is not within this action's scope).
+// Slice 1 semantics: admin/operations dispatch a selected active driver,
+// or a driver picks up custody for themselves. Either way the recorded
+// event is `transferred` (not `out_for_delivery`), `current_status`
+// stays `in_transit`, the new `current_holder` is the driver, and
+// `current_account_id` / `route_chain` are not mutated. Drivers see a
+// pickup-for-route descriptor (`Pick Up For Delivery` /
+// `Pick Up For Dropoff`); the legacy `Start Delivery` label is gone.
+// Re-dispatch is blocked when the shipment is already driver-held
+// (driver-to-driver custody movement is not within this action's
+// scope — that is `take_over_delivery`).
 //
 // This file covers ONLY the dispatch_to_driver surface. Pickup, account-
 // custody actions, transfer_to_partner, and report_* live in their own
@@ -197,10 +201,10 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         expect(action?.key).not.toBe('transfer_to_location');
     });
 
-    it('B driver does NOT see dispatch_to_driver — drivers no longer surface this action', () => {
-        // Slice 1 removes the driver branch from dispatch_to_driver.
-        // The legacy driver `Start Delivery` descriptor is gone; drivers
-        // must not see a stale dispatch_to_driver surface.
+    it('B driver sees Pick Up For Delivery for to_address shipment with no pickup_location_id', () => {
+        // Slice 1 corrected: drivers see a pickup-for-route descriptor
+        // labelled `Pick Up For Delivery` for the final-mile to_address
+        // shape. The legacy `Start Delivery` label must NOT appear.
         const shipment = {
             _id: SHIPMENT_ID,
             current_status: 'in_transit',
@@ -213,12 +217,80 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
                 ],
             },
             partner_id: null,
+            delivery_type: 'to_address',
+            pickup_location_id: null,
         };
         const action = shipmentsService.resolveShipmentNextAction({
             shipment,
             ...driverContext(ACCOUNT_B, DRIVER_USER_ID),
         });
-        expect(action).toBeNull();
+        expect(action).toEqual({
+            key: 'dispatch_to_driver',
+            label: 'Pick Up For Delivery',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
+            method: 'POST',
+            requires: [],
+        });
+        expect(action.label).not.toBe('Start Delivery');
+    });
+
+    it('B driver sees Pick Up For Dropoff when shipment has a pickup_location_id (planned location dropoff)', () => {
+        // Driver-side cascade does NOT shadow with transfer_to_location
+        // (which requires the driver to already be the current_holder).
+        // The dispatch driver branch surfaces with the dropoff label so
+        // the planned-location shape is reachable for drivers.
+        const PICKUP_LOCATION_ID = '507f1f77bcf86cd799439901';
+        const shipment = {
+            _id: SHIPMENT_ID,
+            current_status: 'in_transit',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_B,
+            current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: new Date() },
+                ],
+            },
+            partner_id: null,
+            delivery_type: 'to_address',
+            pickup_location_id: PICKUP_LOCATION_ID,
+        };
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...driverContext(ACCOUNT_B, DRIVER_USER_ID),
+        });
+        expect(action).toEqual({
+            key: 'dispatch_to_driver',
+            label: 'Pick Up For Dropoff',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
+            method: 'POST',
+            requires: [],
+        });
+    });
+
+    it('B driver sees Pick Up For Dropoff when delivery_type is pickup_location (no route_chain hops — pickup-location collection guard does not fire)', () => {
+        // pickup_location delivery_type is the carry-to-pickup-location
+        // shape. The pickup-location collection guard only fires when
+        // route_chain hops exist AND the account is the final receiver;
+        // a customer-style no-hops shipment dispatches normally and the
+        // driver sees the Pick Up For Dropoff descriptor.
+        const shipment = {
+            _id: SHIPMENT_ID,
+            current_status: 'in_transit',
+            origin_account_id: ACCOUNT_B,
+            current_account_id: ACCOUNT_B,
+            current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
+            route_chain: { hops: [] },
+            partner_id: null,
+            delivery_type: 'pickup_location',
+            pickup_location_id: null,
+        };
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...driverContext(ACCOUNT_B, DRIVER_USER_ID),
+        });
+        expect(action?.key).toBe('dispatch_to_driver');
+        expect(action?.label).toBe('Pick Up For Dropoff');
     });
 
     it('Driver from a wrong account (no membership in B) sees null', () => {
@@ -325,7 +397,11 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         expect(action?.key).toBe('receive_from_account');
     });
 
-    it('B driver with B active hop received_at=null does NOT see dispatch_to_driver (driver branch is removed in Slice 1)', () => {
+    it('B driver with B active hop received_at=null still sees Pick Up For Delivery (no-reliance rule)', () => {
+        // Drivers do NOT depend on admin/operations confirming receipt
+        // first. The active driver role on the controlling account is
+        // the driver's authority — `received_at` is only an admin/ops
+        // precondition, not a driver one.
         const shipment = {
             _id: SHIPMENT_ID,
             current_status: 'in_transit',
@@ -336,12 +412,20 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
                 hops: [{ index: 0, account_id: ACCOUNT_B, status: 'active', received_at: null }],
             },
             partner_id: null,
+            delivery_type: 'to_address',
+            pickup_location_id: null,
         };
         const action = shipmentsService.resolveShipmentNextAction({
             shipment,
             ...driverContext(ACCOUNT_B, DRIVER_USER_ID),
         });
-        expect(action?.key).not.toBe('dispatch_to_driver');
+        expect(action).toEqual({
+            key: 'dispatch_to_driver',
+            label: 'Pick Up For Delivery',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
+            method: 'POST',
+            requires: [],
+        });
     });
 
     it('admin does NOT see dispatch_to_driver when current_holder is already a driver (resolver-level re-dispatch block)', () => {
@@ -365,6 +449,33 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment,
             ...adminContext(ACCOUNT_B),
+        });
+        expect(action).toBeNull();
+    });
+
+    it('driver does NOT see dispatch_to_driver when current_holder is already a driver (predicate fires for drivers too)', () => {
+        // The driver-held re-dispatch block lives in the shared
+        // `isDispatchToDriverEligibleCommon` predicate, so the driver
+        // branch inherits it automatically. Driver-to-driver custody
+        // movement is `take_over_delivery`, not dispatch.
+        const shipment = {
+            _id: SHIPMENT_ID,
+            current_status: 'in_transit',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_B,
+            current_holder: { holder_type: 'driver', user_id: OTHER_DRIVER_USER_ID },
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: new Date() },
+                ],
+            },
+            partner_id: null,
+            delivery_type: 'to_address',
+            pickup_location_id: null,
+        };
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...driverContext(ACCOUNT_B, DRIVER_USER_ID),
         });
         expect(action).toBeNull();
     });
@@ -480,30 +591,40 @@ describe('performDispatchToDriverAction', () => {
         expect(payload.event_type).toBe('transferred');
     });
 
-    it('driver self-dispatch is rejected at the orchestrator role check', async () => {
-        // Slice 1 removes the driver branch from dispatch_to_driver. The
-        // orchestrator role check rejects driver actors before predicate
-        // evaluation; the route gate also rejects them upstream (covered
-        // in the endpoint-spec suite).
-        setup();
-        await expect(
-            shipmentsService.performDispatchToDriverAction(
-                SHIPMENT_ID,
-                {},
-                driverContext(ACCOUNT_B, DRIVER_USER_ID)
-            )
-        ).rejects.toThrow('shipment_dispatch_to_driver_role_invalid');
+    it('driver self-pickup with empty body records transferred to self and stays in_transit', async () => {
+        const { shipment, recordSpy } = setup();
+
+        const result = await shipmentsService.performDispatchToDriverAction(
+            SHIPMENT_ID,
+            {},
+            driverContext(ACCOUNT_B, DRIVER_USER_ID)
+        );
+
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+        const [, payload] = recordSpy.mock.calls[0];
+        expect(payload.event_type).toBe('transferred');
+        expect(payload.to_holder).toEqual({ holder_type: 'driver', user_id: DRIVER_USER_ID });
+        expect(result.projection.current_status).toBe('in_transit');
+        expect(result.projection.current_holder).toEqual(payload.to_holder);
+        expect(result.projection.current_account_id).toBe(shipment.current_account_id);
+        // Driver self-pickup must NOT consult the userRoles repository
+        // (membership comes from context.userRoles, not a server lookup).
+        expect(userRolesRepository.findUserRole).not.toHaveBeenCalled();
     });
 
-    it('driver supplying their own user_id is still rejected (driver branch removed)', async () => {
-        setup();
-        await expect(
-            shipmentsService.performDispatchToDriverAction(
-                SHIPMENT_ID,
-                { driver_user_id: DRIVER_USER_ID },
-                driverContext(ACCOUNT_B, DRIVER_USER_ID)
-            )
-        ).rejects.toThrow('shipment_dispatch_to_driver_role_invalid');
+    it('driver self-pickup with own user_id in body records transferred to self', async () => {
+        const { recordSpy } = setup();
+
+        await shipmentsService.performDispatchToDriverAction(
+            SHIPMENT_ID,
+            { driver_user_id: DRIVER_USER_ID },
+            driverContext(ACCOUNT_B, DRIVER_USER_ID)
+        );
+
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+        const [, payload] = recordSpy.mock.calls[0];
+        expect(payload.event_type).toBe('transferred');
+        expect(payload.to_holder).toEqual({ holder_type: 'driver', user_id: DRIVER_USER_ID });
     });
 
     it('admin missing driver_user_id is rejected', async () => {
@@ -530,11 +651,12 @@ describe('performDispatchToDriverAction', () => {
         ).rejects.toThrow('shipment_dispatch_driver_invalid');
     });
 
-    it('driver attempting to dispatch another driver via body is rejected at the role check', async () => {
-        // Pre-Slice-1 the orchestrator distinguished "driver path" from
-        // "wrong driver_user_id" and returned `shipment_dispatch_driver_invalid`.
-        // With the driver branch removed, the role check fires first and
-        // returns `shipment_dispatch_to_driver_role_invalid`.
+    it('driver attempting to dispatch another driver via body is rejected with shipment_dispatch_driver_invalid', async () => {
+        // Drivers cannot dispatch a different driver. The supplied
+        // `driver_user_id` must equal the authenticated user; otherwise
+        // the orchestrator rejects with the action-specific error key
+        // `shipment_dispatch_driver_invalid` (NOT `_role_invalid`,
+        // because the role gate accepts drivers).
         setup();
         await expect(
             shipmentsService.performDispatchToDriverAction(
@@ -542,7 +664,26 @@ describe('performDispatchToDriverAction', () => {
                 { driver_user_id: OTHER_DRIVER_USER_ID },
                 driverContext(ACCOUNT_B, DRIVER_USER_ID)
             )
-        ).rejects.toThrow('shipment_dispatch_to_driver_role_invalid');
+        ).rejects.toThrow('shipment_dispatch_driver_invalid');
+    });
+
+    it('driver without an active driver role on the controlling account is rejected', async () => {
+        setup();
+        // Build a driver context whose userRoles do NOT include an
+        // active driver role on the controlling account.
+        const badContext = {
+            account: { _id: ACCOUNT_B, account_type: 'logistics' },
+            user: { user_id: DRIVER_USER_ID },
+            userRoles: [],
+            activeMembership: { role: 'driver' },
+        };
+        await expect(
+            shipmentsService.performDispatchToDriverAction(
+                SHIPMENT_ID,
+                {},
+                badContext
+            )
+        ).rejects.toThrow('shipment_dispatch_driver_invalid');
     });
 
     it('admin rejected when active route_chain hop exists but received_at is null', async () => {
@@ -562,10 +703,10 @@ describe('performDispatchToDriverAction', () => {
         ).rejects.toThrow('shipment_dispatch_to_driver_not_eligible');
     });
 
-    it('driver actor is rejected even on the received_at=null shape that previously took the no-reliance path', async () => {
-        // Pre-Slice-1 the driver branch was the "no-reliance" path; in
-        // Slice 1 the entire driver branch is gone and the role check
-        // fires before any predicate evaluation.
+    it('driver self-pickup is admitted on the received_at=null shape (no-reliance rule)', async () => {
+        // Drivers do NOT depend on admin/operations confirming receipt
+        // first. The active driver role on the controlling account is
+        // the driver's authority; `received_at` is admin/ops-only.
         const { recordSpy } = setup({
             route_chain: {
                 hops: [
@@ -573,14 +714,15 @@ describe('performDispatchToDriverAction', () => {
                 ],
             },
         });
-        await expect(
-            shipmentsService.performDispatchToDriverAction(
-                SHIPMENT_ID,
-                {},
-                driverContext(ACCOUNT_B, DRIVER_USER_ID)
-            )
-        ).rejects.toThrow('shipment_dispatch_to_driver_role_invalid');
-        expect(recordSpy).not.toHaveBeenCalled();
+        await shipmentsService.performDispatchToDriverAction(
+            SHIPMENT_ID,
+            {},
+            driverContext(ACCOUNT_B, DRIVER_USER_ID)
+        );
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+        const [, payload] = recordSpy.mock.calls[0];
+        expect(payload.event_type).toBe('transferred');
+        expect(payload.to_holder).toEqual({ holder_type: 'driver', user_id: DRIVER_USER_ID });
     });
 
     it('admin rejected when current_holder is already a driver (re-dispatch block)', async () => {
@@ -845,7 +987,10 @@ describe('dispatch_to_driver — pickup_location collection state', () => {
         ).rejects.toThrow('shipment_dispatch_to_driver_not_eligible');
     });
 
-    it('driver orchestrator rejects dispatch with role_invalid (driver branch removed in Slice 1)', async () => {
+    it('driver orchestrator rejects dispatch with shipment_dispatch_to_driver_not_eligible for the pickup_location final-hop received shape', async () => {
+        // The role gate accepts drivers; the pickup-location collection
+        // guard inside `isDispatchToDriverEligibleCommon` blocks the
+        // action for both admin/ops and driver actors.
         shipmentsRepository.findById.mockResolvedValue(buildBFinalReceivedShipment());
         await expect(
             shipmentsService.performDispatchToDriverAction(
@@ -853,7 +998,7 @@ describe('dispatch_to_driver — pickup_location collection state', () => {
                 {},
                 driverContext(ACCOUNT_B, DRIVER_USER_ID)
             )
-        ).rejects.toThrow('shipment_dispatch_to_driver_role_invalid');
+        ).rejects.toThrow('shipment_dispatch_to_driver_not_eligible');
     });
 
     it('to_address final-hop received shape (same route_chain) does NOT trigger pickup-location collection scope guards', () => {

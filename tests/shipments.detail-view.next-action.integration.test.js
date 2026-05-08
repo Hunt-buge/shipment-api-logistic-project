@@ -568,14 +568,47 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         });
     });
 
-    it('B driver (received_at set) does NOT see dispatch_to_driver — drivers no longer surface this action', async () => {
+    it('B driver (received_at set) sees Pick Up For Delivery for the to_address final-mile shape', async () => {
+        // Slice 1 corrected: the driver branch of dispatch_to_driver
+        // returns a pickup-for-route descriptor whose label is derived
+        // from shipment plan fields. For `delivery_type: 'to_address'`
+        // with no `pickup_location_id`, the label is
+        // `Pick Up For Delivery`.
         setBDriverContext();
         shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment());
 
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
 
         expect(response.status).toBe(200);
-        expect(response.body.data.next_action?.key).not.toBe('dispatch_to_driver');
+        expect(response.body.data.next_action).toEqual({
+            key: 'dispatch_to_driver',
+            label: 'Pick Up For Delivery',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
+            method: 'POST',
+            requires: [],
+        });
+    });
+
+    it('B driver sees Pick Up For Dropoff when shipment has a pickup_location_id', async () => {
+        // Driver's cascade does NOT shadow dispatch with
+        // transfer_to_location (which requires the driver to already
+        // be the current_holder), so the dropoff label is reachable.
+        const PICKUP_LOCATION_ID = '507f1f77bcf86cd799439901';
+        setBDriverContext();
+        shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment({
+            pickup_location_id: PICKUP_LOCATION_ID,
+        }));
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toEqual({
+            key: 'dispatch_to_driver',
+            label: 'Pick Up For Dropoff',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
+            method: 'POST',
+            requires: [],
+        });
     });
 
     it('B admin with active hop received_at=null sees receive_from_account, NOT dispatch', async () => {
@@ -592,7 +625,11 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         expect(response.body.data.next_action?.key).toBe('receive_from_account');
     });
 
-    it('B driver with active hop received_at=null does NOT see dispatch_to_driver (driver branch removed; pre-Slice-1 no-reliance path is gone)', async () => {
+    it('B driver with active hop received_at=null still sees Pick Up For Delivery (no-reliance rule)', async () => {
+        // Drivers do NOT depend on admin/operations confirming receipt
+        // first. The pickup-for-route descriptor remains available
+        // regardless of the active hop's `received_at`; the no-reliance
+        // rule is a driver-only path.
         setBDriverContext();
         shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment({
             route_chain: {
@@ -603,7 +640,31 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
 
         expect(response.status).toBe(200);
-        expect(response.body.data.next_action?.key).not.toBe('dispatch_to_driver');
+        expect(response.body.data.next_action).toEqual({
+            key: 'dispatch_to_driver',
+            label: 'Pick Up For Delivery',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
+            method: 'POST',
+            requires: [],
+        });
+    });
+
+    it('post-pickup driver-held in_transit shape: the picking-up driver receives next_action: null (no Slice 2 surface yet)', async () => {
+        // Once the driver has picked up custody, the re-dispatch block
+        // in `isDispatchToDriverEligibleCommon` returns false for the
+        // `current_holder.holder_type === 'driver'` shape. No other
+        // Slice 1 action fits; the driver will see a follow-on action
+        // only once Slice 2 (`start_delivery_run`) ships.
+        const AUTH_DRIVER_USER_ID = '507f1f77bcf86cd799439011';
+        setBDriverContext();
+        shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment({
+            current_holder: { holder_type: 'driver', user_id: AUTH_DRIVER_USER_ID },
+        }));
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toBeNull();
     });
 
     it('post-dispatch admin/ops on a driver-held in_transit own-network to_address shipment receives next_action: null (Slice 1 functional gap pin)', async () => {

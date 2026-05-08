@@ -322,17 +322,29 @@ router.post(
  * @swagger
  * /shipments/{id}/actions/dispatch-to-driver:
  *   post:
- *     summary: Custody handoff — admin/operations transfer driver custody while preserving in_transit
+ *     summary: Custody handoff — admin/operations dispatch a driver, or a driver picks up custody for themselves
  *     description: |
  *       Records a `transferred` event whose `to_holder` is the
  *       dispatched driver. Status stays `in_transit` and
  *       `current_holder` becomes the driver.
  *
- *       Admin/operations only. Drivers cannot call this endpoint.
- *       Admin/operations supply `driver_user_id` (must be an active
- *       driver in the controlling account) and require accepted
- *       custody: if the controlling account has an active route_chain
- *       hop, that hop's `received_at` MUST be set.
+ *       Two branches share this endpoint:
+ *
+ *       - **Admin/operations** supply `driver_user_id` (must be an
+ *         active driver in the controlling account) and require
+ *         accepted custody: if the controlling account has an active
+ *         route_chain hop, that hop's `received_at` MUST be set. The
+ *         portal renders this branch as `Dispatch to Driver`.
+ *       - **Driver** picks up custody for themselves with an empty
+ *         body, or with `driver_user_id` equal to the authenticated
+ *         user (any other id is rejected). Drivers do NOT depend on
+ *         admin/operations confirming receipt first — the driver's
+ *         active driver role on the controlling account is the
+ *         authority (no-reliance rule). Detail views render this
+ *         branch with a pickup label derived from shipment plan
+ *         fields: `Pick Up For Delivery` for `delivery_type:
+ *         'to_address'` shipments without a `pickup_location_id`,
+ *         otherwise `Pick Up For Dropoff`.
  *
  *       Re-dispatch is rejected when the shipment is already held by a
  *       driver — driver-to-driver custody movement is not within this
@@ -349,7 +361,7 @@ router.post(
     '/:id/actions/dispatch-to-driver',
     authMiddleware,
     requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
+    requireAccountRoles(['admin', 'operations', 'driver']),
     dispatchToDriverActionValidation,
     validateRequest,
     shipmentsController.performDispatchToDriverAction

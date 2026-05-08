@@ -2477,13 +2477,18 @@ function resolveShipmentNextAction({ shipment, account, user, userRoles, activeM
     //                              the resolver itself does not need a
     //                              location id since the predicate is
     //                              identical at the cascade level)
-    //   8. dispatch_to_driver     (admin/ops current controller hands
-    //                              custody to a driver while preserving
-    //                              `in_transit` — predicate excludes the
-    //                              partner-handoff, pending-account-hop,
-    //                              and already-driver-held shapes so the
+    //   8. dispatch_to_driver     (current controller hands custody to a
+    //                              driver while preserving `in_transit`
+    //                              — predicate excludes the partner-
+    //                              handoff, pending-account-hop, and
+    //                              already-driver-held shapes so the
     //                              upstream branches always own those.
-    //                              Drivers do not see this action.)
+    //                              Admin/ops see this action labelled
+    //                              `Dispatch to Driver`; drivers see a
+    //                              pickup-for-route descriptor labelled
+    //                              `Pick Up For Delivery` or `Pick Up
+    //                              For Dropoff` depending on the planned
+    //                              delivery shape.)
     //   9. confirm_delivery       (current controller closes its own
     //                              to-address own-network shipment from
     //                              out_for_delivery → delivered; predicate
@@ -3043,9 +3048,12 @@ function resolveTransferToPartnerNextAction({ shipment, account, user, role, shi
 //     dispatch eligibility predicate excludes that exact shape so the
 //     two never compete for the same actor.
 //
-// Admin/operations also require accepted custody (see
-// isDispatchToDriverEligibleAdmin). Drivers cannot dispatch — the route
-// gate and the orchestrator role check both reject driver actors.
+// Admin/operations dispatch additionally requires accepted custody
+// (see isDispatchToDriverEligibleAdmin). Drivers may also use this
+// action to pick up custody for themselves under the no-reliance rule
+// (see isDispatchToDriverEligibleDriver) — a driver who belongs to the
+// current controlling account does NOT need admin/operations to confirm
+// receipt first.
 function isDispatchToDriverEligibleCommon(shipment, accountId) {
     if (!shipment || !accountId) return false;
     if (shipment.current_status !== 'in_transit') return false;
@@ -3090,7 +3098,43 @@ function isDispatchToDriverEligibleAdmin(shipment, accountId) {
     return true;
 }
 
-function resolveDispatchToDriverNextAction({ shipment, account, role, shipmentId }) {
+// Driver self-pickup is the no-reliance path: a driver with an active
+// driver role on the current controlling account can pick up custody
+// without waiting for admin/operations to confirm receipt first. The
+// route_chain hop's received_at is intentionally NOT a precondition for
+// this path — the driver's authority is the active driver role, not a
+// stamped received_at.
+function isDispatchToDriverEligibleDriver(shipment, accountId, userRoles, userId) {
+    if (!isDispatchToDriverEligibleCommon(shipment, accountId)) return false;
+    if (!hasActiveDriverRoleInAccount(userRoles, userId, String(accountId))) return false;
+    return true;
+}
+
+// Driver-facing label helper. Drivers see a pickup-for-route descriptor
+// instead of admin/ops `Dispatch to Driver`. The label is derived from
+// durable shipment plan fields so it is stable for the duration the
+// action is offered:
+//   - `delivery_type === 'to_address'` AND no `pickup_location_id`
+//     → `Pick Up For Delivery` (final-mile shape; Slice 2's
+//     Start Delivery Run will move this to out_for_delivery).
+//   - otherwise (any `pickup_location_id` set, or
+//     `delivery_type === 'pickup_location'`) → `Pick Up For Dropoff`
+//     (driver carries to a planned location/handoff target next).
+// The dispatch eligibility predicate already filters out partner /
+// pending-account-hop shapes, so the only "next step is dropoff" signal
+// that remains is `pickup_location_id`.
+function resolveDriverPickupLabel(shipment) {
+    if (
+        shipment
+        && shipment.delivery_type === 'to_address'
+        && !shipment.pickup_location_id
+    ) {
+        return 'Pick Up For Delivery';
+    }
+    return 'Pick Up For Dropoff';
+}
+
+function resolveDispatchToDriverNextAction({ shipment, account, user, userRoles, role, shipmentId }) {
     const endpoint = `/shipments/${shipmentId}/actions/dispatch-to-driver`;
 
     if (role === 'admin' || role === 'operations') {
@@ -3111,8 +3155,20 @@ function resolveDispatchToDriverNextAction({ shipment, account, role, shipmentId
         };
     }
 
-    // Drivers do not initiate `dispatch_to_driver`. They must receive
-    // null here so no stale label appears on driver detail views.
+    if (role === 'driver') {
+        if (!user || !user.user_id) return null;
+        if (!isDispatchToDriverEligibleDriver(shipment, account._id, userRoles, user.user_id)) {
+            return null;
+        }
+        return {
+            key: 'dispatch_to_driver',
+            label: resolveDriverPickupLabel(shipment),
+            endpoint,
+            method: 'POST',
+            requires: [],
+        };
+    }
+
     return null;
 }
 
@@ -3998,7 +4054,8 @@ async function performTransferToPartnerAction(shipmentId, payload, context = {})
 // `to_holder` is the dispatched driver. Status stays `in_transit` and
 // `current_holder` becomes the driver. Backend confirmation derivation
 // produces `'reported'` for admin/ops (the actor is not the receiving-
-// side driver).
+// side driver) and `'confirmed'` for a driver picking up custody for
+// themselves (the actor IS the receiving-side driver).
 //
 // Strict non-mutation rules:
 //   - route_chain is NOT touched (dispatch is a custody change inside
@@ -4008,17 +4065,21 @@ async function performTransferToPartnerAction(shipmentId, payload, context = {})
 //     applyAccountResponsibility is a no-op for it.
 //
 // Authority and gating rules:
-//   - admin/operations only. Drivers cannot call this action; the route
-//     gate and the orchestrator role check both reject driver actors.
-//   - admin/operations: if the active account has an active route_chain
-//     hop, that hop's received_at MUST be set. Admin/ops cannot
-//     dispatch on top of an unconfirmed receipt; the receiver should
-//     run receive_from_account first. The cascade ranks
+//   - admin/operations: supply `driver_user_id` for an active driver in
+//     the controlling account. If the active account has an active
+//     route_chain hop, that hop's received_at MUST be set — admin/ops
+//     cannot dispatch on top of an unconfirmed receipt; the receiver
+//     should run receive_from_account first. The cascade ranks
 //     receive_from_account ahead, so this is also defense-in-depth at
 //     the orchestrator.
+//   - driver: pick up custody for themselves. Body may be empty; if
+//     `driver_user_id` is supplied it MUST equal the authenticated user.
+//     The driver's authority is their active driver role on the
+//     controlling account — the no-reliance rule (no `received_at`
+//     dependency on admin/ops).
 //   - re-dispatch is rejected when the shipment is already driver-held;
 //     driver-to-driver custody movement is not within this action's
-//     scope.
+//     scope (Slice 4's `take_over_delivery`).
 async function performDispatchToDriverAction(shipmentId, payload, context = {}) {
     if (!shipmentId) {
         throw new Error('shipment_event_payload_invalid');
@@ -4038,7 +4099,7 @@ async function performDispatchToDriverAction(shipmentId, payload, context = {}) 
     }
 
     const role = activeMembership?.role;
-    if (role !== 'admin' && role !== 'operations') {
+    if (role !== 'admin' && role !== 'operations' && role !== 'driver') {
         throw new Error('shipment_dispatch_to_driver_role_invalid');
     }
 
@@ -4057,27 +4118,45 @@ async function performDispatchToDriverAction(shipmentId, payload, context = {}) 
 
     const controllingAccountId = String(account._id);
 
-    // Admin/ops accepted-custody check. Eligibility predicate covers
-    // the same rule, but re-asserting at the orchestrator makes the
-    // failure mode explicit and gives the test a stable error key.
-    const ownActiveHop = findActiveHopForAccount(shipment, controllingAccountId);
-    if (ownActiveHop && !ownActiveHop.received_at) {
-        throw new Error('shipment_dispatch_to_driver_not_eligible');
-    }
+    let effectiveDriverUserId;
+    if (role === 'admin' || role === 'operations') {
+        // Admin/ops accepted-custody check. Eligibility predicate covers
+        // the same rule, but re-asserting at the orchestrator makes the
+        // failure mode explicit and gives the test a stable error key.
+        const ownActiveHop = findActiveHopForAccount(shipment, controllingAccountId);
+        if (ownActiveHop && !ownActiveHop.received_at) {
+            throw new Error('shipment_dispatch_to_driver_not_eligible');
+        }
 
-    const supplied = payload && typeof payload === 'object' ? payload.driver_user_id : null;
-    if (!supplied) {
-        throw new Error('shipment_dispatch_driver_user_id_required');
+        const supplied = payload && typeof payload === 'object' ? payload.driver_user_id : null;
+        if (!supplied) {
+            throw new Error('shipment_dispatch_driver_user_id_required');
+        }
+        const driverMembership = await userRolesRepository.findUserRole({
+            user_id: supplied,
+            account_id: controllingAccountId,
+            role: 'driver',
+        });
+        if (!driverMembership) {
+            throw new Error('shipment_dispatch_driver_invalid');
+        }
+        effectiveDriverUserId = String(supplied);
+    } else {
+        // Driver self-pickup. Drivers cannot dispatch another driver via
+        // this endpoint: any supplied driver_user_id that does not match
+        // the authenticated user is rejected, and the authenticated user
+        // is always the actor. The active driver role on the controlling
+        // account is the driver's authority — independent of admin/ops
+        // confirming receipt (no-reliance rule).
+        const supplied = payload && typeof payload === 'object' ? payload.driver_user_id : null;
+        if (supplied && String(supplied) !== String(user.user_id)) {
+            throw new Error('shipment_dispatch_driver_invalid');
+        }
+        if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, controllingAccountId)) {
+            throw new Error('shipment_dispatch_driver_invalid');
+        }
+        effectiveDriverUserId = String(user.user_id);
     }
-    const driverMembership = await userRolesRepository.findUserRole({
-        user_id: supplied,
-        account_id: controllingAccountId,
-        role: 'driver',
-    });
-    if (!driverMembership) {
-        throw new Error('shipment_dispatch_driver_invalid');
-    }
-    const effectiveDriverUserId = String(supplied);
 
     // Build the v3 event command server-side. The portal never
     // constructs raw from_holder / to_holder snapshots.
