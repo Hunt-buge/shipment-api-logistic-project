@@ -156,6 +156,26 @@ Projection remains the current-state truth. The timeline can explain history, bu
 
 Timeline labels should use product language, not raw event or status names.
 
+Driver custody must not be flattened into only `Out For Delivery`. A driver can
+hold parcels for different operational reasons at the same time: some are
+recipient deliveries, while others are drop-offs to an account, partner, or
+location for further handling. The timeline should derive that wording from the
+existing lifecycle state instead of adding a new persisted intent field.
+
+For example, when a shipment is still `in_transit`, `current_holder` is a
+driver, and the next lifecycle responsibility is a logistics/account/partner
+handoff, the timeline may say:
+
+```text
+Heading to logistics partner for further handling
+```
+
+That copy is a timeline/view interpretation, not shipment status. It must not
+move the shipment to `out_for_delivery`, and it must not require an active
+delivery run. `out_for_delivery` stays reserved for recipient-facing delivery
+attempts. Drop-off tasks can appear in a driver's run/workspace experience while
+remaining `in_transit` in lifecycle projection.
+
 Recommended mappings:
 
 | Source state or event | Public label | Operations label examples |
