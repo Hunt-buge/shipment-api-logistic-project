@@ -87,12 +87,12 @@ beforeEach(() => {
 });
 
 describe('POST /shipments/:id/actions/dispatch-to-driver', () => {
-    it('admin success — returns 201 with the event envelope', async () => {
+    it('admin success — returns 201 with a transferred event preserving in_transit', async () => {
         setAdminContext();
         shipmentsService.performDispatchToDriverAction.mockResolvedValue({
-            event: { _id: 'evt_d', event_type: 'out_for_delivery', confirmation_state: 'reported' },
+            event: { _id: 'evt_d', event_type: 'transferred', confirmation_state: 'reported' },
             projection: {
-                current_status: 'out_for_delivery',
+                current_status: 'in_transit',
                 current_account_id: ACTIVE_ACCOUNT,
                 current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date() },
                 last_event_at: new Date('2026-05-04T01:00:00Z'),
@@ -104,30 +104,23 @@ describe('POST /shipments/:id/actions/dispatch-to-driver', () => {
             .send({ driver_user_id: DRIVER_USER_ID });
 
         expect(response.status).toBe(201);
-        expect(response.body.data.event.event_type).toBe('out_for_delivery');
-        expect(response.body.data.shipment_projection.current_status).toBe('out_for_delivery');
+        expect(response.body.data.event.event_type).toBe('transferred');
+        expect(response.body.data.shipment_projection.current_status).toBe('in_transit');
         expect(response.body.data.shipment_projection.current_account_id).toBe(ACTIVE_ACCOUNT);
+        expect(response.body.data.shipment_projection.current_holder.holder_type).toBe('driver');
         expect(shipmentsService.performDispatchToDriverAction).toHaveBeenCalledTimes(1);
     });
 
-    it('driver success — empty body returns 201', async () => {
+    it('driver actor is rejected by the route gate (driver branch removed in Slice 1)', async () => {
         setDriverContext();
-        shipmentsService.performDispatchToDriverAction.mockResolvedValue({
-            event: { _id: 'evt_d', event_type: 'out_for_delivery', confirmation_state: 'confirmed' },
-            projection: {
-                current_status: 'out_for_delivery',
-                current_account_id: ACTIVE_ACCOUNT,
-                current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439011', acquired_at: new Date() },
-                last_event_at: new Date(),
-            },
-        });
+        mockRoleStatus = 'forbidden';
 
         const response = await request(app)
             .post(`/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`)
             .send({});
 
-        expect(response.status).toBe(201);
-        expect(response.body.data.event.confirmation_state).toBe('confirmed');
+        expect(response.status).toBe(403);
+        expect(shipmentsService.performDispatchToDriverAction).not.toHaveBeenCalled();
     });
 
     it('admin missing driver_user_id → 400 mapped to shipment_dispatch_driver_user_id_required', async () => {
@@ -154,17 +147,6 @@ describe('POST /shipments/:id/actions/dispatch-to-driver', () => {
 
         expect(response.status).toBe(400);
         expect(shipmentsService.performDispatchToDriverAction).not.toHaveBeenCalled();
-    });
-
-    it('role invalid via gate → 403', async () => {
-        setDriverContext();
-        mockRoleStatus = 'forbidden';
-
-        const response = await request(app)
-            .post(`/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`)
-            .send({});
-
-        expect(response.status).toBe(403);
     });
 
     it('shipment_dispatch_to_driver_role_invalid maps to 403', async () => {
@@ -222,8 +204,8 @@ describe('POST /shipments/:id/actions/dispatch-to-driver', () => {
         expect(response.status).toBe(409);
     });
 
-    it('shipment_dispatch_driver_invalid maps to 400 (driver cannot dispatch another driver)', async () => {
-        setDriverContext();
+    it('shipment_dispatch_driver_invalid maps to 400 (admin supplied a non-driver user id)', async () => {
+        setAdminContext();
         shipmentsService.performDispatchToDriverAction.mockRejectedValueOnce(
             new Error('shipment_dispatch_driver_invalid')
         );

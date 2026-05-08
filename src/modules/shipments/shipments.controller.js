@@ -1709,9 +1709,10 @@ async function performTransferToPartnerAction(req, res) {
     }
 }
 
-// V1 last-mile dispatch handler. Server-derived event payload
-// (`out_for_delivery` to the dispatched driver) and the same
-// { event, shipment_projection } envelope as the other action endpoints.
+// Custody-handoff dispatch handler. Server-derived event payload
+// (`transferred` to the dispatched driver, preserving `in_transit`) and
+// the same { event, shipment_projection } envelope as the other action
+// endpoints.
 const SHIPMENT_DISPATCH_TO_DRIVER_ERROR_KEY_MAP = {
     shipment_dispatch_to_driver_not_eligible: messageKeys.validation.shipmentDispatchToDriverNotEligible,
     shipment_dispatch_to_driver_role_invalid: messageKeys.validation.shipmentDispatchToDriverRoleInvalid,

@@ -467,9 +467,10 @@ describe('GET /shipments/:id/view — partner holder display_name', () => {
     });
 });
 
-// V1 last-mile dispatch — admin sees Dispatch to Driver, driver sees
-// Start Delivery, with the no-reliance rule pinned end-to-end through
-// the real next_action resolver.
+// Custody-handoff dispatch — admin sees Dispatch to Driver. Drivers no
+// longer see a stale `Start Delivery` through `dispatch_to_driver`.
+// Detail-view integration end-to-end through the real next_action
+// resolver.
 describe('GET /shipments/:id/view — dispatch_to_driver', () => {
     const app = buildApp();
     const DRIVER_USER_ID = '507f1f77bcf86cd799439011'; // matches auth middleware mock
@@ -567,20 +568,14 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         });
     });
 
-    it('B driver (received_at set) sees Start Delivery (no requires)', async () => {
+    it('B driver (received_at set) does NOT see dispatch_to_driver — drivers no longer surface this action', async () => {
         setBDriverContext();
         shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment());
 
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
 
         expect(response.status).toBe(200);
-        expect(response.body.data.next_action).toEqual({
-            key: 'dispatch_to_driver',
-            label: 'Start Delivery',
-            endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
-            method: 'POST',
-            requires: [],
-        });
+        expect(response.body.data.next_action?.key).not.toBe('dispatch_to_driver');
     });
 
     it('B admin with active hop received_at=null sees receive_from_account, NOT dispatch', async () => {
@@ -597,7 +592,7 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         expect(response.body.data.next_action?.key).toBe('receive_from_account');
     });
 
-    it('B driver with active hop received_at=null still sees Start Delivery (no-reliance rule)', async () => {
+    it('B driver with active hop received_at=null does NOT see dispatch_to_driver (driver branch removed; pre-Slice-1 no-reliance path is gone)', async () => {
         setBDriverContext();
         shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment({
             route_chain: {
@@ -608,8 +603,25 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
 
         expect(response.status).toBe(200);
-        expect(response.body.data.next_action?.key).toBe('dispatch_to_driver');
-        expect(response.body.data.next_action?.label).toBe('Start Delivery');
+        expect(response.body.data.next_action?.key).not.toBe('dispatch_to_driver');
+    });
+
+    it('post-dispatch admin/ops on a driver-held in_transit own-network to_address shipment receives next_action: null (Slice 1 functional gap pin)', async () => {
+        // Driver-to-driver custody movement is not within this action's
+        // scope. Admin/ops must not see dispatch_to_driver again once
+        // current_holder is already a driver — and no other action
+        // surfaces for this shape until follow-on slices ship. Pinning
+        // `next_action === null` so the deliberate gap cannot regress
+        // silently.
+        setBAdminContext();
+        shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment({
+            current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439055' },
+        }));
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toBeNull();
     });
 
     it('A admin with B pending downstream still sees transfer_to_account (cascade precedence)', async () => {

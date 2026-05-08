@@ -410,15 +410,15 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             expect(projection.current_account_id).toBe(ORIGIN_ACCOUNT_ID);
         });
 
-        // V1 dispatch_to_driver end-state pin. Mirrors the action's
-        // expected flow: created → picked_up → transferred-to-receiver →
+        // dispatch_to_driver end-state pin. Mirrors the action's
+        // corrected flow: created → picked_up → transferred-to-receiver →
         // receive_from_account (self-transfer with received_at stamp) →
-        // out_for_delivery (current account dispatches a driver).
-        // Status moves to out_for_delivery, current_holder becomes the
-        // dispatched driver, current_account_id stays at the receiving
-        // account (driver to_holder is non-account, so
+        // dispatch_to_driver (admin/ops hand custody to a driver while
+        // preserving in_transit). Status stays in_transit, current_holder
+        // becomes the dispatched driver, current_account_id stays at the
+        // receiving account (driver to_holder is non-account, so
         // applyAccountResponsibility is a no-op).
-        it('V1 dispatch_to_driver end-state: status=out_for_delivery, current_holder=driver, current_account_id=receiving account', () => {
+        it('dispatch_to_driver end-state: transferred event keeps status=in_transit, current_holder=driver, current_account_id=receiving account', () => {
             const shipment = buildShipment({ current_account_id: ORIGIN_ACCOUNT_ID });
             const events = [
                 buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
@@ -439,18 +439,19 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
                     to_holder: HANDOFF_ACCOUNT_HOLDER,
                     created_at: T3,
                 }),
-                // dispatch_to_driver records out_for_delivery with the
-                // dispatched driver as to_holder.
+                // dispatch_to_driver records a `transferred` event with
+                // the dispatched driver as to_holder. Status stays
+                // in_transit; only current_holder changes.
                 buildEvent({
                     sequence_no: 5,
-                    event_type: 'out_for_delivery',
+                    event_type: 'transferred',
                     from_holder: HANDOFF_ACCOUNT_HOLDER,
                     to_holder: DRIVER_HOLDER,
                     created_at: T4,
                 }),
             ];
             const projection = projectShipment({ shipment, events });
-            expect(projection.current_status).toBe('out_for_delivery');
+            expect(projection.current_status).toBe('in_transit');
             expect(projection.current_holder).toMatchObject(DRIVER_HOLDER);
             expect(projection.current_account_id).toBe(HANDOFF_ACCOUNT_ID);
         });
