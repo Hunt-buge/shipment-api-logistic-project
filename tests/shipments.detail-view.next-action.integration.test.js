@@ -541,11 +541,15 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         }));
     });
 
-    it('B admin (received_at set) sees Dispatch to Driver — transfer_to_location is not eligible without a predetermined pickup_location_id', async () => {
+    it('B admin (received_at set) sees Report Delivered — Slice 3 admin/ops vocabulary covers in_transit current controller', async () => {
         // The shipment has no predetermined target location
-        // (`pickup_location_id: null`). transfer_to_location executes
-        // the predetermined plan only — clients cannot pick a location
-        // — so the cascade falls through to dispatch_to_driver.
+        // (`pickup_location_id: null`) and no pending downstream hop.
+        // Slice 3 introduces a current-controller `report_delivered`
+        // path covering exactly this shape (current controller B,
+        // in_transit, to_address, account-held, B's hop with
+        // received_at set). Cascade ranks `report_delivered` (4)
+        // above `dispatch_to_driver` (8), so admin/ops surface
+        // `Report Delivered` here.
         setBAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment());
 
@@ -553,18 +557,11 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
 
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual({
-            key: 'dispatch_to_driver',
-            label: 'Dispatch to Driver',
-            endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
+            key: 'report_delivered',
+            label: 'Report Delivered',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
-            requires: [
-                {
-                    key: 'driver_user_id',
-                    type: 'driver_select',
-                    label: 'Dispatch to',
-                    required: true,
-                },
-            ],
+            requires: [],
         });
     });
 
@@ -667,13 +664,17 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         expect(response.body.data.next_action).toBeNull();
     });
 
-    it('post-dispatch admin/ops on a driver-held in_transit own-network to_address shipment receives next_action: null (Slice 1 functional gap pin)', async () => {
-        // Driver-to-driver custody movement is not within this action's
-        // scope. Admin/ops must not see dispatch_to_driver again once
-        // current_holder is already a driver — and no other action
-        // surfaces for this shape until follow-on slices ship. Pinning
-        // `next_action === null` so the deliberate gap cannot regress
-        // silently.
+    it('post-dispatch admin/ops on a driver-held in_transit own-network to_address shipment now sees Report Delivered (Slice 3 closes the Slice 1 functional gap)', async () => {
+        // Slice 1 left a deliberate functional gap: after admin
+        // dispatched a driver, the cascade fell through to `null` for
+        // admin (`dispatch_to_driver` predicate's re-dispatch block
+        // returned null; `confirm_delivery` was status-disjoint).
+        // Slice 3 closes the gap with the current-controller
+        // `report_delivered` path — admin/ops can record delivery
+        // truth from the driver-held in_transit shape directly.
+        // The dispatch re-dispatch block stays in place; it just
+        // doesn't shadow `report_delivered` (which ranks 4, above
+        // dispatch's 8).
         setBAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment({
             current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439055' },
@@ -682,7 +683,13 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
 
         expect(response.status).toBe(200);
-        expect(response.body.data.next_action).toBeNull();
+        expect(response.body.data.next_action).toEqual({
+            key: 'report_delivered',
+            label: 'Report Delivered',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
+            method: 'POST',
+            requires: [],
+        });
     });
 
     it('A admin with B pending downstream still sees transfer_to_account (cascade precedence)', async () => {
@@ -1080,7 +1087,13 @@ describe('GET /shipments/:id/view — confirm_delivery (own-network to_address)'
         }));
     });
 
-    it('A admin sees Confirm Delivery (no requires)', async () => {
+    it('A admin sees Report Delivered (Slice 3 admin/ops vocabulary, no requires)', async () => {
+        // Slice 3 of the Delivery Run lifecycle correction adds a
+        // current-controller `report_delivered` path covering the
+        // out_for_delivery to_address own-network shape. Cascade ranks
+        // `report_delivered` (4) above `confirm_delivery` (9) — the
+        // plan §3.3 explicitly assigns `Confirm Delivery` to drivers
+        // and `Report Delivered` to admin/ops.
         setAccountAAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkOutForDeliveryShipment());
 
@@ -1088,23 +1101,24 @@ describe('GET /shipments/:id/view — confirm_delivery (own-network to_address)'
 
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual({
-            key: 'confirm_delivery',
-            label: 'Confirm Delivery',
-            endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
+            key: 'report_delivered',
+            label: 'Report Delivered',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
             requires: [],
         });
         expect(response.body.data.available_actions).toBeUndefined();
     });
 
-    it('A operations sees Confirm Delivery', async () => {
+    it('A operations sees Report Delivered (Slice 3)', async () => {
         setAccountAOperationsContext();
         shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkOutForDeliveryShipment());
 
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
 
         expect(response.status).toBe(200);
-        expect(response.body.data.next_action?.key).toBe('confirm_delivery');
+        expect(response.body.data.next_action?.key).toBe('report_delivered');
+        expect(response.body.data.next_action?.label).toBe('Report Delivered');
     });
 
     it('current driver (current_holder.user_id === auth user) sees Confirm Delivery', async () => {
@@ -1296,7 +1310,13 @@ describe('GET /shipments/:id/view — confirm_collection (own-network pickup_loc
         expect(response.status).toBe(404);
     });
 
-    it('to_address out_for_delivery still receives confirm_delivery from Slice 1, never confirm_collection (branch separation)', async () => {
+    it('to_address out_for_delivery NEVER surfaces confirm_collection — admin/ops see Report Delivered post-Slice-3, drivers see Confirm Delivery', async () => {
+        // The original test intent is to prove `confirm_collection`
+        // does not fire for `to_address` shipments (branch separation
+        // between the to_address and pickup_location terminals). That
+        // intent is preserved below. Slice 3 changes the surfaced key
+        // for admin/ops from `confirm_delivery` to `report_delivered`
+        // (Slice 3 admin/ops vocabulary).
         setAccountAAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkReadyForPickupShipment({
             delivery_type: 'to_address',
@@ -1309,7 +1329,7 @@ describe('GET /shipments/:id/view — confirm_collection (own-network pickup_loc
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
 
         expect(response.status).toBe(200);
-        expect(response.body.data.next_action?.key).toBe('confirm_delivery');
+        expect(response.body.data.next_action?.key).toBe('report_delivered');
         expect(response.body.data.next_action?.key).not.toBe('confirm_collection');
     });
 

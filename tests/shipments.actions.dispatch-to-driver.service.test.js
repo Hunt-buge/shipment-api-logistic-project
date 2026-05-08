@@ -1006,13 +1006,22 @@ describe('dispatch_to_driver — pickup_location collection state', () => {
         // guard is gated on delivery_type (pickup_location is the
         // excluded shape). For a to_address shipment without a
         // predetermined pickup_location_id, transfer_to_location is not
-        // eligible, and the cascade surfaces dispatch_to_driver — never
-        // the pickup-location-collection branch (`confirm_collection`).
+        // eligible, and the pickup-location-collection branch
+        // (`confirm_collection`) does not fire either.
+        //
+        // Slice 3 update: this fixture (current controller, in_transit,
+        // to_address, account-held, B's hop with received_at set, no
+        // pickup_location_id) ALSO matches the new current-controller
+        // `report_delivered` predicate. Cascade ranks
+        // `report_delivered` (4) above `dispatch_to_driver` (8), so the
+        // surfaced action is `report_delivered` post-Slice-3. The
+        // original test intent — "neither confirm_collection nor
+        // transfer_to_location surfaces" — remains pinned below.
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildBFinalReceivedShipment({ delivery_type: 'to_address' }),
             ...adminContext(ACCOUNT_B),
         });
-        expect(action?.key).toBe('dispatch_to_driver');
+        expect(action?.key).toBe('report_delivered');
         expect(action?.key).not.toBe('confirm_collection');
         expect(action?.key).not.toBe('transfer_to_location');
     });

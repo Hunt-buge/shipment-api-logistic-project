@@ -127,26 +127,36 @@ beforeEach(() => {
 // Resolver — labels and eligibility shapes
 // =====================================================================
 describe('resolveShipmentNextAction — confirm_delivery cascade', () => {
-    it('A admin sees Confirm Delivery for own-network to_address out_for_delivery', () => {
+    it('A admin sees Report Delivered (Slice 3 admin/ops vocabulary) for own-network to_address out_for_delivery', () => {
+        // Slice 3 of the Delivery Run lifecycle correction adds a
+        // current-controller `report_delivered` path covering this
+        // shape (status `out_for_delivery`, current controller,
+        // to_address, driver-held). The cascade ranks
+        // `report_delivered` (rank 4) above `confirm_delivery`
+        // (rank 9), so admin/ops now see `Report Delivered` here —
+        // the lifecycle-correction plan §3.3 explicitly assigns
+        // `Confirm Delivery` to drivers and `Report Delivered` to
+        // admin/ops.
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkOutForDeliveryShipment(),
             ...adminContext(ACCOUNT_A),
         });
         expect(action).toEqual({
-            key: 'confirm_delivery',
-            label: 'Confirm Delivery',
-            endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
+            key: 'report_delivered',
+            label: 'Report Delivered',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
             requires: [],
         });
     });
 
-    it('A operations sees Confirm Delivery under the same eligibility', () => {
+    it('A operations sees Report Delivered under the same eligibility (Slice 3)', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkOutForDeliveryShipment(),
             ...operationsContext(ACCOUNT_A),
         });
-        expect(action?.key).toBe('confirm_delivery');
+        expect(action?.key).toBe('report_delivered');
+        expect(action?.label).toBe('Report Delivered');
     });
 
     it('current driver (current_holder.user_id === auth user) sees Confirm Delivery', () => {

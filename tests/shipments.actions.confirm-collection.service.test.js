@@ -183,7 +183,14 @@ describe('resolveShipmentNextAction — confirm_collection cascade', () => {
         expect(action?.key).not.toBe('confirm_collection');
     });
 
-    it('does not surface confirm_collection for to_address out_for_delivery (Slice 1 confirm_delivery owns that shape)', () => {
+    it('does not surface confirm_collection for to_address out_for_delivery (admin/ops surface is the Slice 3 Report Delivered path)', () => {
+        // Pre-Slice-3, admin/ops on this shape saw `confirm_delivery`
+        // (rank 9). Slice 3 of the Delivery Run lifecycle correction
+        // adds a current-controller `report_delivered` path covering
+        // exactly this shape; cascade ranks it (4) above
+        // `confirm_delivery` (9). The original test intent
+        // (`confirm_collection` is NEVER eligible for `to_address`)
+        // is preserved below.
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkReadyForPickupShipment({
                 delivery_type: 'to_address',
@@ -195,7 +202,7 @@ describe('resolveShipmentNextAction — confirm_collection cascade', () => {
             ...adminContext(ACCOUNT_A),
         });
         expect(action?.key).not.toBe('confirm_collection');
-        expect(action?.key).toBe('confirm_delivery');
+        expect(action?.key).toBe('report_delivered');
     });
 
     it('does not surface confirm_delivery for pickup_location ready_for_pickup (branch-separation regression)', () => {

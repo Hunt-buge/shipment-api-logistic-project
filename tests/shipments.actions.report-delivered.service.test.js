@@ -916,3 +916,530 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
         });
     });
 });
+
+// =====================================================================
+// Slice 3 — current-controller `report_delivered` path
+// =====================================================================
+//
+// Refines the existing `report_delivered` action so admin/operations
+// users in the current controlling account can record delivery truth
+// for to-address shipments in `in_transit` or `out_for_delivery`
+// without faking a driver-facing out_for_delivery step and without
+// depending on Slice 2's delivery-run state.
+//
+// Mutual exclusion vs Path A / Path B is enforced by the predicates:
+//   - Path A requires `!isCurrentControllingAccount`; new path requires
+//     `isCurrentControllingAccount`.
+//   - Path B requires `current_holder.holder_type === 'partner'`; new
+//     path rejects partner holders (and rejects the partner pre-handoff
+//     shape via `isTransferToPartnerEligible`).
+//
+// Cascade rank is unchanged: `report_delivered` stays at rank 4.
+// Higher-priority `pickup` / `receive_from_account` / `report_handover`
+// actions remain mutually exclusive with the new path on either status
+// or `getExpectedRouteReceiverAccountId === null`.
+const SLICE_3_DRIVER_USER_ID = '507f1f77bcf86cd799439055';
+const SLICE_3_LOCATION_ID = '507f1f77bcf86cd799439901';
+const SLICE_3_PICKUP_LOCATION_ID = '507f1f77bcf86cd799439902';
+const SLICE_3_PARTNER_ID = '507f1f77bcf86cd799439701';
+const SLICE_3_HOP_C = '507f1f77bcf86cd799439803';
+
+function operationsContext(accountId) {
+    return {
+        account: { _id: accountId, account_type: 'logistics' },
+        user: { user_id: ADMIN_USER },
+        userRoles: [],
+        activeMembership: { role: 'operations' },
+    };
+}
+
+function buildCurrentControllerToAddressShipment(overrides = {}) {
+    // Default: current controller HOP_A, status in_transit, account
+    // holder, no route_chain hops, no partner — the simplest shape that
+    // matches the new current-controller predicate (e.g. customer
+    // private fleet pre-pickup with already-in-transit data).
+    return {
+        _id: SHIPMENT_ID,
+        tracking_id: '123456789040',
+        delivery_type: 'to_address',
+        current_status: 'in_transit',
+        origin_account_id: HOP_A,
+        current_account_id: HOP_A,
+        current_holder: { holder_type: 'account', account_id: HOP_A },
+        route_chain: { hops: [] },
+        partner_id: null,
+        pickup_location_id: null,
+        ...overrides,
+    };
+}
+
+describe('resolveShipmentNextAction — Slice 3 current-controller report_delivered', () => {
+    it('admin in current-controller in_transit to_address account-held shape sees Report Delivered', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildCurrentControllerToAddressShipment(),
+            ...adminContext(HOP_A),
+        });
+        expect(action).toEqual({
+            key: 'report_delivered',
+            label: 'Report Delivered',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
+            method: 'POST',
+            requires: [],
+        });
+    });
+
+    it('operations in current-controller in_transit to_address account-held shape sees Report Delivered', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildCurrentControllerToAddressShipment(),
+            ...operationsContext(HOP_A),
+        });
+        expect(action?.key).toBe('report_delivered');
+        expect(action?.label).toBe('Report Delivered');
+    });
+
+    it('admin in current-controller in_transit to_address driver-held shape (post-pickup gap) sees Report Delivered', () => {
+        const shipment = buildCurrentControllerToAddressShipment({
+            current_holder: { holder_type: 'driver', user_id: SLICE_3_DRIVER_USER_ID },
+        });
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...adminContext(HOP_A),
+        });
+        expect(action?.key).toBe('report_delivered');
+    });
+
+    it('admin in current-controller in_transit to_address location-held shape sees Report Delivered', () => {
+        const shipment = buildCurrentControllerToAddressShipment({
+            current_holder: { holder_type: 'location', location_id: SLICE_3_LOCATION_ID },
+        });
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...adminContext(HOP_A),
+        });
+        expect(action?.key).toBe('report_delivered');
+    });
+
+    it('admin in current-controller out_for_delivery to_address shape sees Report Delivered (cascade ranks above confirm_delivery)', () => {
+        const shipment = buildCurrentControllerToAddressShipment({
+            current_status: 'out_for_delivery',
+            current_holder: { holder_type: 'driver', user_id: SLICE_3_DRIVER_USER_ID, acquired_at: new Date() },
+        });
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...adminContext(HOP_A),
+        });
+        expect(action?.key).toBe('report_delivered');
+        expect(action?.label).toBe('Report Delivered');
+    });
+
+    it('current-controller in_transit shape with completed-then-active+received_at hops surfaces Report Delivered', () => {
+        const shipment = buildCurrentControllerToAddressShipment({
+            current_holder: { holder_type: 'account', account_id: HOP_A },
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: ORIGIN_CUSTOMER, status: 'completed', received_at: new Date('2026-05-04T00:00:00Z') },
+                    { index: 1, account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                ],
+            },
+        });
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...adminContext(HOP_A),
+        });
+        expect(action?.key).toBe('report_delivered');
+    });
+
+    it('current-controller in_transit shape with all-cancelled hops surfaces Report Delivered', () => {
+        const shipment = buildCurrentControllerToAddressShipment({
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: HOP_B, status: 'cancelled', received_at: null },
+                ],
+            },
+        });
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...adminContext(HOP_A),
+        });
+        expect(action?.key).toBe('report_delivered');
+    });
+
+    it('driver role does NOT surface Report Delivered (admin/ops only)', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildCurrentControllerToAddressShipment(),
+            ...driverContext(HOP_A),
+        });
+        expect(action?.key).not.toBe('report_delivered');
+    });
+
+    it('non-current-controller account does NOT surface the new current-controller path', () => {
+        // HOP_B has standing through a pending hop but is NOT the
+        // current controller. Path A also fails (HOP_B has no
+        // received_at history); cascade returns receive/handover for
+        // its own pending shape.
+        const shipment = buildCurrentControllerToAddressShipment({
+            current_account_id: HOP_A,
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: HOP_B, status: 'pending', received_at: null },
+                ],
+            },
+        });
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...adminContext(HOP_B),
+        });
+        // HOP_B is the pending receiver; cascade picks
+        // `receive_from_account` (rank 2). The new path's predicate
+        // also fails for HOP_B because HOP_B is not the current
+        // controller.
+        expect(action?.key).not.toBe('report_delivered');
+    });
+
+    it('pickup-location delivery_type does NOT surface the new path (collection uses confirm_collection)', () => {
+        const shipment = buildCurrentControllerToAddressShipment({
+            delivery_type: 'pickup_location',
+            pickup_location_id: SLICE_3_PICKUP_LOCATION_ID,
+        });
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...adminContext(HOP_A),
+        });
+        expect(action?.key).not.toBe('report_delivered');
+    });
+
+    it('pending downstream account hop blocks the new path (Slice 3 deferral)', () => {
+        // Pending hop means `transfer_to_account` / `report_handover`
+        // / `receive_from_account` should still own the next step.
+        // Slice 3 explicitly defers route-chain cleanup/supersede.
+        const shipment = buildCurrentControllerToAddressShipment({
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                    { index: 1, account_id: SLICE_3_HOP_C, status: 'pending', received_at: null },
+                ],
+            },
+        });
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...adminContext(HOP_A),
+        });
+        expect(action?.key).not.toBe('report_delivered');
+        // The cascade should fall through to either transfer_to_account
+        // (rank 5) or stay null. Either way, the new path is excluded.
+    });
+
+    it('current-controller active+received_at=null inbound hop surfaces receive_from_account, NOT Report Delivered', () => {
+        // The current account's own active hop with `received_at: null`
+        // means the inbound receipt is unconfirmed. The cascade ranks
+        // `receive_from_account` (rank 2) above `report_delivered`
+        // (rank 4); the new path additionally rejects this shape at
+        // the predicate level so the orchestrator-level direct call
+        // also fails fast.
+        const shipment = buildCurrentControllerToAddressShipment({
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: HOP_A, status: 'active', received_at: null },
+                ],
+            },
+        });
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...adminContext(HOP_A),
+        });
+        expect(action?.key).toBe('receive_from_account');
+    });
+
+    it('partner-held shape continues to use Path B (Report Delivered / Report Collected) and is not stolen by the new path', () => {
+        // Path B requires partner holder; the new path requires NOT
+        // partner. Disjoint by construction.
+        const partnerShipment = {
+            ...buildCurrentControllerToAddressShipment(),
+            partner_id: SLICE_3_PARTNER_ID,
+            current_holder: {
+                holder_type: 'partner',
+                partner_id: SLICE_3_PARTNER_ID,
+                acquired_at: new Date(),
+            },
+        };
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: partnerShipment,
+            ...adminContext(HOP_A),
+        });
+        // Path B fires; label is `Report Delivered` for to_address.
+        expect(action?.key).toBe('report_delivered');
+        expect(action?.label).toBe('Report Delivered');
+    });
+
+    it('regular partner pre-handoff shape (driver-held + partner_id, empty hops) surfaces transfer_to_partner, not Report Delivered', () => {
+        // The new path rejects the partner pre-handoff shape via
+        // `isTransferToPartnerEligible`, leaving the cascade free to
+        // surface `transfer_to_partner` (rank 6).
+        const shipment = {
+            ...buildCurrentControllerToAddressShipment(),
+            partner_id: SLICE_3_PARTNER_ID,
+            current_holder: { holder_type: 'driver', user_id: SLICE_3_DRIVER_USER_ID },
+        };
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...adminContext(HOP_A),
+        });
+        expect(action?.key).toBe('transfer_to_partner');
+    });
+
+    it('terminal status (`delivered`) does NOT surface the new path', () => {
+        const shipment = buildCurrentControllerToAddressShipment({
+            current_status: 'delivered',
+            current_holder: { holder_type: 'recipient', acquired_at: new Date() },
+        });
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...adminContext(HOP_A),
+        });
+        expect(action).toBeNull();
+    });
+});
+
+describe('performReportDeliveredAction — Slice 3 current-controller orchestrator', () => {
+    function setupCurrentController(shipmentOverrides = {}) {
+        const shipment = buildCurrentControllerToAddressShipment(shipmentOverrides);
+        shipmentsRepository.findById.mockResolvedValue(shipment);
+        shipmentsRepository.updateShipmentRouteChain.mockResolvedValue(shipment);
+        const recordSpy = jest
+            .spyOn(shipmentsService, 'recordShipmentEvent')
+            .mockImplementation(async (_id, payload, opts = {}) => {
+                expect(opts.afterProjectionWrite).toBeUndefined();
+                return {
+                    event: { _id: 'evt_rd_cc', event_type: 'delivered', confirmation_state: 'reported' },
+                    projection: {
+                        current_status: 'delivered',
+                        current_holder: { holder_type: 'recipient', acquired_at: new Date() },
+                        current_account_id: shipment.current_account_id,
+                        last_event_at: new Date(),
+                    },
+                };
+            });
+        return { shipment, recordSpy };
+    }
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    it('admin records a delivered event with recipient to_holder for an in_transit account-held shipment', async () => {
+        const { recordSpy } = setupCurrentController();
+        const result = await shipmentsService.performReportDeliveredAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(HOP_A)
+        );
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+        const [, payload] = recordSpy.mock.calls[0];
+        expect(payload).toEqual(expect.objectContaining({
+            event_type: 'delivered',
+            to_holder: { holder_type: 'recipient' },
+        }));
+        expect(payload.from_holder).toEqual(expect.objectContaining({
+            holder_type: 'account',
+            account_id: HOP_A,
+        }));
+        expect(result.projection.current_status).toBe('delivered');
+        // route_chain is NOT mutated.
+        expect(shipmentsRepository.updateShipmentRouteChain).not.toHaveBeenCalled();
+    });
+
+    it('operations records a delivered event for the same shape', async () => {
+        const { recordSpy } = setupCurrentController();
+        await shipmentsService.performReportDeliveredAction(
+            SHIPMENT_ID,
+            {},
+            operationsContext(HOP_A)
+        );
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('admin records delivered for an in_transit driver-held shipment (customer-private-fleet post-pickup gap)', async () => {
+        const { recordSpy } = setupCurrentController({
+            current_holder: { holder_type: 'driver', user_id: SLICE_3_DRIVER_USER_ID, acquired_at: new Date() },
+        });
+        await shipmentsService.performReportDeliveredAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(HOP_A)
+        );
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+        const [, payload] = recordSpy.mock.calls[0];
+        expect(payload.from_holder).toEqual(expect.objectContaining({
+            holder_type: 'driver',
+            user_id: SLICE_3_DRIVER_USER_ID,
+        }));
+    });
+
+    it('admin records delivered from out_for_delivery (the post-start_delivery_run shape)', async () => {
+        const { recordSpy } = setupCurrentController({
+            current_status: 'out_for_delivery',
+            current_holder: { holder_type: 'driver', user_id: SLICE_3_DRIVER_USER_ID, acquired_at: new Date() },
+        });
+        const result = await shipmentsService.performReportDeliveredAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(HOP_A)
+        );
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+        expect(result.projection.current_status).toBe('delivered');
+    });
+
+    it('rejects when active account is not the current controller (pending-hop receiver standing)', async () => {
+        setupCurrentController({
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                    { index: 1, account_id: SLICE_3_HOP_C, status: 'pending', received_at: null },
+                ],
+            },
+        });
+        // HOP_C has standing through the pending hop but is NOT the
+        // current controller AND has no accepted-custody history;
+        // Path A and the new path both reject. Path B rejects (no
+        // partner). Orchestrator surfaces the shared not-eligible key
+        // (NOT no-standing — HOP_C's pending hop grants standing).
+        await expect(
+            shipmentsService.performReportDeliveredAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(SLICE_3_HOP_C)
+            )
+        ).rejects.toThrow('shipment_report_delivered_not_eligible');
+    });
+
+    it('rejects pickup-location delivery_type', async () => {
+        setupCurrentController({
+            delivery_type: 'pickup_location',
+            pickup_location_id: SLICE_3_PICKUP_LOCATION_ID,
+        });
+        await expect(
+            shipmentsService.performReportDeliveredAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(HOP_A)
+            )
+        ).rejects.toThrow('shipment_report_delivered_not_eligible');
+    });
+
+    it('rejects when current_holder is partner (Path B owns the partner shape)', async () => {
+        // Partner-held with a non-empty route_chain shape Path B
+        // explicitly rejects (Path B requires empty hops). The new
+        // current-controller path also rejects (holder is partner).
+        // Both predicates false → not-eligible.
+        setupCurrentController({
+            partner_id: SLICE_3_PARTNER_ID,
+            current_holder: {
+                holder_type: 'partner',
+                partner_id: SLICE_3_PARTNER_ID,
+                acquired_at: new Date(),
+            },
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: HOP_B, status: 'cancelled', received_at: null },
+                ],
+            },
+        });
+        await expect(
+            shipmentsService.performReportDeliveredAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(HOP_A)
+            )
+        ).rejects.toThrow('shipment_report_delivered_not_eligible');
+    });
+
+    it('rejects pending-downstream-hop shape with the existing not-eligible key (Slice 3 deferral)', async () => {
+        setupCurrentController({
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                    { index: 1, account_id: SLICE_3_HOP_C, status: 'pending', received_at: null },
+                ],
+            },
+        });
+        await expect(
+            shipmentsService.performReportDeliveredAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(HOP_A)
+            )
+        ).rejects.toThrow('shipment_report_delivered_not_eligible');
+    });
+
+    it('rejects current-controller with active+received_at=null inbound hop (defer to receive_from_account)', async () => {
+        setupCurrentController({
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: HOP_A, status: 'active', received_at: null },
+                ],
+            },
+        });
+        await expect(
+            shipmentsService.performReportDeliveredAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(HOP_A)
+            )
+        ).rejects.toThrow('shipment_report_delivered_not_eligible');
+    });
+
+    it('driver actor is rejected with role_invalid (admin/ops only)', async () => {
+        setupCurrentController();
+        await expect(
+            shipmentsService.performReportDeliveredAction(
+                SHIPMENT_ID,
+                {},
+                driverContext(HOP_A)
+            )
+        ).rejects.toThrow('shipment_report_delivered_role_invalid');
+    });
+
+    it('admin/ops report_delivered does NOT consult delivery-run state', async () => {
+        // Slice 2's run gate is on `confirm_delivery`'s driver branch
+        // only. `report_delivered` must not call into the
+        // delivery-runs repository — admin/ops never need an active
+        // run. Spy on the service's `deliveryRunsRepository` indirectly
+        // by asserting `recordShipmentEvent` is invoked (i.e. the
+        // action got past eligibility gating) without any run-related
+        // pre-check side effect. The dedicated coupling regression
+        // test in the start-delivery-run suite proves the repository
+        // module is mocked there only — never imported by report
+        // tests.
+        const { recordSpy } = setupCurrentController({
+            current_status: 'out_for_delivery',
+            current_holder: { holder_type: 'driver', user_id: SLICE_3_DRIVER_USER_ID, acquired_at: new Date() },
+        });
+        await shipmentsService.performReportDeliveredAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(HOP_A)
+        );
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+        // The `deliveryRunsRepository` is not mocked or imported in
+        // this file. If the implementation accidentally added a call
+        // through the production module, the test would either fail
+        // (real DB lookup) or hang.
+    });
+
+    it('does NOT mutate route_chain when reporting delivered for the new path', async () => {
+        const { recordSpy } = setupCurrentController({
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                ],
+            },
+        });
+        await shipmentsService.performReportDeliveredAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(HOP_A)
+        );
+        expect(shipmentsRepository.updateShipmentRouteChain).not.toHaveBeenCalled();
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+    });
+});

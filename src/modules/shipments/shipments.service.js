@@ -2458,8 +2458,41 @@ function resolveShipmentNextAction({ shipment, account, user, userRoles, activeM
     //   3. report_handover        (prior accepted custodian advances the
     //                              chain past a stuck receiver, downstream
     //                              hops still pending)
-    //   4. report_delivered       (prior accepted custodian's final-only
-    //                              escape hatch — no downstream hop left)
+    //   4. report_delivered       (admin/operations only — three
+    //                              structurally disjoint branches share
+    //                              the same key/endpoint:
+    //                                a) Path A: prior accepted custodian
+    //                                   final-only escape hatch (active
+    //                                   account is NOT the current
+    //                                   controller; no downstream hop
+    //                                   left);
+    //                                b) Slice 3 current-controller
+    //                                   branch: to-address shipments in
+    //                                   `in_transit` or
+    //                                   `out_for_delivery` whose active
+    //                                   account IS the current
+    //                                   controller — admin/ops record
+    //                                   delivery truth without faking a
+    //                                   driver-facing close action;
+    //                                c) Path B: regular off-platform
+    //                                   partner outcome report (current
+    //                                   controller, partner-held, empty
+    //                                   route_chain — label flips to
+    //                                   `Report Collected` for
+    //                                   `pickup_location`).
+    //                              Cascade rank 4 is intentional: the
+    //                              Slice 3 branch ranks ABOVE
+    //                              `dispatch_to_driver` (8) and
+    //                              `confirm_delivery` (9), so admin/ops
+    //                              see `Report Delivered` on eligible
+    //                              current-controller shapes instead of
+    //                              the driver-facing close vocabulary.
+    //                              The branches are mutually exclusive
+    //                              by predicate (Path A:
+    //                              !isCurrentControllingAccount; Slice 3
+    //                              and Path B: isCurrentControllingAccount;
+    //                              Slice 3 vs Path B further split on
+    //                              current_holder.holder_type).)
     //   5. transfer_to_account    (current controller hands off to next hop)
     //   6. transfer_to_partner    (current controller hands off to a
     //                              regular/off-platform partner — fires
@@ -2505,10 +2538,24 @@ function resolveShipmentNextAction({ shipment, account, user, userRoles, activeM
     // actions because confirming inbound receipt or accepting a pending hop
     // is always the receiver's preferred path. Report-handover ranks above
     // report-delivered because the two predicates are mutually exclusive
-    // (handover requires a pending downstream hop; report_delivered requires
-    // none). Both report actions rank above transfer because their predicate
-    // requires the active account NOT be the current_account_id, so they
-    // never collide with the normal outbound handoff flow.
+    // (handover requires a pending downstream hop; every report_delivered
+    // branch requires none). Report-handover (rank 3) and report-delivered
+    // Path A (rank 4 sub-branch a) only fire when the active account is
+    // NOT the current controller, so they never collide with the normal
+    // outbound handoff flow. The Slice 3 current-controller branch and
+    // the Path B partner-outcome branch DO require the active account to
+    // be the current controller; their predicates intentionally rank
+    // above `transfer_to_account` / `transfer_to_partner` /
+    // `transfer_to_location` / `dispatch_to_driver` / `confirm_delivery`
+    // / `confirm_collection` so admin/ops surface `Report Delivered`
+    // (or `Report Collected` for the partner pickup-location label) for
+    // eligible current-controller shapes instead of driver-facing close
+    // actions or outbound handoff. The Slice 3 branch's
+    // `getExpectedRouteReceiverAccountId === null`,
+    // `current_holder.holder_type !== 'partner'`, and
+    // `!isTransferToPartnerEligible` clauses keep it disjoint from
+    // higher-priority required receipt/handoff actions and from the
+    // partner-handoff cascade.
 
     const pickup = resolvePickupNextAction({
         shipment,
@@ -2825,19 +2872,100 @@ function isRegularPartnerOutcomeReportEligible(shipment, accountId) {
     return true;
 }
 
+// Slice 3 of the Delivery Run lifecycle correction — current-controller
+// admin/operations report-delivered path. Existing Path A is the
+// prior-accepted-custodian escape hatch (`!isCurrentControllingAccount`);
+// existing Path B is the regular off-platform partner outcome report
+// (current controller, partner-held, empty `route_chain`). Neither
+// admits the central case the lifecycle plan §3.3 demands:
+//
+//   "Admin/operations can report delivery from in_transit or
+//    out_for_delivery when the active account is the current
+//    controller."
+//
+// This predicate fills exactly that gap. It is structurally disjoint
+// from Path A on `isCurrentControllingAccount` (Path A: false; this
+// path: true) and disjoint from Path B on `current_holder.holder_type`
+// (Path B: must be partner; this path: must NOT be partner). The
+// orchestrator's existing OR-eligibility composes the three.
+//
+// Cascade-safety clauses (must NOT shadow higher-priority required
+// receipt/handoff actions — see cascade order doc-comment in
+// `resolveShipmentNextAction`):
+//   - `current_status ∈ {'in_transit', 'out_for_delivery'}` —
+//     `pickup` (rank 1) is status-disjoint; `confirm_collection`
+//     (rank 10) is status-disjoint (it requires `ready_for_pickup`).
+//   - `getExpectedRouteReceiverAccountId === null` — pending downstream
+//     hops still belong to `transfer_to_account` /
+//     `receive_from_account` / `report_handover`. Slice 3 explicitly
+//     defers route-chain cleanup/supersede; the predicate rejects the
+//     pending-hop shape with the existing
+//     `shipment_report_delivered_not_eligible` error key.
+//   - `delivery_type === 'to_address'` — pickup-location collection is
+//     `confirm_collection`'s territory; never `report_delivered` for
+//     the current controller.
+//   - `current_holder.holder_type !== 'partner'` — Path B owns that.
+//   - `current_holder.holder_type !== 'recipient'` — defensive; status
+//     is already `delivered` once holder is recipient, but the explicit
+//     clause guards against fixture drift.
+//
+// The action does NOT mutate `route_chain` and does NOT consult
+// `deliveryRunsRepository`. Slice 2's driver run gate is on
+// `confirm_delivery`'s driver branch only — admin/operations never
+// pass through that gate, and `report_delivered` does not call it.
+function isCurrentControllerReportDeliveredEligible(shipment, accountId) {
+    if (!shipment || !accountId) return false;
+    if (shipment.delivery_type !== 'to_address') return false;
+    const status = String(shipment.current_status);
+    if (status !== 'in_transit' && status !== 'out_for_delivery') return false;
+    if (!isCurrentControllingAccount(shipment, accountId)) return false;
+    const holderType = shipment.current_holder && shipment.current_holder.holder_type;
+    if (holderType === 'partner') return false;
+    if (holderType === 'recipient') return false;
+    if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
+    // Defer to `transfer_to_partner` for the regular off-platform
+    // partner pre-handoff shape (`partner_id` set, empty `route_chain`,
+    // driver-held). That shape's correct next step is the partner
+    // handoff; once handoff completes, Path B owns the post-handoff
+    // partner outcome report. Mirrors `isDispatchToDriverEligibleCommon`'s
+    // identical clause so dispatch and the new report-delivered path
+    // both decline to shadow `transfer_to_partner`.
+    if (isTransferToPartnerEligible(shipment, accountId)) return false;
+    // Defensive accepted-custody guard, symmetric with
+    // `isDispatchToDriverEligibleAdmin`: when the active account is
+    // represented by an active route_chain hop that has not yet
+    // recorded `received_at`, the correct preceding step is
+    // `receive_from_account`. The cascade ranks `receive_from_account`
+    // (rank 2) above `report_delivered` (rank 4) so production callers
+    // see Confirm Receipt first; this orchestrator-level clause makes
+    // the failure mode explicit when the action endpoint is invoked
+    // directly. Allowed shapes per the audit: empty hops, only
+    // completed/cancelled hops, OR the current account's active hop
+    // with `received_at` set. An active+null inbound hop is excluded.
+    const ownActiveHop = findActiveHopForAccount(shipment, String(accountId));
+    if (ownActiveHop && !ownActiveHop.received_at) return false;
+    return true;
+}
+
 function resolveReportDeliveredNextAction({ shipment, account, role, shipmentId }) {
     // V1: admin/operations only. Driver report flow is deferred.
     if (role !== 'admin' && role !== 'operations') return null;
 
-    // Two disjoint paths share `key: 'report_delivered'` and the same
-    // endpoint. The mutual exclusion lives in the predicates themselves
-    // (see `isRegularPartnerOutcomeReportEligible` comment block).
+    // Three structurally disjoint paths share `key: 'report_delivered'`
+    // and the same endpoint. The mutual exclusion lives in the
+    // predicates themselves (see `isRegularPartnerOutcomeReportEligible`
+    // and `isCurrentControllerReportDeliveredEligible` comment blocks).
     //   - Path A: existing escape hatch for a prior accepted custodian
     //     after a stuck account-route handoff. Label `Report Delivered`.
     //   - Path B: regular partner outcome report — current controller
     //     reports the off-platform partner outcome. Label is
     //     `Report Collected` for `pickup_location`, `Report Delivered`
     //     for `to_address`. Same key, same endpoint.
+    //   - Slice 3 path: current-controller delivery close-out for
+    //     to_address shipments in `in_transit` or `out_for_delivery`.
+    //     Label `Report Delivered`. Disjoint from Path A on
+    //     `isCurrentControllingAccount`; disjoint from Path B on
+    //     `current_holder.holder_type !== 'partner'`.
     if (isReportDeliveredEligible(shipment, account._id)) {
         return {
             key: 'report_delivered',
@@ -2855,6 +2983,16 @@ function resolveReportDeliveredNextAction({ shipment, account, role, shipmentId 
         return {
             key: 'report_delivered',
             label,
+            endpoint: `/shipments/${shipmentId}/actions/report-delivered`,
+            method: 'POST',
+            requires: [],
+        };
+    }
+
+    if (isCurrentControllerReportDeliveredEligible(shipment, account._id)) {
+        return {
+            key: 'report_delivered',
+            label: 'Report Delivered',
             endpoint: `/shipments/${shipmentId}/actions/report-delivered`,
             method: 'POST',
             requires: [],
@@ -3766,7 +3904,7 @@ async function performReceiveFromAccountAction(shipmentId, payload, context = {}
     );
 }
 
-// `report_delivered` action orchestrator. Two structurally disjoint
+// `report_delivered` action orchestrator. Three structurally disjoint
 // branches share the SAME endpoint, key, and not-eligible error key:
 //
 //   Path A — V1 account-route escape hatch (`isReportDeliveredEligible`):
@@ -3784,20 +3922,40 @@ async function performReceiveFromAccountAction(shipmentId, payload, context = {}
 //     docs/architecture/regular-partner-360-completion-plan.md and
 //     docs/architecture/regular-partner-360-phase-0-audit.md.
 //
-// Both paths record a `delivered` event whose `to_holder` is the
+//   Slice 3 path — current-controller delivery close-out
+//     (`isCurrentControllerReportDeliveredEligible`): the current
+//     controller closes a to_address shipment from `in_transit` or
+//     `out_for_delivery` directly, without faking a driver-facing
+//     out_for_delivery step. The action does NOT require an active
+//     delivery run — admin/ops never pass through Slice 2's run gate
+//     (the gate is on `performConfirmDeliveryAction`'s driver branch
+//     only). The predicate keeps `getExpectedRouteReceiverAccountId
+//     === null` and `!isTransferToPartnerEligible` clauses so the
+//     branch does not shadow higher-priority required receipt /
+//     account-handoff / partner-handoff actions; pending downstream
+//     route-chain hop cleanup/supersede is intentionally deferred.
+//
+// All three paths record a `delivered` event whose `to_holder` is the
 // recipient. Confirmation derives `'reported'` (existing rule for
 // `delivered` — admin/ops actor identity vs. recipient is irrelevant).
 // Projection sets `current_status = 'delivered'`; `current_account_id`,
-// `route_chain`, and `partner_id` are all untouched. The Path A branch
-// preserves the receiver's outstanding receipt cleanup data; the Path B
-// branch preserves the off-platform partner reference for audit.
+// `route_chain`, and `partner_id` are all untouched. Path A preserves
+// the receiver's outstanding receipt cleanup data; Path B preserves the
+// off-platform partner reference for audit; the Slice 3 path preserves
+// the current controller's audit trail without route-chain mutation
+// (pending downstream hops are rejected by the predicate; route
+// cleanup/supersede design is deferred to a later slice).
 //
-// The two predicates are mutually exclusive on `isCurrentControllingAccount`
-// (Path A requires false; Path B requires true) so the disjunction
-// cannot conflate them. Both branches share the same client-facing
-// not-eligible error (`shipment_report_delivered_not_eligible`) — clients
-// only see "your action is not the current available action" and do not
-// need to discriminate between the two ineligibility shapes.
+// Mutual exclusion among the three predicates:
+//   - Path A vs Path B / Slice 3 path: A requires `!isCurrentControllingAccount`;
+//     B and Slice 3 require `isCurrentControllingAccount`. Disjoint.
+//   - Path B vs Slice 3 path: B requires `current_holder.holder_type === 'partner'`;
+//     Slice 3 requires `current_holder.holder_type !== 'partner'`. Disjoint.
+// The disjunction therefore cannot conflate any two paths. All three
+// share the same client-facing not-eligible error
+// (`shipment_report_delivered_not_eligible`) — clients only see "your
+// action is not the current available action" and do not need to
+// discriminate between the three ineligibility shapes.
 async function performReportDeliveredAction(shipmentId, payload, context = {}) {
     if (!shipmentId) {
         throw new Error('shipment_event_payload_invalid');
@@ -3832,7 +3990,8 @@ async function performReportDeliveredAction(shipmentId, payload, context = {}) {
     }
 
     const eligible = isReportDeliveredEligible(shipment, account._id)
-        || isRegularPartnerOutcomeReportEligible(shipment, account._id);
+        || isRegularPartnerOutcomeReportEligible(shipment, account._id)
+        || isCurrentControllerReportDeliveredEligible(shipment, account._id);
     if (!eligible) {
         throw new Error('shipment_report_delivered_not_eligible');
     }
