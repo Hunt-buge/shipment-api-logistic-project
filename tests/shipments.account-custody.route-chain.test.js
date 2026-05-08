@@ -16,6 +16,7 @@ const {
     applyTransferToAccountAdvance,
     applyReceiveFromAccountAdvance,
     applyReportHandoverAdvance,
+    applyOriginReclaimRouteChain,
     findReportHandoverDownstreamTarget,
     findActiveHopForAccount,
     isCurrentControllingAccount,
@@ -797,5 +798,152 @@ describe('regression — V1 helpers do not export forbidden names', () => {
             COMPLETED: 'completed',
             CANCELLED: 'cancelled',
         });
+    });
+});
+
+// =====================================================================
+// Slice 5 — applyOriginReclaimRouteChain
+// =====================================================================
+//
+// Pure helper for the safe v1 origin-reclaim shape: the previous
+// current controller has an `active` hop with `received_at` set.
+// The helper completes that hop while preserving `received_at`. It
+// is a no-op pass-through for empty hops, completed/cancelled-only
+// hops, and shapes that the eligibility predicate already rejects
+// (active+received_at-null, pending downstream).
+describe('applyOriginReclaimRouteChain', () => {
+    it('returns mutated:false for an empty route_chain', () => {
+        const result = applyOriginReclaimRouteChain(
+            { hops: [] },
+            { previousControllerAccountId: HOP_A }
+        );
+        expect(result).toEqual({ hops: [], mutated: false });
+    });
+
+    it('returns mutated:false when the previous controller has no active hop (all completed/cancelled)', () => {
+        const initial = {
+            hops: [
+                hop(0, HOP_A, HOP_STATUSES.COMPLETED, new Date('2026-05-04')),
+                hop(1, HOP_B, HOP_STATUSES.CANCELLED),
+            ],
+        };
+        const result = applyOriginReclaimRouteChain(initial, {
+            previousControllerAccountId: HOP_A,
+        });
+        expect(result.mutated).toBe(false);
+        // hops are returned as cloned-but-unchanged copies.
+        expect(result.hops).toEqual(initial.hops);
+        // ensure no mutation of the input.
+        expect(result.hops).not.toBe(initial.hops);
+    });
+
+    it('completes the previous controller`s active+received_at hop and preserves received_at', () => {
+        const stamp = new Date('2026-05-08T01:00:00Z');
+        const result = applyOriginReclaimRouteChain(
+            {
+                hops: [
+                    hop(0, HOP_A, HOP_STATUSES.COMPLETED, new Date('2026-05-04')),
+                    hop(1, HOP_B, HOP_STATUSES.ACTIVE, stamp),
+                ],
+            },
+            { previousControllerAccountId: HOP_B }
+        );
+        expect(result.mutated).toBe(true);
+        expect(result.hops[0].status).toBe(HOP_STATUSES.COMPLETED);
+        expect(result.hops[0].received_at).toEqual(new Date('2026-05-04'));
+        expect(result.hops[1].status).toBe(HOP_STATUSES.COMPLETED);
+        // received_at preserved for audit.
+        expect(result.hops[1].received_at).toEqual(stamp);
+    });
+
+    it('does NOT touch an active+received_at-null hop (predicate-rejected shape — no mutation here)', () => {
+        const initial = {
+            hops: [
+                hop(0, HOP_B, HOP_STATUSES.ACTIVE, null),
+            ],
+        };
+        const result = applyOriginReclaimRouteChain(initial, {
+            previousControllerAccountId: HOP_B,
+        });
+        expect(result.mutated).toBe(false);
+        expect(result.hops[0].status).toBe(HOP_STATUSES.ACTIVE);
+        expect(result.hops[0].received_at).toBeNull();
+    });
+
+    it('does NOT touch a pending hop on the previous controller', () => {
+        const initial = {
+            hops: [
+                hop(0, HOP_B, HOP_STATUSES.PENDING),
+            ],
+        };
+        const result = applyOriginReclaimRouteChain(initial, {
+            previousControllerAccountId: HOP_B,
+        });
+        expect(result.mutated).toBe(false);
+        expect(result.hops[0].status).toBe(HOP_STATUSES.PENDING);
+    });
+
+    it('does NOT touch hops belonging to other accounts', () => {
+        const stamp = new Date('2026-05-08T01:00:00Z');
+        const result = applyOriginReclaimRouteChain(
+            {
+                hops: [
+                    hop(0, HOP_A, HOP_STATUSES.ACTIVE, stamp),
+                    hop(1, HOP_B, HOP_STATUSES.PENDING),
+                ],
+            },
+            { previousControllerAccountId: HOP_C }
+        );
+        expect(result.mutated).toBe(false);
+        expect(result.hops[0].status).toBe(HOP_STATUSES.ACTIVE);
+        expect(result.hops[1].status).toBe(HOP_STATUSES.PENDING);
+    });
+
+    it('returns mutated:false when previousControllerAccountId is missing', () => {
+        const initial = {
+            hops: [hop(0, HOP_B, HOP_STATUSES.ACTIVE, new Date())],
+        };
+        const result = applyOriginReclaimRouteChain(initial, {});
+        expect(result.mutated).toBe(false);
+        expect(result.hops[0].status).toBe(HOP_STATUSES.ACTIVE);
+    });
+
+    it('is idempotent: re-applying after a successful reclaim is a no-op', () => {
+        const stamp = new Date('2026-05-08T01:00:00Z');
+        const initial = {
+            hops: [
+                hop(0, HOP_B, HOP_STATUSES.ACTIVE, stamp),
+            ],
+        };
+        const first = applyOriginReclaimRouteChain(initial, {
+            previousControllerAccountId: HOP_B,
+        });
+        expect(first.mutated).toBe(true);
+
+        const second = applyOriginReclaimRouteChain(
+            { hops: first.hops },
+            { previousControllerAccountId: HOP_B }
+        );
+        expect(second.mutated).toBe(false);
+        expect(second.hops[0].status).toBe(HOP_STATUSES.COMPLETED);
+        expect(second.hops[0].received_at).toEqual(stamp);
+    });
+
+    it('does not mutate the input hops array (returns a clone)', () => {
+        const stamp = new Date('2026-05-08');
+        const initial = {
+            hops: [hop(0, HOP_B, HOP_STATUSES.ACTIVE, stamp)],
+        };
+        const inputHopsRef = initial.hops;
+        const inputHopRef = initial.hops[0];
+        const result = applyOriginReclaimRouteChain(initial, {
+            previousControllerAccountId: HOP_B,
+        });
+        // The helper produces a fresh hops array AND fresh per-hop
+        // objects; the original references are untouched.
+        expect(result.hops).not.toBe(inputHopsRef);
+        expect(result.hops[0]).not.toBe(inputHopRef);
+        expect(initial.hops[0].status).toBe(HOP_STATUSES.ACTIVE);
+        expect(initial.hops[0].received_at).toEqual(stamp);
     });
 });

@@ -460,3 +460,235 @@ describe('resolveScannerAction unit-level Slice 4 dispatch', () => {
         }
     });
 });
+
+// =====================================================================
+// Slice 5 — origin_last_mile_handoff scanner cases
+// =====================================================================
+//
+// Origin reclaim surfaces only when the active membership account IS
+// the shipment origin AND the origin is NOT the current controller.
+// Mutual exclusion vs Slice 4 takeover is enforced by the predicate's
+// `current_account_id !== origin_account_id` clause.
+const ORIGIN_ACCOUNT = ACCOUNT_A; // shipment fixtures already set origin_account_id = ACCOUNT_A
+const CARRIER_ACCOUNT = '507f1f77bcf86cd799439700';
+const ORIGIN_DRIVER_USER_ID = DRIVER_USER_ID;
+const PARTNER_ID_HANDOFF = '507f1f77bcf86cd799439750';
+
+function buildCrossAccountInTransitShipment(overrides = {}) {
+    // Origin reclaim's predicate requires `delivery_type === 'to_address'`,
+    // so override the in_transit fixture which is wired for pickup_location.
+    return {
+        ...buildInTransitShipment(),
+        delivery_type: 'to_address',
+        pickup_location_id: null,
+        origin_account_id: ORIGIN_ACCOUNT,
+        current_account_id: CARRIER_ACCOUNT,
+        current_holder: {
+            holder_type: 'partner',
+            partner_id: PARTNER_ID_HANDOFF,
+            acquired_at: new Date('2026-05-08T10:00:00Z'),
+        },
+        partner_id: PARTNER_ID_HANDOFF,
+        route_chain: { hops: [] },
+        ...overrides,
+    };
+}
+
+function buildCrossAccountOutForDeliveryShipment(overrides = {}) {
+    return {
+        ...buildOutForDeliveryShipment(),
+        origin_account_id: ORIGIN_ACCOUNT,
+        current_account_id: CARRIER_ACCOUNT,
+        current_holder: {
+            holder_type: 'driver',
+            user_id: '507f1f77bcf86cd799439088',
+            acquired_at: new Date('2026-05-08T10:30:00Z'),
+        },
+        partner_id: null,
+        route_chain: { hops: [] },
+        ...overrides,
+    };
+}
+
+describe('GET /shipments/by-tracking/:tracking_id/scanner-result — origin_last_mile_handoff', () => {
+    it('returns Accept Last-Mile Handoff for in_transit cross-account shipment when origin driver scans (active account = origin)', async () => {
+        // Active account is origin (ACCOUNT_A); shipment is currently
+        // controlled by CARRIER_ACCOUNT. The origin driver scans and
+        // gets the reclaim descriptor.
+        setDriverContext({ accountId: ORIGIN_ACCOUNT, userId: ORIGIN_DRIVER_USER_ID });
+        setupTrackingFetch(buildCrossAccountInTransitShipment());
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('action');
+        expect(response.body.data.action).toEqual({
+            key: 'origin_last_mile_handoff',
+            label: 'Accept Last-Mile Handoff',
+            screen: 'confirm',
+            method: 'POST',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/origin-last-mile-handoff`,
+        });
+    });
+
+    it('returns Accept Last-Mile Handoff for out_for_delivery cross-account shipment when origin driver scans', async () => {
+        setDriverContext({ accountId: ORIGIN_ACCOUNT, userId: ORIGIN_DRIVER_USER_ID });
+        setupTrackingFetch(buildCrossAccountOutForDeliveryShipment());
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('action');
+        expect(response.body.data.action.key).toBe('origin_last_mile_handoff');
+    });
+
+    it('does NOT return origin_last_mile_handoff when active account is the carrier (current controller, not origin)', async () => {
+        setDriverContext({ accountId: CARRIER_ACCOUNT, userId: '507f1f77bcf86cd799439088' });
+        setupTrackingFetch(buildCrossAccountOutForDeliveryShipment());
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        // Carrier driver scanning their own out_for_delivery shipment
+        // sees the standard `confirm_delivery` (current-holder driver).
+        // Origin reclaim must NOT shadow that.
+        expect(response.body.data.action?.key).toBe('confirm_delivery');
+        expect(JSON.stringify(response.body)).not.toMatch(/origin_last_mile_handoff/);
+    });
+
+    it('preserves confirm_delivery priority for current-holder driver in same-origin shape', async () => {
+        // Standard same-account shape: origin = current = ACCOUNT_A.
+        // Driver IS current holder. Existing confirm_delivery wins —
+        // origin reclaim's `current_account_id !== origin_account_id`
+        // clause keeps it from firing here.
+        setDriverContext({ accountId: ORIGIN_ACCOUNT, userId: ORIGIN_DRIVER_USER_ID });
+        setupTrackingFetch(buildOutForDeliveryShipment());
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.action?.key).toBe('confirm_delivery');
+    });
+
+    it('preserves take_over_delivery priority for same-controller non-holder driver (Slice 4 wins over Slice 5 when active account = current)', async () => {
+        // Active account = ACCOUNT_A (current controller); shipment
+        // is held by a different driver in ACCOUNT_A. Slice 4 takeover
+        // surfaces — Slice 5 origin reclaim would also be predicate-
+        // ineligible here because `current_account_id ===
+        // origin_account_id`.
+        setDriverContext({ accountId: ACCOUNT_A, userId: OTHER_DRIVER_USER_ID });
+        setupTrackingFetch(buildOutForDeliveryShipment());
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.action?.key).toBe('take_over_delivery');
+    });
+
+    it('preserves transfer_to_location priority for current-holder in_transit driver (Slice 5 ranks below)', async () => {
+        // Same-account in_transit, holder = scanning driver, shipment
+        // has a pickup_location_id. transfer_to_location wins.
+        setDriverContext({ accountId: ACCOUNT_A, userId: DRIVER_USER_ID });
+        setupTrackingFetch(buildInTransitShipment());
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.action?.key).toBe('transfer_to_location');
+    });
+
+    it('falls back to shipment_view when origin driver active account is NOT origin (multi-membership active-context guard)', async () => {
+        // Same auth user; the user is a driver of ACCOUNT_A (origin)
+        // but their active membership is on a foreign account here,
+        // so the predicate's `account === origin` clause fails.
+        const FOREIGN_ACCOUNT = '507f1f77bcf86cd799439999';
+        setDriverContext({ accountId: FOREIGN_ACCOUNT, userId: ORIGIN_DRIVER_USER_ID });
+        setupTrackingFetch(buildCrossAccountInTransitShipment());
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('shipment_view');
+        expect(response.body.data.action).toBeUndefined();
+    });
+
+    it('falls back to shipment_view for admin (scanner is driver-only)', async () => {
+        setAdminContext();
+        setupTrackingFetch(buildCrossAccountInTransitShipment());
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('shipment_view');
+        expect(response.body.data.action).toBeUndefined();
+    });
+
+    it('falls back to shipment_view for pickup-location delivery type (rejected by Slice 5 predicate)', async () => {
+        setDriverContext({ accountId: ORIGIN_ACCOUNT, userId: ORIGIN_DRIVER_USER_ID });
+        setupTrackingFetch(buildCrossAccountInTransitShipment({
+            delivery_type: 'pickup_location',
+        }));
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('shipment_view');
+    });
+
+    it('falls back to shipment_view when a pending downstream account hop exists (Slice 5 v1 deferral)', async () => {
+        const ANOTHER_HOP = '507f1f77bcf86cd799439800';
+        setDriverContext({ accountId: ORIGIN_ACCOUNT, userId: ORIGIN_DRIVER_USER_ID });
+        setupTrackingFetch(buildCrossAccountInTransitShipment({
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: CARRIER_ACCOUNT, status: 'active', received_at: new Date() },
+                    { index: 1, account_id: ANOTHER_HOP, status: 'pending', received_at: null },
+                ],
+            },
+        }));
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('shipment_view');
+    });
+
+    it('falls back to shipment_view when prior controller has active+received_at-null hop (Slice 5 v1 deferral)', async () => {
+        setDriverContext({ accountId: ORIGIN_ACCOUNT, userId: ORIGIN_DRIVER_USER_ID });
+        setupTrackingFetch(buildCrossAccountInTransitShipment({
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: CARRIER_ACCOUNT, status: 'active', received_at: null },
+                ],
+            },
+        }));
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('shipment_view');
+    });
+
+    // Slice 5 fix — Finding 2: any active+received_at-null hop must
+    // fail closed, not only the previous controller's. A malformed
+    // route_chain with an active-unresolved hop on a third account
+    // must NOT surface Accept Last-Mile Handoff via scanner.
+    it('falls back to shipment_view when route_chain has an active+received_at-null hop on a third (non-current-controller) account (malformed shape)', async () => {
+        const FOREIGN_HOP = '507f1f77bcf86cd799439987';
+        setDriverContext({ accountId: ORIGIN_ACCOUNT, userId: ORIGIN_DRIVER_USER_ID });
+        setupTrackingFetch(buildCrossAccountInTransitShipment({
+            route_chain: {
+                hops: [
+                    { index: 0, account_id: CARRIER_ACCOUNT, status: 'completed', received_at: new Date('2026-05-04') },
+                    { index: 1, account_id: FOREIGN_HOP, status: 'active', received_at: null },
+                ],
+            },
+        }));
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('shipment_view');
+        expect(JSON.stringify(response.body)).not.toMatch(/origin_last_mile_handoff/);
+    });
+});

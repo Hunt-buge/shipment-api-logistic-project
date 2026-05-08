@@ -35,6 +35,7 @@ const {
     applyTransferToAccountAdvance,
     applyReceiveFromAccountAdvance,
     applyReportHandoverAdvance,
+    applyOriginReclaimRouteChain,
     findReportHandoverDownstreamTarget,
     hasAnyActiveHop,
     hasActiveUnresolvedHop,
@@ -2308,18 +2309,34 @@ function resolveScannerAction(result, context = {}) {
         return resolveScannerPickupAction(result, context);
     }
     if (status === 'in_transit') {
-        return resolveScannerTransferToLocationAction(result, context);
+        // transfer_to_location wins for the current-holder driver
+        // (own-location dropoff plan); origin reclaim (Slice 5) is
+        // surfaced second for the eligible origin driver scanning
+        // a non-origin-controlled shipment. The two predicates are
+        // mutually exclusive on `current_account_id ===
+        // origin_account_id` (origin reclaim requires they differ;
+        // transfer_to_location requires the actor to already be
+        // current_holder, which itself implies they hold custody for
+        // the current controller).
+        const transfer = resolveScannerTransferToLocationAction(result, context);
+        if (transfer) return transfer;
+        return resolveScannerOriginLastMileHandoffAction(result, context);
     }
     if (status === 'out_for_delivery') {
         // confirm_delivery wins for the current-holder driver; for a
         // different active driver in the same controlling account,
-        // takeover surfaces. The two predicates are mutually
-        // exclusive on `current_holder.user_id === user.user_id`, so
-        // checking confirm_delivery first and falling through to
-        // takeover never produces both.
+        // takeover (Slice 4) surfaces. Origin reclaim (Slice 5) is
+        // last — it fires only when the active account is the origin
+        // AND origin ≠ current controller. The three predicates are
+        // mutually exclusive (confirm: holder is auth user; takeover:
+        // holder ≠ auth user AND active account = current controller;
+        // origin reclaim: active account = origin AND origin ≠
+        // current controller).
         const confirm = resolveScannerConfirmDeliveryAction(result, context);
         if (confirm) return confirm;
-        return resolveScannerTakeOverDeliveryAction(result, context);
+        const takeover = resolveScannerTakeOverDeliveryAction(result, context);
+        if (takeover) return takeover;
+        return resolveScannerOriginLastMileHandoffAction(result, context);
     }
     return null;
 }
@@ -4517,6 +4534,263 @@ async function performTakeOverDeliveryAction(shipmentId, payload, context = {}) 
 }
 
 // =====================================================================
+// Slice 5 of the Delivery Run lifecycle correction —
+//   origin_last_mile_handoff
+// =====================================================================
+//
+// Origin-account final-mile reclaim. The shipment origin account takes
+// custody back from a non-origin current controller through a
+// scanner-only driver action. This is a supported lifecycle process,
+// not an emergency override and not a generic any-account takeover.
+//
+// What this slice does NOT do:
+//   - it is NOT same-account driver-to-driver takeover (Slice 4 owns
+//     `take_over_delivery`); origin reclaim's mutual exclusion with
+//     Slice 4 is enforced at the predicate level (Slice 4 requires
+//     active account = current controller; Slice 5 requires active
+//     account = origin AND origin ≠ current controller);
+//   - it is NOT admin/ops portal override (driver scanner-only in v1);
+//   - it is NOT exposed via `resolveShipmentNextAction` (no broad
+//     detail-view surface; mirrors Slice 4's scanner-only pattern);
+//   - it does NOT mutate route_chain for shapes the audit defers
+//     (pending downstream hop, active+received_at-null hop,
+//     pickup-location). Those are rejected with the existing
+//     `_not_eligible` key — cancel-with-reason / supersede /
+//     revoke-standing design is deferred per the Slice 5 audit.
+//
+// The audit-approved safe v1 reclaim shapes are:
+//   - empty `route_chain.hops`;
+//   - all hops are completed/cancelled;
+//   - prior controller has an `active` hop with `received_at` SET and
+//     no pending downstream hop — the hop is completed by
+//     `applyOriginReclaimRouteChain`, preserving `received_at` for
+//     audit. No other hops are touched.
+//
+// Account-responsibility snap: projection's
+// `applyAccountResponsibility` only acts on `account` to_holders. The
+// `transferred` event here records `to_holder = { holder_type:
+// 'driver', user_id: <origin driver> }`, so projection alone leaves
+// `current_account_id` unchanged. The orchestrator runs the snap via
+// `afterProjectionWrite` → `updateShipmentCurrentAccountId` inside the
+// same Mongo session as the event append. The optional route_chain
+// completion happens in the same hook.
+//
+// Slice 2 confirm-delivery run gate is NOT consulted here. Origin
+// reclaim does NOT require an active delivery run; once custody
+// returns to origin, the new (origin) holder still needs an active
+// non-expired delivery run to confirm delivery — Slice 2's gate is
+// driver-branch only on `performConfirmDeliveryAction` and remains
+// untouched.
+function isOriginLastMileHandoffEligible(shipment, accountId, userId) {
+    if (!shipment || !accountId || !userId) return false;
+    if (shipment.delivery_type !== 'to_address') return false;
+    const status = String(shipment.current_status);
+    if (status !== 'in_transit' && status !== 'out_for_delivery') return false;
+
+    // Active account context MUST be the shipment origin. The actor's
+    // active membership is the audit anchor: a multi-account driver
+    // who is also a member of the current controller account must
+    // pick the origin account before invoking this action.
+    const originAccountId = shipment.origin_account_id ? String(shipment.origin_account_id) : null;
+    if (!originAccountId) return false;
+    if (String(accountId) !== originAccountId) return false;
+
+    // Slice 5 v1 is cross-account reclaim only. When origin IS the
+    // current controller, the right surface is whatever the
+    // current-controller cascade already provides (Slice 4 takeover
+    // for driver-to-driver inside the origin account, or the existing
+    // confirm/dispatch/transfer surfaces). This guard preserves the
+    // mutual-exclusion contract with Slice 4.
+    const currentControllerId = shipment.current_account_id ? String(shipment.current_account_id) : null;
+    if (currentControllerId && currentControllerId === originAccountId) return false;
+
+    // No-op guard: the authenticated origin driver is already holding
+    // the parcel.
+    const holder = shipment.current_holder;
+    if (holder && holder.holder_type === 'driver' && holder.user_id) {
+        if (String(holder.user_id) === String(userId)) return false;
+    }
+    // Defensive: terminal `recipient` holder is impossible at the
+    // allowed statuses (recipient appears with `delivered`), but the
+    // explicit clause survives fixture drift.
+    if (holder && holder.holder_type === 'recipient') return false;
+
+    // Route-chain responsibility — Slice 5 v1 audit-approved shapes:
+    //   - no pending downstream hop (cancel-with-reason design
+    //     deferred);
+    //   - NO active+received_at-null hop ANYWHERE in the chain
+    //     (supersede design deferred). Fail-closed: even a malformed
+    //     route_chain whose active-unresolved hop belongs to an
+    //     account that is not `current_account_id` must defer. Slice 5
+    //     does not handle stuck-receipt cleanup; route_chain repair
+    //     is a deliberate follow-up slice.
+    //   - empty hops, completed/cancelled-only hops, OR the previous
+    //     controller's `active+received_at` hop with nothing pending
+    //     downstream are all admitted.
+    if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
+    if (hasActiveUnresolvedHop(shipment)) return false;
+    return true;
+}
+
+// Scanner driver-only resolver for `origin_last_mile_handoff`. Mirrors
+// the Slice 4 takeover pattern: informational preflight; the action
+// endpoint re-validates everything on submit. Surfaces only when the
+// active membership role is driver, the actor has an active driver
+// role on `origin_account_id`, and the predicate above is satisfied.
+function resolveScannerOriginLastMileHandoffAction(result, context) {
+    const shipment = result?.shipment;
+    if (!shipment) return null;
+
+    const account = context.account;
+    const user = context.user;
+    const userRoles = context.userRoles;
+    const activeMembership = context.activeMembership;
+
+    if (activeMembership?.role !== 'driver') return null;
+    if (!account || !account._id || !user || !user.user_id) return null;
+    if (!hasAccountStanding(shipment, account._id)) return null;
+    if (!isOriginLastMileHandoffEligible(shipment, account._id, user.user_id)) return null;
+    // The active membership account IS the origin (predicate just
+    // checked it equals shipment.origin_account_id), so the driver
+    // role check is rooted on the same account_id.
+    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) return null;
+
+    const shipmentId = shipment._id ? String(shipment._id) : null;
+    if (!shipmentId) return null;
+
+    return {
+        key: 'origin_last_mile_handoff',
+        label: 'Accept Last-Mile Handoff',
+        screen: 'confirm',
+        method: 'POST',
+        endpoint: `/shipments/${shipmentId}/actions/origin-last-mile-handoff`,
+    };
+}
+
+async function performOriginLastMileHandoffAction(shipmentId, payload, context = {}) {
+    if (!shipmentId) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const account = context.account;
+    const user = context.user;
+    const userRoles = context.userRoles;
+    const activeMembership = context.activeMembership;
+    const initiated_by_user_id = context.initiated_by_user_id || user?.user_id;
+
+    if (!account || !account._id) {
+        throw new Error('shipment_event_no_standing');
+    }
+    if (!user || !user.user_id) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+    if (!initiated_by_user_id) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const role = activeMembership?.role;
+    if (role !== 'driver') {
+        throw new Error('shipment_origin_last_mile_handoff_role_invalid');
+    }
+
+    rejectIfActionPayloadHasFields(payload, 'shipment_action_field_not_allowed');
+
+    const shipment = await shipmentsRepository.findById(shipmentId);
+    if (!shipment) {
+        throw new Error('shipment_not_found');
+    }
+
+    if (!hasAccountStanding(shipment, account._id)) {
+        throw new Error('shipment_event_no_standing');
+    }
+
+    if (!isOriginLastMileHandoffEligible(shipment, account._id, user.user_id)) {
+        throw new Error('shipment_origin_last_mile_handoff_not_eligible');
+    }
+
+    const originAccountId = String(shipment.origin_account_id);
+    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, originAccountId)) {
+        throw new Error('shipment_origin_last_mile_handoff_not_eligible');
+    }
+
+    // Build the v3 event command server-side. `from_holder` is the
+    // current holder snapshot (the previous custodian — partner,
+    // account, location, or another driver). `to_holder` is the
+    // authenticated origin driver.
+    const fromHolder = buildHolderSnapshotOrThrow(
+        shipment.current_holder,
+        'shipment_origin_last_mile_handoff_not_eligible'
+    );
+    const toHolder = {
+        holder_type: 'driver',
+        user_id: String(user.user_id),
+    };
+
+    // Compute the optional route_chain mutation BEFORE recording so
+    // the afterProjectionWrite hook is a pure write. The helper is a
+    // no-op pass-through for empty hops / completed-or-cancelled-only
+    // shapes; it only mutates when the previous controller has an
+    // active+received_at hop.
+    const previousControllerId = shipment.current_account_id
+        ? String(shipment.current_account_id)
+        : null;
+    const reclaim = applyOriginReclaimRouteChain(shipment.route_chain, {
+        previousControllerAccountId: previousControllerId,
+    });
+
+    const recorded = await module.exports.recordShipmentEvent(
+        shipmentId,
+        {
+            event_type: 'transferred',
+            from_holder: fromHolder,
+            to_holder: toHolder,
+        },
+        {
+            account,
+            user,
+            initiated_by_user_id,
+            // The account-responsibility snap is the central
+            // Slice 5 invariant: projection alone leaves
+            // `current_account_id` unchanged for driver to_holders,
+            // so the orchestrator must write it explicitly inside
+            // the event-recording transaction.
+            afterProjectionWrite: async ({ session }) => {
+                if (reclaim.mutated) {
+                    await shipmentsRepository.updateShipmentRouteChain(
+                        shipmentId,
+                        reclaim.hops,
+                        { session }
+                    );
+                }
+                await shipmentsRepository.updateShipmentCurrentAccountId(
+                    shipmentId,
+                    originAccountId,
+                    { session }
+                );
+            },
+        }
+    );
+
+    // `recordShipmentEvent` returns the projection it computed and
+    // persisted via `updateShipmentProjection` — that pre-hook
+    // projection still carries the previous controller because
+    // projection's `applyAccountResponsibility` is a no-op for driver
+    // `to_holder`s. The afterProjectionWrite hook above corrected the
+    // persisted `current_account_id` to origin in the same Mongo
+    // session, but the in-memory projection object the API returns
+    // would otherwise be stale by exactly one field. Patch it here so
+    // the action response reflects the final post-hook truth (route
+    // chain plus account snap). No projection-engine change required.
+    if (recorded && recorded.projection) {
+        recorded.projection = {
+            ...recorded.projection,
+            current_account_id: originAccountId,
+        };
+    }
+    return recorded;
+}
+
+// =====================================================================
 // Slice 2 of the Delivery Run lifecycle correction — start_delivery_run
 // =====================================================================
 //
@@ -5664,6 +5938,7 @@ module.exports = {
     performTransferToPartnerAction,
     performDispatchToDriverAction,
     performTakeOverDeliveryAction,
+    performOriginLastMileHandoffAction,
     performStartDeliveryRunAction,
     performConfirmDeliveryAction,
     performConfirmCollectionAction,

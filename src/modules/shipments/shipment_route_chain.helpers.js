@@ -474,6 +474,44 @@ function applyReportHandoverAdvance(routeChain) {
     return { hops, advanced: true };
 }
 
+// Slice 5 of the Delivery Run lifecycle correction —
+// `origin_last_mile_handoff`. Pure helper for the safe v1 reclaim
+// shape: when the previous current controller has an `active` hop
+// with `received_at` set (the receiving account confirmed receipt at
+// some point during the route), origin reclaim completes that hop
+// while preserving `received_at` for audit. No pending/active-
+// unresolved hops are touched — those shapes are rejected upstream by
+// the eligibility predicate (Slice 5 v1 explicitly defers the
+// cancel-with-reason / supersede / revoke-standing design).
+//
+// `previousControllerAccountId` is the shipment's `current_account_id`
+// before the action (pre-reclaim), passed in by the orchestrator. The
+// helper finds the matching `active+received_at` hop for that account
+// and marks it `completed`. If no such hop exists (empty route_chain,
+// already completed/cancelled hops, or a different shape), the helper
+// is a no-op pass-through and returns `mutated: false` so the
+// orchestrator can skip the route_chain write.
+//
+// Idempotent: re-applying with the same arguments after a successful
+// completion is a no-op (the matched hop is no longer `active`).
+function applyOriginReclaimRouteChain(routeChain, { previousControllerAccountId } = {}) {
+    const target = toIdString(previousControllerAccountId);
+    const hops = (routeChain && Array.isArray(routeChain.hops) ? routeChain.hops : []).map(cloneHop);
+    if (!target) {
+        return { hops, mutated: false };
+    }
+    let mutated = false;
+    for (const hop of hops) {
+        if (!hop) continue;
+        if (hop.status !== HOP_STATUSES.ACTIVE) continue;
+        if (toIdString(hop.account_id) !== target) continue;
+        if (!hop.received_at) continue;
+        hop.status = HOP_STATUSES.COMPLETED;
+        mutated = true;
+    }
+    return { hops, mutated };
+}
+
 // True when the route_chain has at least one hop currently `active`.
 // Used by receive_from_account Path B to enforce the
 // at-most-one-active-hop invariant before activating a pending hop.
@@ -666,6 +704,7 @@ module.exports = {
     applyTransferToAccountAdvance,
     applyReceiveFromAccountAdvance,
     applyReportHandoverAdvance,
+    applyOriginReclaimRouteChain,
     findReportHandoverDownstreamTarget,
     findActiveHopForAccount,
     isCurrentControllingAccount,

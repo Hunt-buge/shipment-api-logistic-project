@@ -464,6 +464,26 @@ const dispatchToDriverActionValidation = [
     body('driver_user_id').optional().isMongoId().withMessage(messageKeys.validation.shipmentDispatchDriverInvalid),
 ];
 
+// POST /shipments/:id/actions/origin-last-mile-handoff. Slice 5 of
+// the Delivery Run lifecycle correction. Driver-only action — body
+// must be empty (the actor is always the authenticated origin
+// driver; the previous holder is read from `shipment.current_holder`
+// at submit time; the account snap is derived server-side from
+// `shipment.origin_account_id`).
+const originLastMileHandoffActionValidation = [
+    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
+    body().custom((value) => {
+        if (value === undefined || value === null) return true;
+        if (typeof value !== 'object' || Array.isArray(value)) {
+            throw new Error(messageKeys.validation.shipmentActionPayloadInvalid);
+        }
+        if (Object.keys(value).length > 0) {
+            throw new Error(messageKeys.validation.shipmentActionFieldNotAllowed);
+        }
+        return true;
+    }),
+];
+
 // POST /shipments/:id/actions/take-over-delivery. Slice 4 of the
 // Delivery Run lifecycle correction. Driver-only action — body must
 // be empty (the actor is always the authenticated driver; the
@@ -696,6 +716,7 @@ module.exports = {
     accountCustodyActionValidation,
     dispatchToDriverActionValidation,
     takeOverDeliveryActionValidation,
+    originLastMileHandoffActionValidation,
     startDeliveryRunActionValidation,
     transferToLocationActionValidation,
     recordShipmentEventValidation,

@@ -258,6 +258,32 @@ async function updateShipmentProjection(
     );
 }
 
+// Slice 5 of the Delivery Run lifecycle correction —
+// `origin_last_mile_handoff`. Persists ONLY `current_account_id`. The
+// origin-reclaim event records `to_holder = { holder_type: 'driver',
+// user_id: <origin driver> }`; projection's `applyAccountResponsibility`
+// rule deliberately ignores driver `to_holder` (it only acts when
+// `to_holder.holder_type === 'account'`), so projection alone cannot
+// snap `current_account_id` back to origin. The orchestrator runs this
+// writer inside the event-recording transaction via
+// `afterProjectionWrite`. Session-aware so the account-snap and the
+// event append happen together-or-not-at-all.
+async function updateShipmentCurrentAccountId(id, accountId, options = {}) {
+    return await ShipmentsModel.findByIdAndUpdate(
+        id,
+        {
+            $set: {
+                current_account_id: accountId,
+            },
+        },
+        {
+            returnDocument: 'after',
+            runValidators: true,
+            session: options.session,
+        }
+    );
+}
+
 // V1 account-custody actions (transfer_to_account / receive_from_account)
 // route_chain advancement. Persists ONLY route_chain.hops — the projection
 // fields (current_status / current_holder / current_account_id /
@@ -314,6 +340,7 @@ module.exports = {
     updateShipmentAssignment,
     updateShipmentCustodyTransfer,
     updateShipmentProjection,
+    updateShipmentCurrentAccountId,
     updateShipmentRouteChain,
     listShipments,
     listShipmentsHeldByDriver,

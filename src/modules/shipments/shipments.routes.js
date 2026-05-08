@@ -18,6 +18,7 @@ const {
     accountCustodyActionValidation,
     dispatchToDriverActionValidation,
     takeOverDeliveryActionValidation,
+    originLastMileHandoffActionValidation,
     startDeliveryRunActionValidation,
     transferToLocationActionValidation,
     recordShipmentEventValidation,
@@ -423,6 +424,70 @@ router.post(
     takeOverDeliveryActionValidation,
     validateRequest,
     shipmentsController.performTakeOverDeliveryAction
+);
+
+/**
+ * @swagger
+ * /shipments/{id}/actions/origin-last-mile-handoff:
+ *   post:
+ *     summary: Slice 5 — origin-account driver reclaims final-mile custody from a non-origin current controller
+ *     description: |
+ *       Records a `transferred` event whose `from_holder` is the
+ *       previous custodian (account / location / partner / driver)
+ *       and `to_holder` is the authenticated origin driver. Status
+ *       is preserved (`in_transit` → `in_transit`,
+ *       `out_for_delivery` → `out_for_delivery`).
+ *
+ *       Driver-only. Body MUST be empty.
+ *
+ *       Eligibility:
+ *       - `delivery_type === 'to_address'`;
+ *       - `current_status` is `in_transit` or `out_for_delivery`;
+ *       - active account context === `shipment.origin_account_id`;
+ *       - authenticated actor has an active driver role on
+ *         `shipment.origin_account_id`;
+ *       - `current_account_id` !== `origin_account_id` (cross-account
+ *         reclaim only — same-account driver-to-driver belongs to
+ *         `take_over_delivery`);
+ *       - current holder is NOT the same authenticated origin driver
+ *         (no-op guard);
+ *       - no pending downstream account hop;
+ *       - the previous controller's hop, if active, has
+ *         `received_at` set (the audit-approved safe v1 reclaim
+ *         shape — cancel-with-reason / supersede / revoke-standing
+ *         are deferred).
+ *
+ *       Effects:
+ *       - `current_account_id` snaps back to `origin_account_id`
+ *         atomically with the event append (via the service's
+ *         `afterProjectionWrite` hook);
+ *       - if the previous controller has an `active+received_at`
+ *         hop, that hop is `completed` (`received_at` preserved for
+ *         audit). All other route_chain hops are untouched.
+ *
+ *       This action surfaces only via the scanner-result endpoint
+ *       (mobile preflight). It is intentionally NOT exposed as a
+ *       broad portal/detail `next_action`.
+ *     tags: [Shipments]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             additionalProperties: false
+ *             example: {}
+ */
+router.post(
+    '/:id/actions/origin-last-mile-handoff',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['driver']),
+    originLastMileHandoffActionValidation,
+    validateRequest,
+    shipmentsController.performOriginLastMileHandoffAction
 );
 
 /**

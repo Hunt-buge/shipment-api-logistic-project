@@ -1825,6 +1825,64 @@ async function performTakeOverDeliveryAction(req, res) {
     }
 }
 
+// Slice 5 — origin_last_mile_handoff handler. Origin-account final-mile
+// reclaim: the authenticated driver of `shipment.origin_account_id`
+// records a `transferred` event whose `to_holder` is themselves.
+// Status is preserved (`in_transit` / `out_for_delivery`); the
+// account snap to origin and the optional route_chain mutation
+// happen atomically inside the event-recording transaction via the
+// service's `afterProjectionWrite` hook. Surfaces only via scanner.
+const SHIPMENT_ORIGIN_LAST_MILE_HANDOFF_ERROR_KEY_MAP = {
+    shipment_origin_last_mile_handoff_not_eligible: messageKeys.validation.shipmentOriginLastMileHandoffNotEligible,
+    shipment_origin_last_mile_handoff_role_invalid: messageKeys.validation.shipmentOriginLastMileHandoffRoleInvalid,
+    shipment_action_payload_invalid: messageKeys.validation.shipmentActionPayloadInvalid,
+    shipment_action_field_not_allowed: messageKeys.validation.shipmentActionFieldNotAllowed,
+};
+
+function resolveOriginLastMileHandoffActionStatus(error) {
+    if (error.message === 'shipment_not_found') return 404;
+    if (error.message === 'shipment_event_no_standing') return 403;
+    if (error.message === 'shipment_origin_last_mile_handoff_role_invalid') return 403;
+    if (error.message === 'shipment_event_sequence_conflict') return 409;
+    return 400;
+}
+
+async function performOriginLastMileHandoffAction(req, res) {
+    try {
+        const { id } = req.params;
+        const initiated_by_user_id = req.user?.user_id;
+        const { event, projection } = await shipmentsService.performOriginLastMileHandoffAction(
+            id,
+            req.body || {},
+            {
+                account: req.account,
+                user: req.user,
+                userRoles: req.userRoles,
+                activeMembership: req.activeMembership,
+                initiated_by_user_id,
+            }
+        );
+
+        return res.status(201).json({
+            message_key: messageKeys.success.shipmentOriginLastMileHandoffAccepted,
+            message: mapReadableMessage(messageKeys.success.shipmentOriginLastMileHandoffAccepted),
+            data: {
+                event: formatShipmentEventEnvelope(event),
+                shipment_projection: formatShipmentProjectionEnvelope(projection),
+            },
+        });
+    } catch (error) {
+        const mappedKey = SHIPMENT_ORIGIN_LAST_MILE_HANDOFF_ERROR_KEY_MAP[error.message]
+            || SHIPMENT_EVENT_ERROR_KEY_MAP[error.message]
+            || messageKeys.validation.shipmentOperationFailed;
+        const status = resolveOriginLastMileHandoffActionStatus(error);
+        return res.status(status).json({
+            message_key: mappedKey,
+            message: mapReadableMessage(mappedKey),
+        });
+    }
+}
+
 // Slice 2 — start_delivery_run handler. Route-level driver action: the
 // request has no shipment id; the response carries the active run state
 // plus per-shipment fan-out results (`started` / `skipped` / `error`).
@@ -2119,6 +2177,7 @@ module.exports = {
     performTransferToPartnerAction,
     performDispatchToDriverAction,
     performTakeOverDeliveryAction,
+    performOriginLastMileHandoffAction,
     performStartDeliveryRunAction,
     performConfirmDeliveryAction,
     performConfirmCollectionAction,
