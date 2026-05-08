@@ -63,35 +63,52 @@ holders, not account controllers.
 This applies whether the driver receives the shipment one by one, through a
 future manifest scan, or through an admin/operations dispatch action.
 
-### 3.2 Start Delivery is the out-for-delivery transition
+### 3.2 Driver pickup is custody; Delivery Run is the OFD transition
 
-`out_for_delivery` should be entered only when a driver starts recipient-facing
-delivery.
+Driver-facing language must separate two floor operations:
 
-The clean single-shipment flow is:
+```text
+Pick Up For Delivery / Pick Up For Dropoff
+-> driver takes physical custody
+-> shipment stays in_transit
+
+Start Delivery Run
+-> driver starts recipient-facing delivery for eligible held delivery parcels
+-> those shipments move to out_for_delivery
+```
+
+`out_for_delivery` should be entered only when the driver starts the delivery
+run, not merely when the driver takes custody.
+
+The clean delivery flow is:
 
 ```text
 created
 -> pickup / receive custody
 -> in_transit, holder = account / location / driver
--> dispatch_to_driver
+-> dispatch_to_driver (admin dispatch OR driver pickup-for-route)
 -> in_transit, holder = driver
--> start_delivery
--> out_for_delivery, holder = driver
+-> Start Delivery Run (route-level batch button)
+-> eligible held delivery shipments: out_for_delivery, holder = driver
 -> confirm_delivery
 -> delivered
 ```
 
-The clean batch flow is:
+The route bag may contain delivery and dropoff parcels at the same time:
 
 ```text
-driver holds multiple in_transit shipments
--> Start Delivery Run
--> each eligible held shipment records out_for_delivery
+driver holds:
+  - delivery parcels
+  - partner/location/account dropoff parcels
+
+Start Delivery Run:
+  - moves only eligible delivery parcels to out_for_delivery
+  - leaves dropoff / handoff / pickup-location parcels in_transit
 ```
 
-The batch is a convenience over the corrected single-shipment action. It must
-not redefine what the lifecycle states mean.
+For now there is no required per-shipment `start_delivery` action. If the
+product later wants a shipment-detail fallback, it must be designed as a
+separate slice and must not replace the route-level Start Delivery Run.
 
 ### 3.3 Admin/operations report truth
 
@@ -145,8 +162,14 @@ Roles:
 
 - admin/operations may dispatch to a selected active driver in the current
   controlling account;
-- driver self-dispatch is not part of corrected `dispatch_to_driver`; driver
-  "Start Delivery" belongs to the separate `start_delivery` action;
+- drivers may use the same backend custody action to pick up the shipment for
+  their route without depending on admin/operations;
+- driver-facing copy must not say "Dispatch to Driver";
+- driver-facing copy should be shape-aware:
+  - `Pick Up For Delivery` when the parcel is delivery-run eligible after
+    custody is taken;
+  - `Pick Up For Dropoff` when the parcel is being picked up so the driver can
+    drop it at a partner, account, or location;
 - re-dispatch from one driver holder to another is not part of
   `dispatch_to_driver`; driver takeover belongs to `take_over_delivery`.
 
@@ -156,27 +179,41 @@ The existing action key may remain `dispatch_to_driver`, but its lifecycle
 meaning changes. Builders must audit all current callers, tests, labels, and
 scanner/detail flows before changing behavior.
 
-### 4.2 `start_delivery`
+### 4.2 `start_delivery_run`
 
 Target meaning:
 
 ```text
-The current driver holder starts recipient-facing delivery for one shipment.
+Batch-start recipient-facing delivery for eligible in_transit shipments already
+held by the authenticated driver in the active account.
 ```
+
+This is not a shipment-detail action. It belongs on a route-level driver
+surface such as driver home, My Route, route bag, or current custody screen.
+Scanning one shipment must not secretly start the whole run.
+
+Unlike the earlier draft, Start Delivery Run is a managed state, not just a
+stateless batch event fan-out. The system only needs to know whether a
+driver/account has an active delivery run. Do not add shipment-level run
+membership in v1.
 
 Effect:
 
-- records existing `out_for_delivery` event type;
-- `to_holder = current driver holder`;
-- `current_status` becomes `out_for_delivery`;
-- `current_holder` remains the same driver;
-- `current_account_id` remains the current controlling account;
+- backend creates or reuses one active delivery run for the authenticated driver
+  in the active account;
+- backend finds eligible shipments already held by the authenticated driver in
+  the active account;
+- backend records one existing `out_for_delivery` event per eligible shipment;
+- each eligible shipment projects to `out_for_delivery`;
+- ineligible held shipments stay `in_transit`;
+- `current_account_id` remains the current controlling account for each started
+  shipment;
 - route-chain state is not mutated.
 
 Eligibility:
 
 - actor is a driver;
-- active account is the shipment `current_account_id`;
+- active account equals shipment `current_account_id`;
 - shipment is `in_transit`;
 - shipment `delivery_type === "to_address"`;
 - shipment current holder is the authenticated driver;
@@ -186,39 +223,47 @@ Eligibility:
   collection shape.
 
 Pending downstream route-chain hops are not a blind blocker. They block
-`start_delivery` only when the route is still expected to continue downstream.
+`start_delivery_run` only when the route is still expected to continue downstream.
 If the current controller is intentionally completing final mile, the action
 must either apply an explicit route responsibility cleanup/supersede rule or
 stop with a product-approved error. Do not make the current holder depend on a
 downstream account just to start delivery.
 
-### 4.3 `start_delivery_run`
+Scanner/detail guidance for a held delivery parcel that is still `in_transit`:
+
+```text
+Disabled action: Confirm Delivery
+Helper copy: You must start delivery run to confirm
+```
+
+The route-level Start Delivery Run button is the thing that enables Confirm
+Delivery later by moving eligible held delivery parcels to `out_for_delivery`.
+
+Scanner/detail guidance for a held delivery parcel when the driver has no
+active run must fail closed:
+
+```text
+Disabled action: Confirm Delivery
+Helper copy: You must start delivery run to confirm
+```
+
+The exact close/end-run behavior must be designed before implementation. The
+default product rule is that an active run remains active until the driver ends
+it or the run expires. A shipment must not be confirmable solely because its
+status is `out_for_delivery`; the authenticated driver must also have a
+non-expired active run in the active account and hold the shipment.
+
+### 4.3 Future per-shipment delivery start
 
 Target meaning:
 
 ```text
-Batch start_delivery for eligible in_transit shipments currently held by the
-authenticated driver in the active account.
+Optional future fallback for starting one shipment's delivery from detail view.
 ```
 
-This is not a new shipment status and does not require a delivery-run model in
-v1.
-
-Effect:
-
-- backend finds eligible shipments already held by the authenticated driver in
-  the active account;
-- backend records one existing `out_for_delivery` event per eligible shipment;
-- each shipment independently projects to `out_for_delivery`;
-- partial success may be allowed, but the exact zero-eligible behavior must be
-  decided in the slice prompt after audit.
-
-Account scoping is mandatory:
-
-- active account must equal shipment `current_account_id`;
-- current holder must be the authenticated driver;
-- the query must not batch shipments across workspaces for a multi-account
-  driver.
+This is out of scope for the current correction. It should only be added if the
+driver product later needs a shipment-level fallback. The main process remains
+route-level Start Delivery Run.
 
 ### 4.4 `take_over_delivery`
 
@@ -315,7 +360,7 @@ Clean path:
 created
 -> pickup
 -> in_transit, holder = driver
--> start_delivery / start_delivery_run
+-> Start Delivery Run
 -> out_for_delivery, holder = driver
 -> confirm_delivery
 -> delivered
@@ -336,7 +381,7 @@ origin account
 -> in_transit under receiving account
 -> dispatch_to_driver
 -> in_transit, holder = receiving-account driver
--> start_delivery / start_delivery_run
+-> Start Delivery Run
 -> out_for_delivery
 -> delivered
 ```
@@ -369,7 +414,7 @@ Clean path:
 customer origin
 -> pickup
 -> in_transit, holder = customer driver
--> start_delivery / start_delivery_run
+-> Start Delivery Run
 -> out_for_delivery
 -> confirm_delivery
 -> delivered
@@ -389,7 +434,7 @@ customer origin
 -> receive_from_account
 -> dispatch_to_driver
 -> in_transit, holder = linked-account driver
--> start_delivery / start_delivery_run
+-> Start Delivery Run
 -> out_for_delivery
 -> delivered
 ```
@@ -417,7 +462,7 @@ customer origin
 -> holder = partner
 -> origin_last_mile_handoff
 -> in_transit, holder = customer origin driver, current_account_id = origin
--> start_delivery / start_delivery_run
+-> Start Delivery Run
 -> out_for_delivery
 -> confirm_delivery
 -> delivered
@@ -425,18 +470,41 @@ customer origin
 
 ## 6. Model Implications
 
-### 6.1 No delivery-run collection in v1 unless audit proves it reduces logic
+### 6.1 Delivery Run needs managed state
 
-Default v1 design:
+Start Delivery Run requires explicit managed driver/account state so action
+eligibility can answer "is this driver currently in an active delivery run?"
 
-- no `delivery_runs` collection;
-- no `delivery_run_id` field;
-- no shipment schema field for run identity;
-- Start Delivery Run is a batch operation over current driver custody.
+The implementation audit must choose the smallest durable model that supports:
 
-A delivery-run collection should be introduced only if the audit proves it
-reduces conditional complexity or is needed for a hard product requirement such
-as run history, run closeout, settlement, or manifest reconciliation.
+- one active run per driver per account;
+- run status such as `active` / `ended` / `cancelled`;
+- `started_at` as required audit truth;
+- optional `expires_at` or a backend-configured expiry derived from
+  `started_at`;
+- ended-at audit timestamp when the run closes manually or by expiry;
+- fail-closed `Confirm Delivery` eligibility when the driver has no active run;
+- fail-closed `Confirm Delivery` eligibility when the driver's active run has
+  expired;
+- no shipment-level run membership requirement in v1; the shipment just needs to
+  be in the authenticated driver's custody and delivery-eligible;
+- future manifest compatibility, where a manifest can become a bulk operator
+  that adds shipments to driver custody or to a run without redefining the
+  lifecycle.
+
+Preferred minimal model direction:
+
+- `delivery_runs` collection keyed by account and driver, with one active run
+  allowed per driver/account;
+- required `started_at`;
+- either stored `expires_at` or a deterministic expiry rule based on
+  `started_at`;
+- no `active_delivery_run_id` field on shipments;
+- no run-membership collection unless a later product requirement needs route
+  manifest reconciliation or run history per shipment.
+
+Do not hide this in frontend state. The backend is the authority for whether
+Confirm Delivery is enabled.
 
 ### 6.2 Existing event vocabulary remains small
 
@@ -486,8 +554,8 @@ For each slice, builders must prove:
 
 Mobile is the primary surface for:
 
-- driver `start_delivery`;
 - driver `start_delivery_run`;
+- driver pickup-for-route labels rendered from backend descriptors;
 - driver `take_over_delivery`;
 - scanner-only `origin_last_mile_handoff`.
 

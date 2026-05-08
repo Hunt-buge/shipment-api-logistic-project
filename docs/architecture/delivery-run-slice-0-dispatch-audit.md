@@ -37,6 +37,34 @@ Authoritative sources:
 When code/tests and target docs disagree, the audit records the
 mismatch but does not fix it.
 
+## 1.1 Product Correction After Audit
+
+This audit originally recommended removing the driver branch from
+`dispatch_to_driver` because the driver-facing label was `Start Delivery`.
+That recommendation was too broad.
+
+Corrected product truth:
+
+- the stale driver label `Start Delivery` must be removed from
+  `dispatch_to_driver`;
+- drivers must still be able to take custody without depending on
+  admin/operations;
+- backend custody can continue to use `dispatch_to_driver`;
+- driver-facing copy should be pickup-oriented:
+  - `Pick Up For Delivery` when the parcel should later be included in Start
+    Delivery Run;
+  - `Pick Up For Dropoff` when the parcel is being carried to a partner,
+    account, or location handoff;
+- this driver pickup keeps `current_status = in_transit` and emits
+  `transferred`;
+- Start Delivery Run is a separate route-level managed state, not a shipment
+  detail action and not a replacement for driver custody pickup;
+- that managed run state needs `started_at` and expiry semantics so Confirm
+  Delivery can fail closed when the driver is not in an active, non-expired run.
+
+Any implementation prompt for Slice 1 correction should treat the original
+"remove driver self-dispatch" recommendation below as superseded.
+
 ## 2. Executive Verdict
 
 Slice 1 is ready to prompt with the following decisions baked in:
@@ -44,30 +72,26 @@ Slice 1 is ready to prompt with the following decisions baked in:
 1. Keep the action key `dispatch_to_driver`. Only its event-type and
    user-facing meaning change. Endpoint, error keys, success copy,
    admin/ops body contract, and portal binding all stay.
-2. Restrict Slice 1 to admin/operations only. Remove the driver
-   self-dispatch branch (and its `Start Delivery` label) because it
-   duplicates Slice 2's `start_delivery` and would otherwise carry the
-   wrong semantics (custody handoff under a delivery-start label).
+2. **Superseded by §1.1**: remove the stale driver `Start Delivery` label, but
+   preserve driver self-custody as pickup for route.
 3. Block re-dispatch when the current holder is already a driver. With
    driver custody preserving `in_transit`, the existing predicate would
    otherwise let admin/ops re-dispatch to a different driver — that is
-   Slice 5's `take_over_delivery` territory and should not leak into
+   Slice 4's `take_over_delivery` territory and should not leak into
    Slice 1.
-4. Acknowledge a temporary functional gap: until Slice 2's
-   `start_delivery` and Slice 3's `report_delivered` from `in_transit`
-   ship, an admin-dispatched shipment cannot be closed by the existing
-   `confirm_delivery` (which still requires `out_for_delivery`).
-   Recommend shipping Slices 1 and 2 close together; product must accept
-   the window or sequence the cutover.
+4. Acknowledge that `Confirm Delivery` stays disabled until a managed Start
+   Delivery Run includes the held delivery shipment. The gap is intentional:
+   custody pickup is not the same as starting recipient-facing delivery.
 
 Approved follow-through for Slice 1:
 
-- Remove driver self-dispatch in Slice 1. Driver "Start Delivery" belongs to
-  Slice 2's `start_delivery`.
+- Correct driver self-custody in Slice 1. Driver "Start Delivery" does not
+  belong to `dispatch_to_driver`, but driver pickup-for-route does.
 - Block re-dispatch when `current_holder.holder_type === 'driver'`. Driver-to-
-  driver movement is Slice 5's `take_over_delivery`, not Slice 1.
-- Ship Slice 1 and Slice 2 close together because Slice 1 removes the old direct
-  path to `out_for_delivery`.
+  driver movement is Slice 4's `take_over_delivery`, not Slice 1.
+- Ship the Slice 1 correction before Delivery Run because the driver must be
+  able to pick up custody before any route-level Start Delivery Run can include
+  the shipment.
 - Leave unused `success.shipment_dispatched_to_driver` alone in Slice 1.
 - Defer old event-derivation test-description cleanup until Slice 2 unless it
   directly breaks Slice 1.
@@ -485,8 +509,8 @@ describe block at L473:
 `tests/shipments.projection.test.js`:
 
 - L378 — `out_for_delivery` event moves projection to `out_for_delivery`
-  with current_holder = to_holder. Stays valid for Slice 2's
-  `start_delivery`; not directly broken by Slice 1.
+  with current_holder = to_holder. Stays valid for route-level
+  `start_delivery_run`; not directly broken by Slice 1.
 - L398 — `out_for_delivery` to driver does NOT change
   `current_account_id`. Stays valid.
 - L421 — **V1 dispatch_to_driver end-state pin**:
@@ -497,7 +521,7 @@ describe block at L473:
   preserved.
 - L259 (`describe('transferred event')`) — preserves out_for_delivery
   status when transferring inside last-mile (driver-to-driver). Still
-  valid; Slice 5 leans on it.
+  valid; Slice 4 leans on it.
 
 ### 6.5 Confirm-delivery interaction (carries assumption)
 
@@ -526,9 +550,9 @@ describe block at L473:
 `tests/shipments.event-command.service.test.js`:
 
 - L307 — table-driven happy-path matrix for `out_for_delivery` event.
-  Stays valid for Slice 2's `start_delivery`.
+  Stays valid for route-level `start_delivery_run`.
 - L989 — driver self → confirmed for `out_for_delivery`. Stays valid for
-  Slice 2.
+  delivery-run emitted events.
 - L1002 — admin records to_holder driver for someone else → reported.
   Stays valid for Slice 2 and remains valid as the post-Slice-1 rule for
   `transferred` driver to_holder (the derivation key is to_holder
@@ -538,7 +562,7 @@ describe block at L473:
   action. Slice 1 should rename or repoint this so the comment matches
   the new model (the test stays mechanically correct because the rule
   fires on `out_for_delivery` event + admin actor + driver to_holder,
-  which is now Slice 2's `start_delivery` shape).
+  which is now a delivery-run event shape).
 
 ### 6.8 Lifecycle constants (no change required)
 
@@ -638,7 +662,7 @@ until Slice 2 ships.
 [`src/messages/en.json`](../../../shanoo-portal/src/messages/en.json) and
 [`src/messages/ar.json`](../../../shanoo-portal/src/messages/ar.json).
 These remain valid because `out_for_delivery` is still the lifecycle
-state introduced by `start_delivery` in Slice 2.
+state introduced by route-level Start Delivery Run.
 
 Portal grep for raw `shipment_dispatch` / `shipmentDispatch` returns
 zero hits — no API key or copy is duplicated client-side.
@@ -685,7 +709,7 @@ Customer create paths affected by this audit:
   - Slice 1 keeps that surface: admin still sees `Dispatch to Driver`
     with the `driver_user_id` requires entry. The downstream effect
     changes (`in_transit` retained, holder becomes driver, no
-    `out_for_delivery` until Slice 2 `start_delivery`).
+    `out_for_delivery` until Slice 2 managed Start Delivery Run).
 - Customer **linked / account-backed partner**:
   - Pickup → transfer_to_account → receive_from_account → in_transit
     under the receiving account → dispatch_to_driver. Same Slice 1
@@ -717,10 +741,12 @@ faked delivery start) but does not add new dependence.
 
 ### 10.2 What does Slice 1 leave for later slices?
 
-- **`start_delivery` (Slice 2) — route-responsibility cleanup**:
-  the action must not blindly block on a pending downstream hop when
-  the current controller is intentionally completing final mile. This
-  is Slice 2's design problem, NOT Slice 1's.
+- **`start_delivery_run` (Slice 2) — route-responsibility cleanup and active-run
+  state**: the route-level action must not blindly block on a pending downstream
+  hop when the current controller is intentionally completing final mile. It
+  also needs active driver/account run state with `started_at` and expiry
+  semantics so `Confirm Delivery` can fail closed when no active, non-expired
+  run exists.
 - **`report_delivered` current-controller path (Slice 3) —
   route-responsibility cleanup**: same shape; the Path C addition for
   in_transit / out_for_delivery to-address current-controller delivery
@@ -729,11 +755,11 @@ faked delivery start) but does not add new dependence.
 
 ### 10.3 What stays in Slice 1 vs deferred?
 
-- Slice 1: change dispatch's effect to `transferred`; restrict to
-  admin/ops; preserve all current cascade and shadowing rules; remove
-  the driver branch and its `Start Delivery` label.
-- Slice 2: introduce driver `start_delivery`; design route-responsibility
-  cleanup for in_transit→out_for_delivery.
+- Slice 1 correction: change dispatch's effect to `transferred`; preserve
+  admin/ops dispatch and driver self-custody; remove the driver `Start Delivery`
+  label and replace it with pickup-for-route language.
+- Slice 2: introduce route-level driver `start_delivery_run`; design active-run
+  state, expiry, and route-responsibility cleanup for in_transit→out_for_delivery.
 - Slice 3: extend admin/ops `report_delivered` to in_transit /
   out_for_delivery; design route-responsibility cleanup for current-
   controller closure.
@@ -755,7 +781,7 @@ In `src/modules/shipments/shipments.service.js`,
 - Add a new predicate clause (or move it into
   `isDispatchToDriverEligibleCommon`): reject when
   `current_holder.holder_type === 'driver'`. This blocks re-dispatch and
-  defers driver-to-driver custody movement to Slice 5's
+  defers driver-to-driver custody movement to Slice 4's
   `take_over_delivery`.
 
 In `resolveDispatchToDriverNextAction`:
@@ -897,15 +923,18 @@ In `tests/shipments.actions.dispatch-to-driver.service.test.js`:
   `payload.event_type === 'transferred'`,
   `payload.to_holder.holder_type === 'driver'`,
   `payload.to_holder.user_id === DRIVER_USER_ID`).
-- Replace L410 "driver records out_for_delivery to self" with
-  a "driver self-dispatch is rejected at role gate" assertion if Slice 0
-  removes the driver path.
+- Replace L410 "driver records out_for_delivery to self" with a driver
+  pickup-for-route assertion: driver caller records `transferred`, status stays
+  `in_transit`, holder becomes the authenticated driver, and the label is not
+  `Start Delivery`.
 - Replace L165 / L297 driver `Start Delivery` resolver pins with
-  "driver next_action returns null for in_transit dispatch shape" pins.
+  driver pickup labels (`Pick Up For Delivery` / `Pick Up For Dropoff`) for the
+  appropriate in-transit shapes.
 - Replace L482 "driver allowed even when active hop received_at=null"
-  with a rejection if driver path is removed.
+  with the corrected driver self-custody rule for the shape product approves.
 - Replace L613 "driver path produces confirmed confirmation_state" with
-  the equivalent admin-actor version (or delete) per the same decision.
+  the corrected driver pickup confirmation-state expectation for a transferred
+  event.
 - Update the orchestrator setup `recordSpy` mock implementation: change
   `event_type: 'out_for_delivery'` → `'transferred'`, and
   `current_status: 'out_for_delivery'` → `'in_transit'` in the mock
@@ -915,12 +944,13 @@ In `tests/shipments.actions.dispatch-to-driver.endpoint-spec.test.js`:
 
 - Update L93 / L116 mock returns: `event_type: 'transferred'`,
   `current_status: 'in_transit'`.
-- Replace L113 driver-success test if driver path is removed.
+- Replace L113 driver-success test so it proves driver pickup-for-route returns
+  `transferred` / `in_transit`, not `out_for_delivery`.
 
 In `tests/shipments.detail-view.next-action.integration.test.js`:
 
-- Update L570 / L600 driver-facing tests; under the slice-0 decision
-  they should assert `next_action: null` for drivers in this shape.
+- Update L570 / L600 driver-facing tests so they assert pickup-for-route labels
+  instead of stale `Start Delivery`.
 - L543 admin descriptor pin stays valid.
 - L586 (admin received_at=null → receive_from_account) stays valid.
 - L615 (A admin with B pending downstream → transfer_to_account) stays
@@ -940,27 +970,26 @@ Service:
 - post-dispatch projection: `current_status === 'in_transit'`,
   `current_holder.holder_type === 'driver'`,
   `current_account_id` preserved.
-- driver self-dispatch is rejected with
-  `shipment_dispatch_to_driver_role_invalid` (or yields a 403 at the
-  route gate).
-- next_action: drivers see `null` for the in_transit dispatch shape.
+- driver self-custody remains allowed without admin/operations.
+- next_action: drivers see pickup-for-route labels for eligible in-transit
+  custody pickup shapes.
 - post-dispatch (driver-held in_transit) — admin/ops do NOT see
   `dispatch_to_driver` again (re-dispatch block).
-- post-dispatch (driver-held in_transit) — admin/ops next_action is
-  `null` until Slice 2/3 ships, OR is `report_delivered` only when
-  Slice 3 also ships.
+- post-pickup (driver-held in_transit) — driver detail/scanner shows disabled
+  `Confirm Delivery` with `You must start delivery run to confirm` until the
+  managed active run exists.
 
 Endpoint:
 
 - 201 admin success returns `event_type: 'transferred'`,
   `current_status: 'in_transit'` (mock-level pin on the new mock).
-- 403 for driver actor at the route gate.
+- driver actor is accepted for the approved self-custody shape.
 
 Detail-view integration:
 
 - B admin (received_at set) sees `Dispatch to Driver` and the same
   requires entry (regression).
-- B driver (received_at set) sees `next_action: null`.
+- B driver (received_at set) sees the approved pickup-for-route action.
 
 ### 13.3 Tests to leave alone
 
@@ -977,15 +1006,11 @@ Detail-view integration:
 
 ### 14.1 Risks
 
-1. **Functional gap for own-network to_address**: between Slice 1 and
-   Slice 2, an admin-dispatched shipment cannot transition from
-   `in_transit` to `delivered`. `confirm_delivery` requires
-   `out_for_delivery` (predicate at
-   [shipments.service.js:3257](../../src/modules/shipments/shipments.service.js#L3257)),
-   and `start_delivery` doesn't exist yet.
-   - Mitigation: ship Slice 1 and Slice 2 close together. If product
-     accepts a window, Slice 1 alone is operable for handoffs but not
-     for closures.
+1. **Functional gap for own-network to_address**: after custody pickup,
+   delivery confirmation remains disabled until Slice 2 introduces managed
+   Start Delivery Run. This is correct product flow, not a reason to fake
+   `out_for_delivery` during pickup.
+   - Mitigation: ship Slice 1 correction first, then Slice 2 managed run.
 2. **Driver tab visibility on portal**: `out_for_delivery` tab content
    shrinks until Slice 2 ships.
    - Mitigation: brief stakeholders. No code change.
@@ -993,8 +1018,8 @@ Detail-view integration:
    the existing predicate would still allow admin/ops re-dispatch to a
    different driver. Slice 1 must add an "exclude driver-held" guard or
    accept driver-to-driver custody movement at in_transit (not covered
-   by Slice 5).
-   - Recommendation: add the guard in Slice 1; revisit in Slice 5 if
+   by Slice 4).
+   - Recommendation: add the guard in Slice 1; revisit in Slice 4 if
      product asks for in_transit driver-to-driver hand-offs.
 4. **External API consumers** reading the dispatch event stream will see
    the `event_type` shift from `out_for_delivery` to `transferred`.
@@ -1011,15 +1036,15 @@ Detail-view integration:
 
 ### 14.2 Approved decisions
 
-- **D1 approved**: remove driver self-dispatch in Slice 1. The driver path
-  duplicates Slice 2's `start_delivery` and would otherwise carry the wrong
-  semantics.
+- **D1 superseded**: do not remove driver self-custody. Remove only the stale
+  driver `Start Delivery` label from `dispatch_to_driver`; preserve driver
+  pickup-for-route.
 - **D2 approved**: block re-dispatch when `current_holder.holder_type ===
   'driver'` in Slice 1. This keeps `in_transit` driver-to-driver movement
   outside Slice 1's scope.
-- **D3 approved**: ship Slice 1 and Slice 2 close together. Slice 1 creates a
-  temporary window where own-network `to_address` closures depend on Slice 2's
-  `start_delivery`.
+- **D3 updated**: ship the Slice 1 correction before Slice 2. Slice 2 depends on
+  drivers being able to pick up custody before a managed Start Delivery Run can
+  move eligible held parcels to `out_for_delivery`.
 - **D4 approved**: leave `success.shipment_dispatched_to_driver` alone in Slice
   1. It is unused by the current dispatch handler and has no functional impact.
 - **D5 approved**: defer the old "out_for_delivery: dispatch/admin → reported"

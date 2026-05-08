@@ -79,7 +79,9 @@ An audit document or report with:
   be added.
 - The audit decides whether Slice 1 can safely keep the existing action key
   `dispatch_to_driver`.
-- The audit confirms driver self-dispatch is deferred to `start_delivery`.
+- The audit confirms the driver-facing "Start Delivery" label must be removed
+  from `dispatch_to_driver`, but driver self-custody must remain supported as a
+  pickup-for-route flow.
 - The audit identifies every stale `next_action` label/order/eligibility case
   that Slice 1 must address.
 
@@ -100,17 +102,23 @@ Change `dispatch_to_driver` so it transfers custody to a driver while preserving
 - changes `current_holder` to the selected driver;
 - preserves `current_account_id`;
 - does not mutate route-chain state;
-- is admin/operations controlled in Slice 1;
-- rejects driver callers because driver `Start Delivery` belongs to Slice 2;
+- supports admin/operations dispatch to a selected driver;
+- supports driver self-custody without admin/operations dependency;
+- never labels the driver path "Dispatch to Driver" or "Start Delivery";
+- uses driver-facing pickup copy:
+  - `Pick Up For Delivery` for delivery-run eligible parcels;
+  - `Pick Up For Dropoff` for parcels the driver is carrying to a partner,
+    account, or location handoff;
 - rejects re-dispatch when `current_holder.holder_type === "driver"` because
-  driver-to-driver movement belongs to Slice 5's `take_over_delivery`.
+  driver-to-driver movement belongs to Slice 4's `take_over_delivery`.
 
 ### Backend areas to inspect before prompting
 
 - `performDispatchToDriverAction`;
 - `isDispatchToDriverEligibleCommon`;
 - `isDispatchToDriverEligibleAdmin`;
-- `isDispatchToDriverEligibleDriver`;
+- `isDispatchToDriverEligibleDriver` or the corrected driver self-custody
+  predicate;
 - `resolveDispatchToDriverNextAction`;
 - `recordShipmentEvent`;
 - transferred projection behavior;
@@ -131,9 +139,10 @@ Change `dispatch_to_driver` so it transfers custody to a driver while preserving
   action after pickup;
 - old tests expecting out-for-delivery from dispatch are updated or replaced.
 - `resolveShipmentNextAction` surfaces the corrected action for the correct
-  admin/operations shape;
+  admin/operations and driver self-custody shapes;
 - driver-facing stale `Start Delivery` behavior is removed from
-  `dispatch_to_driver` and deferred to Slice 2;
+  `dispatch_to_driver`;
+- driver self-custody remains available without admin/operations dispatch;
 - driver-held shipments do not surface `dispatch_to_driver` for re-dispatch.
 
 ### Explicit non-goals
@@ -143,54 +152,75 @@ Change `dispatch_to_driver` so it transfers custody to a driver while preserving
 - Do not add manifest.
 - Do not add delivery-failed/attempted semantics.
 
-## 5. Slice 2 — Add Driver `start_delivery`
+## 5. Slice 2 — Add Driver `start_delivery_run`
 
 ### Goal
 
-Add the single-shipment driver action that moves a driver-held
-`in_transit` shipment to `out_for_delivery`.
+Add the route-level driver action that moves eligible driver-held `in_transit`
+delivery parcels to `out_for_delivery` as a batch.
 
 ### Target behavior
 
-`start_delivery`:
+`start_delivery_run`:
 
 - driver-only;
-- requires active account to be `current_account_id`;
-- requires current holder to be the authenticated driver;
-- requires `current_status === "in_transit"`;
-- requires `delivery_type === "to_address"`;
-- requires route responsibility to be compatible with final-mile delivery by
-  the current controller;
-- rejects partner handoff and pickup-location collection shapes;
-- records existing `out_for_delivery` event type;
+- route-level button, not a shipment-detail action;
+- managed backend state, not frontend-only state and not a stateless fan-out;
+- active account scoped;
+- creates or reuses one active delivery run for the authenticated driver in the
+  active account;
+- finds shipments where current holder is the authenticated driver and
+  `current_account_id` is the active account;
+- starts only eligible `to_address` delivery parcels;
+- excludes partner/account/location dropoff parcels and pickup-location
+  collection shapes;
+- records one existing `out_for_delivery` event per started shipment;
 - preserves `current_account_id`;
 - does not mutate route-chain state.
 
-Pending downstream hops are not a blind blocker. They block `start_delivery`
+Pending downstream hops are not a blind blocker. They block `start_delivery_run`
 only when the route is still expected to continue downstream. If the current
 controller is intentionally completing final mile, the slice must either apply
 an explicit route responsibility cleanup/supersede rule or reject with a
 product-approved error. This must be audited before coding.
 
+The implementation audit must decide the durable run model before coding. Keep
+it minimal: one active run per driver/account, no shipment-level run membership
+in v1. `Confirm Delivery` must fail closed when the authenticated driver has no
+active, non-expired run in the active account. The run state must include
+`started_at` and either `expires_at` or a deterministic expiry rule derived from
+`started_at`.
+
 ### Surfaces
 
-- backend action endpoint;
-- backend next-action resolver for driver detail/scanner where applicable;
-- mobile scanner confirmation rendering through backend action descriptor;
+- backend batch action endpoint;
+- backend run-state read surface for the mobile route/home screen;
+- driver route/home/current-custody surface;
+- scanner/detail guidance for individual held delivery parcels:
+  - disabled `Confirm Delivery`;
+  - helper copy: `You must start delivery run to confirm`;
 - portal should not own this action for admin/operations.
 
 ### Tests required
 
-- eligible current-holder driver can start delivery;
-- non-holder driver cannot start delivery;
-- admin/operations cannot use `start_delivery`;
+- eligible current-holder driver can start a delivery run;
+- only eligible held delivery parcels move to `out_for_delivery`;
+- dropoff / handoff / pickup-location parcels stay `in_transit`;
+- non-holder driver cannot start another driver's parcels;
+- admin/operations cannot use `start_delivery_run`;
 - route responsibility cases follow the approved rule;
 - pickup-location delivery type blocks action;
-- shipment projects to `out_for_delivery`;
+- each started shipment projects to `out_for_delivery`;
 - driver can then `confirm_delivery`;
+- driver cannot `confirm_delivery` without an active run, even if the shipment
+  is otherwise held by that driver;
+- driver cannot `confirm_delivery` after the active run has expired;
 - existing `confirm_delivery` tests remain green.
-- driver `next_action` surfaces `start_delivery` after custody handoff;
-- admin/operations do not see driver-only `start_delivery`.
+- driver scanner/detail does not expose `Start Delivery Run` as a shipment
+  action;
+- driver scanner/detail shows disabled `Confirm Delivery` plus helper copy
+  before the run;
+- admin/operations do not see driver-only `start_delivery_run`.
 
 ## 6. Slice 3 — Extend Admin/Operations `report_delivered`
 
@@ -230,49 +260,7 @@ before coding.
 - `resolveShipmentNextAction` ranks current-controller `Report Delivered`
   without hiding higher-priority required receipt/handoff actions incorrectly.
 
-## 7. Slice 4 — Add Driver `start_delivery_run`
-
-### Goal
-
-Add batch Start Delivery Run as a bulk operation over corrected single-shipment
-`start_delivery`.
-
-### Target behavior
-
-`start_delivery_run`:
-
-- driver-only;
-- active account scoped;
-- finds shipments where current holder is the authenticated driver and
-  `current_account_id` is the active account;
-- filters through the same eligibility as `start_delivery`;
-- records one existing `out_for_delivery` event per eligible shipment;
-- returns per-shipment results;
-- never batches shipments across accounts;
-- does not require a delivery-run collection in v1 unless the slice audit proves
-  it reduces logic or is required.
-
-### Decision needed before coding
-
-Slice prompt must decide exact zero-eligible behavior:
-
-- return 400 with a typed no-eligible error; or
-- return 200 with all skipped.
-
-Recommended default: return 400 when zero shipments start.
-
-### Tests required
-
-- driver with multiple eligible held shipments starts all;
-- ineligible shipments are skipped with reasons;
-- partial success is reported;
-- zero eligible shipments follows chosen contract;
-- multi-account driver cannot batch shipments from another active account;
-- route responsibility and pickup-location rules match single `start_delivery`;
-- driver run surface does not create stale detail/scanner `next_action`
-  behavior.
-
-## 8. Slice 5 — Add Driver `take_over_delivery`
+## 7. Slice 4 — Add Driver `take_over_delivery`
 
 ### Goal
 
@@ -304,7 +292,7 @@ out-for-delivery shipment from another driver through scanner/mobile.
 - normal detail `next_action` does not expose takeover as a broad portal/admin
   action.
 
-## 9. Slice 6 — Add Origin Last-Mile Handoff
+## 8. Slice 5 — Add Origin Last-Mile Handoff
 
 ### Goal
 
@@ -362,7 +350,7 @@ final-mile custody as a supported process.
 - post-handoff `next_action` is correct for the origin driver/admin depending
   on whether status is still `in_transit` or already `out_for_delivery`.
 
-## 10. Slice 7 — Mobile Scanner And Run UX
+## 9. Slice 6 — Mobile Scanner And Run UX
 
 ### Goal
 
@@ -373,9 +361,11 @@ eligibility invention.
 
 Mobile:
 
-- renders backend scanner action descriptors for `start_delivery`,
+- renders backend scanner action descriptors for driver pickup-for-route,
   `take_over_delivery`, and `origin_last_mile_handoff`;
 - adds a driver surface for `Start Delivery Run`;
+- renders held-delivery scanner guidance: disabled `Confirm Delivery` and
+  `You must start delivery run to confirm`;
 - displays per-shipment result summaries after a batch run;
 - keeps backend labels/endpoints authoritative;
 - does not implement manifest.
@@ -390,7 +380,7 @@ Mobile:
 - mobile does not hard-code action ordering that can drift from backend
   `next_action` / scanner descriptors.
 
-## 11. Slice 8 — Portal Alignment
+## 10. Slice 7 — Portal Alignment
 
 ### Goal
 
@@ -418,7 +408,7 @@ Portal:
 - portal tests cover the corrected backend next-action descriptors instead of
   asserting old lifecycle assumptions.
 
-## 12. Slice 9 — Final Lifecycle Architecture Reconciliation
+## 11. Slice 8 — Final Lifecycle Architecture Reconciliation
 
 ### Goal
 
@@ -432,7 +422,6 @@ This is the last slice.
 Update `shipment-lifecycle-architecture.md` with final code-backed truth for:
 
 - corrected `dispatch_to_driver` semantics;
-- `start_delivery`;
 - `start_delivery_run`;
 - `take_over_delivery`;
 - `origin_last_mile_handoff`;
@@ -466,11 +455,12 @@ Then archive or remove temporary planning docs as appropriate:
 
 1. Slice 0 — Audit current `dispatch_to_driver` contract.
 2. Slice 1 — Correct `dispatch_to_driver` to driver custody.
-3. Slice 2 — Add driver `start_delivery`.
-4. Slice 3 — Extend admin/operations `report_delivered`.
-5. Slice 4 — Add driver `start_delivery_run`.
-6. Slice 5 — Add driver `take_over_delivery`.
-7. Slice 6 — Add origin last-mile handoff.
-8. Slice 7 — Mobile scanner and run UX.
-9. Slice 8 — Portal alignment.
-10. Slice 9 — Final lifecycle architecture reconciliation.
+3. Slice 1 correction — restore driver self-custody pickup semantics and remove
+   stale driver `Start Delivery` copy.
+4. Slice 2 — Add driver `start_delivery_run`.
+5. Slice 3 — Extend admin/operations `report_delivered`.
+6. Slice 4 — Add driver `take_over_delivery`.
+7. Slice 5 — Add origin last-mile handoff.
+8. Slice 6 — Mobile scanner and run UX.
+9. Slice 7 — Portal alignment.
+10. Slice 8 — Final lifecycle architecture reconciliation.
