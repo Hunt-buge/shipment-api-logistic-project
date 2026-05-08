@@ -17,6 +17,7 @@ const {
     pickupActionValidation,
     accountCustodyActionValidation,
     dispatchToDriverActionValidation,
+    takeOverDeliveryActionValidation,
     startDeliveryRunActionValidation,
     transferToLocationActionValidation,
     recordShipmentEventValidation,
@@ -366,6 +367,62 @@ router.post(
     dispatchToDriverActionValidation,
     validateRequest,
     shipmentsController.performDispatchToDriverAction
+);
+
+/**
+ * @swagger
+ * /shipments/{id}/actions/take-over-delivery:
+ *   post:
+ *     summary: Slice 4 — driver-to-driver custody takeover during recipient-facing delivery
+ *     description: |
+ *       Records a `transferred` event whose `from_holder` is the
+ *       previous driver custodian and `to_holder` is the
+ *       authenticated driver. Status stays `out_for_delivery`
+ *       (preserved by projection's `applyTransferred` /
+ *       `PRESERVE_ON_TRANSFERRED`); only `current_holder` advances.
+ *
+ *       Driver-only. Body MUST be empty.
+ *
+ *       Eligibility:
+ *       - `current_status === 'out_for_delivery'`;
+ *       - `current_holder.holder_type === 'driver'`;
+ *       - `current_holder.user_id !== authenticated user`;
+ *       - active account === `shipment.current_account_id`;
+ *       - authenticated actor has an active driver role on the
+ *         controlling account.
+ *
+ *       Does NOT mutate `route_chain`. Does NOT change
+ *       `current_account_id` (driver to_holder is non-account, so
+ *       projection's `applyAccountResponsibility` is a no-op).
+ *
+ *       Active-run rule: takeover does NOT require an active
+ *       delivery run. After takeover, Confirm Delivery still
+ *       requires the new holder to have an active, non-expired
+ *       delivery run (Slice 2's gate is unchanged).
+ *
+ *       This action surfaces only via the scanner-result endpoint
+ *       (mobile preflight). It is intentionally NOT exposed as a
+ *       broad portal/detail `next_action`.
+ *     tags: [Shipments]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             additionalProperties: false
+ *             example: {}
+ */
+router.post(
+    '/:id/actions/take-over-delivery',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['driver']),
+    takeOverDeliveryActionValidation,
+    validateRequest,
+    shipmentsController.performTakeOverDeliveryAction
 );
 
 /**

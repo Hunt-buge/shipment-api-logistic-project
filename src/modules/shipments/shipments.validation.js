@@ -464,6 +464,25 @@ const dispatchToDriverActionValidation = [
     body('driver_user_id').optional().isMongoId().withMessage(messageKeys.validation.shipmentDispatchDriverInvalid),
 ];
 
+// POST /shipments/:id/actions/take-over-delivery. Slice 4 of the
+// Delivery Run lifecycle correction. Driver-only action — body must
+// be empty (the actor is always the authenticated driver; the
+// previous holder is read from `shipment.current_holder` at submit
+// time).
+const takeOverDeliveryActionValidation = [
+    param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
+    body().custom((value) => {
+        if (value === undefined || value === null) return true;
+        if (typeof value !== 'object' || Array.isArray(value)) {
+            throw new Error(messageKeys.validation.shipmentActionPayloadInvalid);
+        }
+        if (Object.keys(value).length > 0) {
+            throw new Error(messageKeys.validation.shipmentActionFieldNotAllowed);
+        }
+        return true;
+    }),
+];
+
 // POST /shipments/actions/start-delivery-run. Slice 2 of the Delivery
 // Run lifecycle correction. Route-level driver action — there is no
 // shipment id at the URL because the run scopes to (active account,
@@ -676,6 +695,7 @@ module.exports = {
     pickupActionValidation,
     accountCustodyActionValidation,
     dispatchToDriverActionValidation,
+    takeOverDeliveryActionValidation,
     startDeliveryRunActionValidation,
     transferToLocationActionValidation,
     recordShipmentEventValidation,

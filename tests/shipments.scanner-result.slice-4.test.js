@@ -180,8 +180,37 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — confirm_del
         });
     });
 
-    it('falls back to shipment_view for a non-current driver', async () => {
+    it('non-current driver in the SAME controlling account now sees Take Over Delivery (Slice 4)', async () => {
+        // Slice 4 of the Delivery Run lifecycle correction: when a
+        // different active driver in the controlling account scans
+        // an out_for_delivery shipment held by another driver, the
+        // scanner surfaces `take_over_delivery`. The current-holder
+        // driver still sees the existing `confirm_delivery` (test
+        // above) — predicates are mutually exclusive on
+        // `current_holder.user_id === user.user_id`.
         setDriverContext({ userId: OTHER_DRIVER_USER_ID });
+        setupTrackingFetch(buildOutForDeliveryShipment());
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('action');
+        expect(response.body.data.action).toEqual({
+            key: 'take_over_delivery',
+            label: 'Take Over Delivery',
+            screen: 'confirm',
+            method: 'POST',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/take-over-delivery`,
+        });
+    });
+
+    it('foreign-account driver (no active driver role on the controlling account) does NOT see Take Over Delivery', async () => {
+        // The driver context is scoped to a DIFFERENT account, not
+        // ACCOUNT_A. Scanner falls back to shipment_view because the
+        // takeover predicate's `hasActiveDriverRoleInAccount` clause
+        // fails for the controlling account.
+        const FOREIGN_ACCOUNT = '507f1f77bcf86cd799439999';
+        setDriverContext({ accountId: FOREIGN_ACCOUNT, userId: OTHER_DRIVER_USER_ID });
         setupTrackingFetch(buildOutForDeliveryShipment());
 
         const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);

@@ -2294,10 +2294,12 @@ function resolveScannerAction(result, context = {}) {
     if (activeMembership?.role !== 'driver') return null;
 
     // Status-disjoint dispatch: each scanner-supported action targets a
-    // single current_status. Slice 4 surfaces are driver-only.
+    // single current_status. All scanner surfaces are driver-only.
     //   - 'created'          → pickup
     //   - 'in_transit'       → transfer_to_location (own-location custody)
-    //   - 'out_for_delivery' → confirm_delivery
+    //   - 'out_for_delivery' → confirm_delivery (current-holder driver)
+    //                          OR take_over_delivery (different driver
+    //                          in the same controlling account, Slice 4)
     // confirm_collection is intentionally NOT exposed via scanner —
     // pickup-location collection is admin/operations detail-view workflow
     // in this slice.
@@ -2309,7 +2311,15 @@ function resolveScannerAction(result, context = {}) {
         return resolveScannerTransferToLocationAction(result, context);
     }
     if (status === 'out_for_delivery') {
-        return resolveScannerConfirmDeliveryAction(result, context);
+        // confirm_delivery wins for the current-holder driver; for a
+        // different active driver in the same controlling account,
+        // takeover surfaces. The two predicates are mutually
+        // exclusive on `current_holder.user_id === user.user_id`, so
+        // checking confirm_delivery first and falling through to
+        // takeover never produces both.
+        const confirm = resolveScannerConfirmDeliveryAction(result, context);
+        if (confirm) return confirm;
+        return resolveScannerTakeOverDeliveryAction(result, context);
     }
     return null;
 }
@@ -4356,6 +4366,157 @@ async function performDispatchToDriverAction(shipmentId, payload, context = {}) 
 }
 
 // =====================================================================
+// Slice 4 of the Delivery Run lifecycle correction — take_over_delivery
+// =====================================================================
+//
+// Driver-to-driver custody takeover during the recipient-facing
+// delivery phase. Driver B in the same controlling account scans an
+// `out_for_delivery` shipment held by Driver A and takes physical
+// custody. The shipment's `current_status` stays `out_for_delivery`
+// (preserved by `applyTransferred`'s `PRESERVE_ON_TRANSFERRED` set);
+// only `current_holder` changes.
+//
+// What this slice does NOT do:
+//   - it is NOT admin dispatch (that's Slice 1's `dispatch_to_driver`);
+//   - it is NOT origin last-mile handoff (Slice 5);
+//   - it is NOT route-chain cleanup (no `afterProjectionWrite` hook);
+//   - it does NOT change `current_account_id` (driver to_holder is
+//     non-account; `applyAccountResponsibility` is a no-op);
+//   - it is NOT exposed as a broad portal/detail `next_action` —
+//     surfaces only via scanner for the eligible scanning driver.
+//
+// Active-run rule: takeover does NOT require the actor to have an
+// active delivery run. The Slice 2 confirm-delivery run gate is on
+// `performConfirmDeliveryAction`'s driver branch only — it remains
+// untouched, so the new holder still needs an active, non-expired
+// delivery run to confirm delivery once they take custody.
+function isTakeOverDeliveryEligible(shipment, accountId, userId) {
+    if (!shipment || !accountId || !userId) return false;
+    if (shipment.current_status !== 'out_for_delivery') return false;
+    if (!isCurrentControllingAccount(shipment, accountId)) return false;
+
+    const holder = shipment.current_holder;
+    if (!holder || holder.holder_type !== 'driver') return false;
+    if (!holder.user_id) return false;
+    // Mutual-exclusion with `confirm_delivery`'s scanner branch: when
+    // the current holder IS the authenticated driver, takeover is a
+    // no-op shape and must surface as null so the cascade falls back
+    // to the existing `confirm_delivery` resolution.
+    if (String(holder.user_id) === String(userId)) return false;
+    return true;
+}
+
+// Scanner driver-only resolver for `take_over_delivery`. Mirrors the
+// confirm-delivery scanner pattern (informational preflight; the
+// action endpoint re-validates everything on submit). Status branch
+// in `resolveScannerAction` is unchanged at `out_for_delivery`: when
+// the scanning driver IS the current holder, the existing
+// confirm-delivery scanner descriptor wins; when the driver is a
+// different active driver in the controlling account, the takeover
+// descriptor surfaces.
+function resolveScannerTakeOverDeliveryAction(result, context) {
+    const shipment = result?.shipment;
+    if (!shipment) return null;
+
+    const account = context.account;
+    const user = context.user;
+    const userRoles = context.userRoles;
+    const activeMembership = context.activeMembership;
+
+    if (activeMembership?.role !== 'driver') return null;
+    if (!hasAccountStanding(shipment, account._id)) return null;
+    if (!isTakeOverDeliveryEligible(shipment, account._id, user.user_id)) return null;
+    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) return null;
+
+    const shipmentId = shipment._id ? String(shipment._id) : null;
+    if (!shipmentId) return null;
+
+    return {
+        key: 'take_over_delivery',
+        label: 'Take Over Delivery',
+        screen: 'confirm',
+        method: 'POST',
+        endpoint: `/shipments/${shipmentId}/actions/take-over-delivery`,
+    };
+}
+
+async function performTakeOverDeliveryAction(shipmentId, payload, context = {}) {
+    if (!shipmentId) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const account = context.account;
+    const user = context.user;
+    const userRoles = context.userRoles;
+    const activeMembership = context.activeMembership;
+    const initiated_by_user_id = context.initiated_by_user_id || user?.user_id;
+
+    if (!account || !account._id) {
+        throw new Error('shipment_event_no_standing');
+    }
+    if (!user || !user.user_id) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+    if (!initiated_by_user_id) {
+        throw new Error('shipment_event_payload_invalid');
+    }
+
+    const role = activeMembership?.role;
+    if (role !== 'driver') {
+        throw new Error('shipment_take_over_delivery_role_invalid');
+    }
+
+    rejectIfActionPayloadHasFields(payload, 'shipment_action_field_not_allowed');
+
+    const shipment = await shipmentsRepository.findById(shipmentId);
+    if (!shipment) {
+        throw new Error('shipment_not_found');
+    }
+
+    if (!hasAccountStanding(shipment, account._id)) {
+        throw new Error('shipment_event_no_standing');
+    }
+
+    if (!isTakeOverDeliveryEligible(shipment, account._id, user.user_id)) {
+        throw new Error('shipment_take_over_delivery_not_eligible');
+    }
+
+    const controllingAccountId = String(account._id);
+    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, controllingAccountId)) {
+        throw new Error('shipment_take_over_delivery_not_eligible');
+    }
+
+    // Build the v3 event command server-side. `from_holder` is the
+    // current driver holder (the previous custodian); `to_holder` is
+    // the authenticated driver (the new custodian).
+    const fromHolder = buildHolderSnapshotOrThrow(
+        shipment.current_holder,
+        'shipment_take_over_delivery_not_eligible'
+    );
+    const toHolder = {
+        holder_type: 'driver',
+        user_id: String(user.user_id),
+    };
+
+    // `transferred` event with prev.current_status === 'out_for_delivery'
+    // is preserved by projection's `applyTransferred` (see
+    // PRESERVE_ON_TRANSFERRED) — status stays `out_for_delivery` and
+    // only `current_holder` advances. `current_account_id` is
+    // untouched (driver to_holder is non-account, so
+    // applyAccountResponsibility is a no-op). No route_chain mutation;
+    // no afterProjectionWrite hook is passed.
+    return module.exports.recordShipmentEvent(
+        shipmentId,
+        {
+            event_type: 'transferred',
+            from_holder: fromHolder,
+            to_holder: toHolder,
+        },
+        { account, user, initiated_by_user_id }
+    );
+}
+
+// =====================================================================
 // Slice 2 of the Delivery Run lifecycle correction — start_delivery_run
 // =====================================================================
 //
@@ -5502,6 +5663,7 @@ module.exports = {
     performReportHandoverAction,
     performTransferToPartnerAction,
     performDispatchToDriverAction,
+    performTakeOverDeliveryAction,
     performStartDeliveryRunAction,
     performConfirmDeliveryAction,
     performConfirmCollectionAction,

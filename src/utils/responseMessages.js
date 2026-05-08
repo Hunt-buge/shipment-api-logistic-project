@@ -181,6 +181,8 @@ function mapReadableMessage(key, locale) {
         'validation.shipment_transfer_to_partner_not_eligible': 'Partner handover is not the current available action for this shipment',
         'validation.shipment_transfer_to_partner_role_invalid': 'This account role cannot record a partner handover',
         'validation.shipment_dispatch_to_driver_not_eligible': 'Dispatching a driver is not the current available action for this shipment',
+        'validation.shipment_take_over_delivery_not_eligible': 'Taking over delivery is not the current available action for this shipment',
+        'validation.shipment_take_over_delivery_role_invalid': 'This account role cannot take over delivery',
         'validation.shipment_dispatch_to_driver_role_invalid': 'This account role cannot dispatch a driver',
         'validation.shipment_dispatch_driver_user_id_required': 'driver_user_id is required to dispatch a driver',
         'validation.shipment_dispatch_driver_invalid': 'Selected driver must belong to the controlling account, have the driver role, and be active',
@@ -311,6 +313,7 @@ function mapReadableMessage(key, locale) {
         'success.shipment_dispatched_to_driver': 'Shipment dispatched to driver successfully',
         'success.shipment_delivered_to_recipient': 'Shipment delivered to recipient successfully',
         'success.shipment_delivery_run_started': 'Delivery run started successfully',
+        'success.shipment_delivery_taken_over': 'Delivery taken over successfully',
 
         'shipment.view.restriction_message': 'Some details are limited based on your access.',
         'shipment.read_only.completed': 'This shipment is completed.',
