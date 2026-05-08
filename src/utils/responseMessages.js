@@ -185,6 +185,8 @@ function mapReadableMessage(key, locale) {
         'validation.shipment_take_over_delivery_role_invalid': 'This account role cannot take over delivery',
         'validation.shipment_origin_last_mile_handoff_not_eligible': 'Accepting last-mile handoff is not the current available action for this shipment',
         'validation.shipment_origin_last_mile_handoff_role_invalid': 'This account role cannot accept last-mile handoff',
+        'validation.shipment_driver_workspace_not_eligible': 'You are not eligible to view the driver workspace',
+        'validation.shipment_driver_workspace_role_invalid': 'This account role cannot view the driver workspace',
         'validation.shipment_dispatch_to_driver_role_invalid': 'This account role cannot dispatch a driver',
         'validation.shipment_dispatch_driver_user_id_required': 'driver_user_id is required to dispatch a driver',
         'validation.shipment_dispatch_driver_invalid': 'Selected driver must belong to the controlling account, have the driver role, and be active',
@@ -317,6 +319,7 @@ function mapReadableMessage(key, locale) {
         'success.shipment_delivery_run_started': 'Delivery run started successfully',
         'success.shipment_delivery_taken_over': 'Delivery taken over successfully',
         'success.shipment_origin_last_mile_handoff_accepted': 'Last-mile handoff accepted successfully',
+        'success.shipments_driver_workspace_fetched': 'Driver workspace fetched successfully',
 
         'shipment.view.restriction_message': 'Some details are limited based on your access.',
         'shipment.read_only.completed': 'This shipment is completed.',

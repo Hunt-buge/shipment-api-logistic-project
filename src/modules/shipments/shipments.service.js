@@ -5074,6 +5074,199 @@ async function performStartDeliveryRunAction(payload, context = {}) {
     };
 }
 
+// =====================================================================
+// Pre-Slice 6 — driver workspace read model
+// =====================================================================
+//
+// Backend-owned read model for the mobile Track screen. Returns:
+//   - `active_run`: the driver's current non-ended delivery run for
+//     the active account if it exists AND is not expired; otherwise
+//     `null`. Read-only — this endpoint MUST NOT lazy-end expired
+//     runs (Start Delivery Run owns that transition);
+//   - `buckets.in_custody` / `buckets.on_route`: shipments currently
+//     held by the authenticated driver in the active account, split
+//     by whether the driver has an active run. The buckets are
+//     workspace UX containers, NOT new lifecycle statuses. A
+//     shipment's `current_status` (in_transit / out_for_delivery)
+//     and `delivery_type` are unchanged by which bucket it appears
+//     in.
+//
+// Bucket assignment rule:
+//   - `active_run === null` → every held shipment goes to `in_custody`;
+//   - `active_run !== null` → every held shipment goes to `on_route`.
+//
+// Per-shipment task descriptor (workspace UX hint, not a lifecycle
+// permission grant):
+//   - `task.type`:
+//     - `deliver` for `delivery_type === 'to_address'` with no
+//       partner_id, no pickup_location_id, and no pending downstream
+//       account hop (the recipient-delivery shape Start Run fans out
+//       to `out_for_delivery`);
+//     - `drop_off` for any other lifecycle-recognised handoff shape
+//       (partner pre-handoff, planned location dropoff, pending
+//       account hop, pickup_location delivery type);
+//     - `unknown` only when the shipment shape cannot be classified
+//       confidently — never invent lifecycle permission.
+//   - `task.enabled`:
+//     - `deliver`: enabled when `active_run !== null` AND status is
+//       `out_for_delivery`. The actual confirm-delivery active-run
+//       gate lives in `performConfirmDeliveryAction`'s driver branch
+//       and is unchanged by this endpoint.
+//     - `drop_off`: enabled when `active_run !== null` (mobile UX
+//       gate). Backend handoff endpoints (transfer_to_partner /
+//       transfer_to_location / etc.) are NOT run-gated by this read
+//       endpoint; they keep their own eligibility predicates.
+//   - `task.disabled_reason` is a short copy hint when `enabled`
+//     is false; mobile renders it verbatim.
+//
+// Strict read-only contract: this method MUST NOT mutate shipments,
+// delivery_runs, route_chain, current_holder, or current_account_id;
+// MUST NOT record events; MUST NOT call `endRunIfNotEnded` /
+// `createRun`; MUST NOT add shipment-level run membership.
+function classifyDriverWorkspaceTask(shipment) {
+    if (!shipment) return { type: 'unknown' };
+    const expectedReceiver = getExpectedRouteReceiverAccountId(shipment);
+    if (
+        shipment.delivery_type === 'to_address'
+        && !shipment.partner_id
+        && !shipment.pickup_location_id
+        && expectedReceiver === null
+    ) {
+        return { type: 'deliver' };
+    }
+    return { type: 'drop_off' };
+}
+
+function buildWorkspaceTaskDescriptor(shipment, hasActiveRun) {
+    const classification = classifyDriverWorkspaceTask(shipment);
+    if (classification.type === 'deliver') {
+        const status = String(shipment.current_status);
+        if (!hasActiveRun) {
+            return {
+                type: 'deliver',
+                label: 'Deliver',
+                enabled: false,
+                disabled_reason: 'You must start delivery run to confirm',
+            };
+        }
+        if (status === 'out_for_delivery') {
+            return {
+                type: 'deliver',
+                label: 'Deliver',
+                enabled: true,
+                disabled_reason: null,
+            };
+        }
+        // Active run, but the shipment itself is still `in_transit`.
+        // The previous copy ("Start delivery run to begin delivery")
+        // implied no run existed, which contradicts the on_route bucket
+        // the shipment is sitting in. The shipment hasn't been moved to
+        // out_for_delivery yet (Start Run only fans out at run-create
+        // time), so the gate is per-shipment, not run-level.
+        return {
+            type: 'deliver',
+            label: 'Deliver',
+            enabled: false,
+            disabled_reason: 'Delivery has not started for this shipment yet',
+        };
+    }
+    // Drop-off / handoff shape.
+    if (!hasActiveRun) {
+        return {
+            type: 'drop_off',
+            label: 'Drop Off',
+            enabled: false,
+            disabled_reason: 'You must start delivery run to drop off',
+        };
+    }
+    return {
+        type: 'drop_off',
+        label: 'Drop Off',
+        enabled: true,
+        disabled_reason: null,
+    };
+}
+
+function formatDriverWorkspaceShipment(shipment, hasActiveRun) {
+    return {
+        id: shipment._id ? String(shipment._id) : null,
+        tracking_id: shipment.tracking_id || null,
+        package_count: shipment.package_count ?? null,
+        current_status: shipment.current_status || null,
+        current_holder: shipment.current_holder || null,
+        current_account_id: shipment.current_account_id ? String(shipment.current_account_id) : null,
+        origin_account_id: shipment.origin_account_id ? String(shipment.origin_account_id) : null,
+        delivery_type: shipment.delivery_type || null,
+        partner_id: shipment.partner_id ? String(shipment.partner_id) : null,
+        pickup_location_id: shipment.pickup_location_id ? String(shipment.pickup_location_id) : null,
+        sender: shipment.sender || null,
+        recipient: shipment.recipient || null,
+        from_city_id: shipment.from_city_id || null,
+        to_city_id: shipment.to_city_id || null,
+        last_event_at: shipment.last_event_at || null,
+        task: buildWorkspaceTaskDescriptor(shipment, hasActiveRun),
+    };
+}
+
+async function getDriverWorkspace(context = {}) {
+    const account = context.account;
+    const user = context.user;
+    const userRoles = context.userRoles;
+    const activeMembership = context.activeMembership;
+
+    if (!account || !account._id) {
+        throw new Error('shipment_driver_workspace_not_eligible');
+    }
+    if (!user || !user.user_id) {
+        throw new Error('shipment_driver_workspace_not_eligible');
+    }
+
+    const role = activeMembership?.role;
+    if (role !== 'driver') {
+        throw new Error('shipment_driver_workspace_role_invalid');
+    }
+
+    const accountIdStr = String(account._id);
+    const driverUserIdStr = String(user.user_id);
+    if (!hasActiveDriverRoleInAccount(userRoles, driverUserIdStr, accountIdStr)) {
+        throw new Error('shipment_driver_workspace_not_eligible');
+    }
+
+    // Active-run lookup mirrors the confirm-delivery gate exactly:
+    // the repository returns the current non-ended row regardless of
+    // expiry; the read endpoint then applies the `expires_at > now`
+    // check itself. This endpoint MUST NOT lazy-end an expired row —
+    // Start Delivery Run owns that transition.
+    const now = new Date();
+    const currentRun = await deliveryRunsRepository.findCurrentRunByDriverAccount({
+        account_id: accountIdStr,
+        driver_user_id: driverUserIdStr,
+    });
+    const isLiveActiveRun = Boolean(
+        currentRun
+        && currentRun.expires_at
+        && currentRun.expires_at > now
+    );
+    const activeRun = isLiveActiveRun ? formatDeliveryRunEnvelope(currentRun) : null;
+
+    const heldShipments = await shipmentsRepository.listDriverWorkspaceShipments({
+        account_id: accountIdStr,
+        driver_user_id: driverUserIdStr,
+    });
+
+    const formatted = heldShipments.map((shipment) =>
+        formatDriverWorkspaceShipment(shipment, isLiveActiveRun)
+    );
+    const buckets = isLiveActiveRun
+        ? { in_custody: [], on_route: formatted }
+        : { in_custody: formatted, on_route: [] };
+
+    return {
+        active_run: activeRun,
+        buckets,
+    };
+}
+
 // Slice 1 own-network terminal action: confirm_delivery. Records a
 // `delivered` event whose to_holder is the recipient. Confirmation
 // derivation produces `'reported'` (Phase 2A delivered rule — recipient
@@ -5940,6 +6133,7 @@ module.exports = {
     performTakeOverDeliveryAction,
     performOriginLastMileHandoffAction,
     performStartDeliveryRunAction,
+    getDriverWorkspace,
     performConfirmDeliveryAction,
     performConfirmCollectionAction,
     performTransferToLocationAction,

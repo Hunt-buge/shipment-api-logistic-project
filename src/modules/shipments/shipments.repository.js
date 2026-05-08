@@ -332,6 +332,29 @@ async function listShipmentsHeldByDriver({ account_id, driver_user_id }) {
     }).sort({ created_at: 1 });
 }
 
+// Pre-Slice 6 — backend driver workspace read model. Lists shipments
+// the authenticated driver currently holds in the active account,
+// scoped to the statuses relevant to the Track screen: `in_transit`
+// (custody pickup, dropoff handoffs) and `out_for_delivery` (active
+// recipient delivery). The narrower `listShipmentsHeldByDriver` is
+// retained for Start Delivery Run's fan-out (which is intentionally
+// `in_transit`-only); this helper is read-only and adds the
+// `out_for_delivery` slice the workspace needs.
+//
+// Cancelled / delivered / returned / created shipments are excluded
+// at the database layer so the workspace never shows terminal
+// shipments. Same custody scoping rule as Start Run: never batch
+// across accounts for a multi-account driver.
+async function listDriverWorkspaceShipments({ account_id, driver_user_id }) {
+    if (!account_id || !driver_user_id) return [];
+    return ShipmentsModel.find({
+        current_status: { $in: ['in_transit', 'out_for_delivery'] },
+        current_account_id: account_id,
+        'current_holder.holder_type': 'driver',
+        'current_holder.user_id': driver_user_id,
+    }).sort({ created_at: 1 });
+}
+
 module.exports = {
     createShipment,
     findById,
@@ -344,6 +367,7 @@ module.exports = {
     updateShipmentRouteChain,
     listShipments,
     listShipmentsHeldByDriver,
+    listDriverWorkspaceShipments,
     // Exported for unit testing of the search-rule and list-scoping contracts.
     buildSearchOrClauses,
     buildListQuery,

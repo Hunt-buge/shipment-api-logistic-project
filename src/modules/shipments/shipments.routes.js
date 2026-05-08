@@ -817,6 +817,33 @@ router.get(
 
 /**
  * @swagger
+ * /shipments/driver-workspace:
+ *   get:
+ *     summary: Driver workspace read model
+ *     description: |
+ *       Backend-owned mobile Track screen read model. Returns the active
+ *       delivery_run state plus the authenticated driver's currently held
+ *       shipments, pre-bucketed into `in_custody` (no active run) and
+ *       `on_route` (active run). Read-only — never lazy-ends an expired
+ *       run, never records events, never mutates route_chain. Driver role
+ *       only; admin / operations are 403. Custody scope is the active
+ *       account on req.account — multi-account drivers do not see
+ *       cross-account shipments in a single request. Must be registered
+ *       before `/:id` so the literal path is not captured as an id.
+ *     tags: [Shipments]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.get(
+    '/driver-workspace',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['driver']),
+    shipmentsController.getDriverWorkspace
+);
+
+/**
+ * @swagger
  * /shipments/{id}:
  *   get:
  *     summary: Get shipment by internal ID with packages

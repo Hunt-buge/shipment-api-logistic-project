@@ -1935,6 +1935,50 @@ async function performStartDeliveryRunAction(req, res) {
     }
 }
 
+// Pre-Slice 6 — driver workspace read model. Single GET that returns
+// the active run state plus the driver's currently held shipments,
+// pre-bucketed into `in_custody` (no active run) and `on_route`
+// (active run). Read-only: never lazy-ends an expired run, never
+// records events, never mutates route_chain. Driver role is enforced
+// at the route layer; the service additionally re-validates standing
+// and rejects non-driver actors so the contract is the same whether
+// the request is rejected at the gate or by the handler.
+const SHIPMENT_DRIVER_WORKSPACE_ERROR_KEY_MAP = {
+    shipment_driver_workspace_not_eligible: messageKeys.validation.shipmentDriverWorkspaceNotEligible,
+    shipment_driver_workspace_role_invalid: messageKeys.validation.shipmentDriverWorkspaceRoleInvalid,
+};
+
+function resolveDriverWorkspaceStatus(error) {
+    if (error.message === 'shipment_driver_workspace_role_invalid') return 403;
+    if (error.message === 'shipment_driver_workspace_not_eligible') return 403;
+    return 400;
+}
+
+async function getDriverWorkspace(req, res) {
+    try {
+        const result = await shipmentsService.getDriverWorkspace({
+            account: req.account,
+            user: req.user,
+            userRoles: req.userRoles,
+            activeMembership: req.activeMembership,
+        });
+
+        return res.status(200).json({
+            message_key: messageKeys.success.shipmentsDriverWorkspaceFetched,
+            message: mapReadableMessage(messageKeys.success.shipmentsDriverWorkspaceFetched),
+            data: result,
+        });
+    } catch (error) {
+        const mappedKey = SHIPMENT_DRIVER_WORKSPACE_ERROR_KEY_MAP[error.message]
+            || messageKeys.validation.shipmentOperationFailed;
+        const status = resolveDriverWorkspaceStatus(error);
+        return res.status(status).json({
+            message_key: mappedKey,
+            message: mapReadableMessage(mappedKey),
+        });
+    }
+}
+
 // Slice 1 own-network terminal action handler. Server-derived event
 // payload (`delivered` to a recipient to_holder) and the same
 // { event, shipment_projection } envelope as the other action endpoints.
@@ -2179,6 +2223,7 @@ module.exports = {
     performTakeOverDeliveryAction,
     performOriginLastMileHandoffAction,
     performStartDeliveryRunAction,
+    getDriverWorkspace,
     performConfirmDeliveryAction,
     performConfirmCollectionAction,
     performTransferToLocationAction,
