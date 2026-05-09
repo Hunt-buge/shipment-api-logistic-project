@@ -532,6 +532,14 @@ function buildScannerActionEnvelope(action, locale) {
     const labels = SCANNER_ACTION_LABEL_KEYS[action.key] || {};
     const localizedLabel = labels.labelKey ? mapReadableMessage(labels.labelKey, locale) : null;
 
+    // `requires` aligns the scanner envelope with the detail-view
+    // `next_action` descriptor shape. Per Scan / Track Action Parity
+    // Slice 1, both surfaces emit `{ key, label, endpoint, method,
+    // requires }`; the scanner envelope additionally carries `screen`
+    // as scanner-routing metadata (not action authority). Resolvers
+    // that do not advertise required inputs default to `[]`.
+    const requires = Array.isArray(action.requires) ? action.requires : [];
+
     return {
         key: action.key,
         // Prefer a localized label from the message-key map; fall back to
@@ -541,6 +549,7 @@ function buildScannerActionEnvelope(action, locale) {
         screen: action.screen,
         method: action.method,
         endpoint: action.endpoint,
+        requires,
     };
 }
 

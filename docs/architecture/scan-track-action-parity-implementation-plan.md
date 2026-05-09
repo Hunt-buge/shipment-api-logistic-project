@@ -95,7 +95,7 @@ Violation of these laws is a contract failure.
 2. Builders have explicit parity laws and proof requirements.
 3. No runtime behavior changes.
 
-### Slice 1 — Backend Descriptor Shape Parity
+### Slice 1 — Backend Descriptor Shape Parity (implemented)
 
 **Repo:** `shanoo-api`
 
@@ -130,6 +130,35 @@ Violation of these laws is a contract failure.
 2. No lifecycle mutation behavior changes.
 3. The canonical lifecycle architecture doc reflects the new scanner descriptor
    shape.
+
+**Implementation outcome (landed on
+`feature/scan-track-action-parity-slice-1-descriptor-shape`):**
+
+- `buildScannerActionEnvelope` defaults `requires` to `[]` when the resolver
+  does not advertise required inputs and forwards a resolver-supplied list
+  unchanged. `screen` is preserved as scanner routing metadata only.
+- `tests/shipments.scanner-result.pickup.test.js` and
+  `tests/shipments.scanner-result.slice-4.test.js` were updated to assert
+  `requires: []` on every emitted envelope. The pickup test's
+  `expect(...).toBeUndefined()` assertion was inverted to
+  `expect(...).toEqual([])`.
+- `tests/shipments.scan-track-action-parity.contract.test.js` replaces the
+  Slice 0 todos for "scanner action descriptor includes …" and
+  "detail next_action descriptor uses the same action shape" with real
+  integration tests; the remaining eight todos stay pending for Slices 2–6.
+- `shipment-lifecycle-architecture.md` § Scanner Action Descriptor,
+  § Mobile Validation Boundary, and § Scanner Compatibility now describe
+  the six-field shape including `requires` and document the
+  mobile-rollout note: Slice 1 widens the backend wire before Slice 3
+  widens the mobile allowlist, so current mobile builds reject the new
+  envelope as `InvalidScannerResultResponseError`.
+
+**Compatibility note (active until Slice 3 lands):** the mobile
+`isValidScannerAction` allowlist still pins
+`{ endpoint, key, label, method, screen }`. Until Slice 3 widens it to
+include `requires`, mobile clients reject scanner-result envelopes
+returned by the upgraded backend. This is the documented consumer step;
+it is not a bug to be patched on the backend.
 
 ### Slice 2 — Backend Active-Run Visibility Alignment
 

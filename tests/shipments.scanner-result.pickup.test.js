@@ -159,9 +159,11 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — pickup acti
             method: 'POST',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/pickup`,
         }));
-        // Scanner action does not advertise required inputs — drivers
-        // submit with no body.
-        expect(response.body.data.action.requires).toBeUndefined();
+        // Scan / Track Action Parity Slice 1: scanner envelope mirrors
+        // the detail-view next_action shape and includes `requires`.
+        // Drivers still submit with no body for this action; the empty
+        // array advertises that the descriptor takes no required input.
+        expect(response.body.data.action.requires).toEqual([]);
         // Shipment summary is still emitted alongside the action so the
         // scanner client can show context to the driver.
         expect(response.body.data.shipment).toEqual(expect.objectContaining({

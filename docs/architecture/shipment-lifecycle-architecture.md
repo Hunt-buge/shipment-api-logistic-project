@@ -1906,7 +1906,8 @@ The scanner-result endpoint returns one of:
   "data": {
     "result_type": "action",
     "action": { "key": "...", "label": "...", "screen": "confirm",
-                "method": "POST", "endpoint": "/shipments/.../actions/..." },
+                "method": "POST", "endpoint": "/shipments/.../actions/...",
+                "requires": [] },
     "shipment": { /* scanner shipment summary */ }
   }
 }
@@ -1945,7 +1946,7 @@ an ineligible actor through.
 `resolveScannerAction` is a status-disjoint dispatcher
 (`'created'` → pickup, `'in_transit'` → transfer-to-location,
 `'out_for_delivery'` → confirm-delivery; everything else returns
-`null`). All three resolvers return descriptors with the same five
+`null`). All three resolvers return descriptors with the same
 fields:
 
 ```ts
@@ -1958,10 +1959,31 @@ fields:
 }
 ```
 
-`buildScannerActionEnvelope` in the controller forwards exactly
-these five fields onto the envelope (`{ key, label, screen,
-method, endpoint }`) — same order, same names, same set. No extra
-field is added at the wire layer.
+`buildScannerActionEnvelope` in the controller forwards those
+fields onto the envelope and adds `requires` to align the scanner
+envelope with the detail-view `next_action` descriptor (Scan /
+Track Action Parity Slice 1; see
+[`scan-track-action-parity-implementation-plan.md`](scan-track-action-parity-implementation-plan.md)
+§ 4 — Slice 1). The wire shape is therefore:
+
+```ts
+{
+  key: string;
+  label: string;
+  screen: 'confirm';            // scanner routing metadata; not action authority
+  method: 'POST';
+  endpoint: string;
+  requires: NextActionFieldDescriptor[];   // [] when no required input
+}
+```
+
+`requires` mirrors the detail-view `next_action.requires` shape
+(see § Portal Action Card Contract → Detail Response Shape).
+Today every scanner-emitted action has `requires: []`; the field
+exists so a Track-tap renderer and a Scan renderer can consume the
+same descriptor type. `screen` remains scanner-only metadata and
+is not part of action authority — it tells the mobile scanner
+which sub-screen to mount, not which action to allow.
 
 ### Supported Scanner Actions
 
@@ -2026,14 +2048,25 @@ acting on it. The contract is enforced by
   The mobile type intentionally uses `string`, not a closed action-
   key union; the parser does not enforce a fixed set of keys.
 - **Exact-key allowlist on the action object.** The action object
-  must contain **exactly** the keys
-  `{ endpoint, key, label, method, screen }` — no more, no less.
-  Extra fields (legacy `type`, `confirmation`, `confirmation_type`,
-  or any other arbitrary key) cause the parser to reject the
-  envelope. The constant `ALLOWED_SCANNER_ACTION_KEYS` is the
-  authoritative allowlist.
+  emitted by the backend now contains
+  `{ endpoint, key, label, method, screen, requires }`
+  (Scan / Track Action Parity Slice 1; see
+  [`scan-track-action-parity-implementation-plan.md`](scan-track-action-parity-implementation-plan.md)
+  § 4 — Slice 1). The mobile parser's
+  `ALLOWED_SCANNER_ACTION_KEYS` constant is the authoritative
+  client-side allowlist. **Compatibility note (active):** until
+  Slice 3 ships, the mobile allowlist still pins
+  `{ endpoint, key, label, method, screen }`, so the new
+  `requires` field will be rejected by `isValidScannerAction` and
+  the envelope falls through to `InvalidScannerResultResponseError`.
+  This is the documented mobile-consumer rollout step. The fix
+  belongs to Slice 3 (Mobile Action Type Correction); do not work
+  around it on the backend by stripping `requires`.
 - **Required field types.** `key`, `label`, `screen`, and `endpoint`
-  are non-empty strings; `method` is the literal string `"POST"`.
+  are non-empty strings; `method` is the literal string `"POST"`;
+  `requires` is an array (empty for every current scanner action;
+  the array element shape is the same `NextActionFieldDescriptor`
+  documented in § Portal Action Card Contract).
 - **`screen` permits known screens plus arbitrary strings at the
   type layer**, but the mobile renderer
   ([`ScannerScreen.tsx`](../../../shanoo-mobile/src/features/scanner/screens/ScannerScreen.tsx))
@@ -2350,12 +2383,22 @@ implementation.
   `isScannerResultResponse`; any other shape is
   `InvalidScannerResultResponseError`.
 - The action object emitted by the scanner-result endpoint has
-  **exactly five fields**: `key`, `label`, `screen`, `method`,
-  `endpoint`. The mobile parser's `ALLOWED_SCANNER_ACTION_KEYS`
-  enforces this allowlist; legacy fields (`type`, `confirmation`,
+  **six fields**: `key`, `label`, `screen`, `method`, `endpoint`,
+  `requires`. The shared action-authority fields are `key`, `label`,
+  `method`, `endpoint`, and `requires`; `screen` is scanner-routing
+  metadata only. `requires`
+  was added in Scan / Track Action Parity Slice 1 to align the
+  scanner envelope with the detail-view `next_action` descriptor
+  shape; it is the same `NextActionFieldDescriptor[]` documented
+  in § Portal Action Card Contract → Detail Response Shape. The
+  mobile parser's `ALLOWED_SCANNER_ACTION_KEYS` enforces a
+  client-side allowlist; legacy fields (`type`, `confirmation`,
   `confirmation_type`) and any other extra field invalidate the
-  envelope. Future additions of object-level fields are a breaking
-  change for mobile.
+  envelope. **Active rollout note:** Slice 1 ships the backend
+  `requires` field before Slice 3 widens the mobile allowlist, so
+  current mobile builds reject the new envelope as
+  `InvalidScannerResultResponseError`. Do not patch this on the
+  backend — Slice 3 is the consumer step.
 - `ScannerAction.key` is an arbitrary string at the type layer and
   the parser does not enforce a closed action-key set. New scanner
   action keys can be added by backend without mobile-side type

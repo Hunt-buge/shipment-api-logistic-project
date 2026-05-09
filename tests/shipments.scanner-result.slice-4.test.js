@@ -177,6 +177,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — confirm_del
             screen: 'confirm',
             method: 'POST',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
+            requires: [],
         });
     });
 
@@ -201,6 +202,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — confirm_del
             screen: 'confirm',
             method: 'POST',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/take-over-delivery`,
+            requires: [],
         });
     });
 
@@ -276,6 +278,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
             screen: 'confirm',
             method: 'POST',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-location`,
+            requires: [],
         });
     });
 
@@ -528,6 +531,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — origin_last
             screen: 'confirm',
             method: 'POST',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/origin-last-mile-handoff`,
+            requires: [],
         });
     });
 
