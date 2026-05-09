@@ -364,8 +364,11 @@ Mobile:
 - renders backend scanner action descriptors for driver pickup-for-route,
   `take_over_delivery`, and `origin_last_mile_handoff`;
 - adds a driver surface for `Start Delivery Run`;
-- renders held-delivery scanner guidance: disabled `Confirm Delivery` and
-  `You must start delivery run to confirm`;
+- renders held-delivery run guidance from the driver workspace/task surface
+  when a shipment cannot yet be confirmed because no active run exists;
+- follows the Scan / Track action parity plan for scanner and detail action
+  visibility: scanner/detail descriptors must not over-promise
+  `Confirm Delivery` when the active-run rule would reject the action;
 - displays per-shipment result summaries after a batch run;
 - keeps backend labels/endpoints authoritative;
 - does not implement manifest.
@@ -379,6 +382,8 @@ Mobile:
 - no mobile-side eligibility matrix duplicates backend rules.
 - mobile does not hard-code action ordering that can drift from backend
   `next_action` / scanner descriptors.
+- workspace/task disabled guidance and scanner/detail action descriptors agree
+  with the backend active-run rule.
 
 ## 10. Slice 7 — Portal Alignment
 

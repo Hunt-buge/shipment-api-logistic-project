@@ -104,6 +104,7 @@ Violation of these laws is a contract failure.
 **Files:**
 
 - `src/modules/shipments/shipments.controller.js`
+- `docs/architecture/shipment-lifecycle-architecture.md`
 - scanner-result endpoint tests
 - detail-view endpoint tests
 
@@ -117,12 +118,18 @@ Violation of these laws is a contract failure.
    that `screen` is scanner-only metadata and not part of action authority.
 4. Add tests proving scanner `confirm_delivery` and detail `confirm_delivery`
    descriptors have the same action fields.
+5. Update the canonical scanner contract in
+   `shipment-lifecycle-architecture.md` in the same commit. That document is
+   current truth and must no longer claim scanner actions have exactly five
+   fields or that mobile rejects every extra field once `requires` is added.
 
 **Exit criteria:**
 
 1. Scanner action descriptors can be consumed by the same mobile action
    component as detail `next_action`.
 2. No lifecycle mutation behavior changes.
+3. The canonical lifecycle architecture doc reflects the new scanner descriptor
+   shape.
 
 ### Slice 2 — Backend Active-Run Visibility Alignment
 
@@ -134,6 +141,7 @@ will reject at submit time.
 **Files:**
 
 - `src/modules/shipments/shipments.service.js`
+- `docs/architecture/shipment-lifecycle-architecture.md`
 - delivery-run repository usage only if needed for resolver visibility
 - scanner/detail/workspace tests
 
@@ -151,6 +159,9 @@ will reject at submit time.
 4. Preserve admin/ops confirm-delivery behavior unless product explicitly
    decides otherwise.
 5. Do not lazy-end expired runs from resolver paths. Visibility reads only.
+6. Update `shipment-lifecycle-architecture.md` in the same commit so the
+   confirm-delivery resolver visibility rule and scanner pre-flight semantics
+   match the new run-aware behavior.
 
 **Tests:**
 
@@ -164,6 +175,8 @@ will reject at submit time.
 
 1. Scan no longer over-promises Confirm Delivery without a run.
 2. Track, Scan, and direct POST remain defense-in-depth aligned.
+3. The canonical lifecycle architecture doc reflects the run-aware visibility
+   rule.
 
 ### Slice 3 — Mobile Action Type Correction
 

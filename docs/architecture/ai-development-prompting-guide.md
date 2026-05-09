@@ -184,6 +184,42 @@ Final response requirements:
 - Confirm no compatibility shim, fallback, unrelated refactor, or unauthorized commit/push was introduced.
 ```
 
+### 8. Project Laws
+
+Some areas of this codebase carry binding cross-cutting rules that no individual prompt should re-derive. When a task touches one of these areas, the prompt MUST include a `Project Laws:` block that quotes the registered law set verbatim. The agent is bound to those laws for the duration of the task.
+
+A violation is a contract failure, not a stylistic preference. Builder, reviewer, and fix prompts all carry the same obligation: builder must not break a law; reviewer must check every law explicitly; fix prompts must not silently relax a law to make a finding go away.
+
+Include a `Project Laws:` block when the task touches any of:
+
+- scan result actions (`GET /shipments/by-tracking/:tracking_id/scanner-result` envelope or its mobile consumer);
+- Track detail actions (mobile `ShipmentViewScreen` opened from the driver workspace);
+- scanner action descriptors (`buildScannerActionEnvelope` or any resolver returning a scanner action);
+- shipment `next_action` (detail-view emission, mobile validation, or rendering);
+- `workspace.task` (driver workspace endpoint output, workspace card rendering, or any caller that consumes it);
+- per-shipment action completion CTAs (post-confirm or no-action fallback copy on Scan or Track surfaces).
+
+The `Project Laws:` block belongs near the top of the prompt, immediately after the role/scope statement and before the hard rules, so the agent reads it before forming an implementation plan.
+
+#### Registered law sets
+
+##### Scan / Track Action Parity Laws
+
+Source: `docs/architecture/scan-track-action-parity-implementation-plan.md` § 2 — Parity Laws.
+
+1. Same actor + same shipment + same state must produce the same actionable outcome from Scan and Track.
+2. The backend owns action availability.
+3. Mobile must not infer action eligibility.
+4. `workspace.task` belongs only on workspace cards.
+5. Shipment detail must use `shipment.next_action`, not `workspace.task`.
+6. Scanner `action` and detail `next_action` must share one descriptor shape.
+7. Driver `confirm_delivery` visibility must agree with the active-run rule used by the workspace task and the confirm-delivery POST enforcement.
+8. After an action, the CTA must match entry context:
+   - Scan: "Scan Another Shipment"
+   - Track: "Back to Track"
+
+Violation = fail.
+
 ## Builder Prompt
 
 Use a builder prompt when implementation is needed.
@@ -207,6 +243,12 @@ Builder prompt template:
 You are implementing <phase/task> in <repo>.
 
 This is a <surgical/focused/broad> task. Do not broaden scope.
+
+Project Laws (include only when the task touches a registered area; quote the
+registered law set from docs/architecture/ai-development-prompting-guide.md
+§ 8 verbatim):
+- <law>
+- <law>
 
 Git workflow first:
 1. Run `git status --short --branch`.
@@ -259,6 +301,12 @@ Reviewer prompt template:
 ```text
 Review <phase/task> in <repo>.
 
+Project Laws (include only when the task touches a registered area; quote the
+registered law set from docs/architecture/ai-development-prompting-guide.md
+§ 8 verbatim — the reviewer must check every law explicitly):
+- <law>
+- <law>
+
 Read first:
 1. <authoritative docs>
 2. Builder final response
@@ -274,13 +322,15 @@ Check specifically:
 - <core invariants>
 - <test requirements>
 - <scope boundaries>
+- each Project Law above, with file references for any violation
 
 Return:
 1. Findings first, ordered by severity, with file references.
 2. Open questions or blockers.
 3. Missing tests.
 4. Scope violations.
-5. Whether the next phase can start or fixes are required first.
+5. Project Law violations, listed separately and quoted verbatim.
+6. Whether the next phase can start or fixes are required first.
 ```
 
 Reviewer output should be actionable. Each finding should explain:
@@ -300,6 +350,13 @@ Fix prompt template:
 
 ```text
 Fix only the accepted review findings for <phase/task>.
+
+Project Laws (include only when the original task touches a registered area;
+quote the registered law set from
+docs/architecture/ai-development-prompting-guide.md § 8 verbatim — fixes must
+not silently relax a law to make a finding go away):
+- <law>
+- <law>
 
 Git workflow first:
 - Run `git status --short --branch`.
