@@ -352,7 +352,10 @@ async function listDriverWorkspaceShipments({ account_id, driver_user_id }) {
         current_account_id: account_id,
         'current_holder.holder_type': 'driver',
         'current_holder.user_id': driver_user_id,
-    }).sort({ created_at: 1 });
+    })
+        .populate('from_city_id', 'name name_ar')
+        .populate('to_city_id', 'name name_ar')
+        .sort({ created_at: 1 });
 }
 
 module.exports = {

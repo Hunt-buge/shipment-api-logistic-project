@@ -1961,6 +1961,7 @@ async function getDriverWorkspace(req, res) {
             user: req.user,
             userRoles: req.userRoles,
             activeMembership: req.activeMembership,
+            locale: resolveLocale(req),
         });
 
         return res.status(200).json({

@@ -28,10 +28,22 @@ jest.mock('../src/modules/delivery_runs/delivery_runs.repository', () => ({
     endRunIfNotEnded: jest.fn(),
     createRun: jest.fn(),
 }));
+jest.mock('../src/modules/locations/locations.repository', () => ({
+    findById: jest.fn(),
+}));
+jest.mock('../src/modules/partners/partners.service', () => ({
+    getPartnerById: jest.fn(),
+}));
+jest.mock('../src/modules/accounts/accounts.repository', () => ({
+    findById: jest.fn(),
+}));
 
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
 const deliveryRunsRepository = require('../src/modules/delivery_runs/delivery_runs.repository');
+const locationsRepository = require('../src/modules/locations/locations.repository');
+const partnersService = require('../src/modules/partners/partners.service');
+const accountsRepository = require('../src/modules/accounts/accounts.repository');
 
 const ACCOUNT_A = '507f1f77bcf86cd799439500';
 const ACCOUNT_B = '507f1f77bcf86cd799439501';
@@ -128,6 +140,9 @@ beforeEach(() => {
     jest.clearAllMocks();
     deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(null);
     shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValue([]);
+    locationsRepository.findById.mockResolvedValue(null);
+    partnersService.getPartnerById.mockResolvedValue(null);
+    accountsRepository.findById.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -448,5 +463,237 @@ describe('getDriverWorkspace — read-only contract', () => {
         expect(recordSpy).not.toHaveBeenCalled();
         expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
         expect(deliveryRunsRepository.createRun).not.toHaveBeenCalled();
+    });
+});
+
+// =====================================================================
+// display fields — customer, destination_city, drop_off_target
+// =====================================================================
+describe('getDriverWorkspace — display fields', () => {
+    it('display.customer — kind=business when sender.company_name is set', async () => {
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({ sender: { company_name: 'Acme Co', name: 'Ali', phone: '0900000001' } }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+        const [shipment] = result.buckets.in_custody;
+        expect(shipment.display.customer).toEqual({ label: 'Acme Co', kind: 'business' });
+    });
+
+    it('display.customer — kind=person when only sender.name is set', async () => {
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({ sender: { name: 'Ali', phone: '0900000001' } }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+        const [shipment] = result.buckets.in_custody;
+        expect(shipment.display.customer).toEqual({ label: 'Ali', kind: 'person' });
+    });
+
+    it('display.customer — label and kind null when sender is absent', async () => {
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({ sender: null }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+        const [shipment] = result.buckets.in_custody;
+        expect(shipment.display.customer).toEqual({ label: null, kind: null });
+    });
+
+    it('display.destination_city — en locale uses name as label', async () => {
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({
+                to_city_id: { _id: '507f1f77bcf86cd799439801', name: 'Riyadh', name_ar: 'الرياض' },
+            }),
+        ]);
+
+        const ctx = { ...driverContext(ACCOUNT_A), locale: 'en' };
+        const result = await shipmentsService.getDriverWorkspace(ctx);
+        const [shipment] = result.buckets.in_custody;
+        expect(shipment.display.destination_city).toEqual({
+            id: '507f1f77bcf86cd799439801',
+            name: 'Riyadh',
+            name_ar: 'الرياض',
+            label: 'Riyadh',
+        });
+    });
+
+    it('display.destination_city — ar locale uses name_ar as label', async () => {
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({
+                to_city_id: { _id: '507f1f77bcf86cd799439801', name: 'Riyadh', name_ar: 'الرياض' },
+            }),
+        ]);
+
+        const ctx = { ...driverContext(ACCOUNT_A), locale: 'ar' };
+        const result = await shipmentsService.getDriverWorkspace(ctx);
+        const [shipment] = result.buckets.in_custody;
+        expect(shipment.display.destination_city.label).toBe('الرياض');
+    });
+
+    it('display.destination_city — null when to_city_id is null', async () => {
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({ to_city_id: null }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+        const [shipment] = result.buckets.in_custody;
+        expect(shipment.display.destination_city).toBeNull();
+    });
+
+    it('display.drop_off_target — type=partner when partner_id is set', async () => {
+        partnersService.getPartnerById.mockResolvedValueOnce({ _id: PARTNER_ID, name: 'FastShip' });
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({ partner_id: PARTNER_ID, current_status: 'in_transit' }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+        const [shipment] = result.buckets.on_route;
+        expect(shipment.display.drop_off_target).toEqual({
+            type: 'partner',
+            id: PARTNER_ID,
+            label: 'FastShip',
+        });
+    });
+
+    it('display.drop_off_target — type=account when pending route-chain hop exists', async () => {
+        accountsRepository.findById.mockResolvedValueOnce({ _id: ACCOUNT_B, name: 'Depot B' });
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({
+                route_chain: { hops: [{ index: 0, account_id: ACCOUNT_B, status: 'pending', received_at: null }] },
+                current_status: 'in_transit',
+            }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+        const [shipment] = result.buckets.on_route;
+        expect(shipment.display.drop_off_target).toEqual({
+            type: 'account',
+            id: ACCOUNT_B,
+            label: 'Depot B',
+        });
+    });
+
+    it('display.drop_off_target — type=pickup_location when pickup_location_id is set', async () => {
+        locationsRepository.findById.mockResolvedValueOnce({
+            _id: PICKUP_LOCATION_ID,
+            name: 'Downtown Hub',
+            name_ar: 'مركز وسط المدينة',
+        });
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({
+                pickup_location_id: PICKUP_LOCATION_ID,
+                delivery_type: 'pickup_location',
+                current_status: 'in_transit',
+            }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+        const [shipment] = result.buckets.on_route;
+        expect(shipment.display.drop_off_target).toEqual({
+            type: 'pickup_location',
+            id: PICKUP_LOCATION_ID,
+            label: 'Downtown Hub',
+        });
+    });
+
+    it('display.drop_off_target — null for deliver task (to_address delivery)', async () => {
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({ delivery_type: 'to_address', current_status: 'in_transit' }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+        const [shipment] = result.buckets.in_custody;
+        expect(shipment.display.drop_off_target).toBeNull();
+    });
+
+    it('display.drop_off_target — partner target is preserved with label=null when partner lookup fails', async () => {
+        // The id is what the driver actually needs to act; losing the
+        // whole target just because the name lookup failed would make the
+        // shipment look mis-classified (deliver vs drop_off). Keep the
+        // target shape and degrade only the label.
+        partnersService.getPartnerById.mockRejectedValueOnce(new Error('partner_not_found'));
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({ partner_id: PARTNER_ID, current_status: 'in_transit' }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+        const [shipment] = result.buckets.on_route;
+        expect(shipment.display.drop_off_target).toEqual({
+            type: 'partner',
+            id: PARTNER_ID,
+            label: null,
+        });
+    });
+
+    it('display.drop_off_target — pickup_location target is preserved with label=null when location lookup returns null', async () => {
+        // Same contract as the partner case above: degrade label, keep
+        // the target shape so the driver still sees a drop_off action.
+        locationsRepository.findById.mockResolvedValueOnce(null);
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({
+                pickup_location_id: PICKUP_LOCATION_ID,
+                delivery_type: 'pickup_location',
+                current_status: 'in_transit',
+            }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+        const [shipment] = result.buckets.on_route;
+        expect(shipment.display.drop_off_target).toEqual({
+            type: 'pickup_location',
+            id: PICKUP_LOCATION_ID,
+            label: null,
+        });
+    });
+
+    it('legacy from_city_id / to_city_id remain raw string IDs even when populated; display.destination_city carries the resolved object', async () => {
+        // Repository populates `to_city_id` for the display path. The
+        // legacy id fields must still serialize as plain string IDs so
+        // existing consumers (mobile, portal cells) keep working.
+        const populatedFromCity = { _id: '507f1f77bcf86cd799439800', name: 'Jeddah', name_ar: 'جدة' };
+        const populatedToCity = { _id: '507f1f77bcf86cd799439801', name: 'Riyadh', name_ar: 'الرياض' };
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({
+                from_city_id: populatedFromCity,
+                to_city_id: populatedToCity,
+            }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+        const [shipment] = result.buckets.in_custody;
+        expect(shipment.from_city_id).toBe('507f1f77bcf86cd799439800');
+        expect(shipment.to_city_id).toBe('507f1f77bcf86cd799439801');
+        expect(shipment.display.destination_city).toEqual({
+            id: '507f1f77bcf86cd799439801',
+            name: 'Riyadh',
+            name_ar: 'الرياض',
+            label: 'Riyadh',
+        });
+    });
+
+    it('display.customer — whitespace-only company falls through to person kind using trimmed name', async () => {
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({ sender: { company_name: '   ', name: '  Ali  ', phone: '0900000001' } }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+        const [shipment] = result.buckets.in_custody;
+        expect(shipment.display.customer).toEqual({ label: 'Ali', kind: 'person' });
+    });
+
+    it('display.customer — whitespace-only company and name resolve to null label/kind', async () => {
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({ sender: { company_name: '   ', name: '\t\n', phone: '0900000001' } }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+        const [shipment] = result.buckets.in_custody;
+        expect(shipment.display.customer).toEqual({ label: null, kind: null });
     });
 });

@@ -5187,7 +5187,66 @@ function buildWorkspaceTaskDescriptor(shipment, hasActiveRun) {
     };
 }
 
-function formatDriverWorkspaceShipment(shipment, hasActiveRun) {
+function buildCustomerDisplay(sender) {
+    if (!sender) return { label: null, kind: null };
+    const company = typeof sender.company_name === 'string' ? sender.company_name.trim() : '';
+    if (company) return { label: company, kind: 'business' };
+    const name = typeof sender.name === 'string' ? sender.name.trim() : '';
+    if (name) return { label: name, kind: 'person' };
+    return { label: null, kind: null };
+}
+
+function buildDestinationCityDisplay(city, locale) {
+    if (!city || !city._id) return null;
+    const name = city.name ?? null;
+    const name_ar = city.name_ar ?? null;
+    const label = locale === 'ar' ? (name_ar || name) : (name || name_ar);
+    return { id: String(city._id), name, name_ar, label: label ?? null };
+}
+
+function normalizeCityIdField(value) {
+    if (!value) return null;
+    if (typeof value === 'object' && value._id) return String(value._id);
+    return String(value);
+}
+
+function buildDropOffTargetDisplay(shipment, refs, locale) {
+    if (classifyDriverWorkspaceTask(shipment).type !== 'drop_off') return null;
+
+    if (shipment.partner_id) {
+        return {
+            type: 'partner',
+            id: String(shipment.partner_id),
+            label: refs.partner ? (refs.partner.name ?? null) : null,
+        };
+    }
+
+    const routeReceiverAccountId = getExpectedRouteReceiverAccountId(shipment);
+    if (routeReceiverAccountId) {
+        const account = refs.route_chain_accounts.get(routeReceiverAccountId);
+        return {
+            type: 'account',
+            id: routeReceiverAccountId,
+            label: account ? (account.name ?? null) : null,
+        };
+    }
+
+    if (shipment.pickup_location_id) {
+        const pl = refs.pickup_location;
+        const label = pl
+            ? (locale === 'ar' ? (pl.name_ar || pl.name) : (pl.name || pl.name_ar))
+            : null;
+        return {
+            type: 'pickup_location',
+            id: String(shipment.pickup_location_id),
+            label: label ?? null,
+        };
+    }
+
+    return null;
+}
+
+async function formatDriverWorkspaceShipment(shipment, hasActiveRun, refs, locale) {
     return {
         id: shipment._id ? String(shipment._id) : null,
         tracking_id: shipment.tracking_id || null,
@@ -5201,10 +5260,15 @@ function formatDriverWorkspaceShipment(shipment, hasActiveRun) {
         pickup_location_id: shipment.pickup_location_id ? String(shipment.pickup_location_id) : null,
         sender: shipment.sender || null,
         recipient: shipment.recipient || null,
-        from_city_id: shipment.from_city_id || null,
-        to_city_id: shipment.to_city_id || null,
+        from_city_id: normalizeCityIdField(shipment.from_city_id),
+        to_city_id: normalizeCityIdField(shipment.to_city_id),
         last_event_at: shipment.last_event_at || null,
         task: buildWorkspaceTaskDescriptor(shipment, hasActiveRun),
+        display: {
+            customer: buildCustomerDisplay(shipment.sender),
+            destination_city: buildDestinationCityDisplay(shipment.to_city_id, locale),
+            drop_off_target: buildDropOffTargetDisplay(shipment, refs, locale),
+        },
     };
 }
 
@@ -5213,6 +5277,7 @@ async function getDriverWorkspace(context = {}) {
     const user = context.user;
     const userRoles = context.userRoles;
     const activeMembership = context.activeMembership;
+    const locale = context.locale || 'en';
 
     if (!account || !account._id) {
         throw new Error('shipment_driver_workspace_not_eligible');
@@ -5254,8 +5319,11 @@ async function getDriverWorkspace(context = {}) {
         driver_user_id: driverUserIdStr,
     });
 
-    const formatted = heldShipments.map((shipment) =>
-        formatDriverWorkspaceShipment(shipment, isLiveActiveRun)
+    const formatted = await Promise.all(
+        heldShipments.map(async (shipment) => {
+            const refs = await loadShipmentRoutingRefs(shipment);
+            return formatDriverWorkspaceShipment(shipment, isLiveActiveRun, refs, locale);
+        })
     );
     const buckets = isLiveActiveRun
         ? { in_custody: [], on_route: formatted }

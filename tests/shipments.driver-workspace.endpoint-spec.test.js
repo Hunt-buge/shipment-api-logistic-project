@@ -101,6 +101,17 @@ beforeEach(() => {
 describe('GET /shipments/driver-workspace', () => {
     it('happy path — 200 with active_run and bucket envelope', async () => {
         setDriverContext();
+        const shipmentWithDisplay = {
+            id: '507f1f77bcf86cd799439111',
+            tracking_id: 'TRK-1',
+            current_status: 'out_for_delivery',
+            task: { type: 'deliver', label: 'Deliver', enabled: true, disabled_reason: null },
+            display: {
+                customer: { label: 'Acme Co', kind: 'business' },
+                destination_city: { id: '507f1f77bcf86cd799439801', name: 'Riyadh', name_ar: 'الرياض', label: 'Riyadh' },
+                drop_off_target: null,
+            },
+        };
         shipmentsService.getDriverWorkspace.mockResolvedValueOnce({
             active_run: {
                 id: '507f1f77bcf86cd799439ab1',
@@ -112,14 +123,7 @@ describe('GET /shipments/driver-workspace', () => {
             },
             buckets: {
                 in_custody: [],
-                on_route: [
-                    {
-                        id: '507f1f77bcf86cd799439111',
-                        tracking_id: 'TRK-1',
-                        current_status: 'out_for_delivery',
-                        task: { type: 'deliver', label: 'Deliver', enabled: true, disabled_reason: null },
-                    },
-                ],
+                on_route: [shipmentWithDisplay],
             },
         });
 
@@ -130,6 +134,10 @@ describe('GET /shipments/driver-workspace', () => {
         expect(response.body.data.active_run).toBeTruthy();
         expect(response.body.data.buckets.in_custody).toEqual([]);
         expect(response.body.data.buckets.on_route).toHaveLength(1);
+        const returnedShipment = response.body.data.buckets.on_route[0];
+        expect(returnedShipment.display.customer).toEqual({ label: 'Acme Co', kind: 'business' });
+        expect(returnedShipment.display.destination_city.label).toBe('Riyadh');
+        expect(returnedShipment.display.drop_off_target).toBeNull();
         expect(shipmentsService.getDriverWorkspace).toHaveBeenCalledTimes(1);
     });
 
