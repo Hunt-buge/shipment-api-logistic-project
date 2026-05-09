@@ -373,6 +373,8 @@ disabled Confirm Delivery button with the backend-supplied copy.
 
 **Repo:** `shanoo-mobile`
 
+**Status:** implemented in the mobile Slice 4 branch.
+
 **Goal:** Scan and Track use the same action confirmation UI.
 
 **Files:**
@@ -408,6 +410,35 @@ disabled Confirm Delivery button with the backend-supplied copy.
 
 1. The driver can confirm delivery from Track without rescanning.
 2. Scan and Track share action behavior instead of parallel implementations.
+
+**Implementation outcome:**
+
+1. Mobile added shared `ShipmentActionConfirmSurface` under
+   `src/features/shipments/actions/components/` and shared
+   `ShipmentActionDescriptor` under `src/features/shipments/actions/lib/`.
+2. Scanner still owns scanner-specific shipment/result layout, but the action
+   button, disabled-reason rendering, submit guard, loading/error/success state,
+   and success CTA path now go through the shared surface.
+3. Track-tap detail now renders `shipment.next_action` through the shared
+   surface. It no longer receives or renders `workspace.task` on the shipment
+   detail screen.
+4. `workspace.task` remains a workspace-list/card affordance only.
+5. Disabled backend actions render backend `disabled_reason` verbatim and do
+   not submit.
+6. Track post-success temporarily auto-returns to the workspace list and
+   refetches the workspace. Slice 5 owns replacing that temporary behavior with
+   the explicit `Back to Track` context CTA.
+
+**Delivery-run plan impact:**
+
+1. This satisfies the shared scanner/detail action-surface portion of Delivery
+   Run Slice 6, including disabled scanner/detail action rendering.
+2. It does not implement workspace-list/card rendering of
+   `workspace.task.disabled_reason`; the current card remains task-label-only.
+3. It does not implement delivery-run per-shipment result summaries.
+4. It does not create portal work for Delivery Run Slice 7.
+5. Delivery Run Slice 8 must fold the final mobile action-surface boundary into
+   `shipment-lifecycle-architecture.md` after Slice 5 finalizes the CTA shape.
 
 ### Slice 5 — Context-Aware Completion CTA
 

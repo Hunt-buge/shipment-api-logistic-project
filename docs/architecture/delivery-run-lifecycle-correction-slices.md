@@ -381,6 +381,33 @@ final-mile custody as a supported process.
 Wire mobile UX to the backend-correct lifecycle actions without frontend
 eligibility invention.
 
+### Status After Scan / Track Slice 4
+
+Scan / Track Action Parity Slice 4 satisfies the shared scanner/detail action
+surface part of this slice:
+
+- scanner action descriptors and Track-tap detail `next_action` descriptors now
+  render through the same mobile action surface;
+- Track-tap detail uses `shipment.next_action` for action authority and no
+  longer receives `workspace.task`;
+- `workspace.task` remains workspace-list/card only;
+- backend `action.label`, `endpoint`, and scanner/detail `disabled_reason`
+  remain authoritative and are rendered/submitted verbatim;
+- disabled scanner/detail actions render the backend reason and do not submit;
+- the mobile action surfaces do not duplicate backend lifecycle eligibility.
+
+Still open for this slice:
+
+- workspace-list/card display of `workspace.task.disabled_reason`, if product
+  still wants held-delivery guidance on the list row. Current mobile card
+  renders `workspace.task.label` only;
+- per-shipment result summaries after a delivery-run batch action;
+- any remaining mobile copy/navigation cleanup owned by Scan / Track Slice 5,
+  especially the explicit Track-context `Back to Track` CTA.
+
+No portal work is introduced by this mobile slice; Slice 7 remains a separate
+portal alignment pass.
+
 ### Target behavior
 
 Mobile:
@@ -462,6 +489,15 @@ Update `shipment-lifecycle-architecture.md` with final code-backed truth for:
 - portal/mobile action surface boundaries;
 - next-action cascade and scanner cascade truth after every slice;
 - manifest future compatibility note.
+
+Mobile action-surface reconciliation after Scan / Track Slice 4 must include:
+
+- scanner and Track-tap detail share the same mobile shipment action surface;
+- `workspace.task` is a workspace-list/card affordance only;
+- shipment detail action authority comes from `shipment.next_action`;
+- mobile does not infer action eligibility from lifecycle fields;
+- the temporary Track post-success auto-return/refetch behavior is replaced or
+  recorded according to the final Scan / Track Slice 5 CTA decision.
 
 Then archive or remove temporary planning docs as appropriate:
 
