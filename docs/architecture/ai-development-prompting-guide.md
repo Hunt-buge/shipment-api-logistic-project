@@ -16,6 +16,23 @@ Do not skip the review step for risky work. Builder output is not proof; review 
 
 Every development prompt should include these sections.
 
+### 0. Prompt Drafting Preflight
+
+Before writing a builder, reviewer, fix, final-verification, or git-steward
+prompt:
+
+- read this guide first;
+- inspect the Project Laws trigger list in § 8 and state which law sets apply;
+- if no law set applies, say so explicitly in your own notes before drafting;
+- identify the authoritative source order, especially when docs and code may
+  disagree;
+- identify whether the prompt is for implementation, review, fix,
+  final-verification, or git stewardship;
+- do not mix those modes unless the user explicitly asks for a combined task.
+
+Do not rely on memory or prior chat context as proof. Prompts should direct the
+agent to verify current files, current diff, and current tests.
+
 ### 1. Role And Scope
 
 Say what the agent is doing and what it is not doing.
@@ -63,6 +80,21 @@ The branch already exists: feature/shipment-routechain-phase-1.
 Use that branch. Do not create a second branch.
 ```
 
+For dirty branches, prompts must require scope inspection with both tracked and
+untracked files:
+
+```text
+Run:
+- `git status --short --branch`
+- `git diff --name-only`
+- `git ls-files --others --exclude-standard`
+```
+
+If extra dirty or untracked files exist outside the approved scope, the agent
+must stop and report them unless the prompt explicitly authorizes ignoring them.
+Do not infer that a collapsed directory in `git status --short` is approved;
+expand it with `git ls-files --others --exclude-standard`.
+
 ### 3. Authoritative Inputs
 
 List the files, docs, tickets, builder replies, test output, or diffs the agent must read first.
@@ -72,6 +104,11 @@ Rules:
 - Put the most authoritative doc first.
 - Tell the agent to inspect current repo files, not rely on memory.
 - If docs may conflict, state precedence order.
+- If docs and implementation disagree, code and tests are current truth unless
+  the task is explicitly docs-only or the prompt says the doc is the contract to
+  implement.
+- When docs are stale or intentionally not yet merged into a canonical file,
+  name the prep docs that should be updated instead of letting the agent guess.
 
 Example:
 
@@ -103,6 +140,18 @@ Include rules such as:
 
 Write them directly. Do not imply them.
 
+Prompts must also state whether assumptions are allowed:
+
+```text
+Assumptions:
+- Do not make product or contract assumptions.
+- If a requirement is ambiguous and affects API shape, persisted state,
+  lifecycle semantics, permissions, translation ownership, or user-visible copy,
+  stop and report the decision needed.
+- If you make a low-risk implementation assumption, label it in the final
+  report under "Assumptions".
+```
+
 ### 5. Implementation Requirements
 
 For builder and fix prompts, list the exact implementation requirements.
@@ -128,6 +177,32 @@ Prefer:
 ```text
 Add a pure helper named `hasShipmentStanding` or the closest existing local naming pattern.
 It must return true for origin/current/non-cancelled route-chain hops and false for local partner_id.
+```
+
+Every builder and fix prompt must include a `Docs to update:` section.
+
+Use it to say one of:
+
+```text
+Docs to update:
+- <doc path> — <why>
+- <doc path> — <why>
+```
+
+or:
+
+```text
+Docs to update:
+- None. This task is code/test-only; if the agent finds doc drift, report it
+  instead of editing docs.
+```
+
+When documentation is intentionally deferred, name the deferral target:
+
+```text
+Do not update docs/architecture/shipment-lifecycle-architecture.md in this
+slice. Update <prep-doc.md> instead; the canonical architecture merge is owned
+by <future slice>.
 ```
 
 ### 6. Tests And Verification
@@ -184,22 +259,31 @@ Final response requirements:
 - Confirm no compatibility shim, fallback, unrelated refactor, or unauthorized commit/push was introduced.
 ```
 
+Reviewer and final-verification prompts must also require a `Builder Report
+Accuracy` section. The reviewer must compare the builder's claims against the
+actual diff, tests, grep checks, and docs. If no builder report was provided,
+the reviewer must say that and verify directly.
+
 ### 8. Project Laws
 
 Some areas of this codebase carry binding cross-cutting rules that no individual prompt should re-derive. When a task touches one of these areas, the prompt MUST include a `Project Laws:` block that quotes the registered law set verbatim. The agent is bound to those laws for the duration of the task.
 
 A violation is a contract failure, not a stylistic preference. Builder, reviewer, and fix prompts all carry the same obligation: builder must not break a law; reviewer must check every law explicitly; fix prompts must not silently relax a law to make a finding go away.
 
-Include a `Project Laws:` block when the task touches any of:
+Before drafting a prompt, check this trigger list. Include a `Project Laws:`
+block when the task touches any of:
 
 - scan result actions (`GET /shipments/by-tracking/:tracking_id/scanner-result` envelope or its mobile consumer);
 - Track detail actions (mobile `ShipmentViewScreen` opened from the driver workspace);
 - scanner action descriptors (`buildScannerActionEnvelope` or any resolver returning a scanner action);
 - shipment `next_action` (detail-view emission, mobile validation, or rendering);
 - `workspace.task` (driver workspace endpoint output, workspace card rendering, or any caller that consumes it);
-- per-shipment action completion CTAs (post-confirm or no-action fallback copy on Scan or Track surfaces).
+- per-shipment action completion CTAs (post-confirm or no-action fallback copy on Scan or Track surfaces);
+- backend-emitted shipment lifecycle labels, statuses, action labels, scanner labels, workspace task labels, disabled reasons, `requires[*].label`, timeline labels, holder/action vocabulary, or generated shipment-label PDF vocabulary;
+- portal or mobile rendering of backend-owned shipment lifecycle vocabulary;
+- backend `message_key` handling or any client code that consumes backend `message_key` values.
 
-The `Project Laws:` block belongs near the top of the prompt, immediately after the role/scope statement and before the hard rules, so the agent reads it before forming an implementation plan.
+The `Project Laws:` block belongs near the top of the prompt, immediately after the role/scope statement and before the hard rules, so the agent reads it before forming an implementation plan. If a task touches more than one registered area, include every applicable law set. Do not collapse translation ownership into generic "use i18n" wording; quote the Translation Ownership Laws whenever user-facing backend-owned lifecycle copy, disabled reasons, action labels, scanner labels, workspace labels, timeline labels, status labels, or backend `message_key` handling are in scope.
 
 #### Registered law sets
 
@@ -217,6 +301,21 @@ Source: `docs/architecture/scan-track-action-parity-implementation-plan.md` § 2
 8. After an action, the CTA must match entry context:
    - Scan: "Scan Another Shipment"
    - Track: "Back to Track"
+
+Violation = fail.
+
+##### Translation Ownership Laws
+
+Source: `docs/architecture/translation-ownership-implementation-plan.md` § 3 — Translation Laws.
+
+1. Backend-owned lifecycle concepts must not be translated in portal or mobile.
+2. Any backend-emitted user-facing lifecycle label must come from `messageKeys.shared.json` and `mapReadableMessage`.
+3. Any enum, status, action, holder, timeline, scanner, or workspace value shown to users must be emitted as a DisplayValue: `{ key, label }`.
+4. Clients may use `key` only for icons, branching, analytics, and tests.
+5. Clients must not transform backend `message_key` values.
+6. Dynamic names stay dynamic: customer names, company names, partner names, account names, location names, and city names come from data, not catalogues.
+7. UI chrome stays frontend-owned.
+8. Any prompt, builder report, or review for affected work must include the applicable laws and prove they were respected.
 
 Violation = fail.
 
@@ -244,6 +343,10 @@ You are implementing <phase/task> in <repo>.
 
 This is a <surgical/focused/broad> task. Do not broaden scope.
 
+Project Law preflight:
+- Check docs/architecture/ai-development-prompting-guide.md § 8.
+- Applicable law sets: <none | list law set names>.
+
 Project Laws (include only when the task touches a registered area; quote the
 registered law set from docs/architecture/ai-development-prompting-guide.md
 § 8 verbatim):
@@ -254,8 +357,11 @@ Git workflow first:
 1. Run `git status --short --branch`.
 2. Run `git fetch origin`.
 3. Use or create the intended feature branch from up-to-date `main`.
-4. Preserve unrelated WIP.
-5. Do not commit or push unless explicitly requested.
+4. Run `git diff --name-only`.
+5. Run `git ls-files --others --exclude-standard`.
+6. Preserve unrelated WIP.
+7. Stop and report unexpected dirty/untracked files outside approved scope.
+8. Do not commit or push unless explicitly requested.
 
 Read first, in order:
 1. <authoritative doc>
@@ -264,6 +370,10 @@ Read first, in order:
 Hard rules:
 - <rule>
 - <rule>
+
+Assumptions:
+- <state whether assumptions are allowed>
+- <state what to do if requirements are ambiguous>
 
 Implement only:
 - <requirement>
@@ -277,6 +387,10 @@ Tests and verification:
 - Add/update <tests>.
 - Run <commands>.
 - Run `git diff --check`.
+
+Docs to update:
+- <doc path> — <why>
+- or `None. Report doc drift instead of editing docs.`
 
 Final response requirements:
 - Use the standard report structure from docs/architecture/ai-development-prompting-guide.md.
@@ -301,6 +415,10 @@ Reviewer prompt template:
 ```text
 Review <phase/task> in <repo>.
 
+Project Law preflight:
+- Check docs/architecture/ai-development-prompting-guide.md § 8.
+- Applicable law sets: <none | list law set names>.
+
 Project Laws (include only when the task touches a registered area; quote the
 registered law set from docs/architecture/ai-development-prompting-guide.md
 § 8 verbatim — the reviewer must check every law explicitly):
@@ -323,6 +441,8 @@ Check specifically:
 - <test requirements>
 - <scope boundaries>
 - each Project Law above, with file references for any violation
+- whether docs-to-update requirements were followed
+- whether assumptions were labeled instead of hidden
 
 Return:
 1. Findings first, ordered by severity, with file references.
@@ -330,7 +450,9 @@ Return:
 3. Missing tests.
 4. Scope violations.
 5. Project Law violations, listed separately and quoted verbatim.
-6. Whether the next phase can start or fixes are required first.
+6. Builder Report Accuracy: compare the builder report to the actual diff,
+   tests, grep checks, and docs. If no builder report was provided, say so.
+7. Whether the next phase can start or fixes are required first.
 ```
 
 Reviewer output should be actionable. Each finding should explain:
@@ -351,6 +473,10 @@ Fix prompt template:
 ```text
 Fix only the accepted review findings for <phase/task>.
 
+Project Law preflight:
+- Check docs/architecture/ai-development-prompting-guide.md § 8.
+- Applicable law sets: <none | list law set names>.
+
 Project Laws (include only when the original task touches a registered area;
 quote the registered law set from
 docs/architecture/ai-development-prompting-guide.md § 8 verbatim — fixes must
@@ -360,8 +486,11 @@ not silently relax a law to make a finding go away):
 
 Git workflow first:
 - Run `git status --short --branch`.
+- Run `git diff --name-only`.
+- Run `git ls-files --others --exclude-standard`.
 - Stay on the existing feature branch unless told otherwise.
 - Preserve unrelated WIP.
+- Stop and report unexpected dirty/untracked files outside approved scope.
 - Do not commit or push unless explicitly requested.
 
 Read first:
@@ -378,6 +507,10 @@ Do not fix:
 - future-phase work
 - cosmetic refactors
 
+Docs to update:
+- <doc path> — <why>
+- or `None. This fix is code/test-only; report doc drift instead of editing docs.`
+
 Verification:
 - Run the tests related to the fixed findings.
 - Run `git diff --check`.
@@ -389,6 +522,93 @@ Final response:
 - List tests run and pass/fail.
 - List any remaining review findings not fixed and why.
 ```
+
+## Final Verification Prompt
+
+Use a final-verification prompt after accepted fixes are complete and before
+asking for a commit. This is a read-only pass unless explicitly stated
+otherwise.
+
+Final-verification prompts must:
+
+- read the original findings;
+- read the fix report;
+- inspect the current diff directly;
+- check tracked and untracked scope;
+- run or verify the named tests;
+- end with `Ready to commit` or `Needs fixes`.
+
+Final-verification prompt template:
+
+```text
+Final-verify <phase/task> in <repo>.
+
+Do not implement fixes.
+Do not commit.
+Do not push.
+
+Project Law preflight:
+- Check docs/architecture/ai-development-prompting-guide.md § 8.
+- Applicable law sets: <none | list law set names>.
+
+Project Laws (include every applicable law set verbatim):
+- <law>
+- <law>
+
+Read first:
+1. Original review findings
+2. Fix builder report
+3. Current diff
+4. Relevant docs
+
+Run:
+- `git status --short --branch`
+- `git diff --name-only`
+- `git ls-files --others --exclude-standard`
+- `git diff --check`
+- <targeted tests>
+- <full tests if required>
+
+Verify:
+- each accepted finding is fixed;
+- no unrelated files were added;
+- no future-slice work was pulled in;
+- docs-to-update requirements were followed;
+- Project Laws still pass;
+- builder/fix report accurately describes the diff.
+
+Return:
+1. Findings first, if any.
+2. Scope verdict.
+3. Test verdict.
+4. Project Laws verdict.
+5. Builder Report Accuracy.
+6. Residual risks.
+7. Final readiness: `Ready to commit` or `Needs fixes`.
+```
+
+## Git Steward Prompt
+
+Do not duplicate git finalization instructions in this guide. When a task is
+ready for commit, use [`task-complete-git-prompt.md`](task-complete-git-prompt.md)
+as the source of truth.
+
+Only draft a git-steward prompt when final verification says `Ready to commit`
+or the user explicitly asks for commit/merge/push work. The steward prompt must
+be filled from `task-complete-git-prompt.md` and must include:
+
+- repo path;
+- approved source branch;
+- target branch;
+- requested action;
+- branch cleanup policy;
+- commit message;
+- exact approved file list;
+- required checks.
+
+Do not ask the steward to infer approved files, commit message, merge target, or
+cleanup policy. If any of those are unknown, the task is not ready for git
+stewardship.
 
 ## Reprompting Rules
 
