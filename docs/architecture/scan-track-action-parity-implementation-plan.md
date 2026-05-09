@@ -1,0 +1,332 @@
+# Scan / Track Action Parity Implementation Plan
+
+## Status
+
+- **Type:** decision and sliced implementation plan.
+- **Decision source:** [`scan-track-action-parity-audit.md`](scan-track-action-parity-audit.md).
+- **Scope:** driver Scan and Track entry points for per-shipment actions, with
+  special focus on `confirm_delivery`.
+- **Repos affected by the full plan:** `shanoo-api` and `shanoo-mobile`.
+
+This document is not an audit. It is the execution plan for fixing the Scan vs
+Track action mismatch found by the audit.
+
+## 1. Decision
+
+Scan and Track must render the same actionable outcome for the same actor,
+shipment, and lifecycle state.
+
+The backend remains the authority for action availability. Mobile must not infer
+eligibility from status, holder, route shape, account, or delivery-run state.
+Mobile renders the action descriptor the backend returns.
+
+The workspace `task` is a list-row affordance only. It helps the Track list show
+"Deliver" or "Drop off" state, but it is not the shipment detail action.
+
+The detail view action source is `GET /shipments/:id/view -> next_action`.
+
+The scan action source is
+`GET /shipments/by-tracking/:tracking_id/scanner-result -> action`.
+
+Both action sources must converge on the same descriptor contract:
+
+```json
+{
+  "key": "confirm_delivery",
+  "label": "Confirm Delivery",
+  "endpoint": "/shipments/<id>/actions/confirm-delivery",
+  "method": "POST",
+  "requires": []
+}
+```
+
+## 2. Parity Laws
+
+These rules are binding for Scan / Track action work.
+
+1. Same actor + same shipment + same state must produce the same actionable
+   outcome from Scan and Track.
+2. The backend owns action availability.
+3. Mobile must not infer action eligibility.
+4. `workspace.task` belongs only on workspace cards.
+5. Shipment detail must use `shipment.next_action`, not `workspace.task`.
+6. Scanner `action` and detail `next_action` must share one descriptor shape.
+7. Driver `confirm_delivery` visibility must agree with the active-run rule
+   used by the workspace task and the confirm-delivery orchestrator.
+8. After an action, the CTA must match entry context:
+   - Scan: "Scan Another Shipment"
+   - Track: "Back to Track"
+
+Violation of these laws is a contract failure.
+
+## 3. Audit Traceability
+
+| Plan area | Audit source | Why it exists |
+|---|---|---|
+| Shared descriptor shape | § 5.1, § 7 Slice A | Scanner action omits `requires`; detail `next_action` includes it. |
+| Track detail action rendering | D-Track-1, Table 3 C1 | Track receives `next_action` but renders only a chip from `workspace.task`. |
+| Active-run visibility consistency | D-Run-1, § 5.4, Table 3 C2-C3 | Scanner/detail resolvers show confirm delivery without a run; workspace task disables it. |
+| Mobile type correction | D-Workspace-Task-Shape | Mobile names the workspace task shape as `ShipmentViewNextAction`. |
+| Context-aware CTA | D-Track-No-CTA, D-Scan-CTA-Hardcoded, § 5.3 | Scan and Track need different completion/fallback CTAs. |
+| Test matrix | Tables 1-3, § 7 Slice D | The fix must prove parity across Scan, Track, run state, and delivery action rows. |
+| Admin/ops scan policy | D-Scan-Admin, § 8 Open Decisions | Admin/ops mobile behavior is unresolved and must be documented or explicitly deferred. |
+
+## 4. Implementation Slices
+
+### Slice 0 — Contract Lock
+
+**Scope:** docs and target tests only.
+
+**Goal:** lock the Scan / Track laws before changing behavior.
+
+**Work:**
+
+1. Land this implementation plan.
+2. Add or mark target tests for:
+   - scanner action descriptor shape includes `requires`;
+   - detail `next_action` shape is validated by mobile;
+   - Track detail uses `next_action`, not `workspace.task`;
+   - active-run visibility agrees across scanner, detail, and workspace.
+3. Add the Scan / Track parity laws to future builder and reviewer prompts.
+
+**Exit criteria:**
+
+1. The plan is committed as the execution source.
+2. Builders have explicit parity laws and proof requirements.
+3. No runtime behavior changes.
+
+### Slice 1 — Backend Descriptor Shape Parity
+
+**Repo:** `shanoo-api`
+
+**Goal:** scanner action and detail `next_action` share one wire shape.
+
+**Files:**
+
+- `src/modules/shipments/shipments.controller.js`
+- scanner-result endpoint tests
+- detail-view endpoint tests
+
+**Work:**
+
+1. Add `requires: []` to `buildScannerActionEnvelope` for scanner action
+   descriptors.
+2. Confirm every scanner action descriptor has:
+   `key`, `label`, `endpoint`, `method`, `requires`.
+3. Keep `screen` only if mobile still needs it for routing. If kept, document
+   that `screen` is scanner-only metadata and not part of action authority.
+4. Add tests proving scanner `confirm_delivery` and detail `confirm_delivery`
+   descriptors have the same action fields.
+
+**Exit criteria:**
+
+1. Scanner action descriptors can be consumed by the same mobile action
+   component as detail `next_action`.
+2. No lifecycle mutation behavior changes.
+
+### Slice 2 — Backend Active-Run Visibility Alignment
+
+**Repo:** `shanoo-api`
+
+**Goal:** stop showing driver `confirm_delivery` as actionable when the run gate
+will reject at submit time.
+
+**Files:**
+
+- `src/modules/shipments/shipments.service.js`
+- delivery-run repository usage only if needed for resolver visibility
+- scanner/detail/workspace tests
+
+**Work:**
+
+1. Add a small driver confirm-delivery visibility helper that checks:
+   - existing confirm-delivery eligibility;
+   - driver holder-self match;
+   - active delivery run exists;
+   - `expires_at > now`.
+2. Use it in:
+   - `resolveScannerConfirmDeliveryAction`;
+   - `resolveConfirmDeliveryNextAction` driver branch.
+3. Keep `performConfirmDeliveryAction` re-checking the run gate.
+4. Preserve admin/ops confirm-delivery behavior unless product explicitly
+   decides otherwise.
+5. Do not lazy-end expired runs from resolver paths. Visibility reads only.
+
+**Tests:**
+
+1. Driver + OFD + holder-self + active run returns `confirm_delivery`.
+2. Driver + OFD + holder-self + no run returns no descriptor.
+3. Driver + OFD + holder-self + expired run returns no descriptor.
+4. Orchestrator still rejects missing/expired run on direct POST.
+5. Workspace task and scanner/detail visibility agree for the same fixtures.
+
+**Exit criteria:**
+
+1. Scan no longer over-promises Confirm Delivery without a run.
+2. Track, Scan, and direct POST remain defense-in-depth aligned.
+
+### Slice 3 — Mobile Action Type Correction
+
+**Repo:** `shanoo-mobile`
+
+**Goal:** make mobile understand the backend action descriptor correctly.
+
+**Files:**
+
+- `src/features/shipments/view/lib/shipmentView.types.ts`
+- scanner action types if a shared type is extracted
+- API client tests for `GET /shipments/:id/view`
+
+**Work:**
+
+1. Remove the mistyped `ShipmentViewNextAction = { type, label, enabled,
+   disabled_reason }`.
+2. Add a shared action descriptor type:
+   `{ key, label, endpoint, method, requires }`.
+3. Validate `shipment.next_action` when present.
+4. Keep `WorkspaceTask` separate and only under workspace types.
+
+**Tests:**
+
+1. Valid backend `next_action` passes validation.
+2. Malformed `next_action` fails validation.
+3. Workspace task shape is not accepted as `next_action`.
+
+**Exit criteria:**
+
+1. Mobile type names match backend reality.
+2. The detail screen can safely render `shipment.next_action`.
+
+### Slice 4 — Mobile Shared Action Surface
+
+**Repo:** `shanoo-mobile`
+
+**Goal:** Scan and Track use the same action confirmation UI.
+
+**Files:**
+
+- `src/features/scanner/components/ScannerActionConfirmScreen.tsx`
+- new or moved shared shipment action component
+- `src/features/shipments/view/screens/ShipmentViewScreen.tsx`
+- `src/features/shell/screens/TrackScreen.tsx`
+- related tests
+
+**Work:**
+
+1. Extract scanner confirmation UI into a shared shipment action component.
+2. Scan path passes `scannerResult.action` into that component.
+3. Track detail path passes `shipment.next_action` into that component.
+4. `ShipmentViewScreen` renders:
+   - actionable surface when `shipment.next_action` exists;
+   - read-only shipment view when `shipment.next_action` is null.
+5. Stop passing `workspaceTask` into `ShipmentViewScreen`.
+6. Keep `workspace.task` rendering on `WorkspaceShipmentCard` only.
+
+**Tests:**
+
+1. Track-tap OFD + driver + holder-self + active run renders Confirm Delivery
+   action.
+2. Scan OFD + driver + holder-self + active run renders the same Confirm
+   Delivery action.
+3. Track detail with `next_action === null` renders read-only content and no
+   task chip.
+4. Workspace card still renders task chip.
+
+**Exit criteria:**
+
+1. The driver can confirm delivery from Track without rescanning.
+2. Scan and Track share action behavior instead of parallel implementations.
+
+### Slice 5 — Context-Aware Completion CTA
+
+**Repo:** `shanoo-mobile`
+
+**Goal:** remove scan-specific CTA copy from reusable shipment detail/action
+surfaces.
+
+**Files:**
+
+- shared shipment action component
+- `ShipmentViewScreen`
+- `ScannerScreen`
+- `TrackScreen`
+- `src/i18n/en.ts`
+- `src/i18n/ar.ts`
+
+**Work:**
+
+1. Replace `onScanAnother` with a context CTA prop:
+   `{ label, onPress, testID }`.
+2. Scan supplies `scanner.action.scanAnother`.
+3. Track supplies new key `track.backToTrack`.
+4. The shared action component uses the same CTA after successful action.
+5. Read-only shipment view uses the same context CTA.
+
+**Tests:**
+
+1. Scan success shows "Scan Another Shipment".
+2. Track success shows "Back to Track".
+3. Track read-only view shows "Back to Track".
+4. Scan fallback shipment view shows "Scan Another Shipment".
+
+**Exit criteria:**
+
+1. No Track-entered screen shows scan-specific copy.
+2. No reusable shipment action component hardcodes scan context.
+
+### Slice 6 — Parity Matrix Tests
+
+**Repos:** `shanoo-api` and `shanoo-mobile`
+
+**Goal:** lock the contract so it cannot drift again.
+
+**Backend tests:**
+
+1. For audit Table 3 C1, scanner and detail both expose
+   `confirm_delivery`.
+2. For C2/C3, scanner, detail, and workspace all agree that delivery is not
+   actionable when the run is missing or expired.
+3. For takeover and origin handoff rows, scanner-only actions remain documented
+   scanner-only.
+4. Admin/ops scan behavior is either tested as intentionally null or changed
+   by an explicit product decision.
+
+**Mobile tests:**
+
+1. Track detail renders action from `next_action`.
+2. Track detail never renders `workspace.task`.
+3. Scan and Track confirmation surfaces are the same component behavior.
+4. CTA labels differ only by entry context.
+
+**Exit criteria:**
+
+1. Future changes that break Scan / Track parity fail tests.
+2. Scanner-only exceptions are explicit and documented.
+
+## 5. Open Decisions
+
+These must be resolved before or during the relevant slice.
+
+1. **Admin/ops on mobile:** if mobile is driver-only, document scanner null for
+   admin/ops as intentional. If admin/ops use mobile, add a separate product
+   plan.
+2. **Track post-confirm next step:** start with "Back to Track"; defer
+   "Confirm next shipment in run" until the workflow is designed.
+3. **Scanner `screen` field:** keep it as scanner routing metadata for now, or
+   migrate to one shared action descriptor without scanner-specific routing.
+4. **Run visibility cost:** resolver-level run read is recommended; if the DB
+   read cost is rejected, use a structured disabled descriptor instead.
+
+## 6. Definition of Done
+
+This migration is complete when:
+
+1. Scanner action and detail `next_action` share one action descriptor shape.
+2. Driver Confirm Delivery visibility agrees across scanner, detail, workspace,
+   and POST enforcement.
+3. Track-tap shipment detail renders a real action when `next_action` exists.
+4. Track-tap shipment detail does not render workspace task chips.
+5. Scan and Track action confirmation use one shared mobile component.
+6. Completion/fallback CTAs match entry context.
+7. Backend and mobile parity tests cover the audit truth-table rows.
+8. No frontend eligibility inference is introduced.
