@@ -46,6 +46,11 @@ jest.mock('../src/modules/shipments/shipments.service', () => ({
     listShipments: jest.fn(),
     resolveShipmentNextAction: jest.fn(),
     performPickupAction: jest.fn(),
+    // Scan / Track Action Parity Slice 2 — the controller pre-fetches
+    // the driver confirm-delivery run gate before calling
+    // `resolveShipmentNextAction`. This mock returns null (non-driver
+    // default) so existing tests in this file are unaffected.
+    loadDriverConfirmDeliveryRunGate: jest.fn().mockResolvedValue(null),
 }));
 
 const shipmentsRoutes = require('../src/modules/shipments/shipments.routes');

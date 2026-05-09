@@ -8,6 +8,22 @@
 const express = require('express');
 const request = require('supertest');
 
+// Slice 2 (corrected) — disabled-reason copy is owned by the shared
+// message-key dictionary. Tests resolve the expected string through
+// `mapReadableMessage(...)` so they continue to pass when the
+// dictionary phrasing or locale changes.
+const { mapReadableMessage } = require('../src/utils/responseMessages');
+const messageKeys = require('../src/config/messageKeys.shared.json');
+
+const RUN_REQUIRED_REASON_EN = mapReadableMessage(
+    messageKeys.validation.shipmentConfirmDeliveryRunRequired,
+    'en',
+);
+const RUN_EXPIRED_REASON_EN = mapReadableMessage(
+    messageKeys.validation.shipmentConfirmDeliveryRunExpired,
+    'en',
+);
+
 let mockAccountContext;
 
 jest.mock('../src/middleware/auth.middleware', () => (req, _res, next) => {
@@ -52,6 +68,19 @@ jest.mock('../src/modules/users/users.repository', () => ({
     findById: jest.fn(),
 }));
 
+// Scan / Track Action Parity Slice 2 — driver confirm-delivery
+// visibility may consult `deliveryRunsRepository.findCurrentRunByDriverAccount`
+// via `loadDriverConfirmDeliveryRunGate`. The helper short-circuits
+// before the repo read for any non-confirm shape (admin/operations
+// actor, non-OFD status, non-holder-self driver, etc.), so most
+// detail-view requests never touch this mock. The driver-OFD-self
+// shape is the only path that actually reads it. `endRunIfNotEnded`
+// is mocked too so the visibility path can be asserted read-only.
+jest.mock('../src/modules/delivery_runs/delivery_runs.repository', () => ({
+    findCurrentRunByDriverAccount: jest.fn(),
+    endRunIfNotEnded: jest.fn(),
+}));
+
 const shipmentsRoutes = require('../src/modules/shipments/shipments.routes');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
 const shipmentPackagesRepository = require('../src/modules/shipment_packages/shipment_packages.repository');
@@ -59,6 +88,7 @@ const destinationsRepository = require('../src/modules/destinations/destinations
 const accountsRepository = require('../src/modules/accounts/accounts.repository');
 const partnersService = require('../src/modules/partners/partners.service');
 const usersRepository = require('../src/modules/users/users.repository');
+const deliveryRunsRepository = require('../src/modules/delivery_runs/delivery_runs.repository');
 
 function buildApp() {
     const app = express();
@@ -79,6 +109,38 @@ function setAccountAAdminContext() {
         userRoles: [],
     };
 }
+
+// Scan / Track Action Parity Slice 2 — default live-run mock for the
+// driver confirm-delivery visibility gate. Most detail-view tests do
+// not exercise the driver branch but the controller still hits the
+// run repo on every request via `loadDriverConfirmDeliveryRunGate`.
+// A live default keeps non-driver tests unchanged; tests that
+// exercise the missing/expired branch override the mock per-test.
+function buildLiveDeliveryRun() {
+    return {
+        _id: '507f1f77bcf86cd799439701',
+        account_id: ACCOUNT_A,
+        driver_user_id: '507f1f77bcf86cd799439011',
+        started_at: new Date('2026-05-09T08:00:00Z'),
+        expires_at: new Date('2099-12-31T20:00:00Z'),
+        ended_at: null,
+    };
+}
+
+function buildExpiredDeliveryRun() {
+    return {
+        _id: '507f1f77bcf86cd799439702',
+        account_id: ACCOUNT_A,
+        driver_user_id: '507f1f77bcf86cd799439011',
+        started_at: new Date('2020-01-01T00:00:00Z'),
+        expires_at: new Date('2020-01-01T12:00:00Z'),
+        ended_at: null,
+    };
+}
+
+beforeEach(() => {
+    deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveDeliveryRun());
+});
 
 function buildHandoverShipment() {
     return {
@@ -138,6 +200,8 @@ describe('GET /shipments/:id/view — real resolver next_action integration', ()
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-handover`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
         expect(response.body.data.available_actions).toBeUndefined();
     });
@@ -205,6 +269,8 @@ describe('GET /shipments/:id/view — post-pickup logistics A with B pending hop
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-account`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 });
@@ -269,6 +335,8 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-partner`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -297,6 +365,8 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-partner`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -335,6 +405,8 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -355,6 +427,8 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -562,6 +636,8 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -583,6 +659,8 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -605,6 +683,8 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -643,6 +723,8 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -689,6 +771,8 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -793,6 +877,8 @@ describe('GET /shipments/:id/view — pickup_location ready_for_pickup (Ready fo
             endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-collection`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 });
@@ -1106,6 +1192,8 @@ describe('GET /shipments/:id/view — confirm_delivery (own-network to_address)'
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
         expect(response.body.data.available_actions).toBeUndefined();
     });
@@ -1134,6 +1222,8 @@ describe('GET /shipments/:id/view — confirm_delivery (own-network to_address)'
             endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -1174,6 +1264,137 @@ describe('GET /shipments/:id/view — confirm_delivery (own-network to_address)'
 
         expect(response.status).toBe(200);
         expect(response.body.data.next_action?.key).not.toBe('confirm_delivery');
+    });
+
+    // Scan / Track Action Parity Slice 2 (corrected) — driver
+    // confirm-delivery visibility is run-aware, but the descriptor is
+    // still emitted with `enabled: false` and a backend-supplied
+    // `disabled_reason` when the only blocker is a missing or expired
+    // delivery run. Admin/operations visibility is unchanged.
+    describe('Slice 2 — driver run visibility', () => {
+        it('current driver with NO active run sees a disabled confirm_delivery descriptor (key-backed reason)', async () => {
+            setAccountADriverContext();
+            shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkOutForDeliveryShipment());
+            deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(null);
+
+            const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.next_action).toEqual({
+                key: 'confirm_delivery',
+                label: 'Confirm Delivery',
+                endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
+                method: 'POST',
+                requires: [],
+                enabled: false,
+                disabled_reason: RUN_REQUIRED_REASON_EN,
+            });
+        });
+
+        it('current driver with NO active run + Accept-Language: ar emits the Arabic disabled reason (not English fallback)', async () => {
+            // Translation Ownership Law 2: the disabled reason is
+            // routed through `mapReadableMessage` and the Arabic
+            // dictionary carries an entry for the missing-run key,
+            // so `ar` requests must receive the actual Arabic copy —
+            // not the English fallback. The not-equal-to-English
+            // check guards against a regression that drops the AR
+            // entry or breaks locale threading.
+            setAccountADriverContext();
+            shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkOutForDeliveryShipment());
+            deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(null);
+
+            const response = await request(app)
+                .get(`/shipments/${SHIPMENT_ID}/view`)
+                .set('Accept-Language', 'ar');
+
+            const arRequiredReason = mapReadableMessage(
+                messageKeys.validation.shipmentConfirmDeliveryRunRequired,
+                'ar',
+            );
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.next_action.enabled).toBe(false);
+            expect(response.body.data.next_action.disabled_reason).toBe(arRequiredReason);
+            expect(arRequiredReason).not.toBe(RUN_REQUIRED_REASON_EN);
+            expect(response.body.data.next_action.disabled_reason).not.toBe(RUN_REQUIRED_REASON_EN);
+        });
+
+        it('current driver with EXPIRED active run + Accept-Language: ar emits the Arabic expired-run reason (not English fallback)', async () => {
+            setAccountADriverContext();
+            shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkOutForDeliveryShipment());
+            deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildExpiredDeliveryRun());
+
+            const response = await request(app)
+                .get(`/shipments/${SHIPMENT_ID}/view`)
+                .set('Accept-Language', 'ar');
+
+            const arExpiredReason = mapReadableMessage(
+                messageKeys.validation.shipmentConfirmDeliveryRunExpired,
+                'ar',
+            );
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.next_action.enabled).toBe(false);
+            expect(response.body.data.next_action.disabled_reason).toBe(arExpiredReason);
+            expect(arExpiredReason).not.toBe(RUN_EXPIRED_REASON_EN);
+            expect(response.body.data.next_action.disabled_reason).not.toBe(RUN_EXPIRED_REASON_EN);
+        });
+
+        it('current driver with EXPIRED active run sees a disabled confirm_delivery descriptor with the expired-run reason (key-backed)', async () => {
+            setAccountADriverContext();
+            shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkOutForDeliveryShipment());
+            deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildExpiredDeliveryRun());
+
+            const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.next_action).toEqual({
+                key: 'confirm_delivery',
+                label: 'Confirm Delivery',
+                endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
+                method: 'POST',
+                requires: [],
+                enabled: false,
+                disabled_reason: RUN_EXPIRED_REASON_EN,
+            });
+        });
+
+        it('expired-run resolver path is read-only and does NOT lazy-end the delivery_runs row', async () => {
+            // Visibility is read-only; `endRunIfNotEnded` is owned by
+            // `ensureActiveDeliveryRun` (Start Delivery Run). The
+            // visibility helper must never mutate the row.
+            setAccountADriverContext();
+            shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkOutForDeliveryShipment());
+            deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildExpiredDeliveryRun());
+
+            await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+            expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
+        });
+
+        it('admin/operations visibility is unchanged when the driver-branch run gate is null/expired', async () => {
+            // The run gate helper only returns a non-null value for
+            // driver actors. Admin/ops should still surface
+            // Report Delivered (cascade rank 4) regardless of the run
+            // repo state.
+            setAccountAAdminContext();
+            shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkOutForDeliveryShipment());
+            deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildExpiredDeliveryRun());
+
+            const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.next_action?.key).toBe('report_delivered');
+        });
+
+        it('admin/operations request never queries the delivery-run repo (gate skipped for non-driver)', async () => {
+            setAccountAAdminContext();
+            shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkOutForDeliveryShipment());
+
+            await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+            expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
+        });
     });
 });
 
@@ -1272,6 +1493,8 @@ describe('GET /shipments/:id/view — confirm_collection (own-network pickup_loc
             endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-collection`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
         expect(response.body.data.available_actions).toBeUndefined();
     });
@@ -1373,6 +1596,8 @@ describe('GET /shipments/:id/view — confirm_collection (own-network pickup_loc
                 endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-collection`,
                 method: 'POST',
                 requires: [],
+                enabled: true,
+                disabled_reason: null,
             });
         });
 
@@ -1507,6 +1732,8 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-location`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
         expect(response.body.data.available_actions).toBeUndefined();
     });
@@ -1534,6 +1761,8 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-location`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 

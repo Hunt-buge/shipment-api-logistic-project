@@ -91,6 +91,8 @@ describe('resolveShipmentNextAction — report_handover cascade', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-handover`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 

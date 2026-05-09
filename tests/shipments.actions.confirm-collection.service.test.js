@@ -123,6 +123,8 @@ describe('resolveShipmentNextAction — confirm_collection cascade', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-collection`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 

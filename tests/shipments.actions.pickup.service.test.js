@@ -76,6 +76,8 @@ describe('resolveShipmentNextAction — Phase 1 (pickup-only)', () => {
             requires: [
                 { key: 'driver_user_id', type: 'driver_select', label: 'Picked up by', required: true },
             ],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -107,6 +109,8 @@ describe('resolveShipmentNextAction — Phase 1 (pickup-only)', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/pickup`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 

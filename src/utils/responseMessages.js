@@ -47,6 +47,15 @@ const arMessages = {
     'shipment.city.origin_unavailable': 'المدينة الأصلية غير متاحة',
     'shipment.city.destination_unavailable': 'مدينة الوجهة غير متاحة',
 
+    // Scan / Track Action Parity Slice 2 (corrected) — disabled
+    // `confirm_delivery` reasons. The same keys back the
+    // `performConfirmDeliveryAction` orchestrator's
+    // `_run_required` / `_run_expired` errors, so the disabled
+    // descriptor copy and the POST-rejection copy share one Arabic
+    // entry per key (Translation Ownership Law 2).
+    'validation.shipment_confirm_delivery_run_required': 'يجب بدء جولة التوصيل لتأكيد التسليم',
+    'validation.shipment_confirm_delivery_run_expired': 'انتهت صلاحية جولة التوصيل؛ ابدأ جولة جديدة قبل تأكيد التسليم',
+
 };
 
 function mapReadableMessage(key, locale) {

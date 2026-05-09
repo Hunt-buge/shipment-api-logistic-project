@@ -20,6 +20,8 @@ const { generateCode128Svg } = require('./label/helpers/barcode');
 const { generateQrCodeSvg } = require('./label/helpers/qrcode');
 const { buildShipmentLabelHtml } = require('./label/builders/buildShipmentLabelHtml');
 const { renderShipmentLabel } = require('./label/renderers/renderShipmentLabel');
+const { mapReadableMessage } = require('../../utils/responseMessages');
+const messageKeys = require('../../config/messageKeys.shared.json');
 const labelStorageAdapter = require('./label/storage/labelStorageAdapter');
 const partnersService = require('../partners/partners.service');
 const { projectShipment } = require('./shipment_events.projection');
@@ -2388,6 +2390,7 @@ function resolveScannerConfirmDeliveryAction(result, context) {
     const user = context.user;
     const userRoles = context.userRoles;
     const activeMembership = context.activeMembership;
+    const confirmDeliveryDriverRunGate = context.confirmDeliveryDriverRunGate;
 
     if (activeMembership?.role !== 'driver') return null;
     if (!hasAccountStanding(shipment, account._id)) return null;
@@ -2399,15 +2402,44 @@ function resolveScannerConfirmDeliveryAction(result, context) {
         : null;
     if (!holderUserId || holderUserId !== String(user.user_id)) return null;
 
+    // Scan / Track Action Parity Slice 2 (corrected) — driver
+    // visibility for `confirm_delivery` is run-aware, but the
+    // descriptor is still emitted when the only blocker is the
+    // delivery run. The controller pre-fetches the gate via
+    // `loadDriverConfirmDeliveryRunGate` and threads it through the
+    // resolver context; missing/expired runs produce a disabled
+    // descriptor (`enabled: false`, gate-supplied `disabled_reason`)
+    // so mobile can render Confirm Delivery as visibly disabled with
+    // backend-provided copy. The orchestrator
+    // (`performConfirmDeliveryAction`) is still the sole authority
+    // on submit and re-checks the run with distinct
+    // `_run_required` / `_run_expired` errors.
+    //
+    // If the gate is absent (e.g., a unit-level resolver call that
+    // did not pre-fetch), the safe default is to suppress — there is
+    // nothing to render disabled because we cannot prove the run is
+    // the only blocker.
+    if (!confirmDeliveryDriverRunGate) return null;
+
     const shipmentId = shipment._id ? String(shipment._id) : null;
     if (!shipmentId) return null;
 
-    return {
+    const baseDescriptor = {
         key: 'confirm_delivery',
         label: 'Confirm Delivery',
         screen: 'confirm',
         method: 'POST',
         endpoint: `/shipments/${shipmentId}/actions/confirm-delivery`,
+    };
+
+    if (confirmDeliveryDriverRunGate.live === true) {
+        return { ...baseDescriptor, enabled: true, disabled_reason: null };
+    }
+
+    return {
+        ...baseDescriptor,
+        enabled: false,
+        disabled_reason: confirmDeliveryDriverRunGate.disabled_reason || null,
     };
 }
 
@@ -2469,7 +2501,30 @@ function resolveScannerTransferToLocationAction(result, context) {
 // `current_holder.account_id` alone never grants action eligibility — the
 // standing check above is the only authority source. Terminal / non-pickup
 // states return null.
-function resolveShipmentNextAction({ shipment, account, user, userRoles, activeMembership } = {}) {
+function resolveShipmentNextAction(args = {}) {
+    // Scan / Track Action Parity Slice 2 (corrected) — every emitted
+    // descriptor is normalized through `withAvailabilityDefaults` so
+    // the wire shape always carries `enabled` and `disabled_reason`.
+    // Per-action resolvers may opt in to the disabled variant
+    // (currently: driver-branch `confirm_delivery` when the only
+    // blocker is a missing or expired delivery run); for every other
+    // descriptor the wrapper supplies the actionable defaults
+    // (`enabled: true`, `disabled_reason: null`).
+    return withAvailabilityDefaults(_resolveShipmentNextAction(args));
+}
+
+function _resolveShipmentNextAction({
+    shipment,
+    account,
+    user,
+    userRoles,
+    activeMembership,
+    // Scan / Track Action Parity Slice 2 — pre-fetched read-only run
+    // gate for the driver-branch confirm-delivery visibility rule.
+    // Computed by the controller via `loadDriverConfirmDeliveryRunGate`
+    // when `activeMembership.role === 'driver'`; otherwise undefined.
+    confirmDeliveryDriverRunGate,
+} = {}) {
     if (!shipment || !account || !account._id) return null;
     if (!hasAccountStanding(shipment, account._id)) return null;
 
@@ -2642,6 +2697,10 @@ function resolveShipmentNextAction({ shipment, account, user, userRoles, activeM
         userRoles,
         role,
         shipmentId,
+        // Scan / Track Action Parity Slice 2 — driver-branch run gate
+        // pre-fetched by the controller. Admin/operations branch
+        // ignores it.
+        confirmDeliveryDriverRunGate,
     });
     if (confirmDelivery) return confirmDelivery;
 
@@ -3474,7 +3533,14 @@ function isConfirmDeliveryEligible(shipment, accountId) {
     return true;
 }
 
-function resolveConfirmDeliveryNextAction({ shipment, account, user, role, shipmentId }) {
+function resolveConfirmDeliveryNextAction({
+    shipment,
+    account,
+    user,
+    role,
+    shipmentId,
+    confirmDeliveryDriverRunGate,
+}) {
     if (!isConfirmDeliveryEligible(shipment, account._id)) return null;
 
     const endpoint = `/shipments/${shipmentId}/actions/confirm-delivery`;
@@ -3500,12 +3566,44 @@ function resolveConfirmDeliveryNextAction({ shipment, account, user, role, shipm
             ? String(shipment.current_holder.user_id)
             : null;
         if (!holderUserId || holderUserId !== String(user.user_id)) return null;
-        return {
+
+        // Scan / Track Action Parity Slice 2 (corrected) — driver
+        // visibility for `confirm_delivery` is run-aware, but the
+        // descriptor is still emitted when the only blocker is the
+        // delivery run. The controller pre-fetches the gate via
+        // `loadDriverConfirmDeliveryRunGate`; the gate's cheap-check
+        // skip set (status, eligibility, holder, role) ensures we
+        // only see a non-null gate when every other precondition
+        // already holds.
+        //
+        //   - gate absent (legacy unit call, or any other unrelated
+        //     blocker — wrong holder, wrong account, terminal status)
+        //     ⇒ emit no descriptor.
+        //   - gate.live === true                                  ⇒ enabled descriptor.
+        //   - gate.live === false (missing or expired)            ⇒ disabled descriptor with the
+        //     gate-supplied `disabled_reason`. Mobile renders this
+        //     verbatim; the orchestrator
+        //     (`performConfirmDeliveryAction`) is still the sole
+        //     authority on submit and emits the distinct
+        //     `_run_required` / `_run_expired` errors.
+        if (!confirmDeliveryDriverRunGate) return null;
+
+        const baseDescriptor = {
             key: 'confirm_delivery',
             label: 'Confirm Delivery',
             endpoint,
             method: 'POST',
             requires: [],
+        };
+
+        if (confirmDeliveryDriverRunGate.live === true) {
+            return { ...baseDescriptor, enabled: true, disabled_reason: null };
+        }
+
+        return {
+            ...baseDescriptor,
+            enabled: false,
+            disabled_reason: confirmDeliveryDriverRunGate.disabled_reason || null,
         };
     }
 
@@ -4908,6 +5006,180 @@ function isStartDeliveryRunShipmentEligible(shipment, accountId, driverUserId) {
 // filter so a competing caller that already ended the row produces a
 // no-op. `MAX_ENSURE_RUN_RETRIES` is generous — realistic concurrency
 // on a single (account, driver) pair never collides more than twice.
+// Scan / Track Action Parity Slice 2 (corrected) — every emitted
+// next-action descriptor (detail and scanner) carries `enabled` and
+// `disabled_reason`. The wrapper applies actionable defaults to any
+// descriptor that does not already opt in to a disabled variant.
+//
+// `enabled === true` ⇔ submission is expected to succeed for this
+// actor on this shipment given backend authority. The orchestrator
+// remains the sole authority and re-checks every condition on POST.
+// `enabled === false` is reserved for narrow shapes where every
+// resolver precondition holds except for one user-recoverable gate
+// (today: driver `confirm_delivery` with a missing or expired
+// delivery run). Mobile renders the descriptor verbatim and never
+// re-derives availability from status / holder / run / account.
+function withAvailabilityDefaults(descriptor) {
+    if (!descriptor) return null;
+    return {
+        ...descriptor,
+        enabled: descriptor.enabled !== undefined ? descriptor.enabled : true,
+        disabled_reason: descriptor.disabled_reason !== undefined
+            ? descriptor.disabled_reason
+            : null,
+    };
+}
+
+// Backend-owned copy for the disabled `confirm_delivery` descriptor
+// emitted by Scan / Track Action Parity Slice 2 (corrected) is
+// localized through the shared message-key dictionary, not held as
+// service-local English constants. The two run-gate reasons reuse
+// existing dictionary entries so the disabled descriptor speaks with
+// one voice and Translation Ownership Law 2 holds:
+//
+//   `messageKeys.validation.shipmentConfirmDeliveryRunRequired` →
+//     `validation.shipment_confirm_delivery_run_required`
+//   `messageKeys.validation.shipmentConfirmDeliveryRunExpired` →
+//     `validation.shipment_confirm_delivery_run_expired`
+//
+// Both keys also back the `performConfirmDeliveryAction` orchestrator
+// errors, so the disabled-descriptor copy and the POST-rejection copy
+// stay in sync by construction.
+
+// Pure liveness check shared by every read surface that decides
+// whether a `delivery_runs` row counts as the driver's active run:
+// workspace endpoint, Scan / Track confirm-delivery visibility gate,
+// and `ensureActiveDeliveryRun`. Live ⇔ row exists, has a stamped
+// `expires_at`, and that timestamp is strictly in the future. The
+// helper performs no I/O and never mutates the row.
+function isLiveDeliveryRun(run, now) {
+    if (!run) return false;
+    if (!run.expires_at) return false;
+    const cutoff = now instanceof Date ? now : new Date();
+    const expiresAt = run.expires_at instanceof Date
+        ? run.expires_at
+        : new Date(run.expires_at);
+    if (Number.isNaN(expiresAt.getTime())) return false;
+    return expiresAt.getTime() > cutoff.getTime();
+}
+
+// Read-only confirm-delivery driver run gate used by the Scan / Track
+// Action Parity Slice 2 visibility rule (see
+// `docs/architecture/scan-track-action-parity-implementation-plan.md`
+// § 4 — Slice 2). The gate is consulted by:
+//   - `resolveScannerConfirmDeliveryAction` via `context.confirmDeliveryDriverRunGate`;
+//   - `resolveConfirmDeliveryNextAction` driver branch via the
+//     same key threaded through `resolveShipmentNextAction`.
+// It is computed once per request by the controllers (passing the
+// fetched shipment) and threaded through resolver context so the
+// resolvers stay synchronous and pure.
+//
+// Returns:
+//   - `null` when the request shape cannot produce a driver
+//     `confirm_delivery` descriptor. In that case the helper does
+//     **not** read `deliveryRunsRepository`. The cheap-check skip set:
+//       * actor is not a driver;
+//       * shipment is missing or `current_status !== 'out_for_delivery'`;
+//       * shipment fails `isConfirmDeliveryEligible`
+//         (delivery_type, current-control, route shape);
+//       * `current_holder.user_id` does not match the authenticated
+//         user (driver branch holder-self requirement);
+//       * authenticated user does not have an active driver role on
+//         the active account.
+//     This is the Slice 2 fix: unrelated scanner/detail flows
+//     (pickup, transfer-to-location, take-over-delivery,
+//     origin-last-mile-handoff, admin/ops detail, non-OFD detail)
+//     never depend on a delivery-run read.
+//   - `{ live: true, missing: false, expired: false, run_id }` when a
+//     live (non-expired, non-ended) run exists.
+//   - `{ live: false, missing: true,  expired: false }` when no
+//     non-ended row exists.
+//   - `{ live: false, missing: false, expired: true  }` when the
+//     non-ended row's `expires_at <= now`.
+//
+// Strict invariants:
+//   - This helper MUST NOT call `endRunIfNotEnded` or any other
+//     mutator. Lazy ending of expired rows is owned by
+//     `ensureActiveDeliveryRun` (Start Delivery Run).
+//   - This helper MUST NOT throw on a missing/expired row. The shape
+//     above is the wire contract for visibility callers.
+//   - This helper MUST NOT widen visibility: a missing or expired row
+//     produces a non-live verdict. The orchestrator
+//     (`performConfirmDeliveryAction`) re-checks the run on submit
+//     and is the sole authority for the distinct
+//     `shipment_confirm_delivery_run_required` /
+//     `shipment_confirm_delivery_run_expired` errors.
+async function loadDriverConfirmDeliveryRunGate({
+    account,
+    user,
+    activeMembership,
+    userRoles,
+    shipment,
+    now,
+    locale,
+} = {}) {
+    // Cheap actor checks. Admin/operations and unauthenticated callers
+    // never see driver `confirm_delivery`; skip the repo read.
+    if (!activeMembership || activeMembership.role !== 'driver') return null;
+    if (!account || !account._id) return null;
+    if (!user || !user.user_id) return null;
+
+    // Cheap shape checks. The gate only matters when the resolver could
+    // emit driver `confirm_delivery`; mirror its preconditions exactly
+    // so we never read the run repo for shapes the resolver would
+    // reject anyway.
+    if (!shipment) return null;
+    if (shipment.current_status !== 'out_for_delivery') return null;
+    if (!isConfirmDeliveryEligible(shipment, account._id)) return null;
+
+    const holderUserId = shipment.current_holder?.user_id
+        ? String(shipment.current_holder.user_id)
+        : null;
+    if (!holderUserId || holderUserId !== String(user.user_id)) return null;
+
+    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) {
+        return null;
+    }
+
+    // Only after every cheap check passes do we touch the
+    // delivery_runs repository. The read is a single
+    // `findCurrentRunByDriverAccount` call — no mutator, no lazy end.
+    const cutoff = now instanceof Date ? now : new Date();
+    const run = await deliveryRunsRepository.findCurrentRunByDriverAccount({
+        account_id: String(account._id),
+        driver_user_id: String(user.user_id),
+    });
+
+    if (!run) {
+        return {
+            live: false,
+            missing: true,
+            expired: false,
+            disabled_reason: mapReadableMessage(
+                messageKeys.validation.shipmentConfirmDeliveryRunRequired,
+                locale,
+            ),
+        };
+    }
+    if (!isLiveDeliveryRun(run, cutoff)) {
+        return {
+            live: false,
+            missing: false,
+            expired: true,
+            disabled_reason: mapReadableMessage(
+                messageKeys.validation.shipmentConfirmDeliveryRunExpired,
+                locale,
+            ),
+        };
+    }
+    return {
+        live: true,
+        missing: false,
+        expired: false,
+        run_id: run._id ? String(run._id) : null,
+    };
+}
+
 const MAX_ENSURE_RUN_RETRIES = 5;
 async function ensureActiveDeliveryRun({ account, user, now }) {
     const accountId = String(account._id);
@@ -4920,7 +5192,7 @@ async function ensureActiveDeliveryRun({ account, user, now }) {
             driver_user_id: driverUserId,
         });
 
-        if (existing && existing.expires_at && existing.expires_at > cutoff) {
+        if (isLiveDeliveryRun(existing, cutoff)) {
             // Live active run — reuse.
             return { run: existing, created: false };
         }
@@ -5299,19 +5571,19 @@ async function getDriverWorkspace(context = {}) {
 
     // Active-run lookup mirrors the confirm-delivery gate exactly:
     // the repository returns the current non-ended row regardless of
-    // expiry; the read endpoint then applies the `expires_at > now`
-    // check itself. This endpoint MUST NOT lazy-end an expired row —
+    // expiry; this read surface then applies the `expires_at > now`
+    // check itself via `isLiveDeliveryRun`. The same helper is used by
+    // the Scan / Track Action Parity Slice 2 confirm-delivery
+    // visibility gate (`loadDriverConfirmDeliveryRunGate`) so all
+    // three read surfaces (workspace, scanner, detail) compute live
+    // identically. This endpoint MUST NOT lazy-end an expired row —
     // Start Delivery Run owns that transition.
     const now = new Date();
     const currentRun = await deliveryRunsRepository.findCurrentRunByDriverAccount({
         account_id: accountIdStr,
         driver_user_id: driverUserIdStr,
     });
-    const isLiveActiveRun = Boolean(
-        currentRun
-        && currentRun.expires_at
-        && currentRun.expires_at > now
-    );
+    const isLiveActiveRun = isLiveDeliveryRun(currentRun, now);
     const activeRun = isLiveActiveRun ? formatDeliveryRunEnvelope(currentRun) : null;
 
     const heldShipments = await shipmentsRepository.listDriverWorkspaceShipments({
@@ -6191,6 +6463,7 @@ module.exports = {
     resolveScannerAction,
     recordShipmentEvent,
     resolveShipmentNextAction,
+    loadDriverConfirmDeliveryRunGate,
     performPickupAction,
     performTransferToAccountAction,
     performReceiveFromAccountAction,

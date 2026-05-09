@@ -229,29 +229,53 @@ must either apply an explicit route responsibility cleanup/supersede rule or
 stop with a product-approved error. Do not make the current holder depend on a
 downstream account just to start delivery.
 
-Scanner/detail guidance for a held delivery parcel that is still `in_transit`:
+Visibility guidance for a held delivery parcel that is still `in_transit`
+or whose driver has no live (non-expired) delivery run differs by surface:
 
-```text
-Disabled action: Confirm Delivery
-Helper copy: You must start delivery run to confirm
-```
+- **Workspace card (Track list row)** — the workspace `task` is the
+  list-row affordance that renders a disabled `Deliver` chip plus the
+  helper copy `You must start delivery run to confirm`. The chip lives
+  on the list row and explains why the parcel is in custody but not
+  yet confirmable.
+- **Scanner-result envelope and detail-view `next_action`** — when a
+  driver is the current holder of an OFD to-address shipment under the
+  current controlling account but has no live (non-expired) delivery
+  run, both surfaces emit a `confirm_delivery` descriptor with
+  `enabled: false` and a backend-owned `disabled_reason` resolved via
+  `mapReadableMessage`:
+  - missing run → `messageKeys.validation.shipmentConfirmDeliveryRunRequired`;
+  - expired run → `messageKeys.validation.shipmentConfirmDeliveryRunExpired`.
+  These are the same keys the `performConfirmDeliveryAction`
+  orchestrator uses for its `_run_required` / `_run_expired` errors,
+  so the disabled-descriptor copy and the POST-rejection copy share
+  one dictionary entry per locale. Mobile renders these fields
+  verbatim — never re-derives availability from status / holder / run
+  / account. For any other blocker (wrong holder, wrong account,
+  terminal status, ineligible delivery_type, partner/route-chain shape
+  mismatch, non-driver actor) both surfaces emit **no descriptor** at
+  all. The orchestrator remains the sole authority on submit and
+  re-checks the run. See
+  [`scan-track-action-parity-implementation-plan.md`](scan-track-action-parity-implementation-plan.md)
+  § 4 — Slice 2 for the full descriptor contract.
 
-The route-level Start Delivery Run button is the thing that enables Confirm
-Delivery later by moving eligible held delivery parcels to `out_for_delivery`.
+The route-level Start Delivery Run button is what changes the resolver-
+visible state by moving eligible held delivery parcels to
+`out_for_delivery` and creating the live run row. The exact close/end-run
+behavior must be designed before implementation. The default product rule
+is that an active run remains active until the driver ends it or the run
+expires. A shipment must not be confirmable solely because its status is
+`out_for_delivery`; the authenticated driver must also have a non-expired
+active run in the active account and hold the shipment.
 
-Scanner/detail guidance for a held delivery parcel when the driver has no
-active run must fail closed:
-
-```text
-Disabled action: Confirm Delivery
-Helper copy: You must start delivery run to confirm
-```
-
-The exact close/end-run behavior must be designed before implementation. The
-default product rule is that an active run remains active until the driver ends
-it or the run expires. A shipment must not be confirmable solely because its
-status is `out_for_delivery`; the authenticated driver must also have a
-non-expired active run in the active account and hold the shipment.
+The visibility resolvers (`resolveScannerConfirmDeliveryAction` and
+`resolveConfirmDeliveryNextAction` driver branch) consult the run gate as
+**read-only**: they query the current `delivery_runs` row but never call
+`endRunIfNotEnded` and never mutate state. Lazy-ending an expired row is
+owned exclusively by `ensureActiveDeliveryRun` (Start Delivery Run).
+`performConfirmDeliveryAction` remains the sole authority on submit and
+re-checks the run, returning the existing distinct
+`shipment_confirm_delivery_run_required` (no row) and
+`shipment_confirm_delivery_run_expired` (`expires_at <= now`) errors.
 
 ### 4.3 Future per-shipment delivery start
 

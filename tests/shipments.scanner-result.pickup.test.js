@@ -50,8 +50,27 @@ jest.mock('../src/modules/shipments/shipments.service', () => {
     };
 });
 
+// Scan / Track Action Parity Slice 2 — `loadDriverConfirmDeliveryRunGate`
+// short-circuits to `null` for any request shape that cannot produce
+// driver `confirm_delivery` (here: status === 'created' and the
+// scanner emits a pickup descriptor). Pickup must therefore not depend
+// on `deliveryRunsRepository.findCurrentRunByDriverAccount`.
+//
+// The mock implementation throws if anyone calls it. If the cheap
+// shape-check in the gate helper regresses, the throw bubbles up and
+// the test fails — proving the insulation invariant.
+jest.mock('../src/modules/delivery_runs/delivery_runs.repository', () => ({
+    findCurrentRunByDriverAccount: jest.fn(() => {
+        throw new Error('delivery_runs repo must not be called for pickup-shape scanner requests');
+    }),
+    endRunIfNotEnded: jest.fn(() => {
+        throw new Error('endRunIfNotEnded must not be called by visibility paths');
+    }),
+}));
+
 const shipmentsRoutes = require('../src/modules/shipments/shipments.routes');
 const shipmentsService = require('../src/modules/shipments/shipments.service');
+const deliveryRunsRepository = require('../src/modules/delivery_runs/delivery_runs.repository');
 
 function buildApp() {
     const app = express();
@@ -219,6 +238,23 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — pickup acti
         expect(serialized).not.toMatch(/dispatch-to-driver/);
         expect(serialized).not.toMatch(/deliver-to-recipient/);
         expect(serialized).not.toMatch(/shipment\.pickup_from_sender/);
+    });
+
+    // Scan / Track Action Parity Slice 2 (insulation) — pickup is a
+    // `created`-status scanner shape; the driver `confirm_delivery`
+    // gate must short-circuit before any delivery-run read. The mock
+    // throws on call (see `jest.mock` at the top of the file); this
+    // assertion makes the invariant explicit alongside the throw-on-
+    // call guard.
+    it('does NOT call the delivery-run repository (gate short-circuits on non-OFD shape)', async () => {
+        setActiveDriverContext();
+        setupTrackingFetch();
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
+        expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
     });
 });
 

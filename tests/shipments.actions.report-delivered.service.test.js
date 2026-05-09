@@ -86,6 +86,8 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -564,6 +566,8 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
                 endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
                 method: 'POST',
                 requires: [],
+                enabled: true,
+                disabled_reason: null,
             });
         });
 
@@ -590,6 +594,8 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
                 endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
                 method: 'POST',
                 requires: [],
+                enabled: true,
+                disabled_reason: null,
             });
         });
 
@@ -985,6 +991,8 @@ describe('resolveShipmentNextAction — Slice 3 current-controller report_delive
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 

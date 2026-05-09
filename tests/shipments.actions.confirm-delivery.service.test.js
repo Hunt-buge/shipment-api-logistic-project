@@ -93,6 +93,16 @@ function driverContext(accountId, userId = DRIVER_USER_ID, controllingAccountId 
             },
         ],
         activeMembership: { role: 'driver' },
+        // Scan / Track Action Parity Slice 2 — driver visibility for
+        // confirm_delivery now requires a live (non-expired) delivery
+        // run. Unit-level resolver tests in this file pin
+        // post-dispatch shapes; pass a live gate by default so the
+        // existing driver assertions still surface the confirm_delivery
+        // descriptor. Tests that exercise no-run / expired-run live in
+        // tests/shipments.scanner-result.slice-4.test.js,
+        // tests/shipments.detail-view.next-action.integration.test.js,
+        // and tests/shipments.scan-track-action-parity.contract.test.js.
+        confirmDeliveryDriverRunGate: { live: true, missing: false, expired: false, run_id: 'run-stub' },
     };
 }
 
@@ -147,6 +157,8 @@ describe('resolveShipmentNextAction — confirm_delivery cascade', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -170,6 +182,8 @@ describe('resolveShipmentNextAction — confirm_delivery cascade', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 

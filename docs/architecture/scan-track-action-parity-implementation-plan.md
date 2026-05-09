@@ -160,19 +160,25 @@ include `requires`, mobile clients reject scanner-result envelopes
 returned by the upgraded backend. This is the documented consumer step;
 it is not a bug to be patched on the backend.
 
-### Slice 2 — Backend Active-Run Visibility Alignment
+### Slice 2 — Backend Active-Run Visibility Alignment (implemented; corrected)
 
 **Repo:** `shanoo-api`
 
-**Goal:** stop showing driver `confirm_delivery` as actionable when the run gate
-will reject at submit time.
+**Goal:** when the only blocker to driver `confirm_delivery` is a missing or
+expired delivery run, emit a backend-owned **disabled descriptor** so mobile
+can render Confirm Delivery as visibly disabled with backend-supplied copy.
+For any other blocker, emit no descriptor. The orchestrator
+(`performConfirmDeliveryAction`) remains the sole authority on submit and
+re-checks the run gate.
 
 **Files:**
 
 - `src/modules/shipments/shipments.service.js`
-- `docs/architecture/shipment-lifecycle-architecture.md`
-- delivery-run repository usage only if needed for resolver visibility
-- scanner/detail/workspace tests
+- `src/modules/shipments/shipments.controller.js`
+- `docs/architecture/delivery-run-lifecycle-correction-plan.md`
+- `docs/architecture/delivery-run-lifecycle-correction-slices.md`
+- delivery-run repository usage only for read-only resolver visibility
+- scanner / detail / workspace / contract tests
 
 **Work:**
 
@@ -188,9 +194,13 @@ will reject at submit time.
 4. Preserve admin/ops confirm-delivery behavior unless product explicitly
    decides otherwise.
 5. Do not lazy-end expired runs from resolver paths. Visibility reads only.
-6. Update `shipment-lifecycle-architecture.md` in the same commit so the
+6. Update the delivery-run correction docs in the same commit so the
    confirm-delivery resolver visibility rule and scanner pre-flight semantics
-   match the new run-aware behavior.
+   match the new run-aware behavior. The canonical
+   `shipment-lifecycle-architecture.md` doc is intentionally **not** updated
+   in this slice — delivery-run lifecycle truth is still being prepared in
+   the delivery-run correction docs and will be folded in by Slice 8 of the
+   delivery-run correction plan.
 
 **Tests:**
 
@@ -204,8 +214,128 @@ will reject at submit time.
 
 1. Scan no longer over-promises Confirm Delivery without a run.
 2. Track, Scan, and direct POST remain defense-in-depth aligned.
-3. The canonical lifecycle architecture doc reflects the run-aware visibility
-   rule.
+3. The delivery-run correction docs reflect the run-aware visibility rule.
+
+**Descriptor contract (corrected):** every emitted next-action descriptor on
+the wire — scanner `action` and detail `next_action` — carries the same
+availability fields:
+
+```json
+{
+  "key": "confirm_delivery",
+  "label": "Confirm Delivery",
+  "endpoint": "/shipments/<id>/actions/confirm-delivery",
+  "method": "POST",
+  "requires": [],
+  "enabled": true,
+  "disabled_reason": null
+}
+```
+
+- `enabled` and `disabled_reason` are **backend-owned**. Mobile renders them
+  verbatim and never re-derives availability from status / holder / run /
+  account.
+- For actions that are actionable today, the backend returns
+  `enabled: true, disabled_reason: null`.
+- For driver `confirm_delivery` where every other resolver precondition
+  passes but the delivery run is missing or expired, the backend returns
+  `enabled: false` with a backend-supplied `disabled_reason` resolved via
+  `mapReadableMessage` against the existing dictionary keys:
+  - missing run → `messageKeys.validation.shipmentConfirmDeliveryRunRequired`;
+  - expired run → `messageKeys.validation.shipmentConfirmDeliveryRunExpired`.
+  Both keys also back the `performConfirmDeliveryAction` orchestrator
+  errors, so the disabled-descriptor copy stays in sync with the
+  POST-rejection copy by construction. Locale is threaded from the
+  controllers via `resolveLocale(req)` and consumed by the gate
+  helper so Arabic requests receive Arabic copy in the same call.
+- For any other blocker (wrong holder, wrong account, terminal status,
+  ineligible delivery_type, route-chain shape mismatch, non-driver actor)
+  the resolver emits **no descriptor** — there is nothing to render
+  disabled because the run is not the only blocker.
+
+**Implementation outcome (landed on
+`feature/scan-track-action-parity-slice-2-run-visibility`):**
+
+- Added `isLiveDeliveryRun(run, now)` (pure helper; no I/O) and
+  `loadDriverConfirmDeliveryRunGate({ account, user, activeMembership, userRoles, shipment, now })`
+  (async, read-only) in `shipments.service.js`. The helper short-circuits to
+  `null` for any request shape that cannot produce a driver
+  `confirm_delivery` descriptor, **without reading the delivery-run
+  repository**. The cheap-check skip set:
+    - actor is not a driver;
+    - shipment is missing or `current_status !== 'out_for_delivery'`;
+    - shipment fails `isConfirmDeliveryEligible`;
+    - `current_holder.user_id` does not match the authenticated user;
+    - authenticated user does not have an active driver role on the
+      active account.
+  Only after every cheap check passes does the helper call
+  `deliveryRunsRepository.findCurrentRunByDriverAccount` once and
+  return one of:
+  `{ live: true, missing: false, expired: false, run_id }`,
+  `{ live: false, missing: true,  expired: false, disabled_reason }` (no
+  row), or
+  `{ live: false, missing: false, expired: true,  disabled_reason }`
+  (`expires_at <= now`). The non-live results' `disabled_reason` is
+  resolved via `mapReadableMessage` against the existing dictionary
+  keys `messageKeys.validation.shipmentConfirmDeliveryRunRequired` and
+  `…RunExpired`, using the `locale` threaded from the controller. The
+  helper never invokes `endRunIfNotEnded`. This narrowing keeps
+  unrelated scanner / detail flows (pickup, transfer-to-location,
+  take-over-delivery, origin-last-mile-handoff, admin/ops detail,
+  non-OFD detail) independent of the delivery-run repository.
+- Added a `withAvailabilityDefaults` wrapper at
+  `resolveShipmentNextAction`'s exit so every detail-view descriptor
+  carries `enabled` and `disabled_reason` (defaulting to `true` /
+  `null`). Added the same defaults to `buildScannerActionEnvelope` so
+  every scanner envelope carries the fields. Per-action resolvers may
+  opt in to the disabled variant; today only the driver branch of
+  `resolveConfirmDeliveryNextAction` and `resolveScannerConfirmDeliveryAction`
+  do, and only when the gate's `live === false`.
+- Refactored `getDriverWorkspace` and `ensureActiveDeliveryRun` to share
+  `isLiveDeliveryRun`, so workspace + Start Delivery Run + Slice 2 visibility
+  compute liveness identically.
+- Threaded `confirmDeliveryDriverRunGate` through
+  `resolveShipmentNextAction` → `resolveConfirmDeliveryNextAction` (driver
+  branch) and through `resolveScannerAction` → `resolveScannerConfirmDeliveryAction`.
+  When the gate is `null`/undefined the descriptor is suppressed
+  entirely (the gate could not prove the run is the only blocker). When
+  the gate is `live: true`, the descriptor is emitted as
+  `enabled: true, disabled_reason: null`. When the gate is
+  `live: false`, the descriptor is emitted as `enabled: false` with the
+  gate-supplied `disabled_reason`.
+- The scanner-result and detail-view controllers pre-fetch the gate via
+  `shipmentsService.loadDriverConfirmDeliveryRunGate(...)` and pass it via
+  the resolver context. Admin/operations branches ignore the gate; their
+  visibility is unchanged.
+- `performConfirmDeliveryAction` is unchanged. Direct POST still re-checks
+  the run and surfaces the existing distinct
+  `shipment_confirm_delivery_run_required` (no row) and
+  `shipment_confirm_delivery_run_expired` (`expires_at <= now`) errors.
+- New tests cover the live / no-run / expired-run cases on the scanner
+  envelope and the detail-view `next_action`, asserting the disabled
+  descriptor shape with the gate-supplied `disabled_reason`, plus the
+  `endRunIfNotEnded` non-call assertion proving visibility is read-only.
+  The contract test file at
+  `tests/shipments.scan-track-action-parity.contract.test.js` replaces the
+  three Slice 2 todos with real assertions that span scan + detail +
+  workspace, and adds a focused negative-cases describe block proving
+  the disabled descriptor only fires when the run is the sole blocker
+  (wrong holder, terminal status, ineligible delivery_type each
+  suppress the descriptor outright).
+
+**Compatibility note:** the wire shape now includes `enabled` and
+`disabled_reason` on every scanner envelope and detail `next_action`.
+Mobile parsers that strict-validate the action object (e.g.,
+`isValidScannerAction` in `shanoo-mobile/src/features/scanner/lib/scannerResult.types.ts`)
+will reject envelopes carrying these new keys until Slice 3 widens the
+allowlist to include them — same compatibility seam as Slice 1's
+`requires` field. This is documented as the consumer-step rollout and
+must not be patched on the backend by stripping the fields. Workspace
+continues to render the disabled chip via the existing
+`task.disabled_reason` mechanism (which Slice 2 left alone). The
+Track-tap path still ignores `next_action` until Slice 4 lands; once
+it does, mobile renders the disabled descriptor as the visibly
+disabled Confirm Delivery button with the backend-supplied copy.
 
 ### Slice 3 — Mobile Action Type Correction
 

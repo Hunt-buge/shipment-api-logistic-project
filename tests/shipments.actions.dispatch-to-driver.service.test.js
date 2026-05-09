@@ -230,6 +230,8 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
         expect(action.label).not.toBe('Start Delivery');
     });
@@ -265,6 +267,8 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -425,6 +429,8 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 

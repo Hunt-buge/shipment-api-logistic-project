@@ -1,15 +1,20 @@
-// Scan / Track Action Parity — Slice 0 contract lock; Slice 1 assertions live.
+// Scan / Track Action Parity — Slice 0 contract lock; Slice 1+2 assertions live.
 //
 // Slice 0 originally landed all parity laws in this file as `test.todo`
-// entries. Slice 1 (Backend Descriptor Shape Parity) replaces two of those
-// todos with real assertions:
+// entries. Slice 1 (Backend Descriptor Shape Parity) replaced the two
+// descriptor-shape todos with real assertions. Slice 2 (Backend
+// Active-Run Visibility Alignment) replaces the three confirm-delivery
+// run-gate todos:
 //
-//   - scanner action descriptor includes key, label, endpoint, method,
-//     requires (Law 6);
-//   - detail next_action descriptor uses the same action shape (Law 6).
+//   - Scan and detail both expose confirm_delivery for OFD + driver
+//     holder-self + active run (Law 1).
+//   - Scan, detail, and workspace agree confirm_delivery is not
+//     actionable without an active run (Law 7).
+//   - Scan, detail, and workspace agree confirm_delivery is not
+//     actionable with an expired run (Law 7).
 //
 // All other parity laws remain pending until the matching slice lands its
-// runtime change (Slices 2–6 in the implementation plan).
+// runtime change (Slices 3–6 in the implementation plan).
 //
 // References:
 //   - docs/architecture/scan-track-action-parity-implementation-plan.md
@@ -39,9 +44,9 @@ jest.mock('../src/middleware/requireAccountContext', () => (req, res, next) => {
 jest.mock('../src/middleware/requireAccountRoles', () => () => (_req, _res, next) => next());
 jest.mock('../src/middleware/requireOperatorAdmin', () => (_req, _res, next) => next());
 
-// Mock the two service entry points the controller calls. Keeping the rest
-// of the service real means `resolveShipmentNextAction` and
-// `resolveScannerAction` exercise their actual cascades against the
+// Mock the two read-paths the controller calls for scanner and detail.
+// Keeping the rest of the service real means `resolveShipmentNextAction`
+// and `resolveScannerAction` exercise their actual cascades against the
 // fixture, which is the point of a parity test.
 jest.mock('../src/modules/shipments/shipments.service', () => {
     const actual = jest.requireActual('../src/modules/shipments/shipments.service');
@@ -52,8 +57,28 @@ jest.mock('../src/modules/shipments/shipments.service', () => {
     };
 });
 
+// Slice 2 — workspace endpoint reads from the shipments repository
+// directly. The contract test exercises the workspace path to prove
+// Law 7 across Scan + Detail + Workspace, so we mock the repo's
+// list method here.
+jest.mock('../src/modules/shipments/shipments.repository', () => ({
+    listDriverWorkspaceShipments: jest.fn(),
+}));
+
+// Slice 2 — the controller pre-fetches the driver confirm-delivery run
+// gate via `deliveryRunsRepository.findCurrentRunByDriverAccount`. The
+// workspace endpoint reads the same repo to compute its `active_run`.
+// `endRunIfNotEnded` is mocked so we can assert visibility never
+// lazy-ends an expired row.
+jest.mock('../src/modules/delivery_runs/delivery_runs.repository', () => ({
+    findCurrentRunByDriverAccount: jest.fn(),
+    endRunIfNotEnded: jest.fn(),
+}));
+
 const shipmentsRoutes = require('../src/modules/shipments/shipments.routes');
 const shipmentsService = require('../src/modules/shipments/shipments.service');
+const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
+const deliveryRunsRepository = require('../src/modules/delivery_runs/delivery_runs.repository');
 
 function buildApp() {
     const app = express();
@@ -110,15 +135,70 @@ function buildOutForDeliveryShipment() {
         route_chain: { hops: [] },
         partner_id: null,
         pickup_location_id: null,
-        last_event_at: new Date('2026-05-06T01:00:00Z'),
-        created_at: new Date('2026-05-06T00:00:00Z'),
-        updated_at: new Date('2026-05-06T01:00:00Z'),
+        last_event_at: new Date('2026-05-09T01:00:00Z'),
+        created_at: new Date('2026-05-09T00:00:00Z'),
+        updated_at: new Date('2026-05-09T01:00:00Z'),
         current_holder: {
             holder_type: 'driver',
             user_id: DRIVER_USER_ID,
-            acquired_at: new Date('2026-05-06T01:00:00Z'),
+            acquired_at: new Date('2026-05-09T01:00:00Z'),
         },
     };
+}
+
+function buildLiveDeliveryRun() {
+    return {
+        _id: '507f1f77bcf86cd799439701',
+        account_id: ACCOUNT_A,
+        driver_user_id: DRIVER_USER_ID,
+        started_at: new Date('2026-05-09T08:00:00Z'),
+        // Far future so the run is unambiguously live regardless of
+        // when this test runs.
+        expires_at: new Date('2099-12-31T20:00:00Z'),
+        ended_at: null,
+    };
+}
+
+function buildExpiredDeliveryRun() {
+    return {
+        _id: '507f1f77bcf86cd799439702',
+        account_id: ACCOUNT_A,
+        driver_user_id: DRIVER_USER_ID,
+        started_at: new Date('2020-01-01T00:00:00Z'),
+        expires_at: new Date('2020-01-01T12:00:00Z'),
+        ended_at: null,
+    };
+}
+
+function setLiveDeliveryRun() {
+    deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveDeliveryRun());
+}
+
+function setNoDeliveryRun() {
+    deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(null);
+}
+
+function setExpiredDeliveryRun() {
+    deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildExpiredDeliveryRun());
+}
+
+function primeReadPaths(fixture) {
+    shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+        shipment: fixture,
+        packages: [],
+        holder_display_name: 'Driver Name',
+    });
+    shipmentsService.getShipmentViewById.mockResolvedValue({
+        shipment: fixture,
+        packages: [],
+        holder_display_name: 'Driver Name',
+        routing_refs: {
+            pickup_location: null,
+            partner: null,
+            route_chain_accounts: new Map(),
+        },
+    });
+    shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValue([fixture]);
 }
 
 const app = buildApp();
@@ -126,6 +206,10 @@ const app = buildApp();
 beforeEach(() => {
     mockAccountContext = null;
     jest.clearAllMocks();
+    // Slice 2 default: live run gate. Tests that exercise the
+    // missing/expired branch call `setNoDeliveryRun` /
+    // `setExpiredDeliveryRun` to override.
+    setLiveDeliveryRun();
 });
 
 describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
@@ -137,11 +221,7 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
         // authority).
         it('scanner action descriptor includes key, label, endpoint, method, requires', async () => {
             setDriverContext();
-            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
-                shipment: buildOutForDeliveryShipment(),
-                packages: [],
-                holder_display_name: 'Driver Name',
-            });
+            primeReadPaths(buildOutForDeliveryShipment());
 
             const response = await request(app).get(
                 `/shipments/by-tracking/${TRACKING_ID}/scanner-result`,
@@ -156,6 +236,8 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
                 method: 'POST',
                 endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
                 requires: [],
+                enabled: true,
+                disabled_reason: null,
             });
         });
 
@@ -166,22 +248,7 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
         // `screen` field.
         it('detail next_action descriptor uses the same action shape (key, label, endpoint, method, requires)', async () => {
             setDriverContext();
-            const fixture = buildOutForDeliveryShipment();
-            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
-                shipment: fixture,
-                packages: [],
-                holder_display_name: 'Driver Name',
-            });
-            shipmentsService.getShipmentViewById.mockResolvedValue({
-                shipment: fixture,
-                packages: [],
-                holder_display_name: 'Driver Name',
-                routing_refs: {
-                    pickup_location: null,
-                    partner: null,
-                    route_chain_accounts: new Map(),
-                },
-            });
+            primeReadPaths(buildOutForDeliveryShipment());
 
             const [scanResponse, detailResponse] = await Promise.all([
                 request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
@@ -196,13 +263,18 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
             const detailNextAction = detailResponse.body.data.next_action;
             expect(detailNextAction).not.toBeNull();
 
-            // Shared action fields are identical across the two surfaces.
+            // Shared action fields are identical across the two
+            // surfaces. Slice 2 (corrected) added `enabled` and
+            // `disabled_reason` to the wire shape; live runs produce
+            // `enabled: true, disabled_reason: null` on both surfaces.
             const sharedFields = (descriptor) => ({
                 key: descriptor.key,
                 label: descriptor.label,
                 endpoint: descriptor.endpoint,
                 method: descriptor.method,
                 requires: descriptor.requires,
+                enabled: descriptor.enabled,
+                disabled_reason: descriptor.disabled_reason,
             });
             const expectedShared = {
                 key: 'confirm_delivery',
@@ -210,6 +282,8 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
                 endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
                 method: 'POST',
                 requires: [],
+                enabled: true,
+                disabled_reason: null,
             };
             expect(sharedFields(scanAction)).toEqual(expectedShared);
             expect(sharedFields(detailNextAction)).toEqual(expectedShared);
@@ -222,22 +296,124 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
     });
 
     describe('Law 1 — same actor + same shipment + same state ⇒ same actionable outcome', () => {
-        // Slice 2 — once the resolver includes the active-run gate, this
-        // becomes a real cross-surface fixture assertion (audit Table 3
-        // C1). Today the scanner resolver omits the run gate; the Law 7
-        // todos below capture the same rule from the no-run / expired
-        // sides, so this row is the consolidated positive case.
-        test.todo('Scan and detail both expose confirm_delivery for OFD + driver holder-self + active run');
+        // Slice 2 — for the canonical confirm-delivery row in audit
+        // Table 3 C1 (OFD + driver holder-self + live run), both
+        // surfaces emit the same descriptor.
+        it('Scan and detail both expose confirm_delivery for OFD + driver holder-self + active run', async () => {
+            setDriverContext();
+            primeReadPaths(buildOutForDeliveryShipment());
+            setLiveDeliveryRun();
+
+            const [scanResponse, detailResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+            ]);
+
+            expect(scanResponse.status).toBe(200);
+            expect(scanResponse.body.data.result_type).toBe('action');
+            expect(scanResponse.body.data.action.key).toBe('confirm_delivery');
+
+            expect(detailResponse.status).toBe(200);
+            expect(detailResponse.body.data.next_action?.key).toBe('confirm_delivery');
+        });
     });
 
     describe('Law 7 — driver confirm_delivery visibility agrees with the active-run rule', () => {
-        // Slice 2 — resolver-level run check; defense-in-depth at the
-        // orchestrator stays. Audit Table 3 C2.
-        test.todo('Scan, detail, and workspace agree confirm_delivery is not actionable without an active run');
+        // Slice 2 (corrected) — Audit Table 3 C2: missing run produces
+        // a disabled `confirm_delivery` descriptor on Scan and Detail,
+        // and a disabled chip on the Workspace card. All three
+        // surfaces agree the action is currently not actionable AND
+        // surface the same reason ("must start delivery run").
+        it('Scan, detail, and workspace agree confirm_delivery is not actionable without an active run', async () => {
+            setDriverContext();
+            primeReadPaths(buildOutForDeliveryShipment());
+            setNoDeliveryRun();
 
-        // Slice 2 — same resolver-level check, expired-run branch.
-        // Audit Table 3 C3.
-        test.todo('Scan, detail, and workspace agree confirm_delivery is not actionable with an expired run');
+            const [scanResponse, detailResponse, workspaceResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+                request(app).get('/shipments/driver-workspace'),
+            ]);
+
+            // Scan: disabled action descriptor with the missing-run reason.
+            expect(scanResponse.status).toBe(200);
+            expect(scanResponse.body.data.result_type).toBe('action');
+            expect(scanResponse.body.data.action.key).toBe('confirm_delivery');
+            expect(scanResponse.body.data.action.enabled).toBe(false);
+            expect(scanResponse.body.data.action.disabled_reason).toEqual(
+                expect.stringMatching(/start delivery run/i),
+            );
+
+            // Detail: same descriptor shape, same disabled flag and reason.
+            expect(detailResponse.status).toBe(200);
+            expect(detailResponse.body.data.next_action.key).toBe('confirm_delivery');
+            expect(detailResponse.body.data.next_action.enabled).toBe(false);
+            expect(detailResponse.body.data.next_action.disabled_reason).toEqual(
+                expect.stringMatching(/start delivery run/i),
+            );
+
+            // Workspace: active_run is null; the workspace task
+            // surfaces as Deliver / disabled with the missing-run reason.
+            expect(workspaceResponse.status).toBe(200);
+            expect(workspaceResponse.body.data.active_run).toBeNull();
+            const workspaceShipment = workspaceResponse.body.data.buckets.in_custody[0];
+            expect(workspaceShipment.task).toEqual(expect.objectContaining({
+                type: 'deliver',
+                enabled: false,
+            }));
+            expect(workspaceShipment.task.disabled_reason).toEqual(
+                expect.stringMatching(/start delivery run/i),
+            );
+        });
+
+        // Slice 2 (corrected) — Audit Table 3 C3: expired run produces
+        // a disabled descriptor on Scan and Detail with the
+        // expired-run reason, while Workspace continues to use its
+        // existing missing-run copy (workspace's existing UX is
+        // intentionally not modified by this slice).
+        it('Scan, detail, and workspace agree confirm_delivery is not actionable with an expired run', async () => {
+            setDriverContext();
+            primeReadPaths(buildOutForDeliveryShipment());
+            setExpiredDeliveryRun();
+
+            const [scanResponse, detailResponse, workspaceResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+                request(app).get('/shipments/driver-workspace'),
+            ]);
+
+            // Scan: disabled action descriptor with the expired-run reason.
+            expect(scanResponse.status).toBe(200);
+            expect(scanResponse.body.data.result_type).toBe('action');
+            expect(scanResponse.body.data.action.key).toBe('confirm_delivery');
+            expect(scanResponse.body.data.action.enabled).toBe(false);
+            expect(scanResponse.body.data.action.disabled_reason).toEqual(
+                expect.stringMatching(/expired/i),
+            );
+
+            // Detail: same descriptor shape, same disabled flag and reason.
+            expect(detailResponse.status).toBe(200);
+            expect(detailResponse.body.data.next_action.key).toBe('confirm_delivery');
+            expect(detailResponse.body.data.next_action.enabled).toBe(false);
+            expect(detailResponse.body.data.next_action.disabled_reason).toEqual(
+                expect.stringMatching(/expired/i),
+            );
+
+            // Workspace: expired counts as no live run; active_run is
+            // null and the task is disabled. Workspace continues to
+            // use its existing copy.
+            expect(workspaceResponse.status).toBe(200);
+            expect(workspaceResponse.body.data.active_run).toBeNull();
+            const workspaceShipment = workspaceResponse.body.data.buckets.in_custody[0];
+            expect(workspaceShipment.task).toEqual(expect.objectContaining({
+                type: 'deliver',
+                enabled: false,
+            }));
+
+            // None of the visibility surfaces lazy-end the expired row.
+            // Lazy end is owned by `ensureActiveDeliveryRun` (Start Run).
+            expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
+        });
     });
 
     describe('Laws 4 and 5 — workspace.task is list-row only; detail uses shipment.next_action', () => {
@@ -264,5 +440,128 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
         // no client-side branching on status, holder, route, account, or
         // run state to alter action behavior.
         test.todo('no frontend eligibility inference is allowed (mobile renders backend descriptors verbatim)');
+    });
+
+    // Slice 2 (corrected) — disabled `confirm_delivery` descriptor is
+    // emitted ONLY when every other resolver precondition holds and
+    // the only blocker is the delivery-run gate. Unrelated blockers
+    // (wrong holder, wrong account, terminal status) must NOT
+    // produce a disabled descriptor — they suppress the whole action.
+    describe('Slice 2 (corrected) — disabled descriptor only fires when run is the sole blocker', () => {
+        const OTHER_DRIVER_USER_ID = '507f1f77bcf86cd799439999';
+
+        it('wrong holder (different driver, same account) does NOT receive a disabled confirm_delivery descriptor', async () => {
+            // Driver scans an OFD shipment held by a DIFFERENT driver
+            // in the same controlling account. The cascade should
+            // surface `take_over_delivery` (scanner) /
+            // `null` (detail driver branch) — never a disabled
+            // confirm_delivery, because the blocker is the holder
+            // mismatch, not the run.
+            setDriverContext({ userId: OTHER_DRIVER_USER_ID });
+            primeReadPaths(buildOutForDeliveryShipment());
+            setNoDeliveryRun();
+
+            const [scanResponse, detailResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+            ]);
+
+            expect(scanResponse.status).toBe(200);
+            expect(scanResponse.body.data.action?.key).not.toBe('confirm_delivery');
+            expect(JSON.stringify(scanResponse.body)).not.toMatch(/"key":"confirm_delivery"/);
+
+            expect(detailResponse.status).toBe(200);
+            expect(detailResponse.body.data.next_action?.key).not.toBe('confirm_delivery');
+        });
+
+        it('terminal status (delivered) does NOT receive a disabled confirm_delivery descriptor', async () => {
+            setDriverContext();
+            const fixture = {
+                ...buildOutForDeliveryShipment(),
+                current_status: 'delivered',
+            };
+            primeReadPaths(fixture);
+            setNoDeliveryRun();
+
+            const [scanResponse, detailResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+            ]);
+
+            expect(scanResponse.status).toBe(200);
+            expect(scanResponse.body.data.result_type).toBe('shipment_view');
+
+            expect(detailResponse.status).toBe(200);
+            expect(detailResponse.body.data.next_action?.key).not.toBe('confirm_delivery');
+        });
+
+        it('non-eligible delivery_type (pickup_location) does NOT receive a disabled confirm_delivery descriptor', async () => {
+            setDriverContext();
+            const fixture = {
+                ...buildOutForDeliveryShipment(),
+                delivery_type: 'pickup_location',
+            };
+            primeReadPaths(fixture);
+            setNoDeliveryRun();
+
+            const [scanResponse, detailResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+            ]);
+
+            expect(JSON.stringify(scanResponse.body)).not.toMatch(/"key":"confirm_delivery"/);
+            expect(detailResponse.body.data.next_action?.key).not.toBe('confirm_delivery');
+        });
+    });
+
+    // Slice 2 fix — `loadDriverConfirmDeliveryRunGate` short-circuits on
+    // shape (role / status / eligibility / holder / role-membership)
+    // BEFORE reading the delivery-run repository. Unrelated detail
+    // views and scanner results must not depend on the run repo.
+    describe('Slice 2 fix — non-confirm flows do not depend on the delivery-run repo', () => {
+        function rejectIfRunRepoCalled() {
+            deliveryRunsRepository.findCurrentRunByDriverAccount.mockImplementation(() => {
+                throw new Error('delivery_runs repo must not be called for non-confirm shapes');
+            });
+            deliveryRunsRepository.endRunIfNotEnded.mockImplementation(() => {
+                throw new Error('endRunIfNotEnded must not be called by visibility paths');
+            });
+        }
+
+        it('detail-view of an in_transit shipment does not call the delivery-run repo', async () => {
+            // in_transit + driver-self is a normal Track-tap into the
+            // detail view. The gate's `current_status === 'out_for_delivery'`
+            // check skips the repo read entirely.
+            setDriverContext();
+            const fixture = {
+                ...buildOutForDeliveryShipment(),
+                current_status: 'in_transit',
+            };
+            primeReadPaths(fixture);
+            rejectIfRunRepoCalled();
+
+            const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+            expect(response.status).toBe(200);
+            expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
+            expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
+        });
+
+        it('scanner-result of a created shipment does not call the delivery-run repo', async () => {
+            setDriverContext();
+            const fixture = {
+                ...buildOutForDeliveryShipment(),
+                current_status: 'created',
+                current_holder: { holder_type: 'sender' },
+            };
+            primeReadPaths(fixture);
+            rejectIfRunRepoCalled();
+
+            const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+            expect(response.status).toBe(200);
+            expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
+            expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
+        });
     });
 });

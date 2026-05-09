@@ -196,9 +196,26 @@ active, non-expired run in the active account. The run state must include
 - backend batch action endpoint;
 - backend run-state read surface for the mobile route/home screen;
 - driver route/home/current-custody surface;
-- scanner/detail guidance for individual held delivery parcels:
-  - disabled `Confirm Delivery`;
-  - helper copy: `You must start delivery run to confirm`;
+- per-surface confirm-delivery visibility for an individual held delivery
+  parcel (Scan / Track Action Parity Slice 2 — see
+  [`scan-track-action-parity-implementation-plan.md`](scan-track-action-parity-implementation-plan.md)
+  § 4 — Slice 2):
+  - **workspace card / Track list row** — may show a disabled `Deliver`
+    chip plus helper copy `You must start delivery run to confirm`.
+  - **scanner-result envelope** and **detail-view `next_action`** —
+    when a driver is the current holder of an OFD to-address shipment
+    under the current controlling account but the only blocker is the
+    delivery run, both surfaces emit a `confirm_delivery` descriptor
+    with `enabled: false` and a backend-owned `disabled_reason`
+    resolved via `mapReadableMessage` against
+    `messageKeys.validation.shipmentConfirmDeliveryRunRequired`
+    (missing run) or `…RunExpired` (expired run). The same keys back
+    the `performConfirmDeliveryAction` orchestrator's `_run_required`
+    / `_run_expired` errors, so the descriptor copy and the
+    POST-rejection copy stay aligned. Mobile renders the disabled
+    descriptor verbatim. For any other blocker (wrong holder, wrong
+    account, terminal status, ineligible delivery_type, etc.) both
+    surfaces emit no descriptor.
 - portal should not own this action for admin/operations.
 
 ### Tests required
@@ -218,8 +235,15 @@ active, non-expired run in the active account. The run state must include
 - existing `confirm_delivery` tests remain green.
 - driver scanner/detail does not expose `Start Delivery Run` as a shipment
   action;
-- driver scanner/detail shows disabled `Confirm Delivery` plus helper copy
-  before the run;
+- driver scanner-result and detail-view `next_action` emit a
+  **disabled** `confirm_delivery` descriptor (`enabled: false` with a
+  backend-owned `disabled_reason`) when the only blocker is a missing
+  or expired delivery run; for any other blocker (wrong holder, wrong
+  account, terminal status, ineligible delivery_type, etc.) both
+  surfaces emit no descriptor. Workspace `task` continues to render
+  the disabled `Deliver` chip with the existing helper copy on the
+  list row. Resolver visibility remains read-only — it must not
+  lazy-end an expired `delivery_runs` row;
 - admin/operations do not see driver-only `start_delivery_run`.
 
 ## 6. Slice 3 — Extend Admin/Operations `report_delivered`

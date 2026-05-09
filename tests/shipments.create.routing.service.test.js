@@ -823,6 +823,8 @@ describe('resolveShipmentNextAction — logistics A post-pickup with B pending h
             endpoint: '/shipments/507f1f77bcf86cd799439030/actions/transfer-to-account',
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 

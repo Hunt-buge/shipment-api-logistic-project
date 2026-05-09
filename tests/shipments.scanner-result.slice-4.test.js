@@ -17,6 +17,22 @@
 const express = require('express');
 const request = require('supertest');
 
+// Slice 2 (corrected) — disabled-reason copy is owned by the shared
+// message-key dictionary, not codified in test literals. Tests resolve
+// the expected string through `mapReadableMessage(...)` so they
+// continue to pass when the dictionary phrasing or locale changes.
+const { mapReadableMessage } = require('../src/utils/responseMessages');
+const messageKeys = require('../src/config/messageKeys.shared.json');
+
+const RUN_REQUIRED_REASON_EN = mapReadableMessage(
+    messageKeys.validation.shipmentConfirmDeliveryRunRequired,
+    'en',
+);
+const RUN_EXPIRED_REASON_EN = mapReadableMessage(
+    messageKeys.validation.shipmentConfirmDeliveryRunExpired,
+    'en',
+);
+
 let mockAccountContext;
 
 jest.mock('../src/middleware/auth.middleware', () => (req, res, next) => {
@@ -45,8 +61,23 @@ jest.mock('../src/modules/shipments/shipments.service', () => {
     };
 });
 
+// Scan / Track Action Parity Slice 2 — driver confirm-delivery
+// visibility may consult `deliveryRunsRepository.findCurrentRunByDriverAccount`
+// (read-only) when the request shape can produce
+// `confirm_delivery`. `loadDriverConfirmDeliveryRunGate` short-
+// circuits before the repo read for any non-confirm shape (non-OFD
+// status, non-current-holder driver, role mismatch, etc.), so most
+// scanner flows never touch this mock. `endRunIfNotEnded` is mocked
+// too so we can assert the visibility path never lazy-ends an
+// expired row.
+jest.mock('../src/modules/delivery_runs/delivery_runs.repository', () => ({
+    findCurrentRunByDriverAccount: jest.fn(),
+    endRunIfNotEnded: jest.fn(),
+}));
+
 const shipmentsRoutes = require('../src/modules/shipments/shipments.routes');
 const shipmentsService = require('../src/modules/shipments/shipments.service');
+const deliveryRunsRepository = require('../src/modules/delivery_runs/delivery_runs.repository');
 
 function buildApp() {
     const app = express();
@@ -155,11 +186,50 @@ function setupTrackingFetch(shipment) {
     });
 }
 
+function buildLiveDeliveryRun({ driver_user_id = DRIVER_USER_ID, account_id = ACCOUNT_A } = {}) {
+    return {
+        _id: '507f1f77bcf86cd799439701',
+        account_id,
+        driver_user_id,
+        started_at: new Date('2026-05-09T08:00:00Z'),
+        // 12h after `started_at`, well in the future relative to fixtures.
+        expires_at: new Date('2099-12-31T20:00:00Z'),
+        ended_at: null,
+    };
+}
+
+function buildExpiredDeliveryRun({ driver_user_id = DRIVER_USER_ID, account_id = ACCOUNT_A } = {}) {
+    return {
+        _id: '507f1f77bcf86cd799439702',
+        account_id,
+        driver_user_id,
+        started_at: new Date('2020-01-01T00:00:00Z'),
+        expires_at: new Date('2020-01-01T12:00:00Z'),
+        ended_at: null,
+    };
+}
+
+function setLiveDeliveryRun(overrides = {}) {
+    deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveDeliveryRun(overrides));
+}
+
+function setNoDeliveryRun() {
+    deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(null);
+}
+
+function setExpiredDeliveryRun(overrides = {}) {
+    deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildExpiredDeliveryRun(overrides));
+}
+
 const app = buildApp();
 
 beforeEach(() => {
     mockAccountContext = null;
     jest.clearAllMocks();
+    // Slice 2 default: driver scanner requests need a live run gate
+    // before any confirm-delivery descriptor can surface. Tests that
+    // exercise the missing/expired branch override this.
+    setLiveDeliveryRun();
 });
 
 describe('GET /shipments/by-tracking/:tracking_id/scanner-result — confirm_delivery', () => {
@@ -178,6 +248,8 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — confirm_del
             method: 'POST',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -203,6 +275,8 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — confirm_del
             method: 'POST',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/take-over-delivery`,
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -261,6 +335,139 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — confirm_del
         expect(response.status).toBe(200);
         expect(JSON.stringify(response.body)).not.toMatch(/confirm_collection/);
     });
+
+    // Scan / Track Action Parity Slice 2 (corrected) — driver
+    // confirm-delivery visibility is run-aware. When the only blocker
+    // is a missing/expired delivery run, the scanner emits a
+    // `confirm_delivery` descriptor with `enabled: false` and a
+    // backend-supplied `disabled_reason` so mobile renders Confirm
+    // Delivery as visibly disabled with the gate-supplied copy. The
+    // orchestrator (`performConfirmDeliveryAction`) still owns the
+    // authoritative `_run_required` / `_run_expired` errors and these
+    // visibility tests do not exercise the POST path.
+    describe('Slice 2 — confirm-delivery driver run visibility', () => {
+        it('with no active delivery run, scanner emits a disabled confirm_delivery descriptor (key-backed reason)', async () => {
+            setDriverContext();
+            setupTrackingFetch(buildOutForDeliveryShipment());
+            setNoDeliveryRun();
+
+            const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.result_type).toBe('action');
+            expect(response.body.data.action).toEqual({
+                key: 'confirm_delivery',
+                label: 'Confirm Delivery',
+                screen: 'confirm',
+                method: 'POST',
+                endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
+                requires: [],
+                enabled: false,
+                disabled_reason: RUN_REQUIRED_REASON_EN,
+            });
+        });
+
+        it('with no active delivery run + Accept-Language: ar, scanner emits the Arabic disabled reason (not English fallback)', async () => {
+            // Translation Ownership Law 2: the disabled reason is
+            // routed through `mapReadableMessage` and the Arabic
+            // dictionary now carries entries for both run-gate keys,
+            // so `ar` requests must receive the actual Arabic copy —
+            // not the English fallback that surfaces for unmapped
+            // keys. The assertion pairs an equality check against the
+            // dictionary's `ar` resolution with an explicit
+            // not-equal-to-English check so a future regression that
+            // drops the AR entry (or breaks locale threading) fails
+            // here.
+            setDriverContext();
+            setupTrackingFetch(buildOutForDeliveryShipment());
+            setNoDeliveryRun();
+
+            const response = await request(app)
+                .get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`)
+                .set('Accept-Language', 'ar');
+
+            const arRequiredReason = mapReadableMessage(
+                messageKeys.validation.shipmentConfirmDeliveryRunRequired,
+                'ar',
+            );
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.action.enabled).toBe(false);
+            expect(response.body.data.action.disabled_reason).toBe(arRequiredReason);
+            expect(arRequiredReason).not.toBe(RUN_REQUIRED_REASON_EN);
+            expect(response.body.data.action.disabled_reason).not.toBe(RUN_REQUIRED_REASON_EN);
+        });
+
+        it('with an expired delivery run, scanner emits a disabled confirm_delivery descriptor with the expired-run reason (key-backed)', async () => {
+            setDriverContext();
+            setupTrackingFetch(buildOutForDeliveryShipment());
+            setExpiredDeliveryRun();
+
+            const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.result_type).toBe('action');
+            expect(response.body.data.action).toEqual({
+                key: 'confirm_delivery',
+                label: 'Confirm Delivery',
+                screen: 'confirm',
+                method: 'POST',
+                endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
+                requires: [],
+                enabled: false,
+                disabled_reason: RUN_EXPIRED_REASON_EN,
+            });
+        });
+
+        it('with an expired delivery run + Accept-Language: ar, scanner emits the Arabic expired-run reason (not English fallback)', async () => {
+            setDriverContext();
+            setupTrackingFetch(buildOutForDeliveryShipment());
+            setExpiredDeliveryRun();
+
+            const response = await request(app)
+                .get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`)
+                .set('Accept-Language', 'ar');
+
+            const arExpiredReason = mapReadableMessage(
+                messageKeys.validation.shipmentConfirmDeliveryRunExpired,
+                'ar',
+            );
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.action.enabled).toBe(false);
+            expect(response.body.data.action.disabled_reason).toBe(arExpiredReason);
+            expect(arExpiredReason).not.toBe(RUN_EXPIRED_REASON_EN);
+            expect(response.body.data.action.disabled_reason).not.toBe(RUN_EXPIRED_REASON_EN);
+        });
+
+        it('expired-run resolver path is read-only and does NOT lazy-end the delivery_runs row', async () => {
+            // Visibility is read-only; `endRunIfNotEnded` is owned by
+            // `ensureActiveDeliveryRun` (Start Delivery Run). The
+            // visibility helper must never mutate the row, even when
+            // emitting the disabled descriptor.
+            setDriverContext();
+            setupTrackingFetch(buildOutForDeliveryShipment());
+            setExpiredDeliveryRun();
+
+            await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+            expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
+        });
+
+        it('with a live delivery run, scanner emits an enabled confirm_delivery descriptor (positive control)', async () => {
+            setDriverContext();
+            setupTrackingFetch(buildOutForDeliveryShipment());
+            setLiveDeliveryRun();
+
+            const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.result_type).toBe('action');
+            expect(response.body.data.action.key).toBe('confirm_delivery');
+            expect(response.body.data.action.enabled).toBe(true);
+            expect(response.body.data.action.disabled_reason).toBeNull();
+        });
+    });
 });
 
 describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to_location', () => {
@@ -279,6 +486,8 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
             method: 'POST',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-location`,
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -418,7 +627,22 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
 });
 
 describe('resolveScannerAction unit-level Slice 4 dispatch', () => {
-    function call({ shipment, account = { _id: ACCOUNT_A }, user = { user_id: DRIVER_USER_ID }, userRoles, role = 'driver' } = {}) {
+    // Scan / Track Action Parity Slice 2 — driver confirm-delivery
+    // visibility now requires `context.confirmDeliveryDriverRunGate.live === true`.
+    // The HTTP-level tests above pre-fetch this gate via the controller;
+    // these unit tests pass it directly. Tests that should suppress
+    // confirm_delivery (non-driver, ineligible status) still return
+    // null because earlier checks short-circuit before the gate is read.
+    const LIVE_RUN_GATE = { live: true, missing: false, expired: false, run_id: 'run-stub' };
+
+    function call({
+        shipment,
+        account = { _id: ACCOUNT_A },
+        user = { user_id: DRIVER_USER_ID },
+        userRoles,
+        role = 'driver',
+        confirmDeliveryDriverRunGate = LIVE_RUN_GATE,
+    } = {}) {
         const driverRoles = userRoles ?? [
             {
                 role: 'driver',
@@ -435,6 +659,7 @@ describe('resolveScannerAction unit-level Slice 4 dispatch', () => {
                 user,
                 userRoles: driverRoles,
                 activeMembership: { role },
+                confirmDeliveryDriverRunGate,
             }
         );
     }
@@ -442,6 +667,40 @@ describe('resolveScannerAction unit-level Slice 4 dispatch', () => {
     it('dispatches to confirm_delivery on out_for_delivery for an eligible current driver', () => {
         const action = call({ shipment: buildOutForDeliveryShipment() });
         expect(action?.key).toBe('confirm_delivery');
+    });
+
+    it('emits a disabled confirm_delivery descriptor on out_for_delivery when the run gate is not live (Slice 2 visibility)', () => {
+        // Unit-level resolver test: the gate is supplied directly,
+        // so the test owns the disabled_reason value. Use the same
+        // dictionary-resolved string the controller-level path
+        // produces, to keep the resolver's pass-through contract
+        // explicit.
+        const action = call({
+            shipment: buildOutForDeliveryShipment(),
+            confirmDeliveryDriverRunGate: {
+                live: false,
+                missing: true,
+                expired: false,
+                disabled_reason: RUN_REQUIRED_REASON_EN,
+            },
+        });
+        expect(action).toEqual({
+            key: 'confirm_delivery',
+            label: 'Confirm Delivery',
+            screen: 'confirm',
+            method: 'POST',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
+            enabled: false,
+            disabled_reason: RUN_REQUIRED_REASON_EN,
+        });
+    });
+
+    it('returns null on out_for_delivery when the run gate is null (safe default — gate could not prove run is the only blocker)', () => {
+        const action = call({
+            shipment: buildOutForDeliveryShipment(),
+            confirmDeliveryDriverRunGate: null,
+        });
+        expect(action).toBeNull();
     });
 
     it('dispatches to transfer_to_location on in_transit for an eligible current driver (no default_location_id needed)', () => {
@@ -532,6 +791,8 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — origin_last
             method: 'POST',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/origin-last-mile-handoff`,
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -694,5 +955,85 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — origin_last
         expect(response.status).toBe(200);
         expect(response.body.data.result_type).toBe('shipment_view');
         expect(JSON.stringify(response.body)).not.toMatch(/origin_last_mile_handoff/);
+    });
+});
+
+// =====================================================================
+// Slice 2 fix — `loadDriverConfirmDeliveryRunGate` short-circuits before
+// any delivery-run read for shapes that cannot produce driver
+// `confirm_delivery`. These insulation tests pin that invariant for
+// the three other scanner flows by installing a throw-on-call mock and
+// asserting the response still succeeds.
+// =====================================================================
+describe('Slice 2 — non-confirm scanner paths do not depend on the delivery-run repo', () => {
+    function rejectIfRunRepoCalled() {
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockImplementation(() => {
+            throw new Error('delivery_runs repo must not be called for non-confirm scanner shapes');
+        });
+        deliveryRunsRepository.endRunIfNotEnded.mockImplementation(() => {
+            throw new Error('endRunIfNotEnded must not be called by visibility paths');
+        });
+    }
+
+    it('transfer_to_location (in_transit) — gate skips on status, repo not called', async () => {
+        setDriverContext();
+        setupTrackingFetch(buildInTransitShipment());
+        rejectIfRunRepoCalled();
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('action');
+        expect(response.body.data.action.key).toBe('transfer_to_location');
+        expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
+        expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
+    });
+
+    it('take_over_delivery (OFD, holder ≠ self) — gate skips on holder mismatch, repo not called', async () => {
+        // Same controlling account, different driver. Scanner emits
+        // takeover; confirm_delivery would have required holder-self.
+        setDriverContext({ userId: OTHER_DRIVER_USER_ID });
+        setupTrackingFetch(buildOutForDeliveryShipment());
+        rejectIfRunRepoCalled();
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('action');
+        expect(response.body.data.action.key).toBe('take_over_delivery');
+        expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
+        expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
+    });
+
+    it('origin_last_mile_handoff (cross-account) — gate skips because origin driver is not the current holder, repo not called', async () => {
+        // Origin driver scans a partner-held cross-account shipment.
+        // Holder is the partner, not the driver, so the gate's
+        // holder-self check skips before the repo is consulted.
+        setDriverContext({ accountId: ORIGIN_ACCOUNT, userId: ORIGIN_DRIVER_USER_ID });
+        setupTrackingFetch(buildCrossAccountInTransitShipment({
+            current_status: 'out_for_delivery',
+        }));
+        rejectIfRunRepoCalled();
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('action');
+        expect(response.body.data.action.key).toBe('origin_last_mile_handoff');
+        expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
+        expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
+    });
+
+    it('admin/ops scanner request — gate skips on role, repo not called', async () => {
+        setAdminContext();
+        setupTrackingFetch(buildOutForDeliveryShipment());
+        rejectIfRunRepoCalled();
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('shipment_view');
+        expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
+        expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
     });
 });

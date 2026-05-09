@@ -108,6 +108,8 @@ describe('resolveShipmentNextAction — V1 account custody cascade', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-account`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -140,6 +142,8 @@ describe('resolveShipmentNextAction — V1 account custody cascade', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-account`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -166,6 +170,8 @@ describe('resolveShipmentNextAction — V1 account custody cascade', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/receive-from-account`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -1010,6 +1016,8 @@ describe('resolveShipmentNextAction — report_handover cascade', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-handover`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 

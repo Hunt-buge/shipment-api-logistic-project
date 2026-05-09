@@ -122,6 +122,8 @@ describe('resolveShipmentNextAction — transfer_to_location cascade', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-location`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -145,6 +147,8 @@ describe('resolveShipmentNextAction — transfer_to_location cascade', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-location`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 

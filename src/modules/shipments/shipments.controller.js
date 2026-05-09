@@ -468,6 +468,25 @@ async function getShipmentDetailView(req, res) {
             });
         }
 
+        // Scan / Track Action Parity Slice 2 — pre-fetch the driver
+        // confirm-delivery run gate once per request and thread it
+        // through the next-action cascade. The helper short-circuits
+        // to `null` for any shape that cannot produce driver
+        // `confirm_delivery` (admin/operations actor, non-OFD shipment,
+        // non-holder-self driver, etc.) and skips the delivery-run
+        // repository read entirely. Admin/operations visibility is
+        // unchanged. Locale is threaded through so the helper can
+        // localize `disabled_reason` via `mapReadableMessage`
+        // (Translation Ownership Law 2).
+        const confirmDeliveryDriverRunGate = await shipmentsService.loadDriverConfirmDeliveryRunGate({
+            account: req.account,
+            user: req.user,
+            activeMembership: req.activeMembership,
+            userRoles: req.userRoles,
+            shipment: result.shipment,
+            locale,
+        });
+
         return res.status(200).json({
             message_key: messageKeys.success.shipmentFetched,
             message: mapReadableMessage(messageKeys.success.shipmentFetched, locale),
@@ -475,6 +494,7 @@ async function getShipmentDetailView(req, res) {
                 user: req.user,
                 userRoles: req.userRoles,
                 activeMembership: req.activeMembership,
+                confirmDeliveryDriverRunGate,
             }),
         });
     } catch (error) {
@@ -495,11 +515,34 @@ async function getShipmentScannerResultByTrackingId(req, res) {
             });
         }
 
+        // Scan / Track Action Parity Slice 2 — pre-fetch the driver
+        // confirm-delivery run gate so the scanner resolver can suppress
+        // a stale Confirm Delivery descriptor when the run is missing or
+        // expired. The helper short-circuits to `null` for any shape
+        // that cannot produce driver `confirm_delivery` (non-driver
+        // actor, non-OFD shipment, non-holder-self driver, etc.) and
+        // skips the delivery-run repository read. Pickup, transfer-to-
+        // location, take-over-delivery, and origin-last-mile-handoff
+        // scanner flows therefore do not depend on
+        // `deliveryRunsRepository.findCurrentRunByDriverAccount`.
+        // Locale is threaded through so the helper can localize
+        // `disabled_reason` via `mapReadableMessage` (Translation
+        // Ownership Law 2).
+        const confirmDeliveryDriverRunGate = await shipmentsService.loadDriverConfirmDeliveryRunGate({
+            account: req.account,
+            user: req.user,
+            activeMembership: req.activeMembership,
+            userRoles: req.userRoles,
+            shipment: result.shipment,
+            locale,
+        });
+
         const action = shipmentsService.resolveScannerAction(result, {
             account: req.account,
             user: req.user,
             userRoles: req.userRoles,
             activeMembership: req.activeMembership,
+            confirmDeliveryDriverRunGate,
         });
 
         const data = action
@@ -540,6 +583,19 @@ function buildScannerActionEnvelope(action, locale) {
     // that do not advertise required inputs default to `[]`.
     const requires = Array.isArray(action.requires) ? action.requires : [];
 
+    // Scan / Track Action Parity Slice 2 (corrected) — every scanner
+    // envelope carries `enabled` and `disabled_reason` so the wire
+    // shape matches the detail-view `next_action`. Per-action
+    // resolvers may opt in to a disabled variant (today: driver
+    // `confirm_delivery` when the only blocker is a missing or
+    // expired delivery run); for actionable cases the envelope
+    // defaults to `enabled: true`, `disabled_reason: null`. Mobile
+    // renders these fields verbatim and never re-derives availability.
+    const enabled = action.enabled !== undefined ? action.enabled : true;
+    const disabled_reason = action.disabled_reason !== undefined
+        ? action.disabled_reason
+        : null;
+
     return {
         key: action.key,
         // Prefer a localized label from the message-key map; fall back to
@@ -550,6 +606,8 @@ function buildScannerActionEnvelope(action, locale) {
         method: action.method,
         endpoint: action.endpoint,
         requires,
+        enabled,
+        disabled_reason,
     };
 }
 
@@ -1063,6 +1121,11 @@ function formatShipmentDetailView(result, account, locale, actorContext = {}) {
         user: actorContext.user,
         userRoles: actorContext.userRoles,
         activeMembership: actorContext.activeMembership,
+        // Scan / Track Action Parity Slice 2 — driver-branch
+        // confirm-delivery visibility gate. The detail-view controller
+        // pre-fetches it via `loadDriverConfirmDeliveryRunGate` and
+        // threads it through here. Admin/operations branch ignores it.
+        confirmDeliveryDriverRunGate: actorContext.confirmDeliveryDriverRunGate,
     });
 
     return response;

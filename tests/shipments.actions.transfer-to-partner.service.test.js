@@ -95,6 +95,8 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-partner`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -119,6 +121,8 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-partner`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -142,6 +146,8 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-partner`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
@@ -424,6 +430,8 @@ describe('resolveShipmentNextAction — post-partner-handoff outcome cascade', (
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
             requires: [],
+            enabled: true,
+            disabled_reason: null,
         });
     });
 
