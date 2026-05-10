@@ -15,15 +15,33 @@ async function ensureTemplateCache() {
         fs.readFile(CSS_PATH, 'utf8'),
         fs.readFile(DELIVERY_TO_ADDRESS_ICON_PATH, 'utf8'),
     ]);
+    const templateCssWithEmbeddedFonts = await embedFontDataUrls(templateCss);
     const templateWithCss = templateHtml
         .replace(
             '<link rel="stylesheet" href="./shipment-label.css" />',
-            `<style>${templateCss}</style>`
-        )
-        // Rewrite relative font paths to absolute file:// URLs so Puppeteer can load them
-        // without a base URL (CSS is inlined, so relative paths have no anchor).
-        .replace(/url\('\.\.\/fonts\//g, `url('file://${FONTS_DIR}/`);
-    _templateCache = { templateHtml: templateWithCss, templateCss, deliveryToAddressIconSvg };
+            `<style>${templateCssWithEmbeddedFonts}</style>`
+        );
+    _templateCache = { templateHtml: templateWithCss, templateCss: templateCssWithEmbeddedFonts, deliveryToAddressIconSvg };
+}
+
+async function embedFontDataUrls(css) {
+    const fontMatches = [...css.matchAll(/url\('\.\.\/fonts\/([^']+\.ttf)'\)/g)];
+    const fontDataUrls = new Map();
+
+    await Promise.all(fontMatches.map(async ([, fontFileName]) => {
+        if (fontDataUrls.has(fontFileName)) return;
+        const fontPath = path.join(FONTS_DIR, fontFileName);
+        const fontBytes = await fs.readFile(fontPath);
+        fontDataUrls.set(
+            fontFileName,
+            `url('data:font/truetype;charset=utf-8;base64,${fontBytes.toString('base64')}')`
+        );
+    }));
+
+    return css.replace(
+        /url\('\.\.\/fonts\/([^']+\.ttf)'\)/g,
+        (_, fontFileName) => fontDataUrls.get(fontFileName)
+    );
 }
 
 async function buildShipmentLabelHtml({ templateData, barcodeSvg, qrSvg }) {
