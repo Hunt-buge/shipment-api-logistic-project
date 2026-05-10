@@ -6,6 +6,43 @@ function formatTrackingForLabel(trackingId) {
     return String(trackingId).replace(/(\d{4})(?=\d)/g, '$1 ').trim();
 }
 
+// Display-only Syrian-phone formatter for the printed shipment label.
+// Mirrors the portal/mobile `formatPhoneNumberDisplay` contract verbatim so
+// the same persisted phone renders identically on portal, mobile, and the
+// label artifact. Persisted/stored values, request payloads, and search
+// inputs must NEVER call this — display only.
+//
+// Contract:
+//   - +9639XXXXXXXX  -> 09XX XXX XXX
+//   - 9639XXXXXXXX   -> 09XX XXX XXX
+//   - 09XXXXXXXX     -> 09XX XXX XXX
+//   - 9XXXXXXXX      -> 09XX XXX XXX
+//   - unknown shapes (00963…, +1 … etc.) -> returned unchanged
+//   - falsy input    -> '-' (label fallback owned here)
+function formatPhoneForLabel(phone) {
+    if (!phone) {
+        return '-';
+    }
+
+    const digits = String(phone).replace(/\D/g, '');
+
+    if (digits.startsWith('9639') && digits.length === 12) {
+        const local = `0${digits.slice(3)}`;
+        return `${local.slice(0, 4)} ${local.slice(4, 7)} ${local.slice(7)}`;
+    }
+
+    if (digits.startsWith('09') && digits.length === 10) {
+        return `${digits.slice(0, 4)} ${digits.slice(4, 7)} ${digits.slice(7)}`;
+    }
+
+    if (digits.length === 9 && digits.startsWith('9')) {
+        const local = `0${digits}`;
+        return `${local.slice(0, 4)} ${local.slice(4, 7)} ${local.slice(7)}`;
+    }
+
+    return String(phone);
+}
+
 function formatDateForLabel(dateValue) {
     if (!dateValue) {
         return '-';
@@ -106,11 +143,11 @@ function buildShipmentLabelTemplateData({ shipment, shipmentPackage, resolvedNam
         package_count_display: `${shipmentPackage.package_index} / ${shipment.package_count}`,
         sender: {
             name: shipment.sender?.name || '-',
-            phone: shipment.sender?.phone || '-',
+            phone: formatPhoneForLabel(shipment.sender?.phone),
         },
         recipient: {
             name: shipment.recipient?.name || '-',
-            phone: shipment.recipient?.phone || '-',
+            phone: formatPhoneForLabel(shipment.recipient?.phone),
             city: resolvedNames.to_city_name || '-',
             area: shipment.area || '-',
             address_details: shipment.address || '-',

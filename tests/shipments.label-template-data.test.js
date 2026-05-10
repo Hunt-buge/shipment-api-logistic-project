@@ -38,6 +38,79 @@ const PARTNER_ID = '507f1f77bcf86cd799439701';
 const HOP_ACCOUNT_A = '507f1f77bcf86cd799439801';
 const HOP_ACCOUNT_B = '507f1f77bcf86cd799439802';
 
+describe('buildShipmentLabelTemplateData phone display', () => {
+    it('formats sender and recipient Syrian phone numbers (+9639… shape) as 09XX XXX XXX', () => {
+        const templateData = buildTemplateData({
+            sender: { name: 'Sender Name', phone: '+963938888408' },
+            recipient: { name: 'Recipient Name', phone: '+963938888408' },
+        });
+
+        expect(templateData.sender.phone).toBe('0938 888 408');
+        expect(templateData.recipient.phone).toBe('0938 888 408');
+    });
+
+    it('formats Syrian phone shapes 9639…, 09…, and shorthand 9… consistently', () => {
+        // 9639XXXXXXXX (no leading +)
+        expect(
+            buildTemplateData({
+                sender: { name: 'Sender', phone: '963938888408' },
+            }).sender.phone
+        ).toBe('0938 888 408');
+
+        // already-local 09XXXXXXXX
+        expect(
+            buildTemplateData({
+                recipient: { name: 'Recipient', phone: '0938888408' },
+            }).recipient.phone
+        ).toBe('0938 888 408');
+
+        // 9XXXXXXXX shorthand
+        expect(
+            buildTemplateData({
+                sender: { name: 'Sender', phone: '938888797' },
+            }).sender.phone
+        ).toBe('0938 888 797');
+    });
+
+    it('leaves unknown phone formats unchanged on the label', () => {
+        const templateData = buildTemplateData({
+            sender: { name: 'Sender', phone: '+1 555 0100' },
+            recipient: { name: 'Recipient', phone: '00963938888408' },
+        });
+
+        expect(templateData.sender.phone).toBe('+1 555 0100');
+        expect(templateData.recipient.phone).toBe('00963938888408');
+    });
+
+    it('renders "-" for missing/empty sender or recipient phone', () => {
+        const templateData = buildTemplateData({
+            sender: { name: 'Sender Name' },
+            recipient: { name: 'Recipient Name', phone: '' },
+        });
+
+        expect(templateData.sender.phone).toBe('-');
+        expect(templateData.recipient.phone).toBe('-');
+    });
+
+    it('renders the formatted phone text in label HTML and never the raw Syrian value', async () => {
+        const templateData = buildTemplateData({
+            sender: { name: 'Sender Name', phone: '+963938888408' },
+            recipient: { name: 'Recipient Name', phone: '0931234567' },
+        });
+        const html = await buildShipmentLabelHtml({
+            templateData,
+            barcodeSvg: '<svg class="barcode-svg"></svg>',
+            qrSvg: '<svg class="qr-code-svg"></svg>',
+        });
+
+        expect(html).toContain('0938 888 408');
+        expect(html).toContain('0931 234 567');
+        expect(html).not.toContain('+963938888408');
+        expect(html).not.toContain('963938888408');
+        expect(html).not.toContain('0931234567');
+    });
+});
+
 describe('buildShipmentLabelTemplateData handover method', () => {
     it('maps request_pickup to Arabic label text without rendering the raw value', async () => {
         const templateData = buildTemplateData({ handover_method: 'request_pickup' });
