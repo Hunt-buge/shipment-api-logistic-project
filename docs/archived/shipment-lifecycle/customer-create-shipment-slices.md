@@ -1,5 +1,7 @@
 # Customer Account Create Shipment Slice Plan
 
+> **Historical note — superseded.** The customer-origin create backend slices (Slice 1 — backend origin readiness foundation; Slice 2 — backend customer create contract; Slice 6 — customer post-create readiness) have shipped. Current truth lives in [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md) § Lifecycle Flows → Customer Account Create. The portal slices (3, 4, 5, 7) and the customer pickup-location decision are tracked in the canonical doc § Reserved / Deferred. This document is preserved as historical planning evidence. Code and tests remain authoritative.
+
 ## 1. Goal
 
 Deliver one clean outcome: customer accounts can create shipments from the portal.

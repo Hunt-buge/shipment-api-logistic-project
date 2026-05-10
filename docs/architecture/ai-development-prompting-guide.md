@@ -270,39 +270,52 @@ Some areas of this codebase carry binding cross-cutting rules that no individual
 
 A violation is a contract failure, not a stylistic preference. Builder, reviewer, and fix prompts all carry the same obligation: builder must not break a law; reviewer must check every law explicitly; fix prompts must not silently relax a law to make a finding go away.
 
-Before drafting a prompt, check this trigger list. Include a `Project Laws:`
-block when the task touches any of:
+Before drafting a prompt, check this trigger list. Routing differs by area:
 
-- scan result actions (`GET /shipments/by-tracking/:tracking_id/scanner-result` envelope or its mobile consumer);
-- Track detail actions (mobile `ShipmentViewScreen` opened from the driver workspace);
-- scanner action descriptors (`buildScannerActionEnvelope` or any resolver returning a scanner action);
-- shipment `next_action` (detail-view emission, mobile validation, or rendering);
-- `workspace.task` (driver workspace endpoint output, workspace card rendering, or any caller that consumes it);
-- per-shipment action completion CTAs (post-confirm or no-action fallback copy on Scan or Track surfaces);
-- backend-emitted shipment lifecycle labels, statuses, action labels, scanner labels, workspace task labels, disabled reasons, `requires[*].label`, timeline labels, holder/action vocabulary, or generated shipment-label PDF vocabulary;
-- portal or mobile rendering of backend-owned shipment lifecycle vocabulary;
-- backend `message_key` handling or any client code that consumes backend `message_key` values.
+**Shipment lifecycle & action surfaces — route to the canonical lifecycle doc.**
+Prompts that touch any of the following must instruct the agent to read
+[`shipment-lifecycle-architecture.md`](shipment-lifecycle-architecture.md)
+first and treat it as the contract; do not paste lifecycle-specific laws
+into the prompt:
 
-The `Project Laws:` block belongs near the top of the prompt, immediately after the role/scope statement and before the hard rules, so the agent reads it before forming an implementation plan. If a task touches more than one registered area, include every applicable law set. Do not collapse translation ownership into generic "use i18n" wording; quote the Translation Ownership Laws whenever user-facing backend-owned lifecycle copy, disabled reasons, action labels, scanner labels, workspace labels, timeline labels, status labels, or backend `message_key` handling are in scope.
+- shipment lifecycle behavior (creation, customer-origin create, holders,
+  statuses, projection, confirmation derivation, route-chain advancement);
+- action endpoints under `POST /shipments/:id/actions/*` and the
+  raw event command `POST /shipments/:id/events`;
+- scan result actions (`GET /shipments/by-tracking/:tracking_id/scanner-result`
+  envelope or its mobile consumer);
+- Track detail actions (mobile `ShipmentViewScreen` opened from the driver
+  workspace) and shipment `next_action` (detail-view emission, mobile
+  validation, or rendering);
+- scanner action descriptors (`buildScannerActionEnvelope` or any resolver
+  returning a scanner action) and the shared scanner/detail descriptor
+  shape (`key` / `label` / `endpoint` / `method` / `requires` / `enabled`
+  / `disabled_reason` / scanner-only `screen`);
+- `workspace.task` (driver workspace endpoint output, workspace card
+  rendering, or any caller that consumes it);
+- per-shipment action completion / fallback CTAs on Scan or Track
+  surfaces;
+- delivery-run subsystem (`delivery_runs`, `loadDriverConfirmDeliveryRunGate`,
+  `ensureActiveDeliveryRun`, `isLiveDeliveryRun`,
+  `isStartDeliveryRunShipmentEligible`, active-run pickup fanout).
+
+The canonical lifecycle doc owns these specs; this guide does not
+duplicate them. A prompt that touches any of the above must say so
+explicitly and require the agent to verify current code/tests against
+the canonical doc before changing behavior.
+
+**Translation Ownership Laws — quote in the prompt.** When a task
+touches user-facing backend-owned lifecycle copy, disabled reasons,
+action labels, scanner labels, workspace labels, timeline labels, status
+labels, or backend `message_key` handling, include the Translation
+Ownership Laws block below verbatim. Do not collapse translation
+ownership into generic "use i18n" wording.
+
+The applicable-laws block belongs near the top of the prompt,
+immediately after the role/scope statement and before the hard rules,
+so the agent reads it before forming an implementation plan.
 
 #### Registered law sets
-
-##### Scan / Track Action Parity Laws
-
-Source: `docs/architecture/scan-track-action-parity-implementation-plan.md` § 2 — Parity Laws.
-
-1. Same actor + same shipment + same state must produce the same actionable outcome from Scan and Track.
-2. The backend owns action availability.
-3. Mobile must not infer action eligibility.
-4. `workspace.task` belongs only on workspace cards.
-5. Shipment detail must use `shipment.next_action`, not `workspace.task`.
-6. Scanner `action` and detail `next_action` must share one descriptor shape.
-7. Driver `confirm_delivery` visibility must agree with the active-run rule used by the workspace task and the confirm-delivery POST enforcement.
-8. After an action, the CTA must match entry context:
-   - Scan: "Scan Another Shipment"
-   - Track: "Back to Track"
-
-Violation = fail.
 
 ##### Translation Ownership Laws
 

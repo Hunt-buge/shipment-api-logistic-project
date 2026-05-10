@@ -1,5 +1,7 @@
 # Delivery Run Slice 1 Correction — Driver Pickup Audit
 
+> **Historical note — superseded.** This is the pre-implementation audit for Delivery Run Slice 1 (corrected `dispatch_to_driver` to record `transferred` and preserve `in_transit`). Slice 1 has shipped. Current truth lives in [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md) § Lifecycle Flows → `dispatch_to_driver`, § API Surface → Action Endpoint Matrix, and § Delivery Run Subsystem. The plan / slices docs this audit cited are also archived alongside this file. Code and tests remain authoritative.
+
 ## 1. Branch
 
 - Working directory: `/Users/Faris/shanoo/shanoo-api`.

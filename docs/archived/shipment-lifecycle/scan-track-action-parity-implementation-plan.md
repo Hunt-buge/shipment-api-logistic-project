@@ -1,5 +1,7 @@
 # Scan / Track Action Parity Implementation Plan
 
+> **Historical note — superseded.** Slices 1, 2, 4, 6A, and 6B have shipped. Current truth for the shared scanner / detail descriptor shape (`key`, `label`, `endpoint`, `method`, `requires`, `enabled`, `disabled_reason`, scanner-only `screen`), the `workspace.task` / `next_action` / shipment-detail boundary, the driver `confirm_delivery` run gate, the active-run pickup fanout, the driver `transfer_to_partner` / `transfer_to_account` parity, and the shared mobile completion / fallback (`Back` / `Scan`) behavior lives in [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md). The Slice 5 owner correction (shared `Back` / `Scan` for both Scan and Track) supersedes the earlier § 2 Law 8 wording (`Scan: "Scan Another Shipment" / Track: "Back to Track"`); treat the law text below as historical drafting context, not as the active contract. Code and tests remain authoritative.
+
 ## Status
 
 - **Type:** decision and sliced implementation plan.
@@ -53,11 +55,9 @@ These rules are binding for Scan / Track action work.
 6. Scanner `action` and detail `next_action` must share one descriptor shape.
 7. Driver `confirm_delivery` visibility must agree with the active-run rule
    used by the workspace task and the confirm-delivery orchestrator.
-8. After an action, the CTA must match entry context:
-   - Scan: "Scan Another Shipment"
-   - Track: "Back to Track"
+8. ~~After an action, the CTA must match entry context: Scan: "Scan Another Shipment"; Track: "Back to Track".~~ **Superseded** by the Slice 5 owner correction (see § 4 Slice 5 below): both Scan and Track expose the same shared `Back` / `Scan` completion / fallback area. Current truth lives in [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md) § Mobile Action Surface → Completion / Fallback CTAs.
 
-Violation of these laws is a contract failure.
+Violation of these laws is a contract failure (subject to the supersession note on Law 8 above).
 
 ## 3. Audit Traceability
 

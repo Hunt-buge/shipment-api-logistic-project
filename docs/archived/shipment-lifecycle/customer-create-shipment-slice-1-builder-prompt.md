@@ -1,5 +1,7 @@
 # Customer Create Shipment Slice 1 Builder Prompt
 
+> **Historical note — superseded.** Slice 1 of the customer-create plan has shipped (neutral backend error vocabulary and the customer-origin location resolver foundation). Current truth for customer-origin shipment create lives in [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md) § Lifecycle Flows → Customer Account Create. The plan / slices docs this prompt cited are also archived alongside this file. Code and tests remain authoritative.
+
 Date: May 7, 2026
 
 Use this prompt to implement Slice 1 of the customer account create shipment plan.

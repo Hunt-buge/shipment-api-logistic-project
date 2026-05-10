@@ -1,5 +1,7 @@
 # Scan / Track Action Parity Audit
 
+> **Historical note — background only.** This is the pre-implementation audit that produced the Scan / Track Action Parity Implementation Plan (now also archived). Current truth lives in [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md). This document is preserved as background evidence; do not treat its truth tables, drift findings, or CTA recommendations as the active contract. Code and tests remain authoritative.
+
 ## Status
 
 - **Type:** read-only flow-contract audit + one doc artifact. No

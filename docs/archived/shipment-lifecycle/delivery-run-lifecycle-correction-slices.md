@@ -1,5 +1,7 @@
 # Delivery Run Lifecycle Correction Slices
 
+> **Historical note — superseded.** Slices 1–5 have shipped. Slice 8 (this canonical reconciliation) folded the implementation truth into [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md). Remaining open work (per-shipment Start Delivery Run result summary UX, workspace task copy ownership cleanup, workspace-card blocked-guidance UX/UI, portal alignment Slice 7) is now tracked in the canonical doc § Reserved / Deferred → Open Lifecycle Decisions. This document is preserved as historical planning evidence. Code and tests remain authoritative.
+
 ## 1. Purpose
 
 This document breaks the Delivery Run lifecycle correction into implementation
@@ -414,9 +416,12 @@ surface and completion/fallback CTA work for this slice:
 
 Still open for this slice:
 
-- workspace-list/card display of `workspace.task.disabled_reason`, if product
-  still wants held-delivery guidance on the list row. Current mobile card
-  renders `workspace.task.label` only;
+- workspace task copy ownership cleanup: labels / disabled reasons must be
+  backend-owned and localizable, but the UX/UI for showing blocked guidance on
+  workspace cards is undecided. This must not be interpreted as a requirement
+  to add per-card helper messages; detailed skipped / blocked explanations
+  belong in the Start Delivery Run result summary unless product decides
+  otherwise;
 - per-shipment result summaries after a delivery-run batch action.
 
 > **Update — Scan / Track Action Parity Slice 6B (implemented).** Driver
@@ -445,12 +450,14 @@ Mobile:
 - renders backend scanner action descriptors for driver pickup-for-route,
   `take_over_delivery`, and `origin_last_mile_handoff`;
 - adds a driver surface for `Start Delivery Run`;
-- renders held-delivery run guidance from the driver workspace/task surface
-  when a shipment cannot yet be confirmed because no active run exists;
+- keeps driver workspace/task copy backend-owned and localizable. The exact
+  workspace-card UX/UI for blocked guidance remains undecided; avoid cluttering
+  each card with helper text unless product explicitly chooses that pattern;
 - follows the Scan / Track action parity plan for scanner and detail action
   visibility: scanner/detail descriptors must not over-promise
   `Confirm Delivery` when the active-run rule would reject the action;
-- displays per-shipment result summaries after a batch run;
+- displays per-shipment result summaries after a batch run, including which
+  shipments were started and which were skipped / blocked;
 - keeps backend labels/endpoints authoritative;
 - does not implement manifest.
 
@@ -463,8 +470,10 @@ Mobile:
 - no mobile-side eligibility matrix duplicates backend rules.
 - mobile does not hard-code action ordering that can drift from backend
   `next_action` / scanner descriptors.
-- workspace/task disabled guidance and scanner/detail action descriptors agree
-  with the backend active-run rule.
+- workspace/task copy ownership agrees with backend localization rules; any
+  workspace-card blocked-guidance UI remains a product UX/UI decision, while
+  scanner/detail action descriptors continue to agree with the backend
+  active-run rule.
 
 ## 10. Slice 7 — Portal Alignment
 

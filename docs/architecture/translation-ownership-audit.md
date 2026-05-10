@@ -12,9 +12,20 @@
 - **Locales in scope:** English (`en`) and Arabic (`ar`).
 - **Authoritative inputs (read in order):**
   1. [`shipment-lifecycle-architecture.md`](shipment-lifecycle-architecture.md)
-  2. [`delivery-run-lifecycle-correction-plan.md`](delivery-run-lifecycle-correction-plan.md)
-  3. [`delivery-run-lifecycle-correction-slices.md`](delivery-run-lifecycle-correction-slices.md)
-  4. Live code in all three repos. Code is treated as the source of
+     — single canonical source of truth for shipment lifecycle and
+     action-surface architecture, including the corrected
+     `dispatch_to_driver` semantics, `start_delivery_run`,
+     `take_over_delivery`, `origin_last_mile_handoff`,
+     `report_delivered` Path C, the delivery-run subsystem, and the
+     scanner / detail descriptor `enabled` / `disabled_reason`
+     fields. The Delivery Run lifecycle correction plan and slice
+     docs originally cited here are archived as historical evidence
+     under
+     [`../archived/shipment-lifecycle/delivery-run-lifecycle-correction-plan.md`](../archived/shipment-lifecycle/delivery-run-lifecycle-correction-plan.md)
+     and
+     [`../archived/shipment-lifecycle/delivery-run-lifecycle-correction-slices.md`](../archived/shipment-lifecycle/delivery-run-lifecycle-correction-slices.md);
+     they are no longer active source-of-truth inputs.
+  2. Live code in all three repos. Code is treated as the source of
      truth wherever it disagrees with the docs.
 - **Method:** map current state, define candidate ownership models
   with exact contract shapes, score each model against weighted

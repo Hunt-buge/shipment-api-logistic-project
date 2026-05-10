@@ -1,5 +1,7 @@
 # Delivery Run Lifecycle Correction Plan
 
+> **Historical note — superseded.** This plan has shipped. Current truth for the corrected `dispatch_to_driver` semantics (records `transferred`, status preserved as `in_transit`), `start_delivery_run`, `take_over_delivery`, `origin_last_mile_handoff`, the admin/operations current-controller `report_delivered` Path C, the delivery-run gate, and the active-run pickup fanout lives in [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md) (§ Lifecycle Flows, § API Surface, § Delivery Run Subsystem, § Mobile Action Surface). This document is preserved as historical planning evidence. Code and tests remain authoritative.
+
 ## 1. Purpose
 
 This document is the business-logic plan for correcting the shipment delivery
@@ -608,15 +610,17 @@ Track-tap detail `next_action` descriptors share the same mobile confirmation
 surface and the same `Back` / `Scan` completion/fallback choices.
 `workspace.task` is not a shipment-detail action source; it remains a
 workspace-list/card affordance. Delivery-run mobile follow-up should build on
-that boundary instead of adding a second Track-specific action path. If
-list/card-level held-delivery guidance is still required, it remains Driver-run
-Slice 6 work because the current mobile workspace card renders the task label,
-not `workspace.task.disabled_reason`. Scan / Track Slice 6 owns the focused
-driver action matrix for `confirm_delivery` and drop-off parity. Slice 6A
-(active-run pickup fanout) and Slice 6B (driver `transfer_to_partner` /
-`transfer_to_account` descriptor + endpoint parity) close the active rows of
-that matrix; only the workspace-card guidance copy remains Driver-run Slice 6
-mobile follow-up. Mobile must never invent any of these descriptors.
+that boundary instead of adding a second Track-specific action path. Driver-run
+Slice 6 still owns workspace task copy ownership cleanup: labels / disabled
+reasons must be backend-owned and localizable, but the UX/UI for showing blocked
+guidance on workspace cards is undecided. This is not a requirement to add
+per-card helper messages; detailed skipped / blocked explanations belong in the
+Start Delivery Run result summary unless product chooses otherwise. Scan /
+Track Slice 6 owns the focused driver action matrix for `confirm_delivery` and
+drop-off parity. Slice 6A (active-run pickup fanout) and Slice 6B (driver
+`transfer_to_partner` / `transfer_to_account` descriptor + endpoint parity)
+close the active rows of that matrix. Mobile must never invent any of these
+descriptors.
 
 ### 7.2 Portal
 

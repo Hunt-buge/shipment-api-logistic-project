@@ -1,5 +1,7 @@
 # Customer Account Create Shipment Plan
 
+> **Historical note — superseded.** The customer-origin create backend contract has shipped: server-derived sender / origin city via `resolveCustomerOriginLocationContext`, the three forbidden client fields (`sender`, `current_account_id`, mismatched `from_city_id`), the lifecycle seed (`current_account_id` = active customer account), and the recipient contact refresh on customer-origin create. Current truth lives in [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md) § Lifecycle Flows → Customer Account Create. The portal multi-step UX work and customer pickup-location semantics remain product decisions tracked in the canonical doc § Reserved / Deferred. This document is preserved as historical planning evidence. Code and tests remain authoritative.
+
 ## 1. Purpose And Scope
 
 This document defines the target implementation plan for customer-account
