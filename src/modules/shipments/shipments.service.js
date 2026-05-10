@@ -1137,6 +1137,25 @@ async function resolveExistingShipmentLabelPreviewUrl({ trackingId, version }) {
     return labelStorageAdapter.getObjectUrl(previewStorageKey);
 }
 
+async function hydrateShipmentLabelUrls(labels) {
+    if (!Array.isArray(labels) || labels.length === 0) return [];
+
+    return Promise.all(labels.map(async (label) => {
+        const plain = label && typeof label.toObject === 'function'
+            ? label.toObject()
+            : { ...label };
+
+        if (!plain.storage_key) {
+            return plain;
+        }
+
+        return {
+            ...plain,
+            label_url: await labelStorageAdapter.getObjectUrl(plain.storage_key),
+        };
+    }));
+}
+
 function extractHeadBlock(html) {
     const headStart = html.indexOf('<head>');
     const headEnd = html.indexOf('</head>');
@@ -1346,12 +1365,13 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by, pa
                 trackingId: shipment.tracking_id,
                 version: activeLabels[0].version,
             });
+            const responseLabels = await hydrateShipmentLabelUrls(activeLabels);
 
             return {
                 shipment,
                 version: activeLabels[0].version,
-                labels: activeLabels,
-                shipment_label_url: activeLabels[0].label_url,
+                labels: responseLabels,
+                shipment_label_url: responseLabels[0]?.label_url || null,
                 shipment_label_preview_url: shipmentLabelPreviewUrl,
             };
         }
@@ -1638,12 +1658,13 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by, pa
         }
 
         const labels = await shipmentLabelsRepository.findByShipmentIdAndVersion(shipmentId, version);
+        const responseLabels = await hydrateShipmentLabelUrls(labels);
 
         return {
             shipment,
             version,
-            labels,
-            shipment_label_url: labels[0]?.label_url,
+            labels: responseLabels,
+            shipment_label_url: responseLabels[0]?.label_url || null,
             shipment_label_preview_url: storedPreview?.preview_url || null,
         };
     } catch (error) {
