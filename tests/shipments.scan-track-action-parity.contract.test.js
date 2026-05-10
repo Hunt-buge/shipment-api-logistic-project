@@ -514,6 +514,88 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
         });
     });
 
+    // Slice 6A — active-run pickup fanout. The orchestrator coverage
+    // (`performPickupAction` records `picked_up` then `out_for_delivery`)
+    // lives in `tests/shipments.actions.pickup.service.test.js`. Here we
+    // lock the *contract* the fanout exists to satisfy: after a driver
+    // with a live run picks up an eligible to-address shipment, every
+    // surface — scanner-result, detail next_action, and workspace —
+    // exposes the same `confirm_delivery` descriptor as it would for
+    // any other OFD + driver-self + live-run shipment. The post-pickup
+    // shipment shape used here is identical to the post-Start-Run
+    // shape; that's the whole point: pickup-during-run produces the
+    // same projection state as Start-Run, so the read surfaces agree
+    // without any new descriptor or surface code.
+    describe('Slice 6A — active-run pickup produces the same parity contract on all three surfaces', () => {
+        function buildPostActiveRunPickupShipment(overrides = {}) {
+            // Identical shape to the OFD + driver-self + live-run
+            // fixture used by the Slice 2 tests above. The only
+            // semantic difference is provenance: this state can now
+            // arise from active-run pickup, not just Start Delivery
+            // Run fanout.
+            return {
+                ...buildOutForDeliveryShipment(),
+                ...overrides,
+            };
+        }
+
+        it('Scan, detail, and workspace all expose confirm_delivery after active-run pickup (customer-account driver)', async () => {
+            setDriverContext();
+            primeReadPaths(buildPostActiveRunPickupShipment());
+            setLiveDeliveryRun();
+
+            const [scanResponse, detailResponse, workspaceResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+                request(app).get('/shipments/driver-workspace'),
+            ]);
+
+            // Scan: enabled confirm_delivery action.
+            expect(scanResponse.status).toBe(200);
+            expect(scanResponse.body.data.result_type).toBe('action');
+            expect(scanResponse.body.data.action.key).toBe('confirm_delivery');
+            expect(scanResponse.body.data.action.enabled).toBe(true);
+
+            // Detail: same descriptor on next_action.
+            expect(detailResponse.status).toBe(200);
+            expect(detailResponse.body.data.next_action.key).toBe('confirm_delivery');
+            expect(detailResponse.body.data.next_action.enabled).toBe(true);
+
+            // Workspace: active run wires the on_route bucket; the
+            // task is enabled deliver.
+            expect(workspaceResponse.status).toBe(200);
+            expect(workspaceResponse.body.data.active_run).not.toBeNull();
+            const workspaceShipment = workspaceResponse.body.data.buckets.on_route[0];
+            expect(workspaceShipment.task).toEqual(expect.objectContaining({
+                type: 'deliver',
+                enabled: true,
+            }));
+        });
+
+        it('Scan, detail, and workspace all expose confirm_delivery after active-run pickup (logistics-account driver)', async () => {
+            // Active-run lookup is keyed on `(account._id,
+            // driver_user_id)` and never branches on account type, so
+            // a logistics driver gets the same parity contract.
+            setDriverContext();
+            mockAccountContext.account.account_type = 'logistics';
+            primeReadPaths(buildPostActiveRunPickupShipment());
+            setLiveDeliveryRun();
+
+            const [scanResponse, detailResponse, workspaceResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+                request(app).get('/shipments/driver-workspace'),
+            ]);
+
+            expect(scanResponse.body.data.action.key).toBe('confirm_delivery');
+            expect(scanResponse.body.data.action.enabled).toBe(true);
+            expect(detailResponse.body.data.next_action.key).toBe('confirm_delivery');
+            expect(detailResponse.body.data.next_action.enabled).toBe(true);
+            const workspaceShipment = workspaceResponse.body.data.buckets.on_route[0];
+            expect(workspaceShipment.task.enabled).toBe(true);
+        });
+    });
+
     // Slice 2 fix — `loadDriverConfirmDeliveryRunGate` short-circuits on
     // shape (role / status / eligibility / holder / role-membership)
     // BEFORE reading the delivery-run repository. Unrelated detail
@@ -562,6 +644,203 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
             expect(response.status).toBe(200);
             expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
             expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
+        });
+    });
+
+    // =================================================================
+    // Slice 6B — driver drop-off / handover descriptor parity.
+    //
+    // Closes the audit's Bug B partner-handoff and downstream-account-
+    // hop rows. After Slice 6B:
+    //   - partner-handoff (current_holder = driver, partner_id set,
+    //     no hops) → both Scan and Track expose
+    //     `transfer_to_partner` with label `Confirm Handover`;
+    //   - downstream account-hop (current_holder = driver, expected
+    //     receiver hop) → both Scan and Track expose
+    //     `transfer_to_account` with label `Confirm Handover`;
+    //   - pickup-location drop-off remains the positive control with
+    //     `transfer_to_location` / `Drop at Location`.
+    // Logistics-driver variants are added because the active-run /
+    // active-driver-role lookups are account-type-agnostic.
+    // =================================================================
+    describe('Slice 6B — driver drop-off / handover descriptor parity', () => {
+        const PARTNER_ID = '507f1f77bcf86cd799439b01';
+        const ACCOUNT_B = '507f1f77bcf86cd799439c02';
+        const PICKUP_LOCATION_ID = '507f1f77bcf86cd799439d03';
+
+        function buildPartnerHandoffShipment() {
+            return {
+                ...buildOutForDeliveryShipment(),
+                current_status: 'in_transit',
+                delivery_type: 'to_address',
+                pickup_location_id: null,
+                partner_id: PARTNER_ID,
+                route_chain: { hops: [] },
+                current_holder: {
+                    holder_type: 'driver',
+                    user_id: DRIVER_USER_ID,
+                    acquired_at: new Date('2026-05-09T01:00:00Z'),
+                },
+            };
+        }
+
+        function buildAccountHopShipment() {
+            return {
+                ...buildOutForDeliveryShipment(),
+                current_status: 'in_transit',
+                delivery_type: 'to_address',
+                pickup_location_id: null,
+                partner_id: null,
+                route_chain: {
+                    hops: [{ index: 0, account_id: ACCOUNT_B, status: 'pending', received_at: null }],
+                },
+                current_holder: {
+                    holder_type: 'driver',
+                    user_id: DRIVER_USER_ID,
+                    acquired_at: new Date('2026-05-09T01:00:00Z'),
+                },
+            };
+        }
+
+        function buildLocationDropoffShipment() {
+            return {
+                ...buildOutForDeliveryShipment(),
+                current_status: 'in_transit',
+                delivery_type: 'to_address',
+                pickup_location_id: PICKUP_LOCATION_ID,
+                partner_id: null,
+                route_chain: { hops: [] },
+                current_holder: {
+                    holder_type: 'driver',
+                    user_id: DRIVER_USER_ID,
+                    acquired_at: new Date('2026-05-09T01:00:00Z'),
+                },
+            };
+        }
+
+        it('partner handoff: Scan and Track expose the same transfer_to_partner descriptor', async () => {
+            setDriverContext();
+            primeReadPaths(buildPartnerHandoffShipment());
+
+            const [scanResponse, detailResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+            ]);
+
+            expect(scanResponse.status).toBe(200);
+            expect(scanResponse.body.data.result_type).toBe('action');
+            const scanAction = scanResponse.body.data.action;
+            const detailNextAction = detailResponse.body.data.next_action;
+
+            const sharedFields = (d) => ({
+                key: d.key,
+                label: d.label,
+                endpoint: d.endpoint,
+                method: d.method,
+                requires: d.requires,
+                enabled: d.enabled,
+                disabled_reason: d.disabled_reason,
+            });
+            const expectedShared = {
+                key: 'transfer_to_partner',
+                label: 'Confirm Handover',
+                endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-partner`,
+                method: 'POST',
+                requires: [],
+                enabled: true,
+                disabled_reason: null,
+            };
+            expect(sharedFields(scanAction)).toEqual(expectedShared);
+            expect(sharedFields(detailNextAction)).toEqual(expectedShared);
+            // Scanner-only metadata.
+            expect(scanAction.screen).toBe('confirm');
+            expect(detailNextAction.screen).toBeUndefined();
+        });
+
+        it('downstream account-hop: Scan and Track expose the same transfer_to_account descriptor', async () => {
+            setDriverContext();
+            primeReadPaths(buildAccountHopShipment());
+
+            const [scanResponse, detailResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+            ]);
+
+            expect(scanResponse.status).toBe(200);
+            expect(scanResponse.body.data.result_type).toBe('action');
+            const scanAction = scanResponse.body.data.action;
+            const detailNextAction = detailResponse.body.data.next_action;
+
+            const sharedFields = (d) => ({
+                key: d.key,
+                label: d.label,
+                endpoint: d.endpoint,
+                method: d.method,
+                requires: d.requires,
+                enabled: d.enabled,
+                disabled_reason: d.disabled_reason,
+            });
+            const expectedShared = {
+                key: 'transfer_to_account',
+                label: 'Confirm Handover',
+                endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-account`,
+                method: 'POST',
+                requires: [],
+                enabled: true,
+                disabled_reason: null,
+            };
+            expect(sharedFields(scanAction)).toEqual(expectedShared);
+            expect(sharedFields(detailNextAction)).toEqual(expectedShared);
+            expect(scanAction.screen).toBe('confirm');
+            expect(detailNextAction.screen).toBeUndefined();
+        });
+
+        it('pickup-location dropoff (positive control): Scan and Track still expose the same transfer_to_location descriptor', async () => {
+            setDriverContext();
+            primeReadPaths(buildLocationDropoffShipment());
+
+            const [scanResponse, detailResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+            ]);
+
+            const scanAction = scanResponse.body.data.action;
+            const detailNextAction = detailResponse.body.data.next_action;
+            expect(scanAction.key).toBe('transfer_to_location');
+            expect(detailNextAction.key).toBe('transfer_to_location');
+            expect(scanAction.endpoint).toBe(`/shipments/${SHIPMENT_ID}/actions/transfer-to-location`);
+            expect(detailNextAction.endpoint).toBe(`/shipments/${SHIPMENT_ID}/actions/transfer-to-location`);
+        });
+
+        it('logistics-driver: partner handoff parity holds across both surfaces', async () => {
+            // Active-run / active-driver-role lookups are account-type
+            // agnostic. The same descriptor must appear regardless of
+            // whether the driver's active account is logistics-typed.
+            setDriverContext();
+            mockAccountContext.account.account_type = 'logistics';
+            primeReadPaths(buildPartnerHandoffShipment());
+
+            const [scanResponse, detailResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+            ]);
+
+            expect(scanResponse.body.data.action.key).toBe('transfer_to_partner');
+            expect(detailResponse.body.data.next_action.key).toBe('transfer_to_partner');
+        });
+
+        it('logistics-driver: downstream account-hop parity holds across both surfaces', async () => {
+            setDriverContext();
+            mockAccountContext.account.account_type = 'logistics';
+            primeReadPaths(buildAccountHopShipment());
+
+            const [scanResponse, detailResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+            ]);
+
+            expect(scanResponse.body.data.action.key).toBe('transfer_to_account');
+            expect(detailResponse.body.data.next_action.key).toBe('transfer_to_account');
         });
     });
 });

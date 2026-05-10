@@ -440,12 +440,21 @@ disabled Confirm Delivery button with the backend-supplied copy.
 5. Delivery Run Slice 8 must fold the final mobile action-surface boundary into
    `shipment-lifecycle-architecture.md` after Slice 5 finalizes the CTA shape.
 
-### Slice 5 — Context-Aware Completion CTA
+### Slice 5 — Back / Scan Completion Actions
 
 **Repo:** `shanoo-mobile`
 
-**Goal:** remove scan-specific CTA copy from reusable shipment detail/action
-surfaces.
+**Goal:** finish the shared mobile completion/fallback UX and fix the
+mobile-side action/fallback boundary.
+
+Owner correction: Scan and Track must not get different one-button outcomes.
+Both entry paths use the same two-button completion/fallback area:
+
+- `Back`
+- `Scan`
+
+The only allowed difference is what each caller's handlers do. The shared
+shipment detail/action surfaces must not hardcode Scan or Track context.
 
 **Files:**
 
@@ -458,30 +467,115 @@ surfaces.
 
 **Work:**
 
-1. Replace `onScanAnother` with a context CTA prop:
-   `{ label, onPress, testID }`.
-2. Scan supplies `scanner.action.scanAnother`.
-3. Track supplies new key `track.backToTrack`.
-4. The shared action component uses the same CTA after successful action.
-5. Read-only shipment view uses the same context CTA.
+1. Replace the one-button `postCompletionCta` model with a shared two-action
+   shape, for example:
+   `{ back: { label, onPress, testID? }, scan: { label, onPress, testID? } }`.
+2. The shared action component renders the same `Back` / `Scan` actions after
+   successful submit.
+3. `ShipmentViewScreen` renders the same `Back` / `Scan` actions when
+   `shipment.next_action` is null or missing.
+4. If `shipment.next_action` is present, `ShipmentViewScreen` must render the
+   action surface and must not render fallback buttons at the same time.
+5. Scanner supplies handlers that return/back safely and reset scanning.
+6. Track supplies handlers that return to the workspace and enter the scanner
+   flow when supported by the shell. If the shell has no tab-switch/navigation
+   hook for `Scan`, the builder must stop and report the missing navigation
+   affordance instead of faking it.
+7. Keep backend `action.label` and `disabled_reason` verbatim.
+8. Do not infer action availability from lifecycle fields.
 
 **Tests:**
 
-1. Scan success shows "Scan Another Shipment".
-2. Track success shows "Back to Track".
-3. Track read-only view shows "Back to Track".
-4. Scan fallback shipment view shows "Scan Another Shipment".
+1. Action success renders both `Back` and `Scan`.
+2. Read-only detail fallback renders both `Back` and `Scan`.
+3. `next_action` present renders the action surface and no fallback buttons.
+4. Scanner `shipment_view` with valid `next_action: confirm_delivery` renders
+   the action surface, not only fallback buttons.
+5. Track detail with valid `next_action: confirm_delivery` renders the action
+   surface, not fallback buttons.
+6. Disabled actions still render backend `disabled_reason` and never submit.
+7. `Back` and `Scan` handlers are tested for both Scanner and Track callers, or
+   a missing Track-to-Scan navigation affordance is reported explicitly.
 
 **Exit criteria:**
 
-1. No Track-entered screen shows scan-specific copy.
-2. No reusable shipment action component hardcodes scan context.
+1. Scan and Track completion/fallback surfaces expose the same `Back` / `Scan`
+   choices.
+2. A valid backend `next_action` is never hidden behind fallback buttons.
+3. No reusable shipment action/detail component hardcodes Scan or Track
+   context.
+4. No frontend eligibility inference is introduced.
 
-### Slice 6 — Parity Matrix Tests
+### Slice 6 — Action Gap Matrix And Parity Tests
 
 **Repos:** `shanoo-api` and `shanoo-mobile`
 
-**Goal:** lock the contract so it cannot drift again.
+**Goal:** lock the contract and expose the remaining driver action gaps without
+spreading them across Delivery Run planning docs.
+
+This slice is split into two surgical sub-slices:
+
+- **Slice 6A — Active-run pickup fanout (implemented).** Backend-only fix in
+  `performPickupAction`. When the actor is a driver who already has a live
+  delivery run for `(active account, driver_user_id)` and the just-picked-up
+  shipment satisfies `isStartDeliveryRunShipmentEligible`, pickup now records
+  `picked_up` then `out_for_delivery` immediately. Closes the bug where a
+  shipment created and picked up after `start_delivery_run` previously stayed
+  `in_transit` and never exposed `confirm_delivery` from any surface. Same
+  predicate, same event payload shape, and same `current_account_id`
+  preservation as the Start Delivery Run fanout. No projection hook, no
+  shipment-level `delivery_run_id`, no compatibility shim. Admin/operations
+  pickups never trigger the fanout because they don't carry their own runs.
+  Missing/expired runs preserve the legacy single-event behavior and never
+  lazy-end any row. Logistics-driver case is covered by the same code path
+  because the active-run lookup is keyed on `(account._id, driver_user_id)`
+  and never branches on account type.
+- **Slice 6B — Drop-off / handover descriptor parity (implemented).**
+  Backend-only fix that closes the audit's Bug B partner-handoff and
+  downstream-account-hop rows:
+  - **Partner handoff (`transfer_to_partner`).** A new
+    `resolveScannerTransferToPartnerAction` mirrors the existing detail
+    driver branch verbatim (same `Confirm Handover` label, same endpoint, same
+    `screen: "confirm"` scanner-only metadata). No new endpoint and no change
+    to `performTransferToPartnerAction` (which already accepted driver since
+    Slice 1). Predicate disjointness with `transfer_to_location` is enforced
+    by `isTransferToLocationEligible`'s exclusion of
+    `isTransferToPartnerEligible`.
+  - **Downstream account-hop (`transfer_to_account`).** A new driver branch
+    in `resolveTransferToAccountNextAction` emits the descriptor with label
+    `Confirm Handover` (mirroring `transfer_to_partner`'s driver vocabulary —
+    no new copy variant). A symmetric scanner resolver
+    (`resolveScannerTransferToAccountAction`) emits the same descriptor on
+    Scan. The route gate at `POST /shipments/:id/actions/transfer-to-account`
+    now allows `driver` alongside `admin`/`operations`;
+    `performTransferToAccountAction` re-checks current-holder + active-driver-
+    role at the service layer (defense in depth, mirroring
+    `performTransferToPartnerAction`). Server still derives the receiver
+    from `route_chain` and route-chain advancement remains the existing
+    `applyTransferToAccountAdvance` path.
+  - **Pickup-location drop-off** is the positive control and remains
+    unchanged.
+  - **Logistics-driver** variants are covered by the parity contract test;
+    no account-type branching exists in any role / run / handoff lookup.
+
+This slice is not a broad audit. It covers only the driver Scan/Track action
+matrix that affects the current mobile workflow:
+
+- Confirm Delivery from Scan with active run.
+- Confirm Delivery from Track with active run.
+- Confirm Delivery with missing/expired run.
+- Confirm Delivery after active-run pickup (Slice 6A — implemented).
+- Drop-off from Scan.
+- Drop-off from Track.
+- Scanner-only takeover / origin handoff exceptions.
+
+Each row must be classified as one of:
+
+- backend emits correct descriptor and mobile renders it;
+- backend emits descriptor but mobile fails to render it;
+- backend intentionally emits no descriptor;
+- backend action/endpoint contract is missing and must move to Delivery Run
+  backend implementation.
 
 **Backend tests:**
 
@@ -489,9 +583,17 @@ surfaces.
    `confirm_delivery`.
 2. For C2/C3, scanner, detail, and workspace all agree that delivery is not
    actionable when the run is missing or expired.
-3. For takeover and origin handoff rows, scanner-only actions remain documented
+3. For active-run `confirm_delivery`, scanner-result must not fall back to a
+   `shipment_view` with `next_action: null`.
+4. If scanner-result falls back to `shipment_view` for any eligible driver
+   detail case, that `shipment_view.next_action` must match the direct detail
+   view's `next_action`.
+5. Drop-off rows must be covered explicitly. If the backend has no driver
+   drop-off action descriptor/endpoint yet, the test/report must say that is a
+   Delivery Run backend gap, not a mobile inference problem.
+6. For takeover and origin handoff rows, scanner-only actions remain documented
    scanner-only.
-4. Admin/ops scan behavior is either tested as intentionally null or changed
+7. Admin/ops scan behavior is either tested as intentionally null or changed
    by an explicit product decision.
 
 **Mobile tests:**
@@ -499,12 +601,20 @@ surfaces.
 1. Track detail renders action from `next_action`.
 2. Track detail never renders `workspace.task`.
 3. Scan and Track confirmation surfaces are the same component behavior.
-4. CTA labels differ only by entry context.
+4. Valid scanner `shipment_view.next_action` renders the shared action surface,
+   not fallback buttons.
+5. Missing/null `next_action` renders the shared `Back` / `Scan` fallback.
+6. Scan and Track completion/fallback choices are the same `Back` / `Scan`
+   actions.
 
 **Exit criteria:**
 
 1. Future changes that break Scan / Track parity fail tests.
 2. Scanner-only exceptions are explicit and documented.
+3. Drop-off action support is either implemented through backend descriptors or
+   recorded as an explicit Delivery Run backend gap.
+4. The plan has one source of truth for Scan/Track mobile action parity; Delivery
+   Run docs refer back here instead of duplicating the same mobile work.
 
 ## 5. Open Decisions
 
@@ -513,8 +623,9 @@ These must be resolved before or during the relevant slice.
 1. **Admin/ops on mobile:** if mobile is driver-only, document scanner null for
    admin/ops as intentional. If admin/ops use mobile, add a separate product
    plan.
-2. **Track post-confirm next step:** start with "Back to Track"; defer
-   "Confirm next shipment in run" until the workflow is designed.
+2. **Track-to-Scan navigation:** Slice 5 must either use an existing shell/tab
+   navigation hook for the `Scan` button or stop and report that the shell lacks
+   the required affordance.
 3. **Scanner `screen` field:** keep it as scanner routing metadata for now, or
    migrate to one shared action descriptor without scanner-specific routing.
 4. **Run visibility cost:** resolver-level run read is recommended; if the DB

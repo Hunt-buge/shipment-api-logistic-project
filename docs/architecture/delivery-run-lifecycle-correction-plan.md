@@ -80,6 +80,16 @@ Start Delivery Run
 `out_for_delivery` should be entered only when the driver starts the delivery
 run, not merely when the driver takes custody.
 
+> **Note — Scan / Track Action Parity Slice 6A.** When a driver already has a
+> live delivery run, picking up a new eligible to-address shipment now fans
+> directly into `out_for_delivery` from the pickup orchestrator. The
+> eligibility predicate is identical to Start Delivery Run's
+> (`isStartDeliveryRunShipmentEligible`) and only the trigger changes: pickup
+> orchestration when a live run already exists, vs. the route-level batch
+> button at run-create time. Admin/ops pickups never trigger this fanout; a
+> missing or expired run preserves the legacy single-event behavior; ineligible
+> shapes still stay `in_transit`.
+
 The clean delivery flow is:
 
 ```text
@@ -90,6 +100,13 @@ created
 -> in_transit, holder = driver
 -> Start Delivery Run (route-level batch button)
 -> eligible held delivery shipments: out_for_delivery, holder = driver
+-> confirm_delivery
+-> delivered
+
+# Slice 6A addition: pickup-during-active-run path
+created
+-> driver pickup (live run already active for this driver/account)
+-> eligible delivery shape ⇒ out_for_delivery, holder = driver, same run
 -> confirm_delivery
 -> delivered
 ```
@@ -586,14 +603,20 @@ Mobile is the primary surface for:
 Scanner should remain backend-driven. The mobile app should render backend
 action labels and endpoints instead of inventing eligibility locally.
 
-After Scan / Track Action Parity Slice 4, scanner action descriptors and
+After Scan / Track Action Parity Slices 4 and 5, scanner action descriptors and
 Track-tap detail `next_action` descriptors share the same mobile confirmation
-surface. `workspace.task` is not a shipment-detail action source; it remains a
+surface and the same `Back` / `Scan` completion/fallback choices.
+`workspace.task` is not a shipment-detail action source; it remains a
 workspace-list/card affordance. Delivery-run mobile follow-up should build on
 that boundary instead of adding a second Track-specific action path. If
 list/card-level held-delivery guidance is still required, it remains Driver-run
 Slice 6 work because the current mobile workspace card renders the task label,
-not `workspace.task.disabled_reason`.
+not `workspace.task.disabled_reason`. Scan / Track Slice 6 owns the focused
+driver action matrix for `confirm_delivery` and drop-off parity. Slice 6A
+(active-run pickup fanout) and Slice 6B (driver `transfer_to_partner` /
+`transfer_to_account` descriptor + endpoint parity) close the active rows of
+that matrix; only the workspace-card guidance copy remains Driver-run Slice 6
+mobile follow-up. Mobile must never invent any of these descriptors.
 
 ### 7.2 Portal
 

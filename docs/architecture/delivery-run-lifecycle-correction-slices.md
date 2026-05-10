@@ -159,6 +159,19 @@ Change `dispatch_to_driver` so it transfers custody to a driver while preserving
 Add the route-level driver action that moves eligible driver-held `in_transit`
 delivery parcels to `out_for_delivery` as a batch.
 
+> **Update — Scan / Track Action Parity Slice 6A (implemented).** Start Delivery
+> Run is no longer the *only* path that produces `out_for_delivery`. After Slice
+> 6A, `performPickupAction` re-uses `isStartDeliveryRunShipmentEligible` to fan
+> a freshly-picked-up shipment into `out_for_delivery` when the driver actor
+> already has a live run for `(active account, driver_user_id)`. This is the
+> same predicate, the same event payload shape, and the same
+> `current_account_id` preservation rule used by Slice 2; only the trigger
+> changes (pickup orchestration vs. route-level batch). Admin/ops pickups,
+> missing/expired runs, and ineligible shapes (partner_id, pickup_location_id,
+> pending downstream hop, pickup_location delivery type) all preserve the
+> legacy single-event behavior. No lazy run end is ever triggered from the
+> pickup path; lazy end remains owned exclusively by `ensureActiveDeliveryRun`.
+
 ### Target behavior
 
 `start_delivery_run`:
@@ -381,10 +394,10 @@ final-mile custody as a supported process.
 Wire mobile UX to the backend-correct lifecycle actions without frontend
 eligibility invention.
 
-### Status After Scan / Track Slice 4
+### Status After Scan / Track Slice 5
 
-Scan / Track Action Parity Slice 4 satisfies the shared scanner/detail action
-surface part of this slice:
+Scan / Track Action Parity Slices 4 and 5 own the shared mobile action/detail
+surface and completion/fallback CTA work for this slice:
 
 - scanner action descriptors and Track-tap detail `next_action` descriptors now
   render through the same mobile action surface;
@@ -394,16 +407,33 @@ surface part of this slice:
 - backend `action.label`, `endpoint`, and scanner/detail `disabled_reason`
   remain authoritative and are rendered/submitted verbatim;
 - disabled scanner/detail actions render the backend reason and do not submit;
-- the mobile action surfaces do not duplicate backend lifecycle eligibility.
+- the mobile action surfaces do not duplicate backend lifecycle eligibility;
+- Scan / Track Slice 5 owns the final shared `Back` / `Scan`
+  completion/fallback button behavior. Delivery Run Slice 6 must not implement a
+  parallel mobile CTA surface.
 
 Still open for this slice:
 
 - workspace-list/card display of `workspace.task.disabled_reason`, if product
   still wants held-delivery guidance on the list row. Current mobile card
   renders `workspace.task.label` only;
-- per-shipment result summaries after a delivery-run batch action;
-- any remaining mobile copy/navigation cleanup owned by Scan / Track Slice 5,
-  especially the explicit Track-context `Back to Track` CTA.
+- per-shipment result summaries after a delivery-run batch action.
+
+> **Update — Scan / Track Action Parity Slice 6B (implemented).** Driver
+> drop-off / handover descriptor support is now covered by backend
+> descriptors and endpoints:
+> - partner handoff (`transfer_to_partner`) — both Scan and Track expose the
+>   driver `Confirm Handover` descriptor; the existing endpoint already
+>   accepted `driver` from Slice 1;
+> - downstream account-hop (`transfer_to_account`) — both Scan and Track
+>   expose the driver `Confirm Handover` descriptor; the route gate now
+>   allows `driver` and the orchestrator gates current-holder + active-driver-
+>   role at the service layer;
+> - pickup-location drop-off (`transfer_to_location`) was already supported
+>   and remains the positive control.
+>
+> Mobile inference is still forbidden — these descriptors come from the
+> backend or they don't appear at all.
 
 No portal work is introduced by this mobile slice; Slice 7 remains a separate
 portal alignment pass.
@@ -496,8 +526,12 @@ Mobile action-surface reconciliation after Scan / Track Slice 4 must include:
 - `workspace.task` is a workspace-list/card affordance only;
 - shipment detail action authority comes from `shipment.next_action`;
 - mobile does not infer action eligibility from lifecycle fields;
-- the temporary Track post-success auto-return/refetch behavior is replaced or
-  recorded according to the final Scan / Track Slice 5 CTA decision.
+- Scan / Track Slice 5 replaces the temporary post-success behavior with the
+  final shared `Back` / `Scan` completion/fallback actions;
+- Scan / Track Slice 6 owns the focused driver action matrix for
+  `confirm_delivery` and drop-off parity. If that matrix proves a missing
+  backend drop-off action contract, Delivery Run implementation must pick it up
+  as backend lifecycle work.
 
 Then archive or remove temporary planning docs as appropriate:
 

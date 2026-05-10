@@ -174,7 +174,11 @@ router.post(
     '/:id/actions/transfer-to-account',
     authMiddleware,
     requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
+    // Scan / Track Action Parity Slice 6B — driver outbound account
+    // handoff is now allowed alongside admin/operations. The service
+    // layer (`performTransferToAccountAction`) still enforces
+    // current-holder + active-driver-role for the driver branch.
+    requireAccountRoles(['admin', 'operations', 'driver']),
     accountCustodyActionValidation,
     validateRequest,
     shipmentsController.performTransferToAccountAction

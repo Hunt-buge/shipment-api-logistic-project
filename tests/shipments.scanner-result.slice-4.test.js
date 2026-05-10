@@ -524,15 +524,37 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
         expect(response.body.data.action).toBeUndefined();
     });
 
-    it('falls back to shipment_view for partner-handoff shipments (transfer_to_partner shape)', async () => {
+    // Slice 6B (Scan / Track Action Parity) — partner-handoff scanner
+    // parity. The previous fixture below built an in-transit shipment
+    // whose `pickup_location_id` is set AND `partner_id` is set;
+    // `transfer_to_location` wins by predicate so the partner branch
+    // is unreachable from this fixture. Build a true partner-handoff
+    // shape (no pickup_location_id, partner_id set, current_holder =
+    // driver, empty hops) to prove the new scanner descriptor.
+    it('returns transfer_to_partner action for the current driver on a regular partner-handoff shipment (Slice 6B)', async () => {
         setDriverContext();
-        setupTrackingFetch(buildInTransitShipment({ partner_id: PARTNER_ID }));
+        setupTrackingFetch(buildInTransitShipment({
+            partner_id: PARTNER_ID,
+            pickup_location_id: null,
+            delivery_type: 'to_address',
+            current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date('2026-05-06T00:30:00Z') },
+            route_chain: { hops: [] },
+        }));
 
         const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
 
         expect(response.status).toBe(200);
-        expect(response.body.data.result_type).toBe('shipment_view');
-        expect(response.body.data.action).toBeUndefined();
+        expect(response.body.data.result_type).toBe('action');
+        expect(response.body.data.action).toEqual({
+            key: 'transfer_to_partner',
+            label: 'Confirm Handover',
+            screen: 'confirm',
+            method: 'POST',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-partner`,
+            requires: [],
+            enabled: true,
+            disabled_reason: null,
+        });
     });
 
     it('falls back to shipment_view when current_holder is a partner (post-partner-handoff)', async () => {
@@ -591,9 +613,20 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
         expect(JSON.stringify(response.body)).not.toMatch(/Report Collected/);
     });
 
-    it('falls back to shipment_view when a pending downstream account hop exists', async () => {
+    // Slice 6B (Scan / Track Action Parity) — downstream account-hop
+    // scanner parity. A current-holder driver on the current
+    // controlling account with a downstream pending hop now sees
+    // `transfer_to_account`. The previous fixture's `pickup_location_id`
+    // is dropped so `transfer_to_location` doesn't shadow the new
+    // descriptor; predicate disjointness is enforced by
+    // `isTransferToLocationEligible`'s exclusion of expected-receiver
+    // routes.
+    it('returns transfer_to_account action for the current driver when a pending downstream account hop exists (Slice 6B)', async () => {
         setDriverContext();
         setupTrackingFetch(buildInTransitShipment({
+            delivery_type: 'to_address',
+            pickup_location_id: null,
+            current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date('2026-05-06T00:30:00Z') },
             route_chain: {
                 hops: [{ index: 0, account_id: ACCOUNT_OTHER, status: 'pending', received_at: null }],
             },
@@ -601,6 +634,78 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
 
         const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
 
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('action');
+        expect(response.body.data.action).toEqual({
+            key: 'transfer_to_account',
+            label: 'Confirm Handover',
+            screen: 'confirm',
+            method: 'POST',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-account`,
+            requires: [],
+            enabled: true,
+            disabled_reason: null,
+        });
+    });
+
+    // Negative: a non-holder driver in the same account must not see
+    // either Slice 6B descriptor — the resolver gates on
+    // current_holder.user_id === actor user.
+    it('non-holder driver on a partner-handoff shape still falls back to shipment_view (Slice 6B negative)', async () => {
+        setDriverContext({ userId: OTHER_DRIVER_USER_ID });
+        setupTrackingFetch(buildInTransitShipment({
+            partner_id: PARTNER_ID,
+            pickup_location_id: null,
+            delivery_type: 'to_address',
+            current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date() },
+            route_chain: { hops: [] },
+        }));
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('shipment_view');
+        expect(response.body.data.action).toBeUndefined();
+    });
+
+    it('non-holder driver on a downstream account-hop shape still falls back to shipment_view (Slice 6B negative)', async () => {
+        setDriverContext({ userId: OTHER_DRIVER_USER_ID });
+        setupTrackingFetch(buildInTransitShipment({
+            delivery_type: 'to_address',
+            pickup_location_id: null,
+            current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date() },
+            route_chain: {
+                hops: [{ index: 0, account_id: ACCOUNT_OTHER, status: 'pending', received_at: null }],
+            },
+        }));
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('shipment_view');
+        expect(response.body.data.action).toBeUndefined();
+    });
+
+    // Slice 6B review fix — current-holder driver WITHOUT an active
+    // driver role in the active account must still suppress the
+    // partner-handoff descriptor on Scan. The scanner already enforced
+    // this; the test pins the behavior so any future drift is caught.
+    it('current-holder driver WITHOUT an active driver role still falls back to shipment_view on partner handoff (Slice 6B review fix)', async () => {
+        // Auth user matches the holder, but `userRoles` is empty so
+        // `hasActiveDriverRoleInAccount` returns false.
+        mockAccountContext = {
+            account: { _id: ACCOUNT_A, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'driver', default_location_id: LOCATION_ID },
+            user: { user_id: DRIVER_USER_ID },
+            userRoles: [],
+        };
+        setupTrackingFetch(buildInTransitShipment({
+            partner_id: PARTNER_ID,
+            pickup_location_id: null,
+            delivery_type: 'to_address',
+            current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date() },
+            route_chain: { hops: [] },
+        }));
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
         expect(response.status).toBe(200);
         expect(response.body.data.result_type).toBe('shipment_view');
         expect(response.body.data.action).toBeUndefined();

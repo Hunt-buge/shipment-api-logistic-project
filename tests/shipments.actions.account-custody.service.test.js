@@ -54,11 +54,25 @@ function adminContext(accountId) {
     };
 }
 
-function driverContext(accountId) {
+function driverContext(accountId, { withActiveRole = false, userId = '507f1f77bcf86cd799439055' } = {}) {
+    // Slice 6B (Scan / Track Action Parity) — `withActiveRole` adds
+    // the matching `userRoles` row so `hasActiveDriverRoleInAccount`
+    // succeeds. Pre-existing tests that relied on the legacy "driver
+    // is rejected" behavior keep `withActiveRole = false`; the new
+    // 6B driver-allowed tests opt in with `true`.
+    const userRoles = withActiveRole
+        ? [{
+            user_id: userId,
+            account_id: String(accountId),
+            role: 'driver',
+            is_active: true,
+            is_deleted: false,
+        }]
+        : [];
     return {
         account: { _id: accountId, account_type: 'logistics' },
-        user: { user_id: '507f1f77bcf86cd799439055' },
-        userRoles: [],
+        user: { user_id: userId },
+        userRoles,
         activeMembership: { role: 'driver' },
     };
 }
@@ -440,13 +454,69 @@ describe('performTransferToAccountAction', () => {
         ).rejects.toThrow('shipment_event_no_standing');
     });
 
-    it('rejects driver role', async () => {
+    // Slice 6B (Scan / Track Action Parity) — driver outbound
+    // account handoff is allowed, gated again at the service layer
+    // by current-holder + active-driver-role (defense in depth).
+    it('Slice 6B: accepts a current-holder driver with an active driver role and records the transferred event', async () => {
+        const { recordSpy } = setup();
+        await shipmentsService.performTransferToAccountAction(
+            SHIPMENT_ID,
+            {},
+            driverContext(ORIGIN_CUSTOMER, { withActiveRole: true })
+        );
+        expect(recordSpy).toHaveBeenCalledWith(
+            SHIPMENT_ID,
+            expect.objectContaining({
+                event_type: 'transferred',
+                to_holder: { holder_type: 'account', account_id: HOP_A },
+            }),
+            expect.objectContaining({ account: expect.any(Object) })
+        );
+    });
+
+    it('Slice 6B: rejects a driver who is NOT the current holder of the shipment', async () => {
+        // current_holder.user_id !== actor user. Driver tries to hand
+        // off another driver's parcel.
+        setup({
+            current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439777' },
+        });
+        await expect(
+            shipmentsService.performTransferToAccountAction(
+                SHIPMENT_ID,
+                {},
+                driverContext(ORIGIN_CUSTOMER, { withActiveRole: true })
+            )
+        ).rejects.toThrow('shipment_transfer_to_account_not_eligible');
+    });
+
+    it('Slice 6B: rejects a driver without an active driver role in the active account', async () => {
+        // Driver is the current holder, but their userRoles are empty
+        // (no active driver row for this account). Service must reject
+        // before recording any event.
         setup();
         await expect(
             shipmentsService.performTransferToAccountAction(
                 SHIPMENT_ID,
                 {},
-                driverContext(ORIGIN_CUSTOMER)
+                driverContext(ORIGIN_CUSTOMER /* withActiveRole defaults to false */)
+            )
+        ).rejects.toThrow('shipment_transfer_to_account_not_eligible');
+    });
+
+    it('rejects an unknown role (e.g. legacy "owner") with role_invalid', async () => {
+        // Defense at the service: even if a route gate ever changed,
+        // the service still rejects roles outside admin/operations/driver.
+        setup();
+        await expect(
+            shipmentsService.performTransferToAccountAction(
+                SHIPMENT_ID,
+                {},
+                {
+                    account: { _id: ORIGIN_CUSTOMER, account_type: 'logistics' },
+                    user: { user_id: ADMIN_USER },
+                    userRoles: [],
+                    activeMembership: { role: 'owner' },
+                }
             )
         ).rejects.toThrow('shipment_transfer_to_account_role_invalid');
     });

@@ -344,10 +344,20 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
         // Mock a current-driver context. The auth middleware mock fixes
         // req.user.user_id to '507f1f77bcf86cd799439011', and the holder
         // user_id matches, so the resolver's driver branch fires.
+        // Slice 6B review fix: detail driver branch now also requires
+        // an active driver role in the active account (parity with the
+        // scanner resolver). Supply the matching role so this test
+        // continues to assert the visible-descriptor case.
         mockAccountContext = {
             account: { _id: ACCOUNT_A, account_type: 'logistics', is_active: true },
             activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'driver' },
-            userRoles: [],
+            userRoles: [{
+                user_id: '507f1f77bcf86cd799439011',
+                account_id: ACCOUNT_A,
+                role: 'driver',
+                is_active: true,
+                is_deleted: false,
+            }],
         };
         // Use a fixture whose current_holder.user_id equals the auth
         // middleware's fixed user_id so the driver IS the current holder.
@@ -368,6 +378,26 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
             enabled: true,
             disabled_reason: null,
         });
+    });
+
+    // Slice 6B review fix — current-holder driver WITHOUT an active
+    // driver role in the active account must not see the descriptor.
+    // Mirrors the scanner resolver, closing the Parity Law 1 gap.
+    it('current-holder driver WITHOUT an active driver role sees no next_action (Slice 6B review fix)', async () => {
+        mockAccountContext = {
+            account: { _id: ACCOUNT_A, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'driver' },
+            userRoles: [],
+        };
+        shipmentsRepository.findById.mockResolvedValue({
+            ...buildPartnerHandoffShipment(),
+            current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439011' },
+        });
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toBeNull();
     });
 
     it('non-current driver sees no next_action', async () => {
@@ -457,6 +487,129 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
             ...buildPartnerHandoffShipment(),
             current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date('2026-05-04T02:00:00Z') },
         });
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toBeNull();
+    });
+});
+
+// =====================================================================
+// Slice 6B (Scan / Track Action Parity) — driver downstream account-hop
+// detail next_action coverage. Admin/ops `transfer_to_account` is
+// already covered above ("transfer_to_account (NOT null, NOT
+// report_handover) for A admin"). This block adds the new driver
+// branch (`Confirm Handover`) plus negative cases.
+// =====================================================================
+describe('GET /shipments/:id/view — Slice 6B downstream account-hop driver handoff', () => {
+    const app = buildApp();
+
+    function buildPostPickupAccountHopShipment() {
+        return {
+            _id: SHIPMENT_ID,
+            tracking_id: '123456789015',
+            package_count: 1,
+            sender: { name: 'Sender', phone: '+963900111222' },
+            recipient: { name: 'Recipient', phone: '+963900333444' },
+            from_city_id: '507f1f77bcf86cd799439020',
+            to_city_id: '507f1f77bcf86cd799439021',
+            delivery_type: 'to_address',
+            handover_method: null,
+            is_cod: false,
+            cod_amount: 0,
+            fulfillment_type: 'network',
+            current_status: 'in_transit',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_A,
+            // Post-pickup state: current_holder is the driver who must
+            // hand off to the next pending account hop.
+            current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439011' },
+            route_chain: {
+                hops: [{ index: 0, account_id: ACCOUNT_B, status: 'pending', received_at: null }],
+            },
+            partner_id: null,
+            pickup_location_id: null,
+            last_event_at: new Date('2026-05-04T01:00:00Z'),
+            created_at: new Date('2026-05-04T00:00:00Z'),
+            updated_at: new Date('2026-05-04T01:00:00Z'),
+        };
+    }
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        shipmentsRepository.findById.mockResolvedValue(buildPostPickupAccountHopShipment());
+        shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
+        destinationsRepository.findById.mockResolvedValue({ name: 'City', name_ar: 'City AR' });
+        accountsRepository.findById.mockImplementation(async (id) => ({
+            _id: id,
+            name: `Account ${String(id).slice(-3)}`,
+        }));
+    });
+
+    it('current driver sees transfer_to_account with label "Confirm Handover" (Slice 6B)', async () => {
+        // Driver context, with the matching active driver role so the
+        // resolver's driver branch fires.
+        mockAccountContext = {
+            account: { _id: ACCOUNT_A, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'driver' },
+            userRoles: [{
+                user_id: '507f1f77bcf86cd799439011',
+                account_id: ACCOUNT_A,
+                role: 'driver',
+                is_active: true,
+                is_deleted: false,
+            }],
+        };
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toEqual({
+            key: 'transfer_to_account',
+            label: 'Confirm Handover',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-account`,
+            method: 'POST',
+            requires: [],
+            enabled: true,
+            disabled_reason: null,
+        });
+    });
+
+    it('non-current driver sees no next_action even if active driver role holds (Slice 6B negative)', async () => {
+        mockAccountContext = {
+            account: { _id: ACCOUNT_A, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'driver' },
+            userRoles: [{
+                user_id: '507f1f77bcf86cd799439011',
+                account_id: ACCOUNT_A,
+                role: 'driver',
+                is_active: true,
+                is_deleted: false,
+            }],
+        };
+        // Holder is a different driver — the current actor is not the
+        // current holder.
+        shipmentsRepository.findById.mockResolvedValue({
+            ...buildPostPickupAccountHopShipment(),
+            current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439999' },
+        });
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action).toBeNull();
+    });
+
+    it('driver without an active driver role in the active account sees no next_action (Slice 6B negative)', async () => {
+        // Driver actor is the current holder, but their userRoles
+        // are empty (no active row for ACCOUNT_A). Resolver gates
+        // the descriptor before emit.
+        mockAccountContext = {
+            account: { _id: ACCOUNT_A, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'driver' },
+            userRoles: [],
+        };
 
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
 

@@ -124,7 +124,31 @@ describe('POST /shipments/:id/actions/transfer-to-account', () => {
         expect(shipmentsService.performTransferToAccountAction).not.toHaveBeenCalled();
     });
 
-    it('forbids driver role at the route gate', async () => {
+    // Slice 6B (Scan / Track Action Parity) — driver is now allowed
+    // at the route gate. The service layer enforces current-holder +
+    // active-driver-role separately; the route gate only widens role
+    // membership.
+    it('Slice 6B: allows driver role at the route gate and forwards to the service', async () => {
+        setDriverContext();
+        shipmentsService.performTransferToAccountAction.mockResolvedValue({
+            event: { _id: 'evt_d', event_type: 'transferred', confirmation_state: 'reported' },
+            projection: {
+                current_status: 'in_transit',
+                current_account_id: '507f1f77bcf86cd799439801',
+                current_holder: { holder_type: 'account', account_id: '507f1f77bcf86cd799439801' },
+                last_event_at: new Date(),
+            },
+        });
+
+        const response = await request(app)
+            .post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-account`)
+            .send({});
+
+        expect(response.status).toBe(201);
+        expect(shipmentsService.performTransferToAccountAction).toHaveBeenCalledTimes(1);
+    });
+
+    it('still 403s any unauthorized role at the route gate (defense-in-depth via mock)', async () => {
         setDriverContext();
         mockRoleStatus = 'forbidden';
 
@@ -186,6 +210,24 @@ describe('POST /shipments/:id/actions/transfer-to-account', () => {
 
         expect(response.status).toBe(400);
         expect(shipmentsService.performTransferToAccountAction).not.toHaveBeenCalled();
+    });
+
+    // Slice 6B (Scan / Track Action Parity) — driver service-layer
+    // rejection paths surface as the shared mappings from action errors.
+    it('Slice 6B: driver-self orchestration error maps shipment_transfer_to_account_not_eligible to 400', async () => {
+        setDriverContext();
+        shipmentsService.performTransferToAccountAction.mockRejectedValueOnce(
+            new Error('shipment_transfer_to_account_not_eligible')
+        );
+
+        const response = await request(app)
+            .post(`/shipments/${SHIPMENT_ID}/actions/transfer-to-account`)
+            .send({});
+
+        expect(response.status).toBe(400);
+        expect(response.body.message_key).toBe(
+            'validation.shipment_transfer_to_account_not_eligible'
+        );
     });
 });
 

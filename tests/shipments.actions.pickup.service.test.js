@@ -21,10 +21,19 @@ jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
     createShipmentEvent: jest.fn(),
     findByShipmentId: jest.fn(),
 }));
+// Slice 6A — pickup orchestrator now consults the delivery-runs repo
+// for the driver-actor active-run fanout. Default to "no live run"
+// so every pre-existing test in this file preserves its behavior;
+// the new fanout describe block overrides per scenario.
+jest.mock('../src/modules/delivery_runs/delivery_runs.repository', () => ({
+    findCurrentRunByDriverAccount: jest.fn(),
+    endRunIfNotEnded: jest.fn(),
+}));
 
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
 const userRolesRepository = require('../src/modules/user_roles/user_roles.repository');
+const deliveryRunsRepository = require('../src/modules/delivery_runs/delivery_runs.repository');
 
 const ACTIVE_ACCOUNT = '507f1f77bcf86cd799439500';
 const OTHER_ACCOUNT = '507f1f77bcf86cd799439999';
@@ -357,6 +366,15 @@ describe('performPickupAction — Phase 1 orchestrator', () => {
         recordShipmentEventSpy = jest
             .spyOn(shipmentsService, 'recordShipmentEvent')
             .mockResolvedValue({ event: { _id: 'evt_1' }, projection: { current_status: 'in_transit' } });
+        // Slice 6A — every pre-existing test in this describe expects
+        // the legacy single-event behavior (`picked_up` only). Default
+        // to "no live run" so the fanout branch is skipped; the new
+        // fanout describe at the bottom of the file overrides per case.
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(null);
+        deliveryRunsRepository.endRunIfNotEnded.mockResolvedValue({
+            matchedCount: 0,
+            modifiedCount: 0,
+        });
     });
 
     afterEach(() => {
@@ -598,5 +616,329 @@ describe('performPickupAction — Phase 1 orchestrator', () => {
         // of reported/confirmed truth.
         const [, calledPayload] = recordShipmentEventSpy.mock.calls[0];
         expect(calledPayload).not.toHaveProperty('confirmation_state');
+    });
+});
+
+// =====================================================================
+// Slice 6A — active-run pickup fanout
+// =====================================================================
+//
+// Bug fixed: a driver with a live `delivery_runs` row picks up a
+// newly-created eligible to-address shipment; pickup historically left
+// the shipment as `in_transit`, the Confirm Delivery gate
+// (`loadDriverConfirmDeliveryRunGate`) short-circuits on non-OFD,
+// and Scan / Track surfaces emitted no `confirm_delivery` descriptor.
+//
+// New behavior: when the actor is a driver AND a live run exists for
+// `(active account, driver_user_id)` AND the just-picked-up shipment
+// passes `isStartDeliveryRunShipmentEligible`, pickup also emits
+// `out_for_delivery` immediately after `picked_up`. Same predicate,
+// same event payload shape, and same `current_account_id` preservation
+// as Start Delivery Run fanout.
+describe('performPickupAction — Slice 6A active-run fanout', () => {
+    let recordShipmentEventSpy;
+
+    // Post-`picked_up` shipment shape — the projection sets
+    // `current_status: 'in_transit'` and `current_holder = driver`,
+    // and `current_account_id` is preserved by
+    // `applyAccountResponsibility` because `to_holder` is a driver
+    // (non-account holder).
+    function buildPostPickupShipment(overrides = {}) {
+        return {
+            _id: SHIPMENT_ID,
+            tracking_id: '123456789012',
+            current_status: 'in_transit',
+            delivery_type: 'to_address',
+            origin_account_id: ACTIVE_ACCOUNT,
+            current_account_id: ACTIVE_ACCOUNT,
+            current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+            route_chain: { hops: [] },
+            partner_id: null,
+            pickup_location_id: null,
+            ...overrides,
+        };
+    }
+
+    function buildLiveRun(overrides = {}) {
+        const now = new Date();
+        return {
+            _id: '507f1f77bcf86cd799439ab1',
+            account_id: ACTIVE_ACCOUNT,
+            driver_user_id: DRIVER_USER_ID,
+            started_at: now,
+            expires_at: new Date(now.getTime() + 60 * 60 * 1000),
+            ended_at: null,
+            ...overrides,
+        };
+    }
+
+    function buildExpiredRun() {
+        return buildLiveRun({
+            started_at: new Date('2020-01-01T00:00:00Z'),
+            expires_at: new Date('2020-01-01T12:00:00Z'),
+        });
+    }
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        // Belt-and-braces — `clearAllMocks` resets `.mock.calls` but
+        // does NOT drain `mockResolvedValueOnce` queues. Reset the
+        // findById mock entirely so per-test queues don't leak across
+        // scenarios.
+        shipmentsRepository.findById.mockReset();
+        recordShipmentEventSpy = jest
+            .spyOn(shipmentsService, 'recordShipmentEvent')
+            .mockResolvedValue({
+                event: { _id: 'evt_picked_up' },
+                projection: { current_status: 'in_transit' },
+            });
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(null);
+        deliveryRunsRepository.endRunIfNotEnded.mockResolvedValue({
+            matchedCount: 0,
+            modifiedCount: 0,
+        });
+    });
+
+    afterEach(() => {
+        recordShipmentEventSpy.mockRestore();
+    });
+
+    it('driver pickup with NO active run records picked_up only and never reads the run repo a second time', async () => {
+        shipmentsRepository.findById
+            .mockResolvedValueOnce(buildShipment())                  // pre-pickup load
+            .mockResolvedValueOnce(buildPostPickupShipment());        // post-pickup reload
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(null);
+
+        await shipmentsService.performPickupAction(
+            SHIPMENT_ID,
+            {},
+            {
+                account: buildAccount(),
+                user: { user_id: DRIVER_USER_ID },
+                userRoles: [driverRole(DRIVER_USER_ID, ACTIVE_ACCOUNT)],
+                activeMembership: { role: 'driver' },
+                initiated_by_user_id: DRIVER_USER_ID,
+            }
+        );
+
+        // Only the picked_up event was recorded; no out_for_delivery
+        // fanout because no live run exists.
+        expect(recordShipmentEventSpy).toHaveBeenCalledTimes(1);
+        expect(recordShipmentEventSpy.mock.calls[0][1].event_type).toBe('picked_up');
+        // The fanout reload + run lookup happen once each.
+        expect(shipmentsRepository.findById).toHaveBeenCalledTimes(2);
+        expect(deliveryRunsRepository.findCurrentRunByDriverAccount).toHaveBeenCalledTimes(1);
+        // No lazy end of any row from the pickup path.
+        expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
+    });
+
+    it('driver pickup with EXPIRED run records picked_up only and does not lazy-end the row', async () => {
+        shipmentsRepository.findById
+            .mockResolvedValueOnce(buildShipment())
+            .mockResolvedValueOnce(buildPostPickupShipment());
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildExpiredRun());
+
+        await shipmentsService.performPickupAction(
+            SHIPMENT_ID,
+            {},
+            {
+                account: buildAccount(),
+                user: { user_id: DRIVER_USER_ID },
+                userRoles: [driverRole(DRIVER_USER_ID, ACTIVE_ACCOUNT)],
+                activeMembership: { role: 'driver' },
+                initiated_by_user_id: DRIVER_USER_ID,
+            }
+        );
+
+        expect(recordShipmentEventSpy).toHaveBeenCalledTimes(1);
+        expect(recordShipmentEventSpy.mock.calls[0][1].event_type).toBe('picked_up');
+        // Critical: pickup path must NOT lazy-end an expired row.
+        // That transition is owned exclusively by
+        // `ensureActiveDeliveryRun` (Start Delivery Run).
+        expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
+    });
+
+    it('driver pickup with LIVE active run + eligible to-address shipment records picked_up THEN out_for_delivery', async () => {
+        shipmentsRepository.findById
+            .mockResolvedValueOnce(buildShipment())
+            .mockResolvedValueOnce(buildPostPickupShipment());
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveRun());
+
+        const result = await shipmentsService.performPickupAction(
+            SHIPMENT_ID,
+            {},
+            {
+                account: buildAccount(),
+                user: { user_id: DRIVER_USER_ID },
+                userRoles: [driverRole(DRIVER_USER_ID, ACTIVE_ACCOUNT)],
+                activeMembership: { role: 'driver' },
+                initiated_by_user_id: DRIVER_USER_ID,
+            }
+        );
+
+        // Two events in strict order.
+        expect(recordShipmentEventSpy).toHaveBeenCalledTimes(2);
+        expect(recordShipmentEventSpy.mock.calls[0][1].event_type).toBe('picked_up');
+
+        const [, ofdPayload, ofdContext] = recordShipmentEventSpy.mock.calls[1];
+        expect(ofdPayload).toMatchObject({
+            event_type: 'out_for_delivery',
+            from_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+            to_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+        });
+        // Carries the same actor context, including initiated_by_user_id.
+        expect(ofdContext.initiated_by_user_id).toBe(DRIVER_USER_ID);
+        // Returned event/projection is the FINAL state so callers see
+        // the post-fanout truth, not the intermediate picked_up.
+        expect(result).toBeDefined();
+    });
+
+    it('does NOT lazy-end any row even on the live-run + fanout success path (Start Run still owns end transitions)', async () => {
+        shipmentsRepository.findById
+            .mockResolvedValueOnce(buildShipment())
+            .mockResolvedValueOnce(buildPostPickupShipment());
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveRun());
+
+        await shipmentsService.performPickupAction(
+            SHIPMENT_ID,
+            {},
+            {
+                account: buildAccount(),
+                user: { user_id: DRIVER_USER_ID },
+                userRoles: [driverRole(DRIVER_USER_ID, ACTIVE_ACCOUNT)],
+                activeMembership: { role: 'driver' },
+                initiated_by_user_id: DRIVER_USER_ID,
+            }
+        );
+        expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        [
+            'partner_id (partner-handoff shape)',
+            { partner_id: '507f1f77bcf86cd799439701' },
+        ],
+        [
+            'pickup_location_id (planned own-location dropoff)',
+            { pickup_location_id: '507f1f77bcf86cd799439901' },
+        ],
+        [
+            'pending downstream account hop (route still owns the step)',
+            { route_chain: { hops: [{ index: 0, account_id: OTHER_ACCOUNT, status: 'pending' }] } },
+        ],
+        [
+            'delivery_type: pickup_location (collection shape, not to-address)',
+            { delivery_type: 'pickup_location' },
+        ],
+    ])('driver pickup with live run does NOT fan out for ineligible shape: %s', async (_label, overrides) => {
+        shipmentsRepository.findById
+            .mockResolvedValueOnce(buildShipment(overrides))
+            .mockResolvedValueOnce(buildPostPickupShipment(overrides));
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveRun());
+
+        await shipmentsService.performPickupAction(
+            SHIPMENT_ID,
+            {},
+            {
+                account: buildAccount(),
+                user: { user_id: DRIVER_USER_ID },
+                userRoles: [driverRole(DRIVER_USER_ID, ACTIVE_ACCOUNT)],
+                activeMembership: { role: 'driver' },
+                initiated_by_user_id: DRIVER_USER_ID,
+            }
+        );
+
+        // Only picked_up — start-run eligibility predicate rejected the fanout.
+        expect(recordShipmentEventSpy).toHaveBeenCalledTimes(1);
+        expect(recordShipmentEventSpy.mock.calls[0][1].event_type).toBe('picked_up');
+    });
+
+    it('admin pickup does NOT trigger driver active-run fanout even if the named driver has a live run', async () => {
+        // Admin path returns before the post-pickup reload, so a
+        // single findById response is the right fixture (sticky to
+        // avoid leaking unconsumed queue entries into adjacent tests).
+        shipmentsRepository.findById.mockResolvedValue(buildShipment());
+        userRolesRepository.findUserRole.mockResolvedValue(driverRole(DRIVER_USER_ID, ACTIVE_ACCOUNT));
+        // Even with a live run wired up for the named driver, admin
+        // pickup never enters the driver-actor fanout branch.
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveRun());
+
+        await shipmentsService.performPickupAction(
+            SHIPMENT_ID,
+            { driver_user_id: DRIVER_USER_ID },
+            {
+                account: buildAccount(),
+                user: { user_id: ADMIN_USER_ID },
+                userRoles: [],
+                activeMembership: { role: 'admin' },
+                initiated_by_user_id: ADMIN_USER_ID,
+            }
+        );
+
+        // Only picked_up; admin/ops orchestration semantics are unchanged.
+        expect(recordShipmentEventSpy).toHaveBeenCalledTimes(1);
+        expect(recordShipmentEventSpy.mock.calls[0][1].event_type).toBe('picked_up');
+        // Run repo is not consulted at all for admin/ops.
+        expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
+    });
+
+    it('logistics-account driver with live run triggers the same picked_up + out_for_delivery sequence', async () => {
+        // Same fixture shape as the customer-driver case above; the
+        // active account is a logistics account. The active-run lookup
+        // is keyed on `(account._id, driver_user_id)` and never
+        // branches on account type, so the fanout fires identically.
+        shipmentsRepository.findById
+            .mockResolvedValueOnce(buildShipment())
+            .mockResolvedValueOnce(buildPostPickupShipment());
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveRun());
+
+        await shipmentsService.performPickupAction(
+            SHIPMENT_ID,
+            {},
+            {
+                account: buildAccount(ACTIVE_ACCOUNT, 'logistics'),
+                user: { user_id: DRIVER_USER_ID },
+                userRoles: [driverRole(DRIVER_USER_ID, ACTIVE_ACCOUNT)],
+                activeMembership: { role: 'driver' },
+                initiated_by_user_id: DRIVER_USER_ID,
+            }
+        );
+
+        expect(recordShipmentEventSpy).toHaveBeenCalledTimes(2);
+        expect(recordShipmentEventSpy.mock.calls.map(([, p]) => p.event_type)).toEqual([
+            'picked_up',
+            'out_for_delivery',
+        ]);
+        // Active-run lookup carried the active account id verbatim.
+        expect(deliveryRunsRepository.findCurrentRunByDriverAccount).toHaveBeenCalledWith({
+            account_id: ACTIVE_ACCOUNT,
+            driver_user_id: DRIVER_USER_ID,
+        });
+    });
+
+    it('reload after picked_up sees a missing shipment defensively (skips fanout, no throw)', async () => {
+        shipmentsRepository.findById
+            .mockResolvedValueOnce(buildShipment())  // pre-pickup
+            .mockResolvedValueOnce(null);             // post-pickup reload (defensive)
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveRun());
+
+        await expect(
+            shipmentsService.performPickupAction(
+                SHIPMENT_ID,
+                {},
+                {
+                    account: buildAccount(),
+                    user: { user_id: DRIVER_USER_ID },
+                    userRoles: [driverRole(DRIVER_USER_ID, ACTIVE_ACCOUNT)],
+                    activeMembership: { role: 'driver' },
+                    initiated_by_user_id: DRIVER_USER_ID,
+                }
+            )
+        ).resolves.toBeDefined();
+
+        expect(recordShipmentEventSpy).toHaveBeenCalledTimes(1);
+        // Fanout branch must short-circuit on a missing reload before
+        // ever consulting the delivery-runs repo.
+        expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
     });
 });

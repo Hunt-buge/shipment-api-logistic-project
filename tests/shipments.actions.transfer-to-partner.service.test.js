@@ -70,11 +70,26 @@ function operationsContext(accountId) {
     };
 }
 
-function driverContext(accountId, userId = DRIVER_USER_ID) {
+function driverContext(accountId, userId = DRIVER_USER_ID, { withActiveRole = true } = {}) {
+    // Slice 6B review fix: detail resolver and POST orchestrator now
+    // require an active driver role in the active account for the
+    // driver branch, matching the scanner resolver. Default to
+    // `withActiveRole: true` so the existing positive-path tests
+    // continue to assert the visible/successful case; tests that
+    // exercise the no-role branch opt in with `withActiveRole: false`.
+    const userRoles = withActiveRole
+        ? [{
+            user_id: userId,
+            account_id: String(accountId),
+            role: 'driver',
+            is_active: true,
+            is_deleted: false,
+        }]
+        : [];
     return {
         account: { _id: accountId, account_type: 'logistics' },
         user: { user_id: userId },
-        userRoles: [],
+        userRoles,
         activeMembership: { role: 'driver' },
     };
 }
@@ -155,6 +170,19 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildPartnerShipment(),
             ...driverContext(ACCOUNT_A, OTHER_DRIVER_USER_ID),
+        });
+        expect(action).toBeNull();
+    });
+
+    // Slice 6B review fix — current-holder driver WITHOUT an active
+    // driver role in the active account must not see the descriptor.
+    // Closes the Parity Law 1 gap between the detail resolver and the
+    // scanner resolver (`resolveScannerTransferToPartnerAction`),
+    // which already required the active role.
+    it('Slice 6B review fix: current-holder driver WITHOUT an active role does NOT see transfer_to_partner', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPartnerShipment(),
+            ...driverContext(ACCOUNT_A, DRIVER_USER_ID, { withActiveRole: false }),
         });
         expect(action).toBeNull();
     });
@@ -293,6 +321,22 @@ describe('performTransferToPartnerAction', () => {
             driverContext(ACCOUNT_A, DRIVER_USER_ID)
         );
         expect(recordSpy).toHaveBeenCalledTimes(1);
+    });
+
+    // Slice 6B review fix — current-holder driver WITHOUT an active
+    // driver role in the active account must be rejected at the
+    // orchestrator. Defense in depth: even if a route-gate change
+    // ever widened access, the service still requires the active
+    // role to record the partner handoff.
+    it('Slice 6B review fix: rejects a current-holder driver WITHOUT an active driver role', async () => {
+        setup();
+        await expect(
+            shipmentsService.performTransferToPartnerAction(
+                SHIPMENT_ID,
+                {},
+                driverContext(ACCOUNT_A, DRIVER_USER_ID, { withActiveRole: false })
+            )
+        ).rejects.toThrow('shipment_transfer_to_partner_not_eligible');
     });
 
     it('rejects a driver who is not the current holder with not_eligible', async () => {

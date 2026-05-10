@@ -2334,15 +2334,30 @@ function resolveScannerAction(result, context = {}) {
     if (status === 'in_transit') {
         // transfer_to_location wins for the current-holder driver
         // (own-location dropoff plan); origin reclaim (Slice 5) is
-        // surfaced second for the eligible origin driver scanning
-        // a non-origin-controlled shipment. The two predicates are
-        // mutually exclusive on `current_account_id ===
-        // origin_account_id` (origin reclaim requires they differ;
-        // transfer_to_location requires the actor to already be
-        // current_holder, which itself implies they hold custody for
-        // the current controller).
+        // surfaced last for the eligible origin driver scanning
+        // a non-origin-controlled shipment. The four `in_transit`
+        // driver actions are mutually predicate-safe by shape:
+        //   - `transfer_to_location` requires `pickup_location_id`
+        //     and explicitly excludes `isTransferToPartnerEligible`
+        //     and `getExpectedRouteReceiverAccountId !== null`;
+        //   - `transfer_to_partner` (Slice 6B) requires `partner_id`
+        //     AND empty `route_chain.hops` AND current_holder = driver;
+        //   - `transfer_to_account` (Slice 6B) requires
+        //     `getExpectedRouteReceiverAccountId !== null`;
+        //   - origin reclaim requires `current_account_id !==
+        //     origin_account_id` (origin reclaim requires they differ;
+        //     `transfer_to_location` requires the actor to already be
+        //     current_holder, which itself implies they hold custody for
+        //     the current controller).
+        // Slice 6B order: location dropoff → partner handoff → account
+        // handoff → origin reclaim. Same-shape collisions are impossible
+        // by the predicate exclusions above.
         const transfer = resolveScannerTransferToLocationAction(result, context);
         if (transfer) return transfer;
+        const partner = resolveScannerTransferToPartnerAction(result, context);
+        if (partner) return partner;
+        const accountHop = resolveScannerTransferToAccountAction(result, context);
+        if (accountHop) return accountHop;
         return resolveScannerOriginLastMileHandoffAction(result, context);
     }
     if (status === 'out_for_delivery') {
@@ -2499,6 +2514,85 @@ function resolveScannerTransferToLocationAction(result, context) {
         screen: 'confirm',
         method: 'POST',
         endpoint: `/shipments/${shipmentId}/actions/transfer-to-location`,
+    };
+}
+
+// Scan / Track Action Parity Slice 6B — driver scanner extension for
+// regular partner handoff. Mirrors the driver branch of
+// `resolveTransferToPartnerNextAction` exactly so Scan and Track expose
+// the same descriptor for the same actor + state (Law 1, Law 6).
+// Predicate disjointness with `transfer_to_location` is enforced by
+// `isTransferToLocationEligible` (which already excludes
+// `isTransferToPartnerEligible`); disjointness with origin reclaim is
+// enforced by `getExpectedRouteReceiverAccountId`/holder rules.
+function resolveScannerTransferToPartnerAction(result, context) {
+    const shipment = result?.shipment;
+    if (!shipment) return null;
+
+    const account = context.account;
+    const user = context.user;
+    const userRoles = context.userRoles;
+    const activeMembership = context.activeMembership;
+
+    if (activeMembership?.role !== 'driver') return null;
+    if (!hasAccountStanding(shipment, account._id)) return null;
+    if (!isTransferToPartnerEligible(shipment, account._id)) return null;
+    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) return null;
+
+    const holderUserId = shipment.current_holder?.user_id
+        ? String(shipment.current_holder.user_id)
+        : null;
+    if (!holderUserId || holderUserId !== String(user.user_id)) return null;
+
+    const shipmentId = shipment._id ? String(shipment._id) : null;
+    if (!shipmentId) return null;
+
+    // Same key/label/endpoint/method the detail driver branch emits.
+    // No new copy variant is introduced — `Confirm Handover` already
+    // exists on the detail surface.
+    return {
+        key: 'transfer_to_partner',
+        label: 'Confirm Handover',
+        screen: 'confirm',
+        method: 'POST',
+        endpoint: `/shipments/${shipmentId}/actions/transfer-to-partner`,
+    };
+}
+
+// Scan / Track Action Parity Slice 6B — driver scanner extension for
+// downstream account-hop handoff. Mirrors the driver branch added to
+// `resolveTransferToAccountNextAction` (same slice). Eligibility uses
+// the existing `isTransferToAccountEligible` predicate plus the
+// driver-self / active-driver-role gates; the orchestrator
+// (`performTransferToAccountAction`) re-validates everything on submit.
+function resolveScannerTransferToAccountAction(result, context) {
+    const shipment = result?.shipment;
+    if (!shipment) return null;
+
+    const account = context.account;
+    const user = context.user;
+    const userRoles = context.userRoles;
+    const activeMembership = context.activeMembership;
+
+    if (activeMembership?.role !== 'driver') return null;
+    if (!hasAccountStanding(shipment, account._id)) return null;
+    if (!isTransferToAccountEligible(shipment, account._id)) return null;
+    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) return null;
+
+    const holderUserId = shipment.current_holder?.user_id
+        ? String(shipment.current_holder.user_id)
+        : null;
+    if (!holderUserId || holderUserId !== String(user.user_id)) return null;
+
+    const shipmentId = shipment._id ? String(shipment._id) : null;
+    if (!shipmentId) return null;
+
+    return {
+        key: 'transfer_to_account',
+        label: 'Confirm Handover',
+        screen: 'confirm',
+        method: 'POST',
+        endpoint: `/shipments/${shipmentId}/actions/transfer-to-account`,
     };
 }
 
@@ -2679,13 +2773,21 @@ function _resolveShipmentNextAction({
     const report = resolveReportDeliveredNextAction({ shipment, account, role, shipmentId });
     if (report) return report;
 
-    const transfer = resolveTransferToAccountNextAction({ shipment, account, role, shipmentId });
+    const transfer = resolveTransferToAccountNextAction({
+        shipment,
+        account,
+        user,
+        userRoles,
+        role,
+        shipmentId,
+    });
     if (transfer) return transfer;
 
     const partnerHandoff = resolveTransferToPartnerNextAction({
         shipment,
         account,
         user,
+        userRoles,
         role,
         shipmentId,
     });
@@ -3186,23 +3288,50 @@ function isTransferToAccountEligible(shipment, accountId) {
     return true;
 }
 
-function resolveTransferToAccountNextAction({ shipment, account, role, shipmentId }) {
-    // V1: admin/operations only. Driver outbound transfer is deferred.
-    if (role !== 'admin' && role !== 'operations') return null;
+function resolveTransferToAccountNextAction({ shipment, account, user, userRoles, role, shipmentId }) {
     if (!isTransferToAccountEligible(shipment, account._id)) return null;
 
-    return {
-        key: 'transfer_to_account',
-        // Admin/operations display label aligned with `transfer_to_partner`
-        // (also "Report Handover"): outbound account handoff is the same
-        // operator action from the user's perspective regardless of whether
-        // the next leg is a Shanoo account or an off-platform partner.
-        // The backend action key/endpoint is unchanged.
-        label: 'Report Handover',
-        endpoint: `/shipments/${shipmentId}/actions/transfer-to-account`,
-        method: 'POST',
-        requires: [],
-    };
+    const endpoint = `/shipments/${shipmentId}/actions/transfer-to-account`;
+
+    if (role === 'admin' || role === 'operations') {
+        return {
+            key: 'transfer_to_account',
+            // Admin/operations display label aligned with `transfer_to_partner`
+            // (also "Report Handover"): outbound account handoff is the same
+            // operator action from the user's perspective regardless of whether
+            // the next leg is a Shanoo account or an off-platform partner.
+            // The backend action key/endpoint is unchanged.
+            label: 'Report Handover',
+            endpoint,
+            method: 'POST',
+            requires: [],
+        };
+    }
+
+    // Scan / Track Action Parity Slice 6B — driver outbound account
+    // handoff. Driver may see/perform only when they ARE the current
+    // holder (post-pickup state), the actor is an active driver in the
+    // active account, and the eligibility predicate already proven
+    // above for admin/ops also holds. Mirrors `transfer_to_partner`'s
+    // driver branch in shape and uses the existing `Confirm Handover`
+    // label — no new copy variant is introduced.
+    if (role === 'driver') {
+        if (!user || !user.user_id) return null;
+        if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) return null;
+        const holderUserId = shipment.current_holder?.user_id
+            ? String(shipment.current_holder.user_id)
+            : null;
+        if (!holderUserId || holderUserId !== String(user.user_id)) return null;
+        return {
+            key: 'transfer_to_account',
+            label: 'Confirm Handover',
+            endpoint,
+            method: 'POST',
+            requires: [],
+        };
+    }
+
+    return null;
 }
 
 // Predicate: regular/off-platform partner handoff. The shipment carries a
@@ -3233,7 +3362,7 @@ function isTransferToPartnerEligible(shipment, accountId) {
     return true;
 }
 
-function resolveTransferToPartnerNextAction({ shipment, account, user, role, shipmentId }) {
+function resolveTransferToPartnerNextAction({ shipment, account, user, userRoles, role, shipmentId }) {
     if (!isTransferToPartnerEligible(shipment, account._id)) return null;
 
     const endpoint = `/shipments/${shipmentId}/actions/transfer-to-partner`;
@@ -3251,11 +3380,20 @@ function resolveTransferToPartnerNextAction({ shipment, account, user, role, shi
     if (role === 'driver') {
         // Driver may see/perform only when they ARE the current holder —
         // the post-pickup driver is the one who must hand the parcel off.
+        // Slice 6B review fix: also require an active driver role in the
+        // active account so the detail resolver matches the scanner
+        // resolver (`resolveScannerTransferToPartnerAction`) exactly.
+        // Without this gate, Scan and Track produce different outcomes
+        // for the same actor/shipment/state — Parity Law 1 violation.
+        if (!user || !user.user_id) return null;
+        if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) {
+            return null;
+        }
         const holderUserId = shipment.current_holder?.user_id
             ? String(shipment.current_holder.user_id)
             : null;
-        const actorUserId = user && user.user_id ? String(user.user_id) : null;
-        if (!holderUserId || !actorUserId || holderUserId !== actorUserId) {
+        const actorUserId = String(user.user_id);
+        if (!holderUserId || holderUserId !== actorUserId) {
             return null;
         }
         return {
@@ -3800,11 +3938,81 @@ async function performPickupAction(shipmentId, payload, context = {}) {
     // 'recordShipmentEvent') intercepts and we don't duplicate the v3
     // event-recording / confirmation-derivation path. Production callers
     // see no functional difference — the export is the same function.
-    return module.exports.recordShipmentEvent(shipmentId, eventPayload, {
-        account,
-        user,
-        initiated_by_user_id,
+    const pickupResult = await module.exports.recordShipmentEvent(
+        shipmentId,
+        eventPayload,
+        { account, user, initiated_by_user_id }
+    );
+
+    // Scan / Track Action Parity Slice 6A — active-run pickup fanout.
+    //
+    // When the actor is a driver who already has a live delivery run
+    // for `(active account, driver_user_id)` and the just-picked-up
+    // shipment satisfies the same eligibility predicate Start
+    // Delivery Run uses, immediately fan it into `out_for_delivery`.
+    // This closes the gap where a shipment created and picked up
+    // AFTER `start_delivery_run` previously stayed `in_transit` and
+    // never exposed `confirm_delivery` from any surface.
+    //
+    // Constraints:
+    //   - driver actor only; admin/operations pickups never trigger
+    //     the fanout because admin/ops do not carry their own
+    //     delivery runs;
+    //   - a missing or expired run preserves the current behavior
+    //     exactly (no fanout, no lazy end);
+    //   - the predicate is `isStartDeliveryRunShipmentEligible`
+    //     verbatim, evaluated against the RELOADED shipment so the
+    //     `current_status: 'in_transit'` and `current_holder = driver`
+    //     fields the projection just produced are the inputs;
+    //   - the `out_for_delivery` event payload mirrors the
+    //     `performStartDeliveryRunAction` shape exactly so the
+    //     projection's `applyAccountResponsibility` no-op is the
+    //     same and `current_account_id` is preserved;
+    //   - no `afterProjectionWrite` hook, no shipment-level
+    //     `delivery_run_id`, no compatibility shim.
+    if (role !== 'driver') {
+        return pickupResult;
+    }
+
+    const reloaded = await shipmentsRepository.findById(shipmentId);
+    if (!reloaded) {
+        return pickupResult;
+    }
+    const accountIdStr = String(account._id);
+    const driverIdStr = String(effectiveDriverUserId);
+    const skipReason = isStartDeliveryRunShipmentEligible(
+        reloaded,
+        accountIdStr,
+        driverIdStr,
+    );
+    if (skipReason) {
+        return pickupResult;
+    }
+    const run = await deliveryRunsRepository.findCurrentRunByDriverAccount({
+        account_id: accountIdStr,
+        driver_user_id: driverIdStr,
     });
+    if (!isLiveDeliveryRun(run)) {
+        return pickupResult;
+    }
+
+    const fanoutFromHolder = (() => {
+        const ch = reloaded.current_holder;
+        const snap = { holder_type: ch.holder_type };
+        if (ch.user_id) snap.user_id = String(ch.user_id);
+        return snap;
+    })();
+    const fanoutToHolder = { holder_type: 'driver', user_id: driverIdStr };
+
+    return module.exports.recordShipmentEvent(
+        shipmentId,
+        {
+            event_type: 'out_for_delivery',
+            from_holder: fanoutFromHolder,
+            to_holder: fanoutToHolder,
+        },
+        { account, user, initiated_by_user_id }
+    );
 }
 
 // ------------------------------------------------------------------
@@ -3856,6 +4064,7 @@ async function performTransferToAccountAction(shipmentId, payload, context = {})
 
     const account = context.account;
     const user = context.user;
+    const userRoles = context.userRoles;
     const activeMembership = context.activeMembership;
     const initiated_by_user_id = context.initiated_by_user_id || user?.user_id;
 
@@ -3866,10 +4075,13 @@ async function performTransferToAccountAction(shipmentId, payload, context = {})
         throw new Error('shipment_event_payload_invalid');
     }
 
-    // V1: admin/operations only. Driver-initiated outbound transfer is
-    // deferred per the actions plan.
+    // Scan / Track Action Parity Slice 6B — driver outbound account
+    // handoff is now allowed in addition to admin/operations. The
+    // driver branch is gated again below (current-holder + active
+    // driver role) so a driver who is NOT the current holder cannot
+    // hand off someone else's parcel.
     const role = activeMembership?.role;
-    if (role !== 'admin' && role !== 'operations') {
+    if (role !== 'admin' && role !== 'operations' && role !== 'driver') {
         throw new Error('shipment_transfer_to_account_role_invalid');
     }
 
@@ -3888,6 +4100,24 @@ async function performTransferToAccountAction(shipmentId, payload, context = {})
 
     if (!isTransferToAccountEligible(shipment, account._id)) {
         throw new Error('shipment_transfer_to_account_not_eligible');
+    }
+
+    if (role === 'driver') {
+        // Driver may submit only when they ARE the current holder. The
+        // resolver gates visibility, but the orchestrator re-checks so
+        // a crafted submit by a driver who isn't the current holder
+        // cannot sneak past — same defense-in-depth pattern used by
+        // `performTransferToPartnerAction`.
+        if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) {
+            throw new Error('shipment_transfer_to_account_not_eligible');
+        }
+        const holderUserId = shipment.current_holder?.user_id
+            ? String(shipment.current_holder.user_id)
+            : null;
+        const actorUserId = String(user.user_id);
+        if (!holderUserId || holderUserId !== actorUserId) {
+            throw new Error('shipment_transfer_to_account_not_eligible');
+        }
     }
 
     const expectedReceiverAccountId = getExpectedRouteReceiverAccountId(shipment);
@@ -4292,6 +4522,7 @@ async function performTransferToPartnerAction(shipmentId, payload, context = {})
 
     const account = context.account;
     const user = context.user;
+    const userRoles = context.userRoles;
     const activeMembership = context.activeMembership;
     const initiated_by_user_id = context.initiated_by_user_id || user?.user_id;
 
@@ -4323,10 +4554,18 @@ async function performTransferToPartnerAction(shipmentId, payload, context = {})
     }
 
     if (role === 'driver') {
-        // Driver may submit only when they ARE the current holder. The
-        // resolver gates visibility, but the orchestrator re-checks so a
-        // crafted submit by a driver who isn't the current holder cannot
-        // sneak past.
+        // Driver may submit only when they ARE the current holder AND
+        // hold an active driver role in the active account. The resolver
+        // gates visibility, but the orchestrator re-checks so a crafted
+        // submit by a driver without active membership or who isn't the
+        // current holder cannot sneak past.
+        // Slice 6B review fix: align the POST with the detail/scanner
+        // resolvers; without this, a driver whose role was deactivated
+        // could still submit successfully (Parity Law 2 / endpoint
+        // safety).
+        if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) {
+            throw new Error('shipment_transfer_to_partner_not_eligible');
+        }
         const holderUserId = shipment.current_holder?.user_id
             ? String(shipment.current_holder.user_id)
             : null;
