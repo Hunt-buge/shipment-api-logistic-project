@@ -59,6 +59,7 @@ body {
     justify-content: center;
     align-items: center;
     min-height: 100vh;
+    direction: rtl;
 }
 
 .label-wrapper {
@@ -268,25 +269,29 @@ body {
 /* Tracking number */
 .tracking-number-row {
     display: flex;
-    padding: 0 10px 4px;
+    padding: 0 4px 4px;
     justify-content: center;
     align-items: center;
-    gap: 10px;
     align-self: stretch;
-    overflow: hidden;
+    overflow: visible;
     flex-shrink: 0;
     min-height: 0;
 }
 
 .tracking-number {
     color: #000;
-    text-align: right;
+    display: block;
+    width: 100%;
+    text-align: center;
+    direction: ltr;
     font-family: 'Barlow', Arial, sans-serif;
-    font-size: 45px;
+    font-size: 39px;
     font-weight: 700;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow: visible;
+    text-overflow: clip;
     min-width: 0;
 }
 
