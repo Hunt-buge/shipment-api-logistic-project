@@ -305,8 +305,8 @@ function normalizeRouteChainHops(routeChain) {
 // shipments consult the active member's default location — either to
 // derive `from_city_id` when the client omits it, or to match against
 // an explicit value. Customer-origin shipments are explicitly exempt:
-// customer memberships do not carry `default_location_id`, so the
-// customer must supply `from_city_id` directly.
+// customer memberships do not carry `default_location_id`; customer-origin
+// create derives `from_city_id` from the active account's origin location.
 async function resolveCreateShipmentContext(payload, { account, membership }) {
     if (!account) {
         throw new Error('shipment_legacy_lifecycle_unsupported');

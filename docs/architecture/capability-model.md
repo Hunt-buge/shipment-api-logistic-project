@@ -198,6 +198,20 @@ The backend should return explicit `true` or `false` values for known v1 capabil
 
 Backend authorization remains enforced at route and service boundaries through middleware and domain checks. The capability resolver does not replace authorization.
 
+Membership default-location contract:
+
+- `membership.default_location_id` is the persisted membership authority field
+  on `user_roles`; it references a `locations` row.
+- Account context and member-list responses expose both `default_location_id`
+  and hydrated `default_location`, including nested
+  `default_location.destination`.
+- Logistics member create / edit requires a valid active account-owned
+  default location whose destination is an active city.
+- Customer and operator memberships are exempt from the default-location
+  requirement.
+- Retired `default_ship_from_city_id` / `default_ship_from_city` fields are
+  not active account-context or member-list response fields.
+
 ## 6. Workflow Permission, Not Lifecycle Authorization
 
 Capabilities allow workflow entry. They do not authorize a specific shipment lifecycle transition.

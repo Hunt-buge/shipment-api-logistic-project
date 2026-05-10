@@ -129,6 +129,12 @@ Indexes:
 
 ## Coverage Model (Authoritative)
 
+Locations are operating places owned by an account. A location's
+`destination_id` points at the city used by membership default-location and
+shipment origin derivation. Coverage remains a separate serviceability model:
+coverage decides whether a logistics account can ship from or deliver to a
+city; it does not replace membership default-location authority.
+
 A coverage row represents:
 - (logistics_account_id, destination_id)
 

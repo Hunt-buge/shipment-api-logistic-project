@@ -928,6 +928,26 @@ Anchors: `createShipment` and `buildInitialCurrentHolder` in
   rows, label settings) is out of scope for this document; only the
   lifecycle fields above are pinned here.
 
+#### Logistics-Origin `from_city_id`
+
+For logistics-origin shipment create, `from_city_id` is owned by the
+backend. The request may omit it; `createShipment` derives it from
+`activeMembership.default_location_id.destination_id`.
+
+- The active membership must carry `default_location_id`; the location
+  must belong to the active account, be active, and have an active city
+  destination.
+- If the request supplies `from_city_id`, it must equal the derived
+  default-location city or the service rejects with
+  `shipment_from_city_id_member_default_location_mismatch`.
+- `from_city_id: ""` is invalid and surfaces `from_city_id_invalid`;
+  it is never treated as omitted.
+- Shipment create does **not** persist or authorize through
+  `from_location_id`, `origin_location_id`, or any shipment-level
+  origin-location authority field. The shipment stores geography as
+  `from_city_id`; membership stores location authority as
+  `default_location_id`.
+
 ### Customer Account Create
 
 Anchors: `createShipment` (customer branch) and
