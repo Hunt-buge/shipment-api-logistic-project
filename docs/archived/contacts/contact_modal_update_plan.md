@@ -1,3 +1,10 @@
+> **Historical note — superseded.** This temporary contact-address
+> memory plan has been folded into
+> [`contacts.md`](../../architecture/contacts.md), which is the
+> canonical current contract for contacts, saved address memory, and
+> shipment-create contact resolution. Code and tests remain
+> authoritative.
+
 # Contact Modal Update Plan
 
 Date: 2026-05-06

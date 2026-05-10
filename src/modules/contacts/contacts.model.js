@@ -48,8 +48,7 @@ const contactsSchema = new mongoose.Schema(
         // fields). Only the *current* saved address is stored — there is no
         // history and no list of address choices. Shipment-create prefill
         // wiring that consumes these fields is not yet implemented; see
-        // docs/architecture/contacts.md (§14, plus the Slice 4 entry in
-        // contact_modal_update_plan.md).
+        // docs/architecture/contacts.md (§14).
         city_id: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'destinations',

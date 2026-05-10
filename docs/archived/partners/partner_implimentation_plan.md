@@ -1,3 +1,5 @@
+> **Historical note — superseded.** This partner implementation plan has been folded into [`partners.md`](../../architecture/partners.md), which is the canonical current contract for partners, the generic `/partners` API, and operator-admin partner-account linking. Code and tests remain authoritative.
+
 # Partner Implementation Plan
 
 ## 1. Module Structure

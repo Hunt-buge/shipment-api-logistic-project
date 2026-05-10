@@ -4,7 +4,7 @@
 # Partners manual test (REST Client / VS Code / IntelliJ HTTP)
 #
 # Walkthrough for the v1 partners module
-# (docs/architecture/partner_implimentation_plan.md).
+# (docs/architecture/partners.md).
 #
 # All partner endpoints are account-scoped. Every request requires:
 #   Authorization: Bearer <token>

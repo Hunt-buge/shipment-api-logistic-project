@@ -1,6 +1,8 @@
 # Contacts Architecture
 
 Canonical reference for the `contacts` module and the contact resolution that runs inside shipment create.
+The retired contact modal update plan is historical only; current contact truth
+lives here.
 
 Identity structure lives in [identity.md](identity.md). Authentication mechanics live in [auth.md](auth.md). This doc covers what contacts are, how they are written, how shipments use them, and what is intentionally out of scope today.
 
