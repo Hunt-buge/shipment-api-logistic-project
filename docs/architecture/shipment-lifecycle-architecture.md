@@ -1502,11 +1502,30 @@ Anchor: `performOriginLastMileHandoffAction` and
   v1 reclaim rule and is the single authority on which route-chain
   shapes are admitted; route-chain responsibility is handled
   explicitly, not silently.
+- Route-chain reclaim is intentionally narrow. The v1 safe shapes
+  are: empty `route_chain.hops`, completed/cancelled-only hops, or
+  a previous controller `active` hop whose `received_at` is set and
+  that has no pending downstream hop. In the third shape,
+  `applyOriginReclaimRouteChain` completes that active hop while
+  preserving `received_at` for audit.
+- Deferred / rejected route-chain shapes include pending downstream
+  hops and any `active` hop whose `received_at` is null, including
+  malformed active-unresolved hops on another account. Cancel-with-
+  reason, supersede, and revoke-standing semantics are not designed
+  in v1, so the action fails closed instead of silently rewriting
+  route responsibility.
 - Eligibility: shipment is `to_address` and status is
   `'in_transit'` or `'out_for_delivery'`; authenticated user has
   an active driver role on `origin_account_id`; active account is
   the origin account; current holder is not already the same
   driver.
+- The action is mutually exclusive with same-account driver
+  takeover. When `current_account_id === origin_account_id`, normal
+  current-controller surfaces apply; driver-to-driver custody inside
+  that account is `take_over_delivery`.
+- Origin reclaim itself does not require a live delivery run. Once
+  custody returns to the origin driver, that driver still needs the
+  normal live run gate before `confirm_delivery` can submit.
 - Confirmation derivation: driver-as-self → `'confirmed'`.
 
 ### Current-Controller report_delivered (Path C)
@@ -3023,6 +3042,8 @@ captures the document's current role.
 | [scan-track-action-parity-audit.md](../archived/shipment-lifecycle/scan-track-action-parity-audit.md) | pre-implementation Scan / Track audit; background only | yes |
 | [delivery-run-lifecycle-correction-plan.md](../archived/shipment-lifecycle/delivery-run-lifecycle-correction-plan.md) | Delivery Run lifecycle correction (dispatch_to_driver semantics, start_delivery_run, take_over_delivery, origin_last_mile_handoff, report_delivered Path C); superseded by § Lifecycle Flows, § API Surface, and § Delivery Run Subsystem | yes |
 | [delivery-run-lifecycle-correction-slices.md](../archived/shipment-lifecycle/delivery-run-lifecycle-correction-slices.md) | sliced implementation breakdown for the Delivery Run correction; remaining open work captured in § Reserved / Deferred → Open Lifecycle Decisions | yes |
+| [delivery-run-slice-0-dispatch-audit.md](../archived/shipment-lifecycle/delivery-run-slice-0-dispatch-audit.md) | pre-implementation audit for the old `dispatch_to_driver -> out_for_delivery` contract; superseded by § Lifecycle Flows → `dispatch_to_driver`, § API Surface, and § Delivery Run Subsystem | yes |
+| [delivery-run-slice-5-origin-handoff-audit.md](../archived/shipment-lifecycle/delivery-run-slice-5-origin-handoff-audit.md) | pre-implementation audit for `origin_last_mile_handoff`; route-chain safe/deferred rules absorbed into § Lifecycle Flows → `origin_last_mile_handoff` and § Scanner Contract | yes |
 | [customer-create-shipment-plan.md](../archived/shipment-lifecycle/customer-create-shipment-plan.md) | customer-origin create plan; superseded by § Lifecycle Flows → Customer Account Create | yes |
 | [customer-create-shipment-slices.md](../archived/shipment-lifecycle/customer-create-shipment-slices.md) | sliced implementation breakdown for customer-origin create; superseded by the canonical doc | yes |
 | [customer-create-shipment-slice-1-builder-prompt.md](../archived/shipment-lifecycle/customer-create-shipment-slice-1-builder-prompt.md) | Slice 1 builder prompt for the customer-create plan; control doc, implementation-complete | yes |

@@ -1,3 +1,9 @@
+> **Historical note — superseded.** This pre-implementation audit captured the
+> design for `origin_last_mile_handoff`. Current truth lives in
+> [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md)
+> (§ Lifecycle Flows → `origin_last_mile_handoff`, § API Surface, § Scanner
+> Contract). Code and tests remain authoritative.
+
 # Delivery Run Slice 5 — `origin_last_mile_handoff` Audit
 
 ## 1. Branch / repo state

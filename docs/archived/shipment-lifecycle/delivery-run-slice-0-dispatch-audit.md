@@ -1,3 +1,10 @@
+> **Historical note — superseded.** This pre-implementation audit captured the
+> old `dispatch_to_driver -> out_for_delivery` contract and the Slice 1
+> correction plan. Current truth for `dispatch_to_driver` lives in
+> [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md)
+> (§ Lifecycle Flows → `dispatch_to_driver`, § API Surface, § Next Action
+> Cascade). Code and tests remain authoritative.
+
 # Delivery Run Slice 0 — dispatch_to_driver Audit
 
 ## 1. Scope
