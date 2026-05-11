@@ -304,10 +304,10 @@ async function updateShipmentRouteChain(id, hops, options = {}) {
     );
 }
 
-// Slice 2 of the Delivery Run lifecycle correction. Lists driver-held
-// in_transit shipments scoped to a (account, driver) pair so the
-// `start_delivery_run` action can fan out `out_for_delivery` events
-// across the eligible held parcels in a single account context.
+// Driver-held in_transit shipments scoped to a (account, driver) pair.
+// Backs the `start_delivery_run` orchestrator: it fans out
+// `out_for_delivery` events across the eligible held parcels for the
+// active account context.
 //
 // The query is intentionally narrow:
 //   - `current_account_id` MUST equal the active account (no cross-
@@ -332,14 +332,14 @@ async function listShipmentsHeldByDriver({ account_id, driver_user_id }) {
     }).sort({ created_at: 1 });
 }
 
-// Pre-Slice 6 — backend driver workspace read model. Lists shipments
-// the authenticated driver currently holds in the active account,
-// scoped to the statuses relevant to the Track screen: `in_transit`
-// (custody pickup, dropoff handoffs) and `out_for_delivery` (active
-// recipient delivery). The narrower `listShipmentsHeldByDriver` is
-// retained for Start Delivery Run's fan-out (which is intentionally
-// `in_transit`-only); this helper is read-only and adds the
-// `out_for_delivery` slice the workspace needs.
+// Backend driver workspace read model. Lists shipments the
+// authenticated driver currently holds in the active account, scoped
+// to the statuses relevant to the Track screen: `in_transit` (custody
+// pickup, dropoff handoffs) and `out_for_delivery` (active recipient
+// delivery). The narrower `listShipmentsHeldByDriver` is retained for
+// Start Delivery Run's fan-out (intentionally `in_transit`-only);
+// this helper is read-only and adds the `out_for_delivery` shape the
+// workspace needs.
 //
 // Cancelled / delivered / returned / created shipments are excluded
 // at the database layer so the workspace never shows terminal
@@ -358,6 +358,19 @@ async function listDriverWorkspaceShipments({ account_id, driver_user_id }) {
         .sort({ created_at: 1 });
 }
 
+// Fetch the shipments referenced by the recent-driver-completed event
+// rows the workspace completed bucket assembles. The query is scoped
+// by `_id` $in only — the caller (the workspace service) is the sole
+// authority that decided which ids are eligible based on event
+// evidence + recency. Same population shape as the active workspace
+// list so the formatter can render the city display.
+async function listShipmentsByIds(ids) {
+    if (!Array.isArray(ids) || ids.length === 0) return [];
+    return ShipmentsModel.find({ _id: { $in: ids } })
+        .populate('from_city_id', 'name name_ar')
+        .populate('to_city_id', 'name name_ar');
+}
+
 module.exports = {
     createShipment,
     findById,
@@ -371,6 +384,7 @@ module.exports = {
     listShipments,
     listShipmentsHeldByDriver,
     listDriverWorkspaceShipments,
+    listShipmentsByIds,
     // Exported for unit testing of the search-rule and list-scoping contracts.
     buildSearchOrClauses,
     buildListQuery,

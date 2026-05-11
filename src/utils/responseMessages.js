@@ -37,6 +37,12 @@ const arMessages = {
     'shipment.delivery_type.to_address': 'إلى العنوان',
     'shipment.delivery_type.pickup_location': 'موقع الاستلام',
 
+    // Driver self-pickup descriptor labels emitted by both detail
+    // `next_action` and the scanner action envelope. Backend-owned
+    // (Translation Ownership Law 2) — clients render verbatim.
+    'shipment.action.driver_pickup_for_delivery': 'استلام للتوصيل',
+    'shipment.action.driver_pickup_for_dropoff': 'استلام للتسليم',
+
     'shipment.timeline.created': 'تم إنشاء الشحنة',
     'shipment.timeline.picked_up_or_received': 'تم الاستلام',
     'shipment.timeline.in_transit': 'قيد النقل',
@@ -359,6 +365,12 @@ function mapReadableMessage(key, locale) {
         'shipment.handover_method.drop_off': 'Drop off',
         'shipment.delivery_type.to_address': 'To address',
         'shipment.delivery_type.pickup_location': 'Pickup location',
+
+        // Driver self-pickup descriptor labels emitted by both detail
+        // `next_action` and the scanner action envelope. Backend-owned
+        // (Translation Ownership Law 2) — clients render verbatim.
+        'shipment.action.driver_pickup_for_delivery': 'Pick Up For Delivery',
+        'shipment.action.driver_pickup_for_dropoff': 'Pick Up For Dropoff',
         'shipment.timeline.created': 'Shipment created',
         'shipment.timeline.picked_up_or_received': 'Picked up / received',
         'shipment.timeline.in_transit': 'In transit',

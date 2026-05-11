@@ -57,12 +57,23 @@ jest.mock('../src/modules/shipments/shipments.service', () => {
     };
 });
 
-// Slice 2 — workspace endpoint reads from the shipments repository
+// The workspace endpoint reads from the shipments repository
 // directly. The contract test exercises the workspace path to prove
-// Law 7 across Scan + Detail + Workspace, so we mock the repo's
-// list method here.
+// the parity across Scan + Detail + Workspace, so we mock the
+// shipments list methods here. The completed-bucket helper
+// (`listShipmentsByIds`) is also stubbed because the workspace
+// service now reads it unconditionally.
 jest.mock('../src/modules/shipments/shipments.repository', () => ({
     listDriverWorkspaceShipments: jest.fn(),
+    listShipmentsByIds: jest.fn(() => []),
+}));
+
+// The workspace endpoint reads recent driver-completed shipment ids
+// from the events repository to populate `buckets.completed`. The
+// service no longer silently skips when the helper is missing, so
+// every workspace-touching test must stub it explicitly.
+jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+    findRecentDriverCompletedShipmentIds: jest.fn(() => []),
 }));
 
 // Slice 2 — the controller pre-fetches the driver confirm-delivery run

@@ -342,5 +342,9 @@
         "timelineInTransit": "shipment.timeline.in_transit",
         "timelineOutForDelivery": "shipment.timeline.out_for_delivery",
         "timelineDelivered": "shipment.timeline.delivered"
+    },
+    "shipmentAction": {
+        "driverPickupForDelivery": "shipment.action.driver_pickup_for_delivery",
+        "driverPickupForDropoff": "shipment.action.driver_pickup_for_dropoff"
     }
 }

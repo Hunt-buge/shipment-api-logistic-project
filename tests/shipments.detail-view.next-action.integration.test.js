@@ -855,6 +855,22 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         expect(response.body.data.next_action?.key).toBe('receive_from_account');
     });
 
+    it('B driver pickup label resolves through the shared message-key dictionary for non-English locales (Translation Ownership Law 2)', async () => {
+        setBDriverContext();
+        shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment());
+
+        const response = await request(app)
+            .get(`/shipments/${SHIPMENT_ID}/view`)
+            .set('Accept-Language', 'ar');
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action?.key).toBe('dispatch_to_driver');
+        // Arabic label resolved by `mapReadableMessage` for the
+        // backend-owned `shipment.action.driver_pickup_for_delivery`
+        // key. Mobile renders verbatim.
+        expect(response.body.data.next_action?.label).toBe('استلام للتوصيل');
+    });
+
     it('B driver with active hop received_at=null still sees Pick Up For Delivery (no-reliance rule)', async () => {
         // Drivers do NOT depend on admin/operations confirming receipt
         // first. The pickup-for-route descriptor remains available

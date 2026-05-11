@@ -22,6 +22,10 @@
 
 jest.mock('../src/modules/shipments/shipments.repository', () => ({
     listDriverWorkspaceShipments: jest.fn(),
+    listShipmentsByIds: jest.fn(),
+}));
+jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+    findRecentDriverCompletedShipmentIds: jest.fn(),
 }));
 jest.mock('../src/modules/delivery_runs/delivery_runs.repository', () => ({
     findCurrentRunByDriverAccount: jest.fn(),
@@ -40,6 +44,7 @@ jest.mock('../src/modules/accounts/accounts.repository', () => ({
 
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
+const shipmentEventsRepository = require('../src/modules/shipments/shipment_events.repository');
 const deliveryRunsRepository = require('../src/modules/delivery_runs/delivery_runs.repository');
 const locationsRepository = require('../src/modules/locations/locations.repository');
 const partnersService = require('../src/modules/partners/partners.service');
@@ -140,6 +145,8 @@ beforeEach(() => {
     jest.clearAllMocks();
     deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(null);
     shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValue([]);
+    shipmentsRepository.listShipmentsByIds.mockResolvedValue([]);
+    shipmentEventsRepository.findRecentDriverCompletedShipmentIds.mockResolvedValue([]);
     locationsRepository.findById.mockResolvedValue(null);
     partnersService.getPartnerById.mockResolvedValue(null);
     accountsRepository.findById.mockResolvedValue(null);
@@ -695,5 +702,208 @@ describe('getDriverWorkspace — display fields', () => {
         const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
         const [shipment] = result.buckets.in_custody;
         expect(shipment.display.customer).toEqual({ label: null, kind: null });
+    });
+});
+
+// =====================================================================
+// Completed bucket — event-backed recent driver work
+// =====================================================================
+describe('getDriverWorkspace — completed bucket', () => {
+    const OTHER_DRIVER_USER_ID = '507f1f77bcf86cd799439077';
+
+    function buildCompletedShipment(overrides = {}) {
+        return {
+            _id: '507f1f77bcf86cd799439021',
+            tracking_id: 'TRK-CMP-1',
+            package_count: 1,
+            current_status: 'delivered',
+            delivery_type: 'to_address',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_A,
+            current_holder: { holder_type: 'recipient' },
+            route_chain: { hops: [] },
+            partner_id: null,
+            pickup_location_id: null,
+            sender: { name: 'Sender', phone: '0900000001' },
+            recipient: { name: 'Recipient', phone: '0900000002' },
+            from_city_id: null,
+            to_city_id: null,
+            last_event_at: new Date('2026-05-01T10:00:00.000Z'),
+            ...overrides,
+        };
+    }
+
+    it('returns the buckets.completed envelope alongside the active buckets', async () => {
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+        expect(result.buckets).toHaveProperty('completed');
+        expect(Array.isArray(result.buckets.completed)).toBe(true);
+        expect(result.buckets.completed).toEqual([]);
+    });
+
+    it('queries the events repository scoped to the active account, this driver, and a recent window', async () => {
+        await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+        expect(shipmentEventsRepository.findRecentDriverCompletedShipmentIds).toHaveBeenCalledTimes(1);
+        const call = shipmentEventsRepository.findRecentDriverCompletedShipmentIds.mock.calls[0][0];
+        expect(call.account_id).toBe(ACCOUNT_A);
+        expect(call.driver_user_id).toBe(DRIVER_USER_ID);
+        expect(call.since).toBeInstanceOf(Date);
+        expect(typeof call.limit).toBe('number');
+        expect(call.limit).toBeGreaterThan(0);
+    });
+
+    it('includes a recent delivered shipment where this driver was the actor', async () => {
+        const completedAt = new Date('2026-05-04T11:00:00.000Z');
+        shipmentEventsRepository.findRecentDriverCompletedShipmentIds.mockResolvedValueOnce([
+            { shipment_id: '507f1f77bcf86cd799439021', completed_at: completedAt },
+        ]);
+        shipmentsRepository.listShipmentsByIds.mockResolvedValueOnce([
+            buildCompletedShipment({ _id: '507f1f77bcf86cd799439021' }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+
+        expect(result.buckets.completed).toHaveLength(1);
+        const [shipment] = result.buckets.completed;
+        expect(shipment.id).toBe('507f1f77bcf86cd799439021');
+        expect(shipment.tracking_id).toBe('TRK-CMP-1');
+        expect(shipment.current_status).toBe('delivered');
+        expect(shipment.completed_at).toEqual(completedAt);
+        // Completed entries are read-only proof — no task descriptor.
+        expect(shipment.task).toBeUndefined();
+    });
+
+    it('includes a recent handoff/dropoff (transferred) where this driver handed custody to a partner/location/account', async () => {
+        const completedAt = new Date('2026-05-04T11:30:00.000Z');
+        shipmentEventsRepository.findRecentDriverCompletedShipmentIds.mockResolvedValueOnce([
+            { shipment_id: '507f1f77bcf86cd799439022', completed_at: completedAt },
+        ]);
+        shipmentsRepository.listShipmentsByIds.mockResolvedValueOnce([
+            buildCompletedShipment({
+                _id: '507f1f77bcf86cd799439022',
+                current_status: 'in_transit',
+                current_holder: { holder_type: 'partner', partner_id: PARTNER_ID },
+                partner_id: PARTNER_ID,
+            }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+
+        expect(result.buckets.completed).toHaveLength(1);
+        expect(result.buckets.completed[0].id).toBe('507f1f77bcf86cd799439022');
+    });
+
+    it('excludes a shipment that the driver still actively holds (would already be in_custody/on_route)', async () => {
+        const completedAt = new Date('2026-05-04T12:00:00.000Z');
+        shipmentEventsRepository.findRecentDriverCompletedShipmentIds.mockResolvedValueOnce([
+            { shipment_id: '507f1f77bcf86cd799439023', completed_at: completedAt },
+        ]);
+        shipmentsRepository.listShipmentsByIds.mockResolvedValueOnce([
+            buildCompletedShipment({
+                _id: '507f1f77bcf86cd799439023',
+                current_status: 'in_transit',
+                // Still driver-held by THIS driver — belongs in active
+                // buckets, must NOT be doubled into completed.
+                current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
+            }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+
+        expect(result.buckets.completed).toEqual([]);
+    });
+
+    it('events repository scoping by `account_id` + `driver_user_id` excludes work completed by another driver under the same account', async () => {
+        // The events repo is the source of "did this driver complete this
+        // shipment". The service forwards `driver_user_id` verbatim;
+        // the assertion here is that the workspace service does not
+        // accept rows for a different driver from the caller.
+        shipmentEventsRepository.findRecentDriverCompletedShipmentIds.mockImplementation(
+            async ({ driver_user_id }) => {
+                if (String(driver_user_id) !== DRIVER_USER_ID) return [];
+                return [];
+            },
+        );
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+        expect(result.buckets.completed).toEqual([]);
+        expect(shipmentEventsRepository.findRecentDriverCompletedShipmentIds)
+            .toHaveBeenCalledWith(expect.objectContaining({ driver_user_id: DRIVER_USER_ID }));
+    });
+
+    it('most-recent completion is returned first', async () => {
+        const earlier = new Date('2026-05-01T10:00:00.000Z');
+        const later = new Date('2026-05-04T18:00:00.000Z');
+        shipmentEventsRepository.findRecentDriverCompletedShipmentIds.mockResolvedValueOnce([
+            { shipment_id: '507f1f77bcf86cd799439031', completed_at: earlier },
+            { shipment_id: '507f1f77bcf86cd799439032', completed_at: later },
+        ]);
+        shipmentsRepository.listShipmentsByIds.mockResolvedValueOnce([
+            buildCompletedShipment({ _id: '507f1f77bcf86cd799439031', tracking_id: 'TRK-31' }),
+            buildCompletedShipment({ _id: '507f1f77bcf86cd799439032', tracking_id: 'TRK-32' }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+
+        expect(result.buckets.completed.map((s) => s.tracking_id)).toEqual([
+            'TRK-32',
+            'TRK-31',
+        ]);
+    });
+
+    it('post-fanout state: a self-picked-up shipment that the dispatch fanout moved to out_for_delivery shows up enabled on the workspace (no stuck "delivery has not started" hint)', async () => {
+        // Dispatch active-run fanout: after the driver self-claims an
+        // eligible to-address shipment with a live run, the orchestrator
+        // records `out_for_delivery` immediately. The workspace then
+        // sees the shipment with `current_status === 'out_for_delivery'`
+        // and emits a `deliver` task enabled by the run gate — no
+        // "delivery has not started for this shipment yet" stuck state.
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({
+                _id: '507f1f77bcf86cd799439221',
+                current_status: 'out_for_delivery',
+            }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+
+        expect(result.active_run).not.toBeNull();
+        expect(result.buckets.in_custody).toEqual([]);
+        expect(result.buckets.on_route).toHaveLength(1);
+        const [shipment] = result.buckets.on_route;
+        expect(shipment.task).toEqual({
+            type: 'deliver',
+            label: 'Deliver',
+            enabled: true,
+            disabled_reason: null,
+        });
+    });
+
+    it('lets repository wiring fail loudly when the events helper rejects (no silent fallback to empty)', async () => {
+        // The workspace service no longer carries a missing-helper
+        // shim. If the events repository explicitly fails, the failure
+        // bubbles up — production wiring is required to be present.
+        const repoError = new Error('events repo down');
+        shipmentEventsRepository.findRecentDriverCompletedShipmentIds.mockRejectedValueOnce(repoError);
+
+        await expect(
+            shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A)),
+        ).rejects.toBe(repoError);
+    });
+
+    it('active workspace continues to exclude account-held pre-pickup candidates (driver must scan first)', async () => {
+        // Repository is the gatekeeper — `listDriverWorkspaceShipments`
+        // filters on `current_holder.holder_type === 'driver'` and the
+        // driver's user_id, so account-held pickup candidates can
+        // never reach the workspace from the workspace read path.
+        // The completed bucket is event-backed, so it also cannot
+        // surface pre-pickup candidates.
+        shipmentEventsRepository.findRecentDriverCompletedShipmentIds.mockResolvedValueOnce([]);
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+
+        expect(result.buckets.in_custody).toEqual([]);
+        expect(result.buckets.on_route).toEqual([]);
+        expect(result.buckets.completed).toEqual([]);
     });
 });

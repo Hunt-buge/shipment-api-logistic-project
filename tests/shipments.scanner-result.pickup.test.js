@@ -203,9 +203,14 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — pickup acti
         expect(response.body.data.shipment_view).toBeDefined();
     });
 
-    it('falls back to result_type=shipment_view when the shipment is no longer in created state', async () => {
+    it('falls back to result_type=shipment_view when the shipment is in a terminal state', async () => {
+        // `delivered` is status-disjoint from every supported scanner
+        // action and surfaces the read-only fallback. (An `in_transit`
+        // account-held current-account shipment is now eligible for
+        // the driver `dispatch_to_driver` self-pickup descriptor — see
+        // the dispatch scanner-result tests for that path.)
         setActiveDriverContext();
-        setupTrackingFetch({ current_status: 'in_transit' });
+        setupTrackingFetch({ current_status: 'delivered' });
 
         const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
 
@@ -323,8 +328,13 @@ describe('resolveScannerAction unit-level driver eligibility', () => {
         ).toBeNull();
     });
 
-    it('returns null when the shipment is not in created state', () => {
-        expect(call({ shipmentOverrides: { current_status: 'in_transit' } })).toBeNull();
+    it('returns null when the shipment is in a terminal state outside the pickup cascade', () => {
+        // The pickup descriptor is status-disjoint with `created`.
+        // `delivered` / `cancelled` are terminal and fall through.
+        // (An `in_transit` account-held shape is now eligible for the
+        // dispatch_to_driver scanner descriptor — covered by the
+        // dispatch scanner-result tests, not here.)
         expect(call({ shipmentOverrides: { current_status: 'delivered' } })).toBeNull();
+        expect(call({ shipmentOverrides: { current_status: 'cancelled' } })).toBeNull();
     });
 });

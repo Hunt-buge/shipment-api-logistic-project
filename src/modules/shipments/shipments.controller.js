@@ -543,6 +543,10 @@ async function getShipmentScannerResultByTrackingId(req, res) {
             userRoles: req.userRoles,
             activeMembership: req.activeMembership,
             confirmDeliveryDriverRunGate,
+            // Request locale is threaded so backend-owned action labels
+            // (e.g. the driver `dispatch_to_driver` pickup descriptor)
+            // resolve through the shared message-key dictionary.
+            locale,
         });
 
         const data = action
@@ -1121,11 +1125,15 @@ function formatShipmentDetailView(result, account, locale, actorContext = {}) {
         user: actorContext.user,
         userRoles: actorContext.userRoles,
         activeMembership: actorContext.activeMembership,
-        // Scan / Track Action Parity Slice 2 — driver-branch
-        // confirm-delivery visibility gate. The detail-view controller
-        // pre-fetches it via `loadDriverConfirmDeliveryRunGate` and
-        // threads it through here. Admin/operations branch ignores it.
+        // Driver-branch confirm-delivery visibility gate. The
+        // detail-view controller pre-fetches it via
+        // `loadDriverConfirmDeliveryRunGate` and threads it through
+        // here. Admin/operations branch ignores it.
         confirmDeliveryDriverRunGate: actorContext.confirmDeliveryDriverRunGate,
+        // Request locale is threaded so backend-owned action labels
+        // (e.g. the driver `dispatch_to_driver` pickup descriptor)
+        // resolve through the shared message-key dictionary.
+        locale,
     });
 
     return response;
