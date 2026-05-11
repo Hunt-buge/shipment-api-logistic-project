@@ -607,28 +607,101 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
         });
     });
 
-    // Slice 2 fix — `loadDriverConfirmDeliveryRunGate` short-circuits on
-    // shape (role / status / eligibility / holder / role-membership)
-    // BEFORE reading the delivery-run repository. Unrelated detail
-    // views and scanner results must not depend on the run repo.
-    describe('Slice 2 fix — non-confirm flows do not depend on the delivery-run repo', () => {
+    // `loadDriverConfirmDeliveryRunGate` short-circuits on shape
+    // (role / shape / holder / role-membership) BEFORE reading the
+    // delivery-run repository. Only the OFD-eligible shape and the
+    // driver-held pre-run shape consult the repo; every unrelated
+    // in_transit shape (partner handoff, pickup-location dropoff,
+    // pending downstream account hop, wrong holder, wrong account)
+    // must continue to skip the read entirely.
+    describe('run-gate skips the delivery-run repo for unrelated shapes', () => {
         function rejectIfRunRepoCalled() {
             deliveryRunsRepository.findCurrentRunByDriverAccount.mockImplementation(() => {
-                throw new Error('delivery_runs repo must not be called for non-confirm shapes');
+                throw new Error('delivery_runs repo must not be called for unrelated shapes');
             });
             deliveryRunsRepository.endRunIfNotEnded.mockImplementation(() => {
                 throw new Error('endRunIfNotEnded must not be called by visibility paths');
             });
         }
 
-        it('detail-view of an in_transit shipment does not call the delivery-run repo', async () => {
-            // in_transit + driver-self is a normal Track-tap into the
-            // detail view. The gate's `current_status === 'out_for_delivery'`
-            // check skips the repo read entirely.
+        it('detail-view of a partner-bound in_transit shipment does not call the delivery-run repo', async () => {
+            // `partner_id` set means the driver is en-route to a
+            // partner handoff; this shape never produces a
+            // confirm_delivery descriptor (Start Run also skips it as
+            // PENDING_PARTNER_HANDOFF).
             setDriverContext();
             const fixture = {
                 ...buildOutForDeliveryShipment(),
                 current_status: 'in_transit',
+                partner_id: '507f1f77bcf86cd799439b01',
+            };
+            primeReadPaths(fixture);
+            rejectIfRunRepoCalled();
+
+            const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+            expect(response.status).toBe(200);
+            expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
+            expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
+        });
+
+        it('detail-view of a planned-location-dropoff in_transit shipment does not call the delivery-run repo', async () => {
+            // `pickup_location_id` set means the driver is en-route to
+            // an own-location dropoff; Start Run also skips this shape
+            // as PENDING_LOCATION_DROPOFF and visibility must not emit
+            // a disabled confirm_delivery.
+            setDriverContext();
+            const fixture = {
+                ...buildOutForDeliveryShipment(),
+                current_status: 'in_transit',
+                pickup_location_id: '507f1f77bcf86cd799439d03',
+            };
+            primeReadPaths(fixture);
+            rejectIfRunRepoCalled();
+
+            const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+            expect(response.status).toBe(200);
+            expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
+            expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
+        });
+
+        it('detail-view of an in_transit shipment with a pending downstream account hop does not call the delivery-run repo', async () => {
+            // Pending downstream account hop means the cascade is
+            // owned by `transfer_to_account` / `report_handover`;
+            // confirm_delivery (enabled or disabled) must not surface.
+            setDriverContext();
+            const fixture = {
+                ...buildOutForDeliveryShipment(),
+                current_status: 'in_transit',
+                route_chain: {
+                    hops: [
+                        { index: 0, account_id: '507f1f77bcf86cd799439c02', status: 'pending', received_at: null },
+                    ],
+                },
+            };
+            primeReadPaths(fixture);
+            rejectIfRunRepoCalled();
+
+            const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+            expect(response.status).toBe(200);
+            expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
+            expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
+        });
+
+        it('detail-view of an in_transit shipment held by a different driver does not call the delivery-run repo', async () => {
+            // Wrong-holder driver: the authenticated driver is not the
+            // current holder, so the run gate skips the repo read.
+            setDriverContext();
+            const fixture = {
+                ...buildOutForDeliveryShipment(),
+                current_status: 'in_transit',
+                current_holder: {
+                    holder_type: 'driver',
+                    user_id: '507f1f77bcf86cd799439aaa',
+                    acquired_at: new Date('2026-05-09T01:00:00Z'),
+                },
             };
             primeReadPaths(fixture);
             rejectIfRunRepoCalled();
@@ -655,6 +728,239 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
             expect(response.status).toBe(200);
             expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
             expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
+        });
+    });
+
+    // Driver-held pre-run confirm-delivery visibility — Scan and Track
+    // both emit a disabled `confirm_delivery` descriptor for a
+    // to-address shipment in `in_transit` that the authenticated
+    // driver currently holds, when no live delivery run exists yet.
+    // The disabled reason comes from the shared message-key dictionary
+    // (`shipmentConfirmDeliveryRunRequired`) — submit eligibility on
+    // `performConfirmDeliveryAction` is unchanged.
+    describe('driver-held in_transit pre-run confirm-delivery visibility', () => {
+        function buildDriverHeldInTransitShipment(overrides = {}) {
+            return {
+                ...buildOutForDeliveryShipment(),
+                current_status: 'in_transit',
+                ...overrides,
+            };
+        }
+
+        it('Scan emits a disabled confirm_delivery descriptor for driver-held in_transit with no live run', async () => {
+            setDriverContext();
+            primeReadPaths(buildDriverHeldInTransitShipment());
+            setNoDeliveryRun();
+
+            const response = await request(app).get(
+                `/shipments/by-tracking/${TRACKING_ID}/scanner-result`,
+            );
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.result_type).toBe('action');
+            expect(response.body.data.action).toEqual({
+                key: 'confirm_delivery',
+                label: 'Confirm Delivery',
+                screen: 'confirm',
+                method: 'POST',
+                endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
+                requires: [],
+                enabled: false,
+                disabled_reason: expect.stringMatching(/start delivery run/i),
+            });
+        });
+
+        it('Track detail emits the same disabled descriptor for the same shape', async () => {
+            setDriverContext();
+            primeReadPaths(buildDriverHeldInTransitShipment());
+            setNoDeliveryRun();
+
+            const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.next_action).toEqual({
+                key: 'confirm_delivery',
+                label: 'Confirm Delivery',
+                endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
+                method: 'POST',
+                requires: [],
+                enabled: false,
+                disabled_reason: expect.stringMatching(/start delivery run/i),
+            });
+        });
+
+        it('Scan and Track emit the same disabled descriptor for the same shape', async () => {
+            setDriverContext();
+            primeReadPaths(buildDriverHeldInTransitShipment());
+            setNoDeliveryRun();
+
+            const [scanResponse, detailResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+            ]);
+
+            const sharedFields = (d) => ({
+                key: d.key,
+                label: d.label,
+                endpoint: d.endpoint,
+                method: d.method,
+                requires: d.requires,
+                enabled: d.enabled,
+                disabled_reason: d.disabled_reason,
+            });
+            const scan = scanResponse.body.data.action;
+            const detail = detailResponse.body.data.next_action;
+            expect(sharedFields(scan)).toEqual(sharedFields(detail));
+            expect(scan.enabled).toBe(false);
+            expect(detail.enabled).toBe(false);
+        });
+
+        // Translation Ownership Law 2 — backend-owned `confirm_delivery`
+        // label resolves through the shared message-key dictionary on
+        // both surfaces. Arabic locale proves the dictionary path; the
+        // English assertions above prove the same call site does not
+        // hardcode the English string.
+        it('Scan and Track resolve the confirm_delivery label through the shared dictionary for Arabic locale', async () => {
+            setDriverContext();
+            primeReadPaths(buildDriverHeldInTransitShipment());
+            setNoDeliveryRun();
+
+            const [scanResponse, detailResponse] = await Promise.all([
+                request(app)
+                    .get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`)
+                    .set('Accept-Language', 'ar'),
+                request(app)
+                    .get(`/shipments/${SHIPMENT_ID}/view`)
+                    .set('Accept-Language', 'ar'),
+            ]);
+
+            expect(scanResponse.body.data.action.key).toBe('confirm_delivery');
+            expect(scanResponse.body.data.action.label).toBe('تأكيد التسليم');
+            expect(scanResponse.body.data.action.label).not.toBe('Confirm Delivery');
+
+            expect(detailResponse.body.data.next_action.key).toBe('confirm_delivery');
+            expect(detailResponse.body.data.next_action.label).toBe('تأكيد التسليم');
+            expect(detailResponse.body.data.next_action.label).not.toBe('Confirm Delivery');
+        });
+
+        it('wrong driver does NOT receive a disabled confirm_delivery descriptor for the in_transit shape', async () => {
+            const OTHER_DRIVER = '507f1f77bcf86cd799439aaa';
+            setDriverContext({ userId: OTHER_DRIVER });
+            primeReadPaths(buildDriverHeldInTransitShipment());
+            setNoDeliveryRun();
+
+            const [scanResponse, detailResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+            ]);
+
+            expect(JSON.stringify(scanResponse.body)).not.toMatch(/"key":"confirm_delivery"/);
+            expect(detailResponse.body.data.next_action?.key).not.toBe('confirm_delivery');
+        });
+
+        it('wrong account does NOT receive a disabled confirm_delivery descriptor for the in_transit shape', async () => {
+            // Driver's active account is not the shipment's current
+            // controller, so the active account has no standing on
+            // this shipment. The detail-view controller responds 404
+            // (the portal cannot tell missing from no-standing apart);
+            // the scanner-result falls back to `shipment_view`. Either
+            // way, no `confirm_delivery` descriptor is emitted.
+            const OTHER_ACCOUNT = '507f1f77bcf86cd799439ccc';
+            setDriverContext({ accountId: OTHER_ACCOUNT });
+            primeReadPaths(buildDriverHeldInTransitShipment());
+            setNoDeliveryRun();
+
+            const [scanResponse, detailResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+            ]);
+
+            expect(JSON.stringify(scanResponse.body)).not.toMatch(/"key":"confirm_delivery"/);
+            expect(JSON.stringify(detailResponse.body)).not.toMatch(/"key":"confirm_delivery"/);
+        });
+
+        it('pickup-location delivery does NOT receive a confirm_delivery descriptor', async () => {
+            setDriverContext();
+            primeReadPaths(buildDriverHeldInTransitShipment({
+                pickup_location_id: '507f1f77bcf86cd799439d03',
+            }));
+            setNoDeliveryRun();
+
+            const [scanResponse, detailResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+            ]);
+
+            expect(JSON.stringify(scanResponse.body)).not.toMatch(/"key":"confirm_delivery"/);
+            expect(detailResponse.body.data.next_action?.key).not.toBe('confirm_delivery');
+        });
+
+        it('partner shipment does NOT receive a confirm_delivery descriptor', async () => {
+            setDriverContext();
+            primeReadPaths(buildDriverHeldInTransitShipment({
+                partner_id: '507f1f77bcf86cd799439b01',
+            }));
+            setNoDeliveryRun();
+
+            const [scanResponse, detailResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+            ]);
+
+            expect(JSON.stringify(scanResponse.body)).not.toMatch(/"key":"confirm_delivery"/);
+            expect(detailResponse.body.data.next_action?.key).not.toBe('confirm_delivery');
+        });
+
+        it('pending downstream account hop does NOT receive a confirm_delivery descriptor', async () => {
+            setDriverContext();
+            primeReadPaths(buildDriverHeldInTransitShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, account_id: '507f1f77bcf86cd799439c02', status: 'pending', received_at: null },
+                    ],
+                },
+            }));
+            setNoDeliveryRun();
+
+            const [scanResponse, detailResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+            ]);
+
+            expect(JSON.stringify(scanResponse.body)).not.toMatch(/"key":"confirm_delivery"/);
+            expect(detailResponse.body.data.next_action?.key).not.toBe('confirm_delivery');
+        });
+
+        it('terminal delivered status does NOT receive a confirm_delivery descriptor', async () => {
+            setDriverContext();
+            primeReadPaths(buildDriverHeldInTransitShipment({
+                current_status: 'delivered',
+            }));
+            setNoDeliveryRun();
+
+            const [scanResponse, detailResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+            ]);
+
+            expect(JSON.stringify(scanResponse.body)).not.toMatch(/"key":"confirm_delivery"/);
+            expect(detailResponse.body.data.next_action?.key).not.toBe('confirm_delivery');
+        });
+
+        it('terminal cancelled status does NOT receive a confirm_delivery descriptor', async () => {
+            setDriverContext();
+            primeReadPaths(buildDriverHeldInTransitShipment({
+                current_status: 'cancelled',
+            }));
+            setNoDeliveryRun();
+
+            const [scanResponse, detailResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+            ]);
+
+            expect(JSON.stringify(scanResponse.body)).not.toMatch(/"key":"confirm_delivery"/);
+            expect(detailResponse.body.data.next_action?.key).not.toBe('confirm_delivery');
         });
     });
 

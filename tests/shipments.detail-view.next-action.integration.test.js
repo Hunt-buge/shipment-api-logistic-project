@@ -897,22 +897,34 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         });
     });
 
-    it('post-pickup driver-held in_transit shape: the picking-up driver receives next_action: null (no Slice 2 surface yet)', async () => {
+    it('post-pickup driver-held in_transit shape: the picking-up driver receives a disabled confirm_delivery descriptor (Start Run is the only blocker)', async () => {
         // Once the driver has picked up custody, the re-dispatch block
         // in `isDispatchToDriverEligibleCommon` returns false for the
-        // `current_holder.holder_type === 'driver'` shape. No other
-        // Slice 1 action fits; the driver will see a follow-on action
-        // only once Slice 2 (`start_delivery_run`) ships.
+        // `current_holder.holder_type === 'driver'` shape. Without a
+        // live delivery run the shipment sits in `in_transit` waiting
+        // for Start Run's fanout, so the detail view emits a disabled
+        // `confirm_delivery` descriptor pointing the driver at the
+        // start-delivery-run action. Submit eligibility on
+        // `performConfirmDeliveryAction` is unchanged.
         const AUTH_DRIVER_USER_ID = '507f1f77bcf86cd799439011';
         setBDriverContext();
         shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment({
             current_holder: { holder_type: 'driver', user_id: AUTH_DRIVER_USER_ID },
         }));
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(null);
 
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
 
         expect(response.status).toBe(200);
-        expect(response.body.data.next_action).toBeNull();
+        expect(response.body.data.next_action).toEqual({
+            key: 'confirm_delivery',
+            label: 'Confirm Delivery',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
+            method: 'POST',
+            requires: [],
+            enabled: false,
+            disabled_reason: RUN_REQUIRED_REASON_EN,
+        });
     });
 
     it('post-dispatch admin/ops on a driver-held in_transit own-network to_address shipment now sees Report Delivered (Slice 3 closes the Slice 1 functional gap)', async () => {

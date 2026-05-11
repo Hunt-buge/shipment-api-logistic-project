@@ -22,6 +22,8 @@ Before writing a builder, reviewer, fix, final-verification, or git-steward
 prompt:
 
 - read this guide first;
+- require every builder, reviewer, fix, and final-verification prompt to include `docs/architecture/implementation-laws.md` as the first always-read contract;
+- do not require builders to read this prompting guide unless the task is about prompt-writing, process docs, or this guide itself;
 - inspect the Project Laws trigger list in § 8 and state which law sets apply;
 - if no law set applies, say so explicitly in your own notes before drafting;
 - identify the authoritative source order, especially when docs and code may
@@ -96,6 +98,9 @@ Do not infer that a collapsed directory in `git status --short` is approved;
 expand it with `git ls-files --others --exclude-standard`.
 
 ### 3. Authoritative Inputs
+
+Every builder, reviewer, fix, and final-verification prompt must include [`implementation-laws.md`](implementation-laws.md) in the read-first list before task-specific docs, diffs, or reports. This file is the active implementation contract for universal runtime hygiene and translation ownership. The prompting guide itself is for prompt writers; do not ask builders to read it unless the task is about prompts or process documentation.
+
 
 List the files, docs, tickets, builder replies, test output, or diffs the agent must read first.
 
@@ -345,7 +350,7 @@ so the agent reads it before forming an implementation plan.
 
 ##### Translation Ownership Laws
 
-Source: `docs/architecture/translation-ownership-implementation-plan.md` § 3 — Translation Laws.
+Source: `docs/architecture/implementation-laws.md` § 2 — Translation Ownership Laws.
 
 1. Backend-owned lifecycle concepts must not be translated in portal or mobile.
 2. Any backend-emitted user-facing lifecycle label must come from `messageKeys.shared.json` and `mapReadableMessage`.
@@ -382,13 +387,12 @@ You are implementing <phase/task> in <repo>.
 
 This is a <surgical/focused/broad> task. Do not broaden scope.
 
-Project Law preflight:
-- Check docs/architecture/ai-development-prompting-guide.md § 8.
+Project Law preflight (prompter-completed; do not ask the agent to read this prompting guide):
 - Applicable law sets: <none | list law set names>.
+- Law source the agent must read: `docs/architecture/implementation-laws.md`.
 
 Project Laws (include only when the task touches a registered area; quote the
-registered law set from docs/architecture/ai-development-prompting-guide.md
-§ 8 verbatim):
+registered law set from `docs/architecture/implementation-laws.md` verbatim):
 - <law>
 - <law>
 
@@ -403,8 +407,9 @@ Git workflow first:
 8. Do not commit or push unless explicitly requested.
 
 Read first, in order:
-1. <authoritative doc>
-2. <audit/plan/current diff>
+1. `docs/architecture/implementation-laws.md`
+2. <authoritative task-specific doc>
+3. <audit/plan/current diff>
 
 Hard rules:
 - <rule>
@@ -445,7 +450,13 @@ Docs to update:
 - or `None. Report doc drift instead of editing docs.`
 
 Final response requirements:
-- Use the standard report structure from docs/architecture/ai-development-prompting-guide.md.
+1. Branch
+2. Files Changed
+3. Scope Confirmation
+4. Evidence
+5. Tests
+6. Known Gaps
+7. Safety Check
 ```
 
 ## Reviewer Prompt
@@ -467,21 +478,21 @@ Reviewer prompt template:
 ```text
 Review <phase/task> in <repo>.
 
-Project Law preflight:
-- Check docs/architecture/ai-development-prompting-guide.md § 8.
+Project Law preflight (prompter-completed; do not ask the agent to read this prompting guide):
 - Applicable law sets: <none | list law set names>.
+- Law source the agent must read: `docs/architecture/implementation-laws.md`.
 
 Project Laws (include only when the task touches a registered area; quote the
-registered law set from docs/architecture/ai-development-prompting-guide.md
-§ 8 verbatim — the reviewer must check every law explicitly):
+registered law set from `docs/architecture/implementation-laws.md` verbatim — the reviewer must check every law explicitly):
 - <law>
 - <law>
 
 Read first:
-1. <authoritative docs>
-2. Builder final response
-3. Current git diff
-4. Relevant tests/output
+1. `docs/architecture/implementation-laws.md`
+2. <authoritative task-specific docs>
+3. Builder final response
+4. Current git diff
+5. Relevant tests/output
 
 Review stance:
 Find bugs, contract drift, compatibility leaks, missing tests, scope creep, unsafe assumptions, responsibility drift, and no-fuckery code-quality violations.
@@ -534,13 +545,12 @@ Fix prompt template:
 ```text
 Fix only the accepted review findings for <phase/task>.
 
-Project Law preflight:
-- Check docs/architecture/ai-development-prompting-guide.md § 8.
+Project Law preflight (prompter-completed; do not ask the agent to read this prompting guide):
 - Applicable law sets: <none | list law set names>.
+- Law source the agent must read: `docs/architecture/implementation-laws.md`.
 
 Project Laws (include only when the original task touches a registered area;
-quote the registered law set from
-docs/architecture/ai-development-prompting-guide.md § 8 verbatim — fixes must
+quote the registered law set from `docs/architecture/implementation-laws.md` verbatim — fixes must
 not silently relax a law to make a finding go away):
 - <law>
 - <law>
@@ -555,9 +565,10 @@ Git workflow first:
 - Do not commit or push unless explicitly requested.
 
 Read first:
-1. Review findings
-2. Current git diff
-3. Relevant docs
+1. `docs/architecture/implementation-laws.md`
+2. Review findings
+3. Current git diff
+4. Relevant docs
 
 Accepted findings to fix:
 1. <finding>
@@ -608,19 +619,20 @@ Do not implement fixes.
 Do not commit.
 Do not push.
 
-Project Law preflight:
-- Check docs/architecture/ai-development-prompting-guide.md § 8.
+Project Law preflight (prompter-completed; do not ask the agent to read this prompting guide):
 - Applicable law sets: <none | list law set names>.
+- Law source the agent must read: `docs/architecture/implementation-laws.md`.
 
 Project Laws (include every applicable law set verbatim):
 - <law>
 - <law>
 
 Read first:
-1. Original review findings
-2. Fix builder report
-3. Current diff
-4. Relevant docs
+1. `docs/architecture/implementation-laws.md`
+2. Original review findings
+3. Fix builder report
+4. Current diff
+5. Relevant docs
 
 Run:
 - `git status --short --branch`

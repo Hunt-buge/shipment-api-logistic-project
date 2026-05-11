@@ -1,14 +1,17 @@
 # Shipment Label Generation
 
-Scope: label generation for shipments as implemented under `src/modules/shipments/label/` and exposed through `POST /shipments/:id/generate-labels`.
+Scope: shipment label generation implemented under
+`src/modules/shipments/label/` and exposed through
+`POST /shipments/:id/generate-labels`.
 
-## Current implemented state
+## Current Implemented State
 
-### Output model
-- One PDF per shipment generation version.
-- PDF is multi-page; one page per `ShipmentPackage`.
+### Output Model
+- One PDF is generated per shipment label version.
+- The PDF is multi-page: one page per `ShipmentPackage`.
 - All per-package label rows in the same version point to the same stored PDF URL.
 - There is no one-PDF-per-package output.
+- The label uses one canonical HTML template with data-owned optional sections; there is no separate customer/logistics template.
 
 ### Endpoint
 `POST /shipments/:id/generate-labels`
@@ -17,10 +20,11 @@ Request body:
 ```json
 { "regenerate": false, "package_indices": [1, 2] }
 ```
-- `regenerate` — optional boolean.
-- `package_indices` — accepted by validation so it can be detected, then rejected. When present, the request fails with `validation.shipment_labels_package_indices_not_supported` (HTTP 400).
 
-### Success response (200)
+- `regenerate` is optional.
+- `package_indices` is accepted by validation so it can be detected, then rejected. When present, the request fails with `validation.shipment_labels_package_indices_not_supported` (HTTP 400).
+
+### Success Response (200)
 ```json
 {
   "message_key": "success.shipment_labels_generated",
@@ -41,44 +45,153 @@ Request body:
   }
 }
 ```
+
 - `version` is shipment-level, not package-level.
 - `shipment_label_url` is the PDF URL for that version.
 - Every row in `labels[]` shares the same `label_url`.
 
-### Error envelope
+### Error Envelope
 ```json
 { "message_key": "validation.<specific_key>", "message": "Readable mapped message" }
 ```
 
-### Generation flow
+## Generation Flow
 1. Validate requester and request payload.
-2. Acquire DB lock on shipment ID via `shipment_label_locks`.
+2. Acquire a DB lock on shipment ID through `shipment_label_locks`.
 3. Load shipment and packages.
-4. Reject if shipment is cancelled.
+4. Reject cancelled shipments.
 5. Validate package count consistency.
 6. Inspect current active label state:
-   - full + `regenerate=false` → return existing active labels.
-   - partial + `regenerate=false` → reject.
-7. Allocate next shipment-level version via `allocateNextVersion(shipmentId)`.
-8. Resolve `from_city` / `to_city` display names.
+   - full + `regenerate=false` -> return existing active labels;
+   - partial + `regenerate=false` -> reject.
+7. Allocate the next shipment-level version with `allocateNextVersion(shipmentId)`.
+8. Load origin account, routing refs, and `from_city` / `to_city` display names.
 9. Generate shipment barcode SVG and QR SVG once per shipment.
-10. Build one HTML page per package.
+10. Build template data and one HTML page per package.
 11. Combine pages into one multi-page HTML document.
-12. Render one PDF via Puppeteer.
+12. Render one PDF through Puppeteer.
 13. Upload one shipment PDF.
-14. In a DB transaction: deactivate prior active labels → insert per-package metadata rows for this version → verify inserted row count equals `package_count`.
+14. In a DB transaction: deactivate prior active labels, insert one metadata row per package for this version, then verify inserted row count equals `package_count`.
 15. Return current version rows plus shipment-level URL.
 16. Release the lock in `finally`.
 
-### Locking model
-Backed by `shipment_label_locks` repository. Immediate-fail, not wait/retry.
-- `acquireLock(shipmentId, lockOwner, ttlMs)` — immediate success/failure.
-- Ownership tracked by `lock_owner`; expiry by `expires_at` / TTL.
-- Long operations call `extendLock(...)` periodically.
-- Before persistence, service calls `assertLockOwned(...)`.
-- Busy lock → `shipment_labels_generation_in_progress` (409).
+## Template Data Contract
 
-### Versioning model
+`buildShipmentLabelTemplateData` is the data-policy owner for the printed label. It receives shipment snapshot data, per-package data, resolved city names, routing refs, and the origin account. It emits both the flat token fields consumed by the HTML builder and semantic blocks for conditional layout decisions.
+
+Semantic blocks:
+- `sender` — sender contact name, formatted phone, and sender company name.
+- `recipient` — recipient name, formatted phone, city, area, address details, and optional company name.
+- `route` — origin and destination city display names.
+- `package` — package index, package tracking ID, total package count, and display count.
+- `cod` — COD flag, numeric amount, and display amount text.
+- `handover` — handover method and display text.
+- `origin` — `customer_origin` or `logistics_origin`, derived from the loaded origin account.
+- `partner` — resolved partner/hop line text plus its visibility boolean.
+- `routing` — raw/resolved pickup-location, partner, and route-chain refs available for label layout/debugging.
+- `blocks` — the visibility map consumed by the optional-block renderer.
+
+The HTML builder must not decide product policy. It only renders tokens, barcode/QR SVGs, route-size classes, delivery icon swaps, and optional regions according to `templateData.blocks`.
+
+## Conditional Label Sections
+
+Optional regions use this marker form:
+```html
+<!-- optional:NAME -->
+...
+<!-- /optional:NAME -->
+```
+
+`renderOptionalBlocks` removes a region only when `blocks[NAME].visible === false`. Any other state keeps the region content and strips the marker comments. Production template data is expected to provide explicit visibility for all current conditional regions.
+
+Current block names:
+- `sender_logistics` — logistics-origin sender layout.
+- `sender_customer` — customer-origin sender layout.
+- `recipient_company` — recipient company primary layout.
+- `recipient_person` — recipient person primary layout.
+- `partner` — partner / route-chain hop line under the city route.
+- `cod` — inner COD content inside the package/COD row.
+- `handover` — footer handover text; currently visible.
+
+## Display Rules
+
+### Origin Variant
+- `originAccount.account_type === 'customer'` -> `customer_origin`.
+- Missing origin account or any non-customer account type -> `logistics_origin`.
+- The origin account decides the variant only. Rendered sender values still come from the shipment sender snapshot and resolved city data.
+
+### Sender
+- Logistics origin renders the sender contact name and formatted sender phone.
+- Customer origin renders sender company name, origin city, a contact label, then formatted sender phone plus sender contact name as currently laid out in the template.
+- Missing customer sender company/contact values fall back to the label fallback `-`.
+
+### Recipient
+- When `recipient.company_name` is present, it renders as the primary recipient line, followed by recipient name and formatted recipient phone.
+- When `recipient.company_name` is absent, recipient name is the primary line and formatted recipient phone follows.
+- Recipient address details, area, and city stay in the existing address row.
+
+### Partner / Hop Line
+- If a route-chain exists and the first hop account resolves to a name, that first hop account name is shown.
+- Otherwise, if local `partner_id` resolves to a partner name, the local partner name is shown.
+- Private fleet paths and pickup-location-only paths with no partner/hop line render no partner line.
+- Raw routing IDs are not rendered in the label.
+
+### COD
+- When `is_cod` is true, the COD label, amount, and icon render inside the COD half of the package/COD row.
+- When `is_cod` is false, the inner COD content is hidden.
+- The package/COD row shell, COD flex container, and vertical divider remain so the package quantity area keeps its printed layout position.
+- The data object may still carry `0 USD` for non-COD shipments; hidden COD tokens must not reach rendered HTML.
+
+### Package Count
+- Single-package shipments display `1`.
+- Multi-package shipments display `<package_index> / <package_count>`.
+
+### Phone And Tracking Display
+- Sender and recipient phones are display-formatted for the label only.
+- Syrian phone display formats match portal/mobile display behavior; persisted values, request payloads, API response values, and search inputs are unchanged.
+- Unknown phone shapes render unchanged.
+- Missing label phones render `-`.
+- Shipment tracking display is grouped for print, while barcode and QR generation still use raw `shipment.tracking_id`.
+
+## Template Tokens And Media
+
+Template rendering uses explicit token substitution, not sample-literal replacement.
+
+Current token families include:
+- shipment metadata: tracking display, shipment date, destination badge;
+- sender: sender name, sender phone, sender company name;
+- recipient: recipient company name, recipient name, recipient phone, recipient city, recipient area, recipient address details;
+- route: from city, to city, partner line text;
+- delivery/package: delivery method text, package count display, COD amount text;
+- media: barcode and QR placeholders replaced by generated SVG/data.
+
+Barcode and QR behavior:
+- Barcode SVG is generated once from raw `shipment.tracking_id`.
+- QR SVG is generated once from raw `shipment.tracking_id`.
+- Both are reused across all package pages in the same shipment PDF.
+
+## Rendering, Fonts, And Network Dependencies
+
+- Puppeteer uses `setContent(..., { waitUntil: 'domcontentloaded' })`.
+- Rendering waits for `document.fonts.ready` before `page.pdf(...)`.
+- One render call produces the shipment PDF.
+- CSS is inlined into HTML by the builder.
+- Local font files live under `src/modules/shipments/label/fonts/`.
+- Font URLs are embedded as data URLs during CSS inlining.
+- The template does not depend on Google Fonts or any external HTTP font/CDN call during render.
+
+## Locking Model
+
+Backed by the `shipment_label_locks` repository. Acquisition is immediate-fail, not wait/retry.
+
+- `acquireLock(shipmentId, lockOwner, ttlMs)` controls ownership.
+- Ownership is tracked by `lock_owner`; expiry by `expires_at` / TTL.
+- Long operations call `extendLock(...)` periodically.
+- Before persistence, the service calls `assertLockOwned(...)`.
+- Busy lock -> `shipment_labels_generation_in_progress` (409).
+
+## Versioning Model
+
 - Versioning is shipment-level.
 - `allocateNextVersion(shipmentId)` allocates the new version.
 - New rows for that version are inserted for every shipment package.
@@ -86,34 +199,16 @@ Backed by `shipment_label_locks` repository. Immediate-fail, not wait/retry.
 - `regenerate=true` always creates a new version.
 - `regenerate=false` returns existing active labels when state is full.
 
-### Renderer
-- Puppeteer `setContent(..., { waitUntil: 'domcontentloaded' })`.
-- Waits for fonts via `page.evaluateHandle('document.fonts.ready')` before `page.pdf(...)`.
-- One render call per shipment generation.
+## Storage
 
-### Template placeholders
-Explicit token substitution, not sample-literal replacement. Current tokens include:
-- `{{tracking_id}}`
-- `{{sender_name}}`
-- `{{recipient_name}}`
-- `{{from_city_name}}`
-- `{{to_city_name}}`
-- `{{package_count_display}}`
-
-### Fonts and network dependencies
-- Template does not load Google Fonts CDN links.
-- CSS is inlined into HTML by the builder.
-- Local font files live under `src/modules/shipments/label/fonts/`.
-- Font URLs are rewritten to absolute `file://` paths during CSS inlining.
-- Result: no external HTTP dependency during Puppeteer rendering.
-
-### Storage
 - Key pattern: `shipments/{trackingId}/v{version}/{trackingId}-shipment.pdf`.
 - One upload per generated version.
 - Adapter supports `local` and `s3` modes.
 - Local mode uses `LABEL_PUBLIC_BASE_URL` when set to build the public URL.
 
-### Error codes (current, non-exhaustive)
+## Error Codes
+
+Current non-exhaustive set:
 - `validation.shipment_labels_generation_in_progress` (409)
 - `validation.shipment_labels_lock_lost` (409)
 - `validation.shipment_label_package_count_mismatch` (409)
@@ -126,7 +221,8 @@ Explicit token substitution, not sample-literal replacement. Current tokens incl
 - `validation.shipment_labels_cancelled_not_allowed` (400)
 - `validation.shipment_labels_package_indices_not_supported` (400)
 
-### Environment variables
+## Environment Variables
+
 - `SHIPMENT_LABEL_STORAGE` (`local` | `s3`)
 - `SHIPMENT_LABEL_LOCAL_DIR`
 - `LABEL_PUBLIC_BASE_URL`
@@ -138,15 +234,10 @@ Explicit token substitution, not sample-literal replacement. Current tokens incl
 - `SHIPMENT_LABEL_LOCK_EXTEND_INTERVAL_MS`
 - `SHIPMENT_LABEL_STORAGE_RETRY_BASE_MS`
 
-## Partially implemented
-- None tracked at this time.
+## Current Backlog State
 
-## Planned (next)
-- None tracked at this time. Partial-package regeneration via `package_indices` is explicitly out of scope in v1.
-
-## Deprecated / legacy
-- One-PDF-per-package output model is not used.
-- `package_indices` partial-generation is not supported; accepting-then-rejecting is deliberate.
-- Lock wait/retry acquisition loops are not used; acquisition is immediate-fail.
-- Legacy success/error envelope formats are replaced by the `{ message_key, message, data }` shape above.
-- Renderer assumptions that depend on external font CDNs are removed; fonts are self-hosted and inlined.
+- No active label-differentiation work remains tracked in this doc.
+- Partial-package regeneration through `package_indices` is unsupported; accepting-then-rejecting the field is deliberate.
+- One-PDF-per-package output is not used.
+- Lock wait/retry acquisition loops are not used.
+- Renderer assumptions that depend on external font CDNs are not used.

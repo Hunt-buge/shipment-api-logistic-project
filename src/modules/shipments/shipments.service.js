@@ -2363,7 +2363,9 @@ function resolveScannerAction(result, context = {}) {
     //   - 'created'          → pickup
     //   - 'in_transit'       → transfer_to_location / transfer_to_partner /
     //                          transfer_to_account / dispatch_to_driver /
-    //                          origin_last_mile_handoff (see cascade below)
+    //                          origin_last_mile_handoff / confirm_delivery
+    //                          (driver-held pre-run disabled descriptor)
+    //                          (see cascade below)
     //   - 'out_for_delivery' → confirm_delivery (current-holder driver)
     //                          OR take_over_delivery (different driver
     //                          in the same controlling account)
@@ -2388,9 +2390,18 @@ function resolveScannerAction(result, context = {}) {
         //     is NOT already a driver (account/location holder ready
         //     to hand the parcel to a self-picking-up driver);
         //   - origin reclaim requires `current_account_id !==
-        //     origin_account_id`.
+        //     origin_account_id`;
+        //   - the driver-held pre-run `confirm_delivery` disabled
+        //     descriptor surfaces last and only when every upstream
+        //     branch returned null — driver currently holds the
+        //     shipment, no live run has fanned it out to
+        //     `out_for_delivery` yet, and the only blocker to a real
+        //     submit is Start Delivery Run. The descriptor is always
+        //     `enabled: false` for this status; submit eligibility
+        //     remains owned by `performConfirmDeliveryAction`.
         // Order: own-location dropoff → partner handoff → account
-        // handoff → driver self-pickup → origin reclaim.
+        // handoff → driver self-pickup → origin reclaim →
+        // driver-held pre-run confirm-delivery.
         const transfer = resolveScannerTransferToLocationAction(result, context);
         if (transfer) return transfer;
         const partner = resolveScannerTransferToPartnerAction(result, context);
@@ -2399,7 +2410,9 @@ function resolveScannerAction(result, context = {}) {
         if (accountHop) return accountHop;
         const dispatch = resolveScannerDispatchToDriverAction(result, context);
         if (dispatch) return dispatch;
-        return resolveScannerOriginLastMileHandoffAction(result, context);
+        const originHandoff = resolveScannerOriginLastMileHandoffAction(result, context);
+        if (originHandoff) return originHandoff;
+        return resolveScannerConfirmDeliveryAction(result, context);
     }
     if (status === 'out_for_delivery') {
         // confirm_delivery wins for the current-holder driver; for a
@@ -2453,12 +2466,27 @@ function resolveScannerPickupAction(result, context) {
     };
 }
 
-// Driver scanner extension: confirm_delivery for an out_for_delivery
+// Driver scanner extension: `confirm_delivery` for a driver-held
 // to-address shipment whose current driver IS the authenticated user.
-// Mirrors the driver branch of `resolveConfirmDeliveryNextAction` and
-// layers the scanner-only "must be driver role" check on top. Scanner
-// preflight is informational; the action endpoint re-validates every
-// eligibility check on submit.
+// Two visibility shapes share one descriptor contract:
+//
+//   - OFD shape — `current_status === 'out_for_delivery'` and the
+//     full `isConfirmDeliveryEligible` predicate. With a live run the
+//     descriptor is enabled; with a missing/expired run it is
+//     disabled and carries the gate-supplied `disabled_reason`.
+//   - Driver-held pre-run shape — `current_status === 'in_transit'`,
+//     driver-held, current controller, to_address, no partner_id,
+//     no pickup_location_id, no pending downstream account hop
+//     (`isStartDeliveryRunShipmentEligible(...) === null`). The
+//     descriptor is always disabled and carries the start-delivery-run
+//     dictionary copy so Scan and Track render the same gated CTA
+//     the workspace already shows for this shape.
+//
+// Both shapes use the same `key`, `label`, `endpoint`, `method`,
+// and `requires` contract. `performConfirmDeliveryAction` still
+// rejects every non-OFD submit with `shipment_confirm_delivery_not_eligible`,
+// so the pre-run descriptor is strictly a visibility hint — submit
+// authority is unchanged.
 function resolveScannerConfirmDeliveryAction(result, context) {
     const shipment = result?.shipment;
     if (!shipment) return null;
@@ -2468,10 +2496,19 @@ function resolveScannerConfirmDeliveryAction(result, context) {
     const userRoles = context.userRoles;
     const activeMembership = context.activeMembership;
     const confirmDeliveryDriverRunGate = context.confirmDeliveryDriverRunGate;
+    const locale = context.locale;
 
     if (activeMembership?.role !== 'driver') return null;
     if (!hasAccountStanding(shipment, account._id)) return null;
-    if (!isConfirmDeliveryEligible(shipment, account._id)) return null;
+
+    const isOfdEligible = isConfirmDeliveryEligible(shipment, account._id);
+    const isPreRunEligible = isDriverHeldPreRunConfirmDeliveryShape(
+        shipment,
+        account._id,
+        user.user_id,
+    );
+    if (!isOfdEligible && !isPreRunEligible) return null;
+
     if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) return null;
 
     const holderUserId = shipment.current_holder?.user_id
@@ -2479,18 +2516,14 @@ function resolveScannerConfirmDeliveryAction(result, context) {
         : null;
     if (!holderUserId || holderUserId !== String(user.user_id)) return null;
 
-    // Scan / Track Action Parity Slice 2 (corrected) — driver
-    // visibility for `confirm_delivery` is run-aware, but the
-    // descriptor is still emitted when the only blocker is the
-    // delivery run. The controller pre-fetches the gate via
-    // `loadDriverConfirmDeliveryRunGate` and threads it through the
-    // resolver context; missing/expired runs produce a disabled
-    // descriptor (`enabled: false`, gate-supplied `disabled_reason`)
-    // so mobile can render Confirm Delivery as visibly disabled with
-    // backend-provided copy. The orchestrator
-    // (`performConfirmDeliveryAction`) is still the sole authority
-    // on submit and re-checks the run with distinct
-    // `_run_required` / `_run_expired` errors.
+    // Visibility for `confirm_delivery` is run-aware. The controller
+    // pre-fetches the gate via `loadDriverConfirmDeliveryRunGate` and
+    // threads it through the resolver context; for OFD shapes
+    // missing/expired runs produce a disabled descriptor with the
+    // gate-supplied `disabled_reason`. For the driver-held pre-run
+    // shape the descriptor is always disabled with the start-delivery-run
+    // copy. The orchestrator (`performConfirmDeliveryAction`) is still
+    // the sole authority on submit.
     //
     // If the gate is absent (e.g., a unit-level resolver call that
     // did not pre-fetch), the safe default is to suppress — there is
@@ -2503,11 +2536,22 @@ function resolveScannerConfirmDeliveryAction(result, context) {
 
     const baseDescriptor = {
         key: 'confirm_delivery',
-        label: 'Confirm Delivery',
+        label: mapReadableMessage(messageKeys.shipmentAction.confirmDelivery, locale),
         screen: 'confirm',
         method: 'POST',
         endpoint: `/shipments/${shipmentId}/actions/confirm-delivery`,
     };
+
+    if (isPreRunEligible) {
+        return {
+            ...baseDescriptor,
+            enabled: false,
+            disabled_reason: mapReadableMessage(
+                messageKeys.validation.shipmentConfirmDeliveryRunRequired,
+                locale,
+            ),
+        };
+    }
 
     if (confirmDeliveryDriverRunGate.live === true) {
         return { ...baseDescriptor, enabled: true, disabled_reason: null };
@@ -2921,10 +2965,12 @@ function _resolveShipmentNextAction({
         userRoles,
         role,
         shipmentId,
-        // Scan / Track Action Parity Slice 2 — driver-branch run gate
-        // pre-fetched by the controller. Admin/operations branch
-        // ignores it.
+        // Driver-branch run gate pre-fetched by the controller.
+        // Admin/operations branch ignores it.
         confirmDeliveryDriverRunGate,
+        // Driver-held pre-run disabled descriptor copy resolves
+        // through the shared message-key dictionary.
+        locale,
     });
     if (confirmDelivery) return confirmDelivery;
 
@@ -3813,15 +3859,18 @@ function resolveConfirmDeliveryNextAction({
     role,
     shipmentId,
     confirmDeliveryDriverRunGate,
+    locale,
 }) {
-    if (!isConfirmDeliveryEligible(shipment, account._id)) return null;
-
     const endpoint = `/shipments/${shipmentId}/actions/confirm-delivery`;
 
     if (role === 'admin' || role === 'operations') {
+        // Admin/operations confirm-delivery visibility is OFD-only and
+        // unchanged. Submit authority sits in
+        // `performConfirmDeliveryAction`'s admin/ops branch.
+        if (!isConfirmDeliveryEligible(shipment, account._id)) return null;
         return {
             key: 'confirm_delivery',
-            label: 'Confirm Delivery',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmDelivery, locale),
             endpoint,
             method: 'POST',
             requires: [],
@@ -3830,44 +3879,68 @@ function resolveConfirmDeliveryNextAction({
 
     if (role === 'driver') {
         if (!user || !user.user_id) return null;
+
+        const isOfdEligible = isConfirmDeliveryEligible(shipment, account._id);
+        const isPreRunEligible = isDriverHeldPreRunConfirmDeliveryShape(
+            shipment,
+            account._id,
+            user.user_id,
+        );
+        if (!isOfdEligible && !isPreRunEligible) return null;
+
         // Driver-specific gate: driver must be the current holder. The
         // current_holder snapshot is the only audit trail for the
         // delivering driver — admin/ops do not need driver_user_id and
         // a non-holder driver must not be able to close someone else's
-        // delivery.
+        // delivery. The pre-run predicate already enforces this; the
+        // explicit clause keeps OFD parity and survives fixture drift.
         const holderUserId = shipment.current_holder?.user_id
             ? String(shipment.current_holder.user_id)
             : null;
         if (!holderUserId || holderUserId !== String(user.user_id)) return null;
 
-        // Scan / Track Action Parity Slice 2 (corrected) — driver
-        // visibility for `confirm_delivery` is run-aware, but the
-        // descriptor is still emitted when the only blocker is the
-        // delivery run. The controller pre-fetches the gate via
+        // Driver visibility for `confirm_delivery` is run-aware. The
+        // controller pre-fetches the gate via
         // `loadDriverConfirmDeliveryRunGate`; the gate's cheap-check
-        // skip set (status, eligibility, holder, role) ensures we
+        // skip set (role, shape, holder, role-membership) ensures we
         // only see a non-null gate when every other precondition
         // already holds.
         //
-        //   - gate absent (legacy unit call, or any other unrelated
-        //     blocker — wrong holder, wrong account, terminal status)
-        //     ⇒ emit no descriptor.
-        //   - gate.live === true                                  ⇒ enabled descriptor.
-        //   - gate.live === false (missing or expired)            ⇒ disabled descriptor with the
-        //     gate-supplied `disabled_reason`. Mobile renders this
-        //     verbatim; the orchestrator
-        //     (`performConfirmDeliveryAction`) is still the sole
-        //     authority on submit and emits the distinct
-        //     `_run_required` / `_run_expired` errors.
+        //   - gate absent (e.g. unit call that did not pre-fetch, or
+        //     unrelated blocker — wrong holder, wrong account,
+        //     terminal status) ⇒ emit no descriptor.
+        //   - driver-held pre-run shape ⇒ disabled descriptor with the
+        //     start-delivery-run dictionary copy. The shipment is in
+        //     `in_transit`; submit would be rejected by
+        //     `performConfirmDeliveryAction` with
+        //     `shipment_confirm_delivery_not_eligible`, so visibility
+        //     surfaces the same disabled CTA the workspace already
+        //     shows.
+        //   - OFD shape + gate.live === true        ⇒ enabled descriptor.
+        //   - OFD shape + gate.live === false       ⇒ disabled descriptor
+        //     with the gate-supplied `disabled_reason`. The
+        //     orchestrator emits the distinct `_run_required` /
+        //     `_run_expired` errors on submit.
         if (!confirmDeliveryDriverRunGate) return null;
 
         const baseDescriptor = {
             key: 'confirm_delivery',
-            label: 'Confirm Delivery',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmDelivery, locale),
             endpoint,
             method: 'POST',
             requires: [],
         };
+
+        if (isPreRunEligible) {
+            return {
+                ...baseDescriptor,
+                enabled: false,
+                disabled_reason: mapReadableMessage(
+                    messageKeys.validation.shipmentConfirmDeliveryRunRequired,
+                    locale,
+                ),
+            };
+        }
 
         if (confirmDeliveryDriverRunGate.live === true) {
             return { ...baseDescriptor, enabled: true, disabled_reason: null };
@@ -5427,6 +5500,24 @@ function isStartDeliveryRunShipmentEligible(shipment, accountId, driverUserId) {
     return null;
 }
 
+// Driver-held pre-run confirm-delivery visibility shape. The shipment
+// already sits in the driver's `in_custody` workspace bucket and is
+// exactly one user step (Start Delivery Run) away from emitting an
+// enabled Confirm Delivery action — Start Run's fanout would move it
+// to `out_for_delivery` and the existing OFD confirm-delivery shape
+// would take over.
+//
+// The predicate is `isStartDeliveryRunShipmentEligible` verbatim:
+// reusing the Start Run fanout candidate ensures Scan/Track only emit
+// the disabled descriptor for shapes Start Run can actually advance.
+// Submit authority is unchanged — `performConfirmDeliveryAction`
+// still rejects every non-OFD shipment with
+// `shipment_confirm_delivery_not_eligible`.
+function isDriverHeldPreRunConfirmDeliveryShape(shipment, accountId, userId) {
+    if (!shipment || !accountId || !userId) return false;
+    return isStartDeliveryRunShipmentEligible(shipment, accountId, userId) === null;
+}
+
 // Find or create the active delivery run for (account, driver). The
 // active-slot uniqueness invariant ("at most one non-ended row per
 // pair") is enforced by the partial unique index on
@@ -5501,10 +5592,7 @@ function isLiveDeliveryRun(run, now) {
     return expiresAt.getTime() > cutoff.getTime();
 }
 
-// Read-only confirm-delivery driver run gate used by the Scan / Track
-// Action Parity Slice 2 visibility rule (see
-// `docs/architecture/scan-track-action-parity-implementation-plan.md`
-// § 4 — Slice 2). The gate is consulted by:
+// Read-only confirm-delivery driver run gate. The gate is consulted by:
 //   - `resolveScannerConfirmDeliveryAction` via `context.confirmDeliveryDriverRunGate`;
 //   - `resolveConfirmDeliveryNextAction` driver branch via the
 //     same key threaded through `resolveShipmentNextAction`.
@@ -5512,28 +5600,42 @@ function isLiveDeliveryRun(run, now) {
 // fetched shipment) and threaded through resolver context so the
 // resolvers stay synchronous and pure.
 //
+// Two shapes admit a driver `confirm_delivery` descriptor (and hence a
+// gate read):
+//   - OFD shape — `current_status === 'out_for_delivery'`, the full
+//     `isConfirmDeliveryEligible` predicate, and the driver is the
+//     current holder. Gate state determines `enabled`: live → enabled,
+//     missing/expired → disabled with the gate-supplied
+//     `disabled_reason`.
+//   - Driver-held pre-run shape —
+//     `isStartDeliveryRunShipmentEligible(...) === null`
+//     (in_transit, driver-held, current-controller, to_address, no
+//     partner, no pickup_location, no pending downstream account
+//     hop). The descriptor is always disabled with the start-delivery-run
+//     reason; the gate is still consulted so the visibility surfaces
+//     share one repo-read site.
+//
 // Returns:
 //   - `null` when the request shape cannot produce a driver
 //     `confirm_delivery` descriptor. In that case the helper does
 //     **not** read `deliveryRunsRepository`. The cheap-check skip set:
 //       * actor is not a driver;
-//       * shipment is missing or `current_status !== 'out_for_delivery'`;
-//       * shipment fails `isConfirmDeliveryEligible`
-//         (delivery_type, current-control, route shape);
+//       * shipment is missing or matches neither the OFD nor the
+//         driver-held pre-run shape;
 //       * `current_holder.user_id` does not match the authenticated
-//         user (driver branch holder-self requirement);
+//         user (driver-branch holder-self requirement);
 //       * authenticated user does not have an active driver role on
 //         the active account.
-//     This is the Slice 2 fix: unrelated scanner/detail flows
-//     (pickup, transfer-to-location, take-over-delivery,
-//     origin-last-mile-handoff, admin/ops detail, non-OFD detail)
-//     never depend on a delivery-run read.
+//     Unrelated scanner/detail flows (pickup, transfer-to-location,
+//     take-over-delivery, origin-last-mile-handoff, admin/ops detail,
+//     partner shipments, pickup-location delivery, pending downstream
+//     hops, terminal states) never depend on a delivery-run read.
 //   - `{ live: true, missing: false, expired: false, run_id }` when a
 //     live (non-expired, non-ended) run exists.
-//   - `{ live: false, missing: true,  expired: false }` when no
-//     non-ended row exists.
-//   - `{ live: false, missing: false, expired: true  }` when the
-//     non-ended row's `expires_at <= now`.
+//   - `{ live: false, missing: true,  expired: false, disabled_reason }`
+//     when no non-ended row exists.
+//   - `{ live: false, missing: false, expired: true,  disabled_reason }`
+//     when the non-ended row's `expires_at <= now`.
 //
 // Strict invariants:
 //   - This helper MUST NOT call `endRunIfNotEnded` or any other
@@ -5567,8 +5669,13 @@ async function loadDriverConfirmDeliveryRunGate({
     // so we never read the run repo for shapes the resolver would
     // reject anyway.
     if (!shipment) return null;
-    if (shipment.current_status !== 'out_for_delivery') return null;
-    if (!isConfirmDeliveryEligible(shipment, account._id)) return null;
+    const isOfdEligible = isConfirmDeliveryEligible(shipment, account._id);
+    const isPreRunEligible = isDriverHeldPreRunConfirmDeliveryShape(
+        shipment,
+        account._id,
+        user.user_id,
+    );
+    if (!isOfdEligible && !isPreRunEligible) return null;
 
     const holderUserId = shipment.current_holder?.user_id
         ? String(shipment.current_holder.user_id)

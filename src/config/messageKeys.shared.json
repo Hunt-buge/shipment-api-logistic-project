@@ -345,6 +345,7 @@
     },
     "shipmentAction": {
         "driverPickupForDelivery": "shipment.action.driver_pickup_for_delivery",
-        "driverPickupForDropoff": "shipment.action.driver_pickup_for_dropoff"
+        "driverPickupForDropoff": "shipment.action.driver_pickup_for_dropoff",
+        "confirmDelivery": "shipment.action.confirm_delivery"
     }
 }

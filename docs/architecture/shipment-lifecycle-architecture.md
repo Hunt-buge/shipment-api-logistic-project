@@ -1877,7 +1877,7 @@ The cascade does **not** include `start_delivery_run`,
 | 6 | `transfer_to_partner` | `resolveTransferToPartnerNextAction` | `isTransferToPartnerEligible` — `current_status === 'in_transit'` AND `partner_id` present AND active account IS current controller AND `route_chain.hops.length === 0` AND `current_holder.holder_type === 'driver'` | regular/off-platform partner shipment in the post-pickup state, ready to hand the parcel to the partner | admin/operations always; driver only when `current_holder.user_id` matches authenticated `user.user_id` AND the authenticated user has an active driver role on the controlling account (same gate enforced by `resolveScannerTransferToPartnerAction` and the `performTransferToPartnerAction` driver branch) | admin/ops: `label: 'Report Handover'`, `requires: []`. Driver: `label: 'Confirm Handover'`, `requires: []` (same key/endpoint, role-aware label) | Ranked above `transfer_to_location` and `dispatch_to_driver` because all three target the same "in_transit + current controller" slot and the partner-shape predicate is the most specific (requires `partner_id`, empty hops, driver holder). When the partner shape holds, the partner handoff is the correct next step; the location/dispatch resolvers explicitly defer via `isTransferToPartnerEligible(...) === true ? false : ...` checks. |
 | 7 | `transfer_to_location` | `resolveTransferToLocationNextAction` | `isTransferToLocationEligible` — `current_status === 'in_transit'` AND active account IS current controller AND `current_holder.holder_type ∉ { partner, location }` AND `shipment.pickup_location_id` is set AND `getExpectedRouteReceiverAccountId === null` AND not in the pickup-location collection state | own-network in-transit shipment with a predetermined `pickup_location_id` not yet reached | admin/operations always; driver only when the authenticated user matches `current_holder.user_id` AND has an active driver role on the active account | admin/ops: `label: 'Transfer to Location'`, `requires: []`. Driver: `label: 'Drop at Location'`, `requires: []` | Ranked above `dispatch_to_driver` because own-location custody should be available before last-mile dispatch. The two predicates are structurally similar at the cascade level; `transfer_to_location` additionally requires `pickup_location_id` to be set and `current_holder` to not already be a location — the dispatch branch fires when those don't hold. |
 | 8 | `dispatch_to_driver` | `resolveDispatchToDriverNextAction` | `isDispatchToDriverEligibleCommon` (status, current control, holder is not already a driver, no pending downstream hop, not a partner-handoff shape, not in pickup-location collection state) plus role-specific `isDispatchToDriverEligibleAdmin` (active hop's `received_at` set) or `isDispatchToDriverEligibleDriver` (active driver role on controlling account; driver no-reliance path) | account / location-held shipment ready to be handed to a driver — `to_address` flows; `pickup_location` defenses block | admin/operations: requires accepted custody (`received_at` set on active own-hop; `receive_from_account` ranks ahead in the cascade for the missing-receipt case). Driver: no-reliance — driver bypasses the `received_at` check. Re-dispatch is rejected when `current_holder.holder_type === 'driver'`. | admin/ops: `label: 'Dispatch to Driver'`, `requires: [{ key: 'driver_user_id', type: 'driver_select', label: 'Dispatch to', required: true }]`. Driver: localized label from `messageKeys.shipmentAction.driverPickupForDelivery` (`to_address` without `pickup_location_id`) or `messageKeys.shipmentAction.driverPickupForDropoff` (otherwise), `requires: []` | Ranked below `transfer_to_location` per the rule "own-location custody is available before last-mile dispatch". The defensive `isPickupLocationCollectionState` guard prevents dispatch from surfacing on a `pickup_location` shipment that has reached the final-hop received state. Dispatch always records `transferred`; by default the shipment remains `in_transit`, but driver self-pickup while a live run exists may immediately record the same `out_for_delivery` fanout as Start Delivery Run. See § Delivery Run Subsystem. |
-| 9 | `confirm_delivery` | `resolveConfirmDeliveryNextAction` | `isConfirmDeliveryEligible` — `current_status === 'out_for_delivery'` AND `delivery_type === 'to_address'` AND active account IS current controller AND no pending downstream hop. Driver branch additionally consults `loadDriverConfirmDeliveryRunGate` and may emit a **disabled** descriptor when the only blocker is a missing or expired delivery run (see § Delivery Run Subsystem). | own-network last-mile to-address shipment ready to be closed | admin/operations always (no run gate); driver only when authenticated user matches `current_holder.user_id` AND the delivery-run gate is live | `label: 'Confirm Delivery'`, `requires: []` (descriptor may be `enabled: false` with a backend `disabled_reason` when the only blocker is the run gate) | Status-disjoint from every step above (`out_for_delivery` only). The recipient-facing OFD state is produced by `start_delivery_run` or by the active-run fanouts after driver pickup / driver self-dispatch (see § Delivery Run Subsystem). |
+| 9 | `confirm_delivery` | `resolveConfirmDeliveryNextAction` | Enabled submit shape: `isConfirmDeliveryEligible` — `current_status === 'out_for_delivery'` AND `delivery_type === 'to_address'` AND active account IS current controller AND no pending downstream hop. Driver visibility also covers the driver-held `in_transit` pre-run delivery shape when the shipment would be start-run eligible except for the missing or expired delivery run. | own-network last-mile to-address shipment ready to be closed, or driver-held `in_transit` delivery shape blocked only by the delivery-run gate | admin/operations always for the enabled OFD branch (no run gate); driver only when authenticated user matches `current_holder.user_id` AND has an active driver role in the controlling account. Driver descriptor is enabled only when the gate is live; missing or expired gate emits a disabled descriptor. | `label: 'Confirm Delivery'`, `requires: []` (descriptor may be `enabled: false` with a backend `disabled_reason` when the only blocker is the run gate) | Enabled submit remains `out_for_delivery` only. The disabled driver-held `in_transit` descriptor is visibility-only: it tells the driver the next delivery action is blocked until Start Delivery Run, while `performConfirmDeliveryAction` still rejects direct POST until OFD eligibility holds. |
 | 10 | `confirm_collection` | `resolveConfirmCollectionNextAction` | `isConfirmCollectionEligible` — `current_status === 'ready_for_pickup'` AND `delivery_type === 'pickup_location'` AND active account IS current controller AND no pending downstream hop | own-network or account-backed pickup-location shipment that has reached the collection point | admin/operations only (driver collection confirmation is not implemented; route gate enforces, orchestrator re-checks) | `label: 'Confirm Collection'`, `requires: []` | Status-disjoint AND `delivery_type`-disjoint with `confirm_delivery` (`out_for_delivery` + `to_address` vs `ready_for_pickup` + `pickup_location`), so the cascade never has to choose between them. Ranked last because `ready_for_pickup` is reached only after one of the upper actions (`transfer_to_account`, `report_handover`, `transfer_to_location`) lands the parcel at the collection point. |
 
 ### Cascade Disjointness Rules
@@ -2059,7 +2059,7 @@ End-to-end real-resolver integration:
 | `endpoint` | the action endpoint path (e.g., `/shipments/:id/actions/pickup`) |
 | `method` | always `'POST'` |
 | `requires` | array of `NextActionFieldDescriptor`; empty for no-input actions |
-| `enabled` | boolean — `true` when the action is actionable now; `false` when the descriptor is emitted as a backend-owned **disabled** descriptor (today only the driver `confirm_delivery` descriptor when the only blocker is a missing or expired delivery run; see § Delivery Run Subsystem) |
+| `enabled` | boolean — `true` when the action is actionable now; `false` when the descriptor is emitted as a backend-owned **disabled** descriptor (today only the driver `confirm_delivery` descriptor when delivery is blocked by a missing or expired delivery run; see § Delivery Run Subsystem) |
 | `disabled_reason` | localized backend-owned string when `enabled === false`; `null` otherwise. Resolved server-side via `mapReadableMessage` against the same dictionary keys the orchestrator uses on submit (e.g., `messageKeys.validation.shipmentConfirmDeliveryRunRequired` / `…RunExpired`), so the disabled-descriptor copy and the POST-rejection copy stay aligned by construction |
 
 Defaults are set at resolver exit: `withAvailabilityDefaults` on
@@ -2356,8 +2356,8 @@ Response Shape). Defaults at `buildScannerActionEnvelope` are
 `requires: []`, `enabled: true`, `disabled_reason: null`; per-action
 resolvers may opt in to the disabled variant. Today the only
 scanner descriptor that can be emitted disabled is the driver
-`confirm_delivery` descriptor when the only blocker is a missing
-or expired delivery run — see § Delivery Run Subsystem.
+`confirm_delivery` descriptor when delivery is blocked by a
+missing or expired delivery run — see § Delivery Run Subsystem.
 
 `screen` remains scanner-only metadata and is not part of action
 authority — it tells the mobile scanner which sub-screen to mount,
@@ -2372,7 +2372,7 @@ not which action to allow.
 | `transfer_to_partner` (driver) | `current_status === 'in_transit'` | `isTransferToPartnerEligible` (regular/off-platform partner shape, `partner_id` set, empty `route_chain.hops`, current holder is the authenticated driver); in `resolveScannerTransferToPartnerAction` | `activeMembership.role === 'driver'` AND active driver role on the controlling account AND `current_holder.user_id` matches authenticated user | empty `{}` | `/shipments/:id/actions/transfer-to-partner` |
 | `transfer_to_account` (driver) | `current_status === 'in_transit'` | `isTransferToAccountEligible` plus driver self-match (current holder is the authenticated driver, active driver role on the controlling account); in `resolveScannerTransferToAccountAction` | `activeMembership.role === 'driver'` AND active driver role on the controlling account AND `current_holder.user_id` matches authenticated user | empty `{}` (server derives the receiver from `route_chain`) | `/shipments/:id/actions/transfer-to-account` |
 | `transfer_to_location` | `current_status === 'in_transit'` | `isTransferToLocationEligible` (own-location custody, `pickup_location_id` set, no pending downstream hop, partner/location holder excluded, not in pickup-location collection state) | `activeMembership.role === 'driver'` AND active driver role on active account AND `current_holder.user_id` matches authenticated user | empty `{}` (server derives target from `shipment.pickup_location_id`) | `/shipments/:id/actions/transfer-to-location` |
-| `confirm_delivery` | `current_status === 'out_for_delivery'` | `isConfirmDeliveryEligible` (`delivery_type === 'to_address'`, active account is current controller, no pending downstream hop). Driver branch additionally consults `loadDriverConfirmDeliveryRunGate` and may emit a **disabled** descriptor when the only blocker is a missing or expired delivery run (see § Delivery Run Subsystem). | `activeMembership.role === 'driver'` AND active driver role on active account AND `current_holder.user_id` matches authenticated user | empty `{}` | `/shipments/:id/actions/confirm-delivery` |
+| `confirm_delivery` | enabled submit shape: `current_status === 'out_for_delivery'`; disabled pre-run visibility shape: driver-held `current_status === 'in_transit'` | Enabled shape uses `isConfirmDeliveryEligible` (`delivery_type === 'to_address'`, active account is current controller, no pending downstream hop). Driver-held `in_transit` visibility applies only to the start-run-eligible delivery shape: to-address, no pickup location, no partner, no pending downstream account hop, current holder is the authenticated driver. Both shapes consult `loadDriverConfirmDeliveryRunGate`; missing or expired run emits a disabled descriptor. | `activeMembership.role === 'driver'` AND active driver role on active account AND `current_holder.user_id` matches authenticated user | empty `{}` | `/shipments/:id/actions/confirm-delivery` |
 | `take_over_delivery` | `current_status === 'out_for_delivery'` | scanner-only driver action: shipment is OFD `to_address`, active account is current controller, current holder is a different driver in the same account, authenticated user has an active driver role on the controlling account; in `resolveScannerTakeOverDeliveryAction` | `activeMembership.role === 'driver'` AND active driver role on the controlling account AND `current_holder.user_id !== authenticated user` | empty `{}` | `/shipments/:id/actions/take-over-delivery` |
 | `origin_last_mile_handoff` | `current_status === 'in_transit'` or `'out_for_delivery'` | scanner-only driver action: shipment is `to_address`, authenticated user has an active driver role on `origin_account_id`, active account is the origin account, current holder is not already the same driver, route-chain responsibility is compatible with origin reclaim (`shipment_route_chain.helpers.js`); in `resolveScannerOriginLastMileHandoffAction` | `activeMembership.role === 'driver'` AND active driver role on `origin_account_id` AND active account is `origin_account_id` | empty `{}` | `/shipments/:id/actions/origin-last-mile-handoff` |
 
@@ -2408,10 +2408,10 @@ fallthroughs documented and pinned by tests:
 - **Partner-handed-off shapes.** Once a regular partner becomes the
   current holder (`current_holder.holder_type === 'partner'`),
   `isTransferToLocationEligible` returns `false` (partner holder is
-  excluded), and `confirm_delivery` is status-disjoint
-  (`out_for_delivery`-only). Neither the regular partner outcome
-  report nor any `report_*` action is exposed to the scanner; the
-  envelope is `shipment_view`.
+  excluded), and `confirm_delivery` visibility excludes partner
+  shapes. Neither the regular partner outcome report nor any
+  `report_*` action is exposed to the scanner; the envelope is
+  `shipment_view`.
 - **Pending downstream account hop.** `isConfirmDeliveryEligible`
   and `isTransferToLocationEligible` both require
   `getExpectedRouteReceiverAccountId(shipment) === null`. When a
@@ -2585,11 +2585,18 @@ gate. The controller pre-fetches it for scanner-result and
 detail-view requests and threads it into
 `resolveShipmentNextAction` and `resolveScannerAction`. Behavior:
 
-- Cheap-checks first — actor not a driver, shipment missing or not
-  OFD, fails `isConfirmDeliveryEligible`, holder mismatch, no
+- Cheap-checks first — actor not a driver, shipment missing, not a
+  recognized driver delivery visibility shape, holder mismatch, no
   active driver role on the active account → returns `null`
   **without** reading the delivery-run repository. This keeps
   unrelated flows independent of the run repo.
+- Recognized driver delivery visibility shapes are:
+  - enabled submit shape: `out_for_delivery` to-address shipment that
+    satisfies `isConfirmDeliveryEligible`;
+  - disabled pre-run visibility shape: driver-held `in_transit`
+    to-address shipment with no pickup location, no partner, no pending
+    downstream account hop, current controlling account still active,
+    and current holder equal to the authenticated driver.
 - Once cheap checks pass, exactly one repository read
   (`deliveryRunsRepository.findCurrentRunByDriverAccount`) returns
   one of:
@@ -2615,13 +2622,30 @@ inside `performStartDeliveryRunAction`.
 
 When the gate is `null` (cannot prove the run is the only
 blocker), the resolver emits **no descriptor** for
-`confirm_delivery`. When the gate is `live: true`, the descriptor
-is emitted as `enabled: true, disabled_reason: null`. When the
-gate is `live: false`, the descriptor is emitted as `enabled:
-false` with the gate-supplied `disabled_reason`. The same shape
-flows on both scanner-result and detail-view; mobile renders the
-disabled descriptor verbatim and never re-derives availability
-from status / holder / run / account.
+`confirm_delivery`.
+
+For the **OFD shape**, gate state drives `enabled`:
+
+- `live: true` → descriptor is `enabled: true, disabled_reason: null`;
+- `live: false` → descriptor is `enabled: false` with the
+  gate-supplied `disabled_reason` (missing vs expired wording).
+
+For the **driver-held `in_transit` pre-run shape** the descriptor is
+**always** `enabled: false`. The `disabled_reason` is resolved at
+the resolver via `mapReadableMessage` against
+`messageKeys.validation.shipmentConfirmDeliveryRunRequired` —
+Start Delivery Run is the user-recoverable next step regardless of
+whether the gate observed a missing, expired, or (anomalously)
+live run, because the shipment itself has not yet been fanned out
+to `out_for_delivery`.
+
+The same descriptor shape flows on both scanner-result and
+detail-view; mobile renders it verbatim and never re-derives
+availability from status / holder / run / account. The
+visibility-only disabled descriptor never widens submit
+authority — `performConfirmDeliveryAction` still rejects direct
+POST with `shipment_confirm_delivery_not_eligible` while the
+shipment remains `in_transit`.
 
 ### POST Defense-in-Depth
 
@@ -2642,8 +2666,8 @@ path. The fanout uses the same predicate, the same payload shape
 (driver `to_holder`, `current_account_id` preserved), and the same
 no-route-chain-mutation rule as `start_delivery_run`. Admin/ops
 pickups never trigger the fanout (admin/ops do not carry their
-own runs); missing or expired runs preserve the legacy
-single-event behavior; ineligible shapes (partner_id present,
+own runs); missing or expired runs preserve the single-event
+behavior; ineligible shapes (partner_id present,
 pickup_location_id present, pending downstream hop, pickup-location
 delivery type) stay `in_transit`. No lazy run end is ever
 triggered from the pickup path.
@@ -2655,8 +2679,12 @@ the orchestrator evaluates the resulting shipment shape and, when
 the run is live and `isStartDeliveryRunShipmentEligible` returns
 eligible, immediately records the standard `out_for_delivery` event.
 Admin/operations dispatch never runs this branch. Without a live run,
-driver self-pickup intentionally stops at driver-held `in_transit`;
-the route-level Start Delivery Run surface owns the later transition.
+driver self-pickup intentionally stops at driver-held `in_transit`,
+but Scan and Track/detail still emit a disabled `confirm_delivery`
+descriptor when that pre-run delivery shape is otherwise eligible.
+The route-level Start Delivery Run surface owns the later transition
+to `out_for_delivery`; direct `confirm_delivery` POST remains blocked
+until that transition occurs.
 
 ## Mobile Action Surface (Scan and Track Boundaries)
 

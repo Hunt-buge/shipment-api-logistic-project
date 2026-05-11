@@ -387,7 +387,16 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — dispatch_to
         expect(response.body.data.result_type).toBe('shipment_view');
     });
 
-    it('does NOT re-dispatch when the current holder is already a driver', async () => {
+    it('does NOT re-dispatch when the current holder is already a driver — pre-run confirm_delivery descriptor surfaces instead', async () => {
+        // Driver-held in_transit to-address with no live run is the
+        // pre-run confirm-delivery shape: the scanner emits the
+        // disabled `confirm_delivery` descriptor (start-delivery-run
+        // copy) rather than re-dispatching. The mock allows the
+        // delivery-run repo read for this shape; submit eligibility
+        // on `performConfirmDeliveryAction` is unchanged.
+        const deliveryRunsRepository = require('../src/modules/delivery_runs/delivery_runs.repository');
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockImplementation(async () => null);
+
         setActiveDriverContext();
         setupTrackingFetch({
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
@@ -396,6 +405,9 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — dispatch_to
         const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
 
         expect(response.status).toBe(200);
-        expect(response.body.data.result_type).toBe('shipment_view');
+        expect(response.body.data.result_type).toBe('action');
+        expect(response.body.data.action.key).toBe('confirm_delivery');
+        expect(response.body.data.action.enabled).toBe(false);
+        expect(response.body.data.action.disabled_reason).toMatch(/start delivery run/i);
     });
 });

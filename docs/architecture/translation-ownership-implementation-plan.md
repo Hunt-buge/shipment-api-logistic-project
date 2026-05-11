@@ -3,6 +3,10 @@
 ## Status
 
 - **Type:** decision and sliced implementation plan.
+- **Active contract:** [`implementation-laws.md`](implementation-laws.md).
+  This file remains the migration plan and audit traceability record; use
+  `implementation-laws.md` for prompt-time rules and day-to-day implementation
+  decisions.
 - **Decision source:** [`translation-ownership-audit.md`](translation-ownership-audit.md).
 - **Decision:** adopt Model C, the backend-localized DisplayValue contract.
 - **Scope:** shipment lifecycle vocabulary across API, portal, mobile, scanner,

@@ -4,6 +4,9 @@
 
 - **Type:** read-only architecture audit + one doc artifact.
   No backend, portal, or mobile source files were modified.
+- **Active contract:** [`implementation-laws.md`](implementation-laws.md).
+  This file remains evidence and archaeology; use `implementation-laws.md` for
+  prompt-time rules and day-to-day implementation decisions.
 - **Scope:** every surface that emits human-facing text across
   `shanoo-api`, `shanoo-portal`, and `shanoo-mobile` —
   `next_action` descriptors, scanner descriptors, status / holder /

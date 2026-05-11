@@ -42,6 +42,7 @@ const arMessages = {
     // (Translation Ownership Law 2) — clients render verbatim.
     'shipment.action.driver_pickup_for_delivery': 'استلام للتوصيل',
     'shipment.action.driver_pickup_for_dropoff': 'استلام للتسليم',
+    'shipment.action.confirm_delivery': 'تأكيد التسليم',
 
     'shipment.timeline.created': 'تم إنشاء الشحنة',
     'shipment.timeline.picked_up_or_received': 'تم الاستلام',
@@ -371,6 +372,7 @@ function mapReadableMessage(key, locale) {
         // (Translation Ownership Law 2) — clients render verbatim.
         'shipment.action.driver_pickup_for_delivery': 'Pick Up For Delivery',
         'shipment.action.driver_pickup_for_dropoff': 'Pick Up For Dropoff',
+        'shipment.action.confirm_delivery': 'Confirm Delivery',
         'shipment.timeline.created': 'Shipment created',
         'shipment.timeline.picked_up_or_received': 'Picked up / received',
         'shipment.timeline.in_transit': 'In transit',
