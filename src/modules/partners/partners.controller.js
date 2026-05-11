@@ -153,6 +153,27 @@ async function updatePartner(req, res) {
     }
 }
 
+async function listCustomerShipmentCandidates(req, res) {
+    try {
+        const account_id = req.account._id;
+        const { from_city_id, to_city_id } = req.query;
+
+        const partners = await partnersService.findCustomerShipmentCandidates({
+            account_id,
+            from_city_id,
+            to_city_id,
+        });
+
+        return res.status(200).json({
+            message_key: messageKeys.success.partnersFetched,
+            message: mapReadableMessage(messageKeys.success.partnersFetched),
+            data: partners.map(formatPartner),
+        });
+    } catch (error) {
+        return handleError(res, error);
+    }
+}
+
 async function deletePartner(req, res) {
     try {
         const account_id = req.account._id;
@@ -229,4 +250,5 @@ module.exports = {
     deletePartner,
     getPartnerLinkCandidates,
     linkPartnerAccount,
+    listCustomerShipmentCandidates,
 };

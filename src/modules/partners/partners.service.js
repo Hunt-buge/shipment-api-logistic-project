@@ -1,5 +1,6 @@
 const partnersRepository = require('./partners.repository');
 const accountsRepository = require('../accounts/accounts.repository');
+const accountCoverageRepository = require('../account_coverage/account_coverage.repository');
 const userRolesRepository = require('../user_roles/user_roles.repository');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
 
@@ -413,6 +414,142 @@ async function setPartnerLinkedAccount({ partnerId, linkedAccountId } = {}) {
     return await partnersRepository.updateLinkedAccountById(partner._id, linkedAccountId);
 }
 
+// -----------------------------------------------------------------------
+// Customer-create partner candidate read path
+// -----------------------------------------------------------------------
+//
+// Backs GET /partners/customer-shipment-candidates. Returns the active,
+// non-deleted partners of the active account that can carry a
+// customer-origin shipment from `from_city_id` to `to_city_id`:
+//
+//   * unlinked / off-platform partners are always included — the system
+//     cannot verify their serviceability, so the customer must keep the
+//     option to pick them.
+//   * linked partners (linked_account_id set) are included only when the
+//     linked logistics account has an active coverage row marking
+//     `from_city_id` as `can_ship_from` AND an active coverage row
+//     marking `to_city_id` as `can_deliver_to`. Raw coverage rows are
+//     never returned to the caller.
+//
+// `partner.city_id` is intentionally NOT used as shipment serviceability;
+// it is only the partner's stored city tag. Serviceability is owned by
+// account_coverage of the linked logistics account.
+async function findCustomerShipmentCandidates(
+    { account_id, from_city_id, to_city_id } = {},
+    options = {}
+) {
+    if (!account_id) {
+        throw new Error('partner_payload_invalid');
+    }
+    if (!from_city_id || !to_city_id) {
+        throw new Error('partner_payload_invalid');
+    }
+
+    const partners = await partnersRepository.findActiveByAccount(
+        { account_id, include_inactive: false },
+        options
+    );
+
+    const linkedAccountIds = Array.from(
+        new Set(
+            partners
+                .filter((partner) => partner && partner.linked_account_id)
+                .map((partner) => String(partner.linked_account_id))
+        )
+    );
+
+    if (linkedAccountIds.length === 0) {
+        return partners;
+    }
+
+    const coverageRows = await accountCoverageRepository.findActiveByAccountIdsAndDestinations(
+        {
+            account_ids: linkedAccountIds,
+            destination_ids: [String(from_city_id), String(to_city_id)],
+        },
+        options
+    );
+
+    const eligibility = new Map();
+    for (const row of coverageRows) {
+        const acct = String(row.account_id);
+        const destination = String(row.destination_id);
+        const entry = eligibility.get(acct) || { ship_from: false, deliver_to: false };
+        if (destination === String(from_city_id) && row.can_ship_from === true) {
+            entry.ship_from = true;
+        }
+        if (destination === String(to_city_id) && row.can_deliver_to === true) {
+            entry.deliver_to = true;
+        }
+        eligibility.set(acct, entry);
+    }
+
+    return partners.filter((partner) => {
+        if (!partner.linked_account_id) return true;
+        const status = eligibility.get(String(partner.linked_account_id));
+        return Boolean(status && status.ship_from && status.deliver_to);
+    });
+}
+
+// Customer-create write-time coverage gate. Given a list of linked
+// logistics account_ids that will participate in the shipment route
+// (a linked partner's linked_account_id, the account_id of each
+// non-cancelled route_chain hop, or both), verify each account has
+// active coverage marking the origin city as `can_ship_from` and the
+// destination city as `can_deliver_to`. Throws the existing
+// shipment_coverage_* errors used by the shipment controller mapper so
+// the wire vocabulary matches the shipment-create error family.
+//
+// Skips quietly when `linked_account_ids` is empty — callers (the
+// shipment service) use that signal for unlinked / off-platform partner
+// routing where the system cannot verify coverage and must not invent
+// an answer.
+async function assertCustomerShipmentCoverage(
+    { linked_account_ids, from_city_id, to_city_id } = {},
+    options = {}
+) {
+    if (!Array.isArray(linked_account_ids) || linked_account_ids.length === 0) {
+        return;
+    }
+    if (!from_city_id || !to_city_id) {
+        throw new Error('partner_payload_invalid');
+    }
+
+    const accountIds = Array.from(new Set(linked_account_ids.map(String)));
+
+    const rows = await accountCoverageRepository.findActiveByAccountIdsAndDestinations(
+        {
+            account_ids: accountIds,
+            destination_ids: [String(from_city_id), String(to_city_id)],
+        },
+        options
+    );
+
+    const eligibility = new Map();
+    for (const row of rows) {
+        const acct = String(row.account_id);
+        const destination = String(row.destination_id);
+        const entry = eligibility.get(acct) || { ship_from: false, deliver_to: false };
+        if (destination === String(from_city_id) && row.can_ship_from === true) {
+            entry.ship_from = true;
+        }
+        if (destination === String(to_city_id) && row.can_deliver_to === true) {
+            entry.deliver_to = true;
+        }
+        eligibility.set(acct, entry);
+    }
+
+    for (const acct of accountIds) {
+        const status = eligibility.get(acct);
+        if (!status || !status.ship_from) {
+            throw new Error('shipment_coverage_ship_from_not_allowed');
+        }
+        if (!status.deliver_to) {
+            throw new Error('shipment_coverage_deliver_to_not_allowed');
+        }
+    }
+}
+
 module.exports = {
     createPartner,
     listPartners,
@@ -421,4 +558,6 @@ module.exports = {
     deletePartner,
     findPartnerLinkCandidates,
     setPartnerLinkedAccount,
+    findCustomerShipmentCandidates,
+    assertCustomerShipmentCoverage,
 };

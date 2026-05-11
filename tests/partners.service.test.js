@@ -10,9 +10,14 @@ jest.mock('../src/modules/accounts/accounts.repository', () => ({
     findById: jest.fn(),
 }));
 
+jest.mock('../src/modules/account_coverage/account_coverage.repository', () => ({
+    findActiveByAccountIdsAndDestinations: jest.fn(),
+}));
+
 const partnersService = require('../src/modules/partners/partners.service');
 const partnersRepository = require('../src/modules/partners/partners.repository');
 const accountsRepository = require('../src/modules/accounts/accounts.repository');
+const accountCoverageRepository = require('../src/modules/account_coverage/account_coverage.repository');
 
 const ACCOUNT_A = '507f1f77bcf86cd799439001';
 const ACCOUNT_B = '507f1f77bcf86cd799439002';
@@ -41,6 +46,7 @@ describe('partners.service', () => {
         partnersRepository.findActiveByAccount.mockResolvedValue([]);
         partnersRepository.findById.mockResolvedValue(null);
         accountsRepository.findById.mockResolvedValue({ _id: LINKED_ACCOUNT_ID, is_active: true });
+        accountCoverageRepository.findActiveByAccountIdsAndDestinations.mockResolvedValue([]);
     });
 
     describe('createPartner', () => {
@@ -525,6 +531,267 @@ describe('partners.service', () => {
             await expect(
                 partnersService.deletePartner({ id: PARTNER_ID, account_id: ACCOUNT_A })
             ).rejects.toThrow('partner_not_found');
+        });
+    });
+
+    describe('findCustomerShipmentCandidates', () => {
+        const FROM_CITY = '507f1f77bcf86cd7994390a1';
+        const TO_CITY = '507f1f77bcf86cd7994390a2';
+        const LINKED_ACCOUNT_OK = '507f1f77bcf86cd7994390b1';
+        const LINKED_ACCOUNT_MISSING_FROM = '507f1f77bcf86cd7994390b2';
+        const LINKED_ACCOUNT_MISSING_TO = '507f1f77bcf86cd7994390b3';
+
+        function buildPartner(overrides = {}) {
+            return {
+                _id: PARTNER_ID,
+                account_id: ACCOUNT_A,
+                name: 'P',
+                phone_number: NORMALIZED_PHONE,
+                city_id: null,
+                linked_account_id: null,
+                is_active: true,
+                is_deleted: false,
+                ...overrides,
+            };
+        }
+
+        it('rejects when account_id is missing', async () => {
+            await expect(
+                partnersService.findCustomerShipmentCandidates({
+                    from_city_id: FROM_CITY,
+                    to_city_id: TO_CITY,
+                })
+            ).rejects.toThrow('partner_payload_invalid');
+        });
+
+        it('rejects when from_city_id is missing', async () => {
+            await expect(
+                partnersService.findCustomerShipmentCandidates({
+                    account_id: ACCOUNT_A,
+                    to_city_id: TO_CITY,
+                })
+            ).rejects.toThrow('partner_payload_invalid');
+        });
+
+        it('rejects when to_city_id is missing', async () => {
+            await expect(
+                partnersService.findCustomerShipmentCandidates({
+                    account_id: ACCOUNT_A,
+                    from_city_id: FROM_CITY,
+                })
+            ).rejects.toThrow('partner_payload_invalid');
+        });
+
+        it('returns unlinked partners regardless of city/coverage (system cannot verify off-platform serviceability)', async () => {
+            partnersRepository.findActiveByAccount.mockResolvedValue([
+                buildPartner({ _id: 'p1', linked_account_id: null, city_id: 'some_other_city' }),
+            ]);
+
+            const result = await partnersService.findCustomerShipmentCandidates({
+                account_id: ACCOUNT_A,
+                from_city_id: FROM_CITY,
+                to_city_id: TO_CITY,
+            });
+
+            expect(result.map((p) => String(p._id))).toEqual(['p1']);
+            expect(accountCoverageRepository.findActiveByAccountIdsAndDestinations)
+                .not.toHaveBeenCalled();
+        });
+
+        it('includes a linked partner when both coverage rows exist for the pair', async () => {
+            partnersRepository.findActiveByAccount.mockResolvedValue([
+                buildPartner({ _id: 'p_linked', linked_account_id: LINKED_ACCOUNT_OK }),
+            ]);
+            accountCoverageRepository.findActiveByAccountIdsAndDestinations.mockResolvedValue([
+                {
+                    account_id: LINKED_ACCOUNT_OK,
+                    destination_id: FROM_CITY,
+                    can_ship_from: true,
+                    can_deliver_to: false,
+                    is_active: true,
+                },
+                {
+                    account_id: LINKED_ACCOUNT_OK,
+                    destination_id: TO_CITY,
+                    can_ship_from: false,
+                    can_deliver_to: true,
+                    is_active: true,
+                },
+            ]);
+
+            const result = await partnersService.findCustomerShipmentCandidates({
+                account_id: ACCOUNT_A,
+                from_city_id: FROM_CITY,
+                to_city_id: TO_CITY,
+            });
+
+            expect(result.map((p) => String(p._id))).toEqual(['p_linked']);
+        });
+
+        it('excludes a linked partner when the origin coverage row is missing or not can_ship_from', async () => {
+            partnersRepository.findActiveByAccount.mockResolvedValue([
+                buildPartner({ _id: 'p_linked', linked_account_id: LINKED_ACCOUNT_MISSING_FROM }),
+            ]);
+            accountCoverageRepository.findActiveByAccountIdsAndDestinations.mockResolvedValue([
+                {
+                    account_id: LINKED_ACCOUNT_MISSING_FROM,
+                    destination_id: FROM_CITY,
+                    can_ship_from: false,
+                    can_deliver_to: true,
+                    is_active: true,
+                },
+                {
+                    account_id: LINKED_ACCOUNT_MISSING_FROM,
+                    destination_id: TO_CITY,
+                    can_ship_from: false,
+                    can_deliver_to: true,
+                    is_active: true,
+                },
+            ]);
+
+            const result = await partnersService.findCustomerShipmentCandidates({
+                account_id: ACCOUNT_A,
+                from_city_id: FROM_CITY,
+                to_city_id: TO_CITY,
+            });
+
+            expect(result).toEqual([]);
+        });
+
+        it('excludes a linked partner when the destination coverage row is missing or not can_deliver_to', async () => {
+            partnersRepository.findActiveByAccount.mockResolvedValue([
+                buildPartner({ _id: 'p_linked', linked_account_id: LINKED_ACCOUNT_MISSING_TO }),
+            ]);
+            accountCoverageRepository.findActiveByAccountIdsAndDestinations.mockResolvedValue([
+                {
+                    account_id: LINKED_ACCOUNT_MISSING_TO,
+                    destination_id: FROM_CITY,
+                    can_ship_from: true,
+                    can_deliver_to: false,
+                    is_active: true,
+                },
+            ]);
+
+            const result = await partnersService.findCustomerShipmentCandidates({
+                account_id: ACCOUNT_A,
+                from_city_id: FROM_CITY,
+                to_city_id: TO_CITY,
+            });
+
+            expect(result).toEqual([]);
+        });
+
+        it('mixes a passing linked partner, a failing linked partner, and an unlinked partner', async () => {
+            partnersRepository.findActiveByAccount.mockResolvedValue([
+                buildPartner({ _id: 'p_unlinked', linked_account_id: null }),
+                buildPartner({ _id: 'p_linked_ok', linked_account_id: LINKED_ACCOUNT_OK }),
+                buildPartner({ _id: 'p_linked_bad', linked_account_id: LINKED_ACCOUNT_MISSING_FROM }),
+            ]);
+            accountCoverageRepository.findActiveByAccountIdsAndDestinations.mockResolvedValue([
+                { account_id: LINKED_ACCOUNT_OK, destination_id: FROM_CITY, can_ship_from: true, can_deliver_to: false, is_active: true },
+                { account_id: LINKED_ACCOUNT_OK, destination_id: TO_CITY, can_ship_from: false, can_deliver_to: true, is_active: true },
+                { account_id: LINKED_ACCOUNT_MISSING_FROM, destination_id: TO_CITY, can_ship_from: false, can_deliver_to: true, is_active: true },
+            ]);
+
+            const result = await partnersService.findCustomerShipmentCandidates({
+                account_id: ACCOUNT_A,
+                from_city_id: FROM_CITY,
+                to_city_id: TO_CITY,
+            });
+
+            expect(result.map((p) => String(p._id)).sort()).toEqual(['p_linked_ok', 'p_unlinked']);
+        });
+
+        it('relies on the repository to filter inactive/deleted partners (findActiveByAccount excludes both by default)', async () => {
+            partnersRepository.findActiveByAccount.mockResolvedValue([]);
+
+            const result = await partnersService.findCustomerShipmentCandidates({
+                account_id: ACCOUNT_A,
+                from_city_id: FROM_CITY,
+                to_city_id: TO_CITY,
+            });
+
+            expect(result).toEqual([]);
+            expect(partnersRepository.findActiveByAccount).toHaveBeenCalledWith(
+                expect.objectContaining({ account_id: ACCOUNT_A, include_inactive: false }),
+                expect.any(Object)
+            );
+        });
+
+        it('does NOT use partner.city_id as serviceability — unlinked partner with a non-matching city is still included', async () => {
+            partnersRepository.findActiveByAccount.mockResolvedValue([
+                buildPartner({ _id: 'p_off_city', linked_account_id: null, city_id: 'unrelated_city' }),
+            ]);
+
+            const result = await partnersService.findCustomerShipmentCandidates({
+                account_id: ACCOUNT_A,
+                from_city_id: FROM_CITY,
+                to_city_id: TO_CITY,
+            });
+
+            expect(result.map((p) => String(p._id))).toEqual(['p_off_city']);
+        });
+    });
+
+    describe('assertCustomerShipmentCoverage', () => {
+        const FROM_CITY = '507f1f77bcf86cd7994390a1';
+        const TO_CITY = '507f1f77bcf86cd7994390a2';
+        const LINKED_ACCOUNT_OK = '507f1f77bcf86cd7994390b1';
+        const LINKED_ACCOUNT_BAD = '507f1f77bcf86cd7994390b2';
+
+        it('is a no-op when linked_account_ids is empty (off-platform partner path)', async () => {
+            await expect(
+                partnersService.assertCustomerShipmentCoverage({
+                    linked_account_ids: [],
+                    from_city_id: FROM_CITY,
+                    to_city_id: TO_CITY,
+                })
+            ).resolves.toBeUndefined();
+            expect(accountCoverageRepository.findActiveByAccountIdsAndDestinations)
+                .not.toHaveBeenCalled();
+        });
+
+        it('passes when each account has both coverage rows', async () => {
+            accountCoverageRepository.findActiveByAccountIdsAndDestinations.mockResolvedValue([
+                { account_id: LINKED_ACCOUNT_OK, destination_id: FROM_CITY, can_ship_from: true, can_deliver_to: false, is_active: true },
+                { account_id: LINKED_ACCOUNT_OK, destination_id: TO_CITY, can_ship_from: false, can_deliver_to: true, is_active: true },
+            ]);
+
+            await expect(
+                partnersService.assertCustomerShipmentCoverage({
+                    linked_account_ids: [LINKED_ACCOUNT_OK],
+                    from_city_id: FROM_CITY,
+                    to_city_id: TO_CITY,
+                })
+            ).resolves.toBeUndefined();
+        });
+
+        it('rejects with shipment_coverage_ship_from_not_allowed when origin coverage is missing or not can_ship_from', async () => {
+            accountCoverageRepository.findActiveByAccountIdsAndDestinations.mockResolvedValue([
+                { account_id: LINKED_ACCOUNT_BAD, destination_id: TO_CITY, can_ship_from: false, can_deliver_to: true, is_active: true },
+            ]);
+
+            await expect(
+                partnersService.assertCustomerShipmentCoverage({
+                    linked_account_ids: [LINKED_ACCOUNT_BAD],
+                    from_city_id: FROM_CITY,
+                    to_city_id: TO_CITY,
+                })
+            ).rejects.toThrow('shipment_coverage_ship_from_not_allowed');
+        });
+
+        it('rejects with shipment_coverage_deliver_to_not_allowed when destination coverage is missing or not can_deliver_to', async () => {
+            accountCoverageRepository.findActiveByAccountIdsAndDestinations.mockResolvedValue([
+                { account_id: LINKED_ACCOUNT_BAD, destination_id: FROM_CITY, can_ship_from: true, can_deliver_to: false, is_active: true },
+            ]);
+
+            await expect(
+                partnersService.assertCustomerShipmentCoverage({
+                    linked_account_ids: [LINKED_ACCOUNT_BAD],
+                    from_city_id: FROM_CITY,
+                    to_city_id: TO_CITY,
+                })
+            ).rejects.toThrow('shipment_coverage_deliver_to_not_allowed');
         });
     });
 });

@@ -14,6 +14,20 @@ async function findByAccountAndDestination(account_id, destination_id) {
     return await AccountCoverageModel.findOne({ account_id, destination_id });
 }
 
+async function findActiveByAccountIdsAndDestinations(
+    { account_ids, destination_ids } = {},
+    options = {}
+) {
+    if (!Array.isArray(account_ids) || account_ids.length === 0) return [];
+    if (!Array.isArray(destination_ids) || destination_ids.length === 0) return [];
+
+    return await AccountCoverageModel.find({
+        account_id: { $in: account_ids },
+        destination_id: { $in: destination_ids },
+        is_active: true,
+    }).session(options.session || null);
+}
+
 async function upsertCoverage({ account_id, destination_id, can_ship_from, can_deliver_to }) {
     return await AccountCoverageModel.findOneAndUpdate(
         { account_id, destination_id },
@@ -46,6 +60,7 @@ async function deactivateMissingRows({ account_id, keepDestinationIds }) {
 module.exports = {
     findAll,
     findByAccountAndDestination,
+    findActiveByAccountIdsAndDestinations,
     upsertCoverage,
     deactivateMissingRows,
 };

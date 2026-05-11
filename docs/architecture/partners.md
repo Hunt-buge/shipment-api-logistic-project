@@ -150,6 +150,25 @@ Every generic `/partners` route is scoped to the active account and requires:
 
 `city_id` is shape-validated as a Mongo id when supplied. The partners service does not validate that the destination exists or is active.
 
+### Customer-Create Partner Candidates
+
+`GET /partners/customer-shipment-candidates?from_city_id=<id>&to_city_id=<id>`
+is a customer-create-only partner read path. It uses the same account context
+and admin/operations role gate as the generic `/partners` list.
+
+The endpoint returns active, non-deleted partners owned by the active account
+that may carry a customer-origin shipment for the supplied city pair:
+
+- unlinked/off-platform partners are always included because the system cannot
+  verify their serviceability;
+- linked partners are included only when the linked logistics account has an
+  active `account_coverage` row for `from_city_id` with `can_ship_from: true`
+  and an active row for `to_city_id` with `can_deliver_to: true`.
+
+`partner.city_id` is not shipment serviceability; it remains only the partner's
+stored city tag. Raw coverage rows are not exposed to callers. This endpoint is
+not generic logistics-create partner selection.
+
 ## 7. Partner-Account Linking
 
 A partner may have a `linked_account_id` that points to a real global Shanoo account. Linking associates the local partner record with a global account identity but does not replace the partner record.
@@ -263,6 +282,8 @@ When partner behavior changes, update this document in the same PR. In particula
 
 - Model or index changes in `partners.model.js` -> update §5.
 - Generic `/partners` route, validation, auth, or response changes -> update §6.
+- Customer-create partner-candidate behavior changes -> update §6 Customer-
+  Create Partner Candidates.
 - Operator partner-linking behavior changes -> update §7.
 - Shipment lifecycle or routing behavior changes involving partners -> update this doc's boundary notes and the canonical shipment lifecycle doc.
 

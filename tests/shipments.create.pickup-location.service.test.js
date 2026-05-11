@@ -73,6 +73,7 @@ jest.mock('../src/modules/contacts/contacts.service', () => ({
 
 jest.mock('../src/modules/partners/partners.service', () => ({
     getPartnerById: jest.fn(),
+    assertCustomerShipmentCoverage: jest.fn().mockResolvedValue(undefined),
 }));
 
 jest.mock('mongoose', () => {

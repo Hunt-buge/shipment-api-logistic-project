@@ -1010,6 +1010,22 @@ actions.
   pickup-location UI and customer driver per-shipment self-dispatch
   remain deferred — see § Reserved / Deferred → Customer-Account
   Lifecycle.
+- **Customer carrier candidates.** Customer-origin carrier selection
+  is API-owned through
+  `GET /partners/customer-shipment-candidates?from_city_id=<id>&to_city_id=<id>`
+  (see [`partners.md`](partners.md)). Linked partners are offered
+  only when the linked logistics account can ship from the derived
+  customer origin city and deliver to the selected destination city
+  according to active `account_coverage` rows. Unlinked/off-platform
+  partners remain available because the system cannot verify their
+  coverage. `createShipment` re-checks the same linked-account
+  coverage pair for customer-network creates before persisting the
+  shipment. This gate does not apply to customer-private fulfillment
+  or logistics-origin create.
+- **Customer v1 delivery type.** Customer-origin create is fixed to
+  `delivery_type: 'to_address'` in the current portal flow. The
+  portal does not expose a delivery-type picker for customer create;
+  carrier handoff still uses `handover_method: 'drop_off'`.
 
 Tests pinning the customer create contract live in
 [`tests/shipments.create.customer-origin-resolver.service.test.js`](../../tests/shipments.create.customer-origin-resolver.service.test.js),

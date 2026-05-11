@@ -518,13 +518,13 @@ async function validateCreateRouting(context, payload) {
         }
     }
 
+    let routingPartner = null;
     if (context.partner_id) {
-        let partner;
         try {
             // Account-scoped: the partner must belong to the origin
             // account (the creator). Local partners never grant standing
             // and do not move shipment account responsibility.
-            partner = await partnersService.getPartnerById({
+            routingPartner = await partnersService.getPartnerById({
                 id: context.partner_id,
                 account_id: context.origin_account_id,
             });
@@ -535,7 +535,7 @@ async function validateCreateRouting(context, payload) {
             throw err;
         }
 
-        if (partner.is_active !== true) {
+        if (routingPartner.is_active !== true) {
             throw new Error('shipment_routing_partner_inactive');
         }
 
@@ -559,7 +559,9 @@ async function validateCreateRouting(context, payload) {
                 throw new Error('shipment_pickup_location_local_partner_forbidden');
             }
 
-            const linked = partner.linked_account_id ? String(partner.linked_account_id) : null;
+            const linked = routingPartner.linked_account_id
+                ? String(routingPartner.linked_account_id)
+                : null;
             if (!linked) {
                 throw new Error('shipment_partner_route_chain_conflict');
             }
@@ -572,6 +574,34 @@ async function validateCreateRouting(context, payload) {
 
     if (payload && payload.pickup_location_id) {
         await validateCreatePickupLocation(context, payload);
+    }
+
+    // Customer-origin network create: re-check the city-pair coverage
+    // of any linked logistics account that will participate in the
+    // shipment (a route_chain hop, or the linked_account of a chosen
+    // partner). Unlinked / off-platform partners are skipped because
+    // the system cannot verify their serviceability. Logistics-origin
+    // create is intentionally not covered by this gate.
+    if (
+        context._is_logistics_context !== true
+        && context.fulfillment_type === 'network'
+    ) {
+        const linkedAccountIds = new Set();
+        for (const hop of hops) {
+            if (!hop || hop.status === 'cancelled') continue;
+            if (hop.account_id) linkedAccountIds.add(String(hop.account_id));
+        }
+        if (routingPartner && routingPartner.linked_account_id) {
+            linkedAccountIds.add(String(routingPartner.linked_account_id));
+        }
+
+        if (linkedAccountIds.size > 0) {
+            await partnersService.assertCustomerShipmentCoverage({
+                linked_account_ids: Array.from(linkedAccountIds),
+                from_city_id: context.from_city_id,
+                to_city_id: payload && payload.to_city_id ? String(payload.to_city_id) : null,
+            });
+        }
     }
 }
 

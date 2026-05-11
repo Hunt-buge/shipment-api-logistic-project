@@ -71,6 +71,7 @@ jest.mock('../src/modules/contacts/contacts.service', () => ({
 
 jest.mock('../src/modules/partners/partners.service', () => ({
     getPartnerById: jest.fn(),
+    assertCustomerShipmentCoverage: jest.fn(),
 }));
 
 jest.mock('mongoose', () => {
@@ -188,6 +189,8 @@ function setupBaseMocks() {
         const err = new Error('partner_not_found');
         throw err;
     });
+
+    partnersService.assertCustomerShipmentCoverage.mockResolvedValue(undefined);
 
     // Slice 2 of the customer-create plan: customer-origin shipment
     // create resolves the active origin location for `from_city_id` +
@@ -1643,5 +1646,160 @@ describe('createShipment — Slice 2 customer-create contract', () => {
         // Logistics creates persist the client-supplied sender unchanged.
         expect(persisted.sender.name).toBe('Sender');
         expect(persisted.sender.phone).toBe('+963900000001');
+    });
+});
+
+describe('createShipment — customer-origin coverage protection (write-time)', () => {
+    it('passes through when a linked partner + route_chain hop has valid pair coverage', async () => {
+        partnersService.getPartnerById.mockResolvedValue({
+            _id: PARTNER_ID,
+            account_id: ACTIVE_CUSTOMER_ID,
+            is_active: true,
+            is_deleted: false,
+            linked_account_id: HOP_ACCOUNT_A_ID,
+        });
+        partnersService.assertCustomerShipmentCoverage.mockResolvedValue(undefined);
+
+        await shipmentsService.createShipment(
+            customerPayload({
+                partner_id: PARTNER_ID,
+                route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] },
+            }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+            }
+        );
+
+        expect(partnersService.assertCustomerShipmentCoverage).toHaveBeenCalledWith(
+            expect.objectContaining({
+                linked_account_ids: expect.arrayContaining([HOP_ACCOUNT_A_ID]),
+                from_city_id: FROM_CITY_ID,
+                to_city_id: TO_CITY_ID,
+            })
+        );
+        expect(shipmentsRepository.createShipment).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects customer + linked partner when origin coverage is missing/inactive (shipment_coverage_ship_from_not_allowed)', async () => {
+        partnersService.getPartnerById.mockResolvedValue({
+            _id: PARTNER_ID,
+            account_id: ACTIVE_CUSTOMER_ID,
+            is_active: true,
+            is_deleted: false,
+            linked_account_id: HOP_ACCOUNT_A_ID,
+        });
+        partnersService.assertCustomerShipmentCoverage.mockRejectedValue(
+            new Error('shipment_coverage_ship_from_not_allowed')
+        );
+
+        await expect(
+            shipmentsService.createShipment(
+                customerPayload({
+                    partner_id: PARTNER_ID,
+                    route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] },
+                }),
+                {
+                    created_by: CREATED_BY_USER_ID,
+                    account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+                }
+            )
+        ).rejects.toThrow('shipment_coverage_ship_from_not_allowed');
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('rejects customer + linked partner when destination coverage is missing/inactive (shipment_coverage_deliver_to_not_allowed)', async () => {
+        partnersService.getPartnerById.mockResolvedValue({
+            _id: PARTNER_ID,
+            account_id: ACTIVE_CUSTOMER_ID,
+            is_active: true,
+            is_deleted: false,
+            linked_account_id: HOP_ACCOUNT_A_ID,
+        });
+        partnersService.assertCustomerShipmentCoverage.mockRejectedValue(
+            new Error('shipment_coverage_deliver_to_not_allowed')
+        );
+
+        await expect(
+            shipmentsService.createShipment(
+                customerPayload({
+                    partner_id: PARTNER_ID,
+                    route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] },
+                }),
+                {
+                    created_by: CREATED_BY_USER_ID,
+                    account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+                }
+            )
+        ).rejects.toThrow('shipment_coverage_deliver_to_not_allowed');
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('skips coverage validation for unlinked/off-platform partners (no linked_account_id, no hops)', async () => {
+        partnersService.assertCustomerShipmentCoverage.mockResolvedValue(undefined);
+        // Default partner fixture has linked_account_id: null and no hops are supplied.
+        await shipmentsService.createShipment(
+            customerPayload({ partner_id: PARTNER_ID }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+            }
+        );
+
+        expect(partnersService.assertCustomerShipmentCoverage).not.toHaveBeenCalled();
+        expect(shipmentsRepository.createShipment).toHaveBeenCalledTimes(1);
+    });
+
+    it('does NOT gate logistics-origin create on customer-origin coverage', async () => {
+        partnersService.assertCustomerShipmentCoverage.mockResolvedValue(undefined);
+
+        await shipmentsService.createShipment(
+            basePayload({
+                route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] },
+            }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics', is_active: true },
+                membership: buildLogisticsMembership(),
+            }
+        );
+
+        expect(partnersService.assertCustomerShipmentCoverage).not.toHaveBeenCalled();
+    });
+
+    it('skips coverage on customer private fulfillment (no network routing)', async () => {
+        partnersService.assertCustomerShipmentCoverage.mockResolvedValue(undefined);
+
+        const payload = customerPayload({ fulfillment_type: 'private' });
+        delete payload.handover_method;
+
+        await shipmentsService.createShipment(payload, {
+            created_by: CREATED_BY_USER_ID,
+            account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+        });
+
+        expect(partnersService.assertCustomerShipmentCoverage).not.toHaveBeenCalled();
+    });
+
+    it('aggregates a route_chain hop account_id into the coverage check for customer + network', async () => {
+        partnersService.assertCustomerShipmentCoverage.mockResolvedValue(undefined);
+
+        await shipmentsService.createShipment(
+            customerPayload({
+                route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] },
+            }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+            }
+        );
+
+        expect(partnersService.assertCustomerShipmentCoverage).toHaveBeenCalledWith(
+            expect.objectContaining({
+                linked_account_ids: expect.arrayContaining([HOP_ACCOUNT_A_ID]),
+                from_city_id: FROM_CITY_ID,
+                to_city_id: TO_CITY_ID,
+            })
+        );
     });
 });

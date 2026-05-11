@@ -392,6 +392,8 @@ describe('POST /shipments — service-side route_chain hop / partner errors map 
         ['shipment_route_chain_hop_account_not_logistics', 'validation.shipment_route_chain_hop_account_not_logistics'],
         ['shipment_routing_partner_not_found', 'validation.shipment_routing_partner_not_found'],
         ['shipment_routing_partner_inactive', 'validation.shipment_routing_partner_inactive'],
+        ['shipment_coverage_ship_from_not_allowed', 'validation.shipment_coverage_ship_from_not_allowed'],
+        ['shipment_coverage_deliver_to_not_allowed', 'validation.shipment_coverage_deliver_to_not_allowed'],
     ];
     it.each(errorCases)('maps service error %s to %s with 400', async (serviceError, wireKey) => {
         shipmentsService.createShipment.mockRejectedValueOnce(new Error(serviceError));

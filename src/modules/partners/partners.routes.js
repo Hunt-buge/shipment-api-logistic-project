@@ -11,6 +11,7 @@ const {
     listPartnersValidation,
     updatePartnerValidation,
     partnerIdValidation,
+    customerShipmentCandidatesValidation,
 } = require('./partners.validation');
 
 const router = express.Router();
@@ -101,6 +102,51 @@ router.get(
     listPartnersValidation,
     validateRequest,
     partnersController.listPartners
+);
+
+/**
+ * @swagger
+ * /partners/customer-shipment-candidates:
+ *   get:
+ *     summary: List customer-create partner candidates for a city pair
+ *     description: |
+ *       Customer-create-only partner read path. Returns the active,
+ *       non-deleted partners of the active account that may carry a
+ *       customer-origin shipment from `from_city_id` to `to_city_id`.
+ *       Linked partners are gated by the linked logistics account's
+ *       active coverage pair (`can_ship_from` for `from_city_id` and
+ *       `can_deliver_to` for `to_city_id`). Unlinked/off-platform
+ *       partners are always included because the system cannot verify
+ *       their serviceability. This is NOT the generic logistics-create
+ *       partner selection surface.
+ *     tags: [Partners]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: from_city_id
+ *         required: true
+ *         schema:
+ *           type: string
+ *       - in: query
+ *         name: to_city_id
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Eligible partners for the supplied city pair
+ *       400:
+ *         description: Validation error
+ */
+router.get(
+    '/customer-shipment-candidates',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountRoles(['admin', 'operations']),
+    customerShipmentCandidatesValidation,
+    validateRequest,
+    partnersController.listCustomerShipmentCandidates
 );
 
 router.get(

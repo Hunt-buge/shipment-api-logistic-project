@@ -39,6 +39,7 @@ jest.mock('../src/modules/partners/partners.service', () => ({
     getPartnerById: jest.fn(),
     updatePartner: jest.fn(),
     deletePartner: jest.fn(),
+    findCustomerShipmentCandidates: jest.fn(),
 }));
 
 const partnersService = require('../src/modules/partners/partners.service');
@@ -76,6 +77,7 @@ describe('Partners endpoint requirements (spec suite)', () => {
         partnersService.getPartnerById.mockResolvedValue(MOCK_PARTNER);
         partnersService.updatePartner.mockResolvedValue({ ...MOCK_PARTNER, name: 'Acme Updated' });
         partnersService.deletePartner.mockResolvedValue(undefined);
+        partnersService.findCustomerShipmentCandidates.mockResolvedValue([MOCK_PARTNER]);
     });
 
     describe('account context and role enforcement', () => {
@@ -388,6 +390,83 @@ describe('Partners endpoint requirements (spec suite)', () => {
 
             expect(res.status).toBe(404);
             expect(res.body.message_key).toBe('validation.partner_not_found');
+        });
+    });
+
+    describe('GET /partners/customer-shipment-candidates', () => {
+        const FROM_CITY_ID = '507f1f77bcf86cd7994390a1';
+        const TO_CITY_ID = '507f1f77bcf86cd7994390a2';
+
+        it('REQ: forwards account_id, from_city_id, to_city_id to the service', async () => {
+            await request(app)
+                .get('/partners/customer-shipment-candidates')
+                .query({ from_city_id: FROM_CITY_ID, to_city_id: TO_CITY_ID });
+
+            expect(partnersService.findCustomerShipmentCandidates).toHaveBeenCalledWith({
+                account_id: ACTIVE_ACCOUNT_ID,
+                from_city_id: FROM_CITY_ID,
+                to_city_id: TO_CITY_ID,
+            });
+        });
+
+        it('REQ: returns the same partner record shape /partners returns', async () => {
+            const res = await request(app)
+                .get('/partners/customer-shipment-candidates')
+                .query({ from_city_id: FROM_CITY_ID, to_city_id: TO_CITY_ID });
+
+            expect(res.status).toBe(200);
+            expect(res.body.message_key).toBe('success.partners_fetched');
+            expect(Array.isArray(res.body.data)).toBe(true);
+            expect(res.body.data[0]).toMatchObject({
+                id: PARTNER_ID,
+                account_id: ACTIVE_ACCOUNT_ID,
+                name: 'Acme',
+                linked_account_id: null,
+            });
+        });
+
+        it('REQ: rejects when from_city_id is missing', async () => {
+            const res = await request(app)
+                .get('/partners/customer-shipment-candidates')
+                .query({ to_city_id: TO_CITY_ID });
+
+            expect(res.status).toBe(400);
+            expect(partnersService.findCustomerShipmentCandidates).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects when to_city_id is missing', async () => {
+            const res = await request(app)
+                .get('/partners/customer-shipment-candidates')
+                .query({ from_city_id: FROM_CITY_ID });
+
+            expect(res.status).toBe(400);
+            expect(partnersService.findCustomerShipmentCandidates).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects when from_city_id is not an ObjectId', async () => {
+            const res = await request(app)
+                .get('/partners/customer-shipment-candidates')
+                .query({ from_city_id: 'not-an-id', to_city_id: TO_CITY_ID });
+
+            expect(res.status).toBe(400);
+            expect(partnersService.findCustomerShipmentCandidates).not.toHaveBeenCalled();
+        });
+
+        it('REQ: requires active account context', async () => {
+            mockSkipAccountContext = true;
+            const res = await request(app)
+                .get('/partners/customer-shipment-candidates')
+                .query({ from_city_id: FROM_CITY_ID, to_city_id: TO_CITY_ID });
+            expect(res.status).toBe(400);
+            expect(partnersService.findCustomerShipmentCandidates).not.toHaveBeenCalled();
+        });
+
+        it('REQ: requires admin/operations role', async () => {
+            mockAccountRoles = ['driver'];
+            const res = await request(app)
+                .get('/partners/customer-shipment-candidates')
+                .query({ from_city_id: FROM_CITY_ID, to_city_id: TO_CITY_ID });
+            expect(res.status).toBe(403);
         });
     });
 });
