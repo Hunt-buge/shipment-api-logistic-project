@@ -140,6 +140,32 @@ Include rules such as:
 
 Write them directly. Do not imply them.
 
+### 4.1 Code Quality And Responsibility Hygiene
+
+Prompts must explicitly guard against implementation that passes behavior tests
+but puts policy in the wrong layer, leaks planning language into runtime code,
+or hides missing decisions behind clever fallbacks.
+
+Include a task-specific "Code Quality / No-Fuckery Gate" whenever the work
+adds or changes runtime logic. At minimum, require agents to fail:
+
+- runtime names, comments, or constants that leak planning vocabulary such as
+  `Phase 1`, `Phase 2`, `slice`, `temporary`, or `legacy`, unless the file is a
+  test, migration note, or historical doc;
+- business-policy constants in dumb renderers, serializers, builders, or
+  adapters whose job is only to render/serialize/build/adapt decisions already
+  made elsewhere;
+- named compatibility shims or hidden defaults that mask missing upstream
+  decisions instead of making the caller provide explicit data;
+- responsibility drift where a low-level helper starts knowing business
+  concepts that belong in a service, policy, template-data, or resolver layer;
+- vague names that describe implementation history instead of current runtime
+  behavior.
+
+For review prompts, make this gate findings-worthy. If the code works but the
+responsibility boundary is wrong, the reviewer should report it as a real
+finding, not a style nit.
+
 Prompts must also state whether assumptions are allowed:
 
 ```text
@@ -384,6 +410,19 @@ Hard rules:
 - <rule>
 - <rule>
 
+Code Quality / No-Fuckery Gate:
+- Fail runtime code that leaks planning vocabulary such as phase, slice,
+  temporary, or legacy unless the file is a test, migration note, or historical
+  doc.
+- Fail policy decisions placed in dumb renderers, serializers, builders, or
+  adapters.
+- Fail hidden defaults or compatibility shims that mask missing upstream
+  decisions.
+- Fail responsibility drift where a helper starts knowing business concepts
+  owned by another layer.
+- Prefer boring, intention-revealing runtime names that describe current
+  behavior, not implementation history.
+
 Assumptions:
 - <state whether assumptions are allowed>
 - <state what to do if requirements are ambiguous>
@@ -445,7 +484,7 @@ Read first:
 4. Relevant tests/output
 
 Review stance:
-Find bugs, contract drift, compatibility leaks, missing tests, scope creep, and unsafe assumptions.
+Find bugs, contract drift, compatibility leaks, missing tests, scope creep, unsafe assumptions, responsibility drift, and no-fuckery code-quality violations.
 Do not implement fixes unless explicitly requested.
 
 Check specifically:
@@ -453,6 +492,14 @@ Check specifically:
 - <core invariants>
 - <test requirements>
 - <scope boundaries>
+- whether runtime code leaks planning vocabulary such as phase, slice,
+  temporary, or legacy;
+- whether policy decisions live in the correct layer rather than in dumb
+  renderers, serializers, builders, or adapters;
+- whether hidden defaults or compatibility shims mask missing upstream
+  decisions;
+- whether helper names describe current runtime behavior instead of
+  implementation history;
 - each Project Law above, with file references for any violation
 - whether docs-to-update requirements were followed
 - whether assumptions were labeled instead of hidden
@@ -462,10 +509,11 @@ Return:
 2. Open questions or blockers.
 3. Missing tests.
 4. Scope violations.
-5. Project Law violations, listed separately and quoted verbatim.
-6. Builder Report Accuracy: compare the builder report to the actual diff,
+5. Code Quality / No-Fuckery violations.
+6. Project Law violations, listed separately and quoted verbatim.
+7. Builder Report Accuracy: compare the builder report to the actual diff,
    tests, grep checks, and docs. If no builder report was provided, say so.
-7. Whether the next phase can start or fixes are required first.
+8. Whether the next phase can start or fixes are required first.
 ```
 
 Reviewer output should be actionable. Each finding should explain:

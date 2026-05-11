@@ -50,6 +50,14 @@ async function buildShipmentLabelHtml({ templateData, barcodeSvg, qrSvg }) {
 
     let html = templateHtml;
 
+    // Strip / keep optional blocks BEFORE token replacement so tokens
+    // inside a hidden block are never substituted (and never appear in
+    // the rendered HTML). The renderer is intentionally dumb: it does
+    // not know which blocks exist or what they mean. Visibility is
+    // decided entirely by `templateData.blocks` produced by
+    // `buildShipmentLabelTemplateData` in the data layer.
+    html = renderOptionalBlocks(html, templateData && templateData.blocks);
+
     html = replaceTokens(html, {
         destination_badge_text: templateData.destination_badge_text,
         tracking_id: templateData.shipment_tracking_display,
@@ -57,6 +65,15 @@ async function buildShipmentLabelHtml({ templateData, barcodeSvg, qrSvg }) {
         handover_method_text: templateData.handover_method_text,
         sender_name: templateData.sender.name,
         sender_phone: templateData.sender.phone,
+        // Tokens for the customer sender block, the recipient company
+        // block, and the partner line. When their optional regions are
+        // hidden by `templateData.blocks`, the renderer drops the
+        // surrounding markup first and these tokens are never
+        // substituted; when visible, the data layer guarantees a value
+        // is present.
+        sender_company_name: (templateData.sender && templateData.sender.company_name) || '',
+        recipient_company_name: (templateData.recipient && templateData.recipient.company_name) || '',
+        partner_line_text: (templateData.partner && templateData.partner.line_text) || '',
         recipient_name: templateData.recipient.name,
         recipient_phone: templateData.recipient.phone,
         to_city_name: templateData.route.to_city_name,
@@ -134,6 +151,40 @@ function replaceTokens(html, tokenMap) {
     return output;
 }
 
+// Optional-block renderer.
+//
+// The template can wrap any region in
+//   <!-- optional:NAME --> ... <!-- /optional:NAME -->
+// markers. Behavior is deliberately minimal so this builder does not
+// know any product block names or visibility policies:
+//
+//   * `blocks[NAME].visible === false` → the entire block (markers +
+//     inner content) is removed. Tokens inside the block are therefore
+//     never substituted and never appear in the rendered HTML.
+//   * Any other state (visible undefined / true, or `blocks` undefined,
+//     or `blocks[NAME]` undefined) → the markers themselves are
+//     stripped but the inner content is kept verbatim. Default =
+//     visible.
+//
+// All product visibility decisions (which conditional block is shown
+// for which shipment) live in `labelTemplateData.js`; this renderer
+// only obeys the flags the data layer supplies.
+function renderOptionalBlocks(html, blocks) {
+    return html.replace(
+        /<!--\s*optional:([\w-]+)\s*-->([\s\S]*?)<!--\s*\/optional:\1\s*-->/g,
+        (_match, name, content) => {
+            const block = blocks && blocks[name];
+            if (block && block.visible === false) {
+                return '';
+            }
+            return content;
+        }
+    );
+}
+
 module.exports = {
     buildShipmentLabelHtml,
+    // Exported for focused unit tests of the optional-block contract.
+    // Not part of the public label generation surface.
+    renderOptionalBlocks,
 };

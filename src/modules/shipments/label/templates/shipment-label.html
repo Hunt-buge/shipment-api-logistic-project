@@ -61,14 +61,40 @@
         <div class="sender-recipient-row">
             <!-- Recipient (right side in RTL) -->
             <div class="recipient-section">
-                <div class="person-info">
-                    <span class="person-role-label">المستلم</span>
-                    <span class="person-name">{{recipient_name}}</span>
-                    <span class="person-phone">{{recipient_phone}}</span>
+                <div class="party-info">
+                    <span class="party-role-label">المستلم</span>
+                    <!-- Recipient block pair. Exactly one of these two
+                         blocks renders per label; the
+                         `buildShipmentLabelTemplateData` helper toggles
+                         visibility based on whether the shipment
+                         carries `recipient.company_name`. -->
+                    <!-- optional:recipient_company -->
+                    <span class="party-primary">{{recipient_company_name}}</span>
+                    <span class="party-contact">{{recipient_name}}</span>
+                    <span class="party-phone">{{recipient_phone}}</span>
+                    <!-- /optional:recipient_company -->
+                    <!-- optional:recipient_person -->
+                    <span class="party-primary">{{recipient_name}}</span>
+                    <span class="party-phone">{{recipient_phone}}</span>
+                    <!-- /optional:recipient_person -->
                 </div>
                 <div class="address-block">
-                    <div class="address-label-row">
-                        <span class="address-label-text">العنوان</span>
+                    <!-- Single inline row for the full address. Source
+                         order is [details, area, city, icon]: with
+                         LTR flex-end packing and `flex-wrap: wrap`,
+                         short content sits on one line as
+                         `details area city [📍]` (read right-to-left
+                         in Arabic: `📍 city area details`). When the
+                         detailed address is too long to fit, it
+                         wraps to the line above (first source item
+                         wraps first), giving a clean two-line
+                         layout — summary row on bottom, address
+                         detail on top — without a separate dedicated
+                         row container. -->
+                    <div class="city-area-row">
+                        <span class="address-details-text">{{recipient_address_details}}</span>
+                        <span class="area-text">{{recipient_area}}</span>
+                        <span class="city-text">{{recipient_city}}</span>
                         <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
                             <path
                                 d="M11.6667 5.83334C11.6667 9.33334 7.00004 12.8333 7.00004 12.8333C7.00004 12.8333 2.33337 9.33334 2.33337 5.83334C2.33337 4.59566 2.82504 3.40868 3.70021 2.53351C4.57538 1.65834 5.76236 1.16667 7.00004 1.16667C8.23772 1.16667 9.4247 1.65834 10.2999 2.53351C11.175 3.40868 11.6667 4.59566 11.6667 5.83334Z"
@@ -78,13 +104,6 @@
                                 stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
                         </svg>
                     </div>
-                    <div class="city-area-row">
-                        <span class="area-text">{{recipient_area}}</span>
-                        <span class="city-text">{{recipient_city}}</span>
-                    </div>
-                    <div class="address-details-row">
-                        <span class="address-details-text">{{recipient_address_details}}</span>
-                    </div>
                 </div>
             </div>
 
@@ -92,10 +111,24 @@
 
             <!-- Sender (left side in RTL) -->
             <div class="sender-section">
-                <div class="person-info">
-                    <span class="person-role-label">المرسل</span>
-                    <span class="person-name">{{sender_name}}</span>
-                    <span class="person-phone">{{sender_phone}}</span>
+                <div class="party-info">
+                    <span class="party-role-label">المرسل</span>
+                    <!-- Sender block pair. Exactly one of these two
+                         blocks renders per label; the
+                         `buildShipmentLabelTemplateData` helper sets
+                         the visibility from `account.account_type` via
+                         `blocks.sender_logistics` /
+                         `blocks.sender_customer`. -->
+                    <!-- optional:sender_logistics -->
+                    <span class="party-primary">{{sender_name}}</span>
+                    <span class="party-phone">{{sender_phone}}</span>
+                    <!-- /optional:sender_logistics -->
+                    <!-- optional:sender_customer -->
+                    <span class="party-primary">{{sender_company_name}}</span>
+                    <span class="party-location">{{from_city_name}}</span>
+                    <span class="party-contact-label">:للتواصل</span>
+                    <span class="party-contact">{{sender_phone}} {{sender_name}}</span>
+                    <!-- /optional:sender_customer -->
                 </div>
             </div>
         </div>
@@ -115,17 +148,39 @@
             <div class="divider-line"></div>
         </div>
 
-        <!-- Route + QR Code -->
+        <!-- Route + QR Code. The left column (in RTL: the right
+             column) stacks the city-to-city group on top and the
+             partner / hop line below it as ONE unit that shares the
+             row's height with the QR code on the other side. When the
+             partner block is hidden, the stack collapses to just the
+             city-to-city group; the row never grows in height because
+             the partner line is single-line + ellipsis. -->
         <div class="route-qr-row">
-            <div class="city-to-city">
-                <span class="city-name">{{to_city_name}}</span>
-                <div class="route-arrow">
-                    <svg width="37" height="40" viewBox="0 0 37 40" fill="none" xmlns="http://www.w3.org/2000/svg">
-                        <path d="M26.8 24.2L26.8 29.6L10 20.4875L26.8 10L26.8 16.1L26.8 24.2Z" fill="black"
-                            stroke="black" stroke-width="1.33" stroke-linecap="round" stroke-linejoin="round" />
-                    </svg>
+            <div class="route-text-stack">
+                <div class="city-to-city">
+                    <span class="city-name">{{to_city_name}}</span>
+                    <div class="route-arrow">
+                        <svg width="37" height="40" viewBox="0 0 37 40" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M26.8 24.2L26.8 29.6L10 20.4875L26.8 10L26.8 16.1L26.8 24.2Z" fill="black"
+                                stroke="black" stroke-width="1.33" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                    </div>
+                    <span class="city-name">{{from_city_name}}</span>
                 </div>
-                <span class="city-name">{{from_city_name}}</span>
+                <!-- Partner / hop line. Visible only when the shipment
+                     routes through a partner: the first
+                     `route_chain.hops[]` account name when present,
+                     otherwise the local `partner_id`-resolved partner
+                     name. Private fleet and pickup-location-only paths
+                     with no partner shape leave this block hidden. The
+                     `partner_line_text` token is the resolved display
+                     string chosen by `buildShipmentLabelTemplateData`. -->
+                <!-- optional:partner -->
+                <div class="partner-line-row">
+                    <span class="partner-line-prefix">عبر شريك الشحن</span>
+                    <span class="partner-line-text">{{partner_line_text}}</span>
+                </div>
+                <!-- /optional:partner -->
             </div>
             <img class="qr-code" src="{{qr_src}}" alt="QR CODE" />
         </div>
@@ -172,9 +227,19 @@
                 </div>
             </div>
 
+            <!-- Layout-preserving COD region. The vertical divider
+                 and the `.cod-block` flex container ALWAYS render so
+                 the row keeps its two equal halves and the
+                 package-qty block stays anchored to its right half
+                 regardless of `is_cod`. Only the INNER COD content
+                 (label, amount, icon) sits inside the visibility
+                 markers below, so when `blocks.cod.visible` is false
+                 the right half becomes visually empty without
+                 collapsing the layout. -->
             <div class="small-vertical-divider"></div>
 
             <div class="cod-block">
+                <!-- optional:cod -->
                 <div class="cod-info">
                     <span class="info-label">الدفع عند الاستلام</span>
                     <span class="info-value">{{cod_amount_text}}</span>
@@ -191,6 +256,7 @@
                         d="M14.5 4H10.75C10.2859 4 9.84075 4.21071 9.51256 4.58579C9.18437 4.96086 9 5.46957 9 6C9 6.53043 9.18437 7.03914 9.51256 7.41421C9.84075 7.78929 10.2859 8 10.75 8H13.25C13.7141 8 14.1592 8.21071 14.4874 8.58579C14.8156 8.96086 15 9.46957 15 10C15 10.5304 14.8156 11.0391 14.4874 11.4142C14.1592 11.7893 13.7141 12 13.25 12H9"
                         stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
+                <!-- /optional:cod -->
             </div>
         </div>
 

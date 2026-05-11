@@ -1383,13 +1383,23 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by, pa
         console.log('[LABEL_STEP]', { errorId, step: 'version_allocate_start' });
         const version = await shipmentLabelsRepository.allocateNextVersion(shipmentId);
         console.log('[LABEL_STEP]', { errorId, step: 'version_allocated', version });
-        const [fromCity, toCity, routingRefs] = await Promise.all([
+        // Load the origin account once alongside the existing route
+        // refs so `buildShipmentLabelTemplateData` can decide the
+        // customer-origin / logistics-origin sender layout from
+        // `account.account_type` without inferring the variant from
+        // display strings (e.g. sender company name). The generation
+        // flow, locking, versioning, storage, response shape, QR,
+        // barcode, and tracking payloads are unchanged.
+        const [fromCity, toCity, routingRefs, originAccount] = await Promise.all([
             destinationsRepository.findById(shipment.from_city_id),
             destinationsRepository.findById(shipment.to_city_id),
             // Reuse the same routing-ref loader the detail view uses so
             // label template data carries current pickup/partner/route-chain
             // refs without adding a second pipeline.
             loadShipmentRoutingRefs(shipment),
+            shipment.origin_account_id
+                ? accountsRepository.findById(shipment.origin_account_id)
+                : null,
         ]);
 
         const resolvedNames = {
@@ -1443,6 +1453,7 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by, pa
                 shipmentPackage,
                 resolvedNames,
                 routingRefs,
+                originAccount,
             });
 
             console.log('[LABEL_STEP]', { errorId, step: 'template_data_ready' });

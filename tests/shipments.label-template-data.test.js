@@ -38,6 +38,124 @@ const PARTNER_ID = '507f1f77bcf86cd799439701';
 const HOP_ACCOUNT_A = '507f1f77bcf86cd799439801';
 const HOP_ACCOUNT_B = '507f1f77bcf86cd799439802';
 
+describe('buildShipmentLabelTemplateData semantic blocks (Phase 1)', () => {
+    it('emits sender / recipient / route blocks unchanged from current behavior', () => {
+        const templateData = buildTemplateData({
+            sender: { name: 'Sender Name', phone: '0931111111' },
+            recipient: { name: 'Recipient Name', phone: '0932222222' },
+            area: 'Area Name',
+            address: 'Address Details',
+        });
+
+        expect(templateData.sender).toEqual({
+            name: 'Sender Name',
+            phone: '0931 111 111',
+            // Phase 2 addition. Fixture does not supply
+            // sender.company_name → falls back to '-' (the standard
+            // label-fallback style). It is data-only when the customer
+            // sender block is hidden, so it never reaches rendered HTML
+            // for the default logistics-origin layout.
+            company_name: '-',
+        });
+        expect(templateData.recipient).toEqual({
+            name: 'Recipient Name',
+            phone: '0932 222 222',
+            city: 'DAMASCUS',
+            area: 'Area Name',
+            address_details: 'Address Details',
+            // Phase 2 addition. Empty string when the fixture does not
+            // supply recipient.company_name → the recipient_company
+            // optional block stays hidden and the empty value never
+            // reaches rendered HTML.
+            company_name: '',
+        });
+        expect(templateData.route).toEqual({
+            from_city_name: 'HAMA',
+            to_city_name: 'DAMASCUS',
+        });
+    });
+
+    it('adds package / cod / handover semantic blocks alongside the legacy flat fields', () => {
+        const templateData = buildTemplateData({
+            handover_method: 'request_pickup',
+            is_cod: true,
+            cod_amount: 12,
+            package_count: 4,
+        });
+
+        // Phase 1 contract: new semantic blocks expose the same values
+        // already carried by the legacy flat fields.
+        expect(templateData.package).toEqual({
+            index: 1,
+            tracking_id: '172217497848-01',
+            total: 4,
+            count_display: '1 / 4',
+        });
+        expect(templateData.cod).toEqual({
+            is_cod: true,
+            amount: 12,
+            amount_text: '12 USD',
+        });
+        expect(templateData.handover).toEqual({
+            method: 'request_pickup',
+            method_text: 'طلب مندوب',
+        });
+
+        // Legacy flat fields preserved exactly so the existing builder
+        // token map keeps resolving without changes.
+        expect(templateData.package_count_display).toBe('1 / 4');
+        expect(templateData.handover_method_text).toBe('طلب مندوب');
+        expect(templateData.delivery.cod_amount_text).toBe('12 USD');
+    });
+
+    it('cod block reflects is_cod=false with a 0 USD amount and Phase 2 hides the COD block', () => {
+        const templateData = buildTemplateData({ is_cod: false, cod_amount: 0 });
+
+        expect(templateData.cod).toEqual({
+            is_cod: false,
+            amount: 0,
+            amount_text: '0 USD',
+        });
+        expect(templateData.delivery.cod_amount_text).toBe('0 USD');
+        // Phase 2 rule: the entire COD block is omitted when is_cod is
+        // false. The legacy `0 USD` amount text is preserved on the
+        // data object purely so older direct-builder fixtures keep
+        // working; the optional-block renderer drops the wrapping
+        // region before token replacement so the string never reaches
+        // the rendered HTML.
+        expect(templateData.blocks.cod.visible).toBe(false);
+    });
+
+    it('emits a Phase 2 `blocks` visibility map driven by shipment data (no partner, no company, non-COD)', () => {
+        const templateData = buildTemplateData();
+
+        // Default fixture: logistics-origin (no originAccount supplied),
+        // is_cod=false, no route_chain, no partner_id, no recipient
+        // company name, single-package. Phase 2 visibility decisions:
+        expect(templateData.blocks).toEqual({
+            sender_logistics: { visible: true },
+            sender_customer: { visible: false },
+            recipient_company: { visible: false },
+            recipient_person: { visible: true },
+            partner: { visible: false },
+            cod: { visible: false },
+            handover: { visible: true },
+        });
+    });
+
+    it('keeps tracking and phone display formatting unchanged from the existing helpers', () => {
+        const templateData = buildTemplateData({
+            sender: { name: 'Sender', phone: '+963938888408' },
+            recipient: { name: 'Recipient', phone: '+963938888408' },
+        });
+
+        expect(templateData.shipment_tracking_id).toBe('172217497848');
+        expect(templateData.shipment_tracking_display).toBe('1722 1749 7848');
+        expect(templateData.sender.phone).toBe('0938 888 408');
+        expect(templateData.recipient.phone).toBe('0938 888 408');
+    });
+});
+
 describe('buildShipmentLabelTemplateData phone display', () => {
     it('formats sender and recipient Syrian phone numbers (+9639… shape) as 09XX XXX XXX', () => {
         const templateData = buildTemplateData({
@@ -326,8 +444,15 @@ describe('buildShipmentLabelTemplateData routing block', () => {
         expect(templateData).not.toHaveProperty('context');
     });
 
-    it('does not change the printed HTML output (no new placeholders required)', async () => {
-        const baseline = buildTemplateData({ handover_method: 'drop_off' });
+    it('does not smuggle raw routing IDs or template placeholders into rendered HTML', async () => {
+        // Phase 2 changes the relationship between routing data and
+        // rendered HTML on purpose: when a partner shape is present, the
+        // partner/hop optional block becomes visible and renders the
+        // resolved partner name. The byte-equality invariant from Phase 1
+        // is therefore replaced with the narrower invariant that raw IDs
+        // and `{{...}}` placeholders never leak — see the dedicated
+        // partner-line tests later in this file for the visibility
+        // contract.
         const withRouting = buildTemplateData(
             {
                 handover_method: 'drop_off',
@@ -344,23 +469,211 @@ describe('buildShipmentLabelTemplateData routing block', () => {
             }
         );
 
-        const baselineHtml = await buildShipmentLabelHtml({
-            templateData: baseline,
-            barcodeSvg: '<svg class="barcode-svg"></svg>',
-            qrSvg: '<svg class="qr-code-svg"></svg>',
-        });
         const withRoutingHtml = await buildShipmentLabelHtml({
             templateData: withRouting,
             barcodeSvg: '<svg class="barcode-svg"></svg>',
             qrSvg: '<svg class="qr-code-svg"></svg>',
         });
 
-        expect(withRoutingHtml).toBe(baselineHtml);
-        // Sanity: the routing-bearing data did NOT smuggle new placeholders
-        // through the renderer either.
         expect(withRoutingHtml).not.toContain('{{routing');
+        expect(withRoutingHtml).not.toContain('{{partner_line_text}}');
         expect(withRoutingHtml).not.toContain(PICKUP_LOCATION_ID);
         expect(withRoutingHtml).not.toContain(PARTNER_ID);
         expect(withRoutingHtml).not.toContain(HOP_ACCOUNT_A);
+    });
+});
+
+describe('buildShipmentLabelTemplateData Phase 2 — origin variant', () => {
+    it('logistics-origin: preserves the legacy sender layout fields and hides the customer sender block', () => {
+        const templateData = buildTemplateData(
+            { sender: { name: 'Sender Name', phone: '0931111111', company_name: 'IGNORED' } },
+            {}
+        );
+        // Default fixture has no `originAccount` argument — the helper
+        // must default to `logistics_origin`.
+        expect(templateData.origin).toEqual({
+            variant: 'logistics_origin',
+            account_type: null,
+        });
+        // Logistics layout: legacy `sender.name` + `sender.phone` carry
+        // the rendered values; `sender.company_name` is data-only and
+        // never reaches the rendered HTML because the customer block is
+        // hidden.
+        expect(templateData.sender.name).toBe('Sender Name');
+        expect(templateData.sender.phone).toBe('0931 111 111');
+        expect(templateData.sender.company_name).toBe('IGNORED');
+        expect(templateData.blocks.sender_logistics.visible).toBe(true);
+        expect(templateData.blocks.sender_customer.visible).toBe(false);
+    });
+
+    it('customer-origin: builds the four-line sender block from company / origin city / contact / phone and hides the logistics block', () => {
+        // Helper that injects a customer originAccount alongside the
+        // existing buildTemplateData default fixture.
+        const templateData = buildShipmentLabelTemplateData({
+            shipment: buildShipment({
+                sender: { name: 'Origin Contact', phone: '0935551234', company_name: 'Customer Co' },
+            }),
+            shipmentPackage: { package_index: 1, package_tracking_id: '172217497848-01' },
+            resolvedNames: { from_city_name: 'HAMA', to_city_name: 'DAMASCUS' },
+            originAccount: { account_type: 'customer' },
+        });
+
+        expect(templateData.origin).toEqual({
+            variant: 'customer_origin',
+            account_type: 'customer',
+        });
+        // Customer-origin sender block sources:
+        //   primary line   → sender.company_name
+        //   secondary line → resolvedNames.from_city_name (origin city)
+        //   contact line   → sender.name + formatted sender.phone
+        expect(templateData.sender.company_name).toBe('Customer Co');
+        expect(templateData.route.from_city_name).toBe('HAMA');
+        expect(templateData.sender.name).toBe('Origin Contact');
+        expect(templateData.sender.phone).toBe('0935 551 234');
+        expect(templateData.blocks.sender_customer.visible).toBe(true);
+        expect(templateData.blocks.sender_logistics.visible).toBe(false);
+    });
+
+    it('customer-origin with missing optional sender fields falls back to "-" and never crashes', () => {
+        const templateData = buildShipmentLabelTemplateData({
+            shipment: buildShipment({ sender: { phone: '+963938888408' } }),
+            shipmentPackage: { package_index: 1, package_tracking_id: '172217497848-01' },
+            resolvedNames: { from_city_name: 'HAMA', to_city_name: 'DAMASCUS' },
+            originAccount: { account_type: 'customer' },
+        });
+
+        expect(templateData.sender.name).toBe('-');
+        expect(templateData.sender.company_name).toBe('-');
+        expect(templateData.sender.phone).toBe('0938 888 408');
+        expect(templateData.blocks.sender_customer.visible).toBe(true);
+    });
+});
+
+describe('buildShipmentLabelTemplateData Phase 2 — recipient company', () => {
+    it('shows the recipient_company block when recipient.company_name is present', () => {
+        const templateData = buildTemplateData({
+            recipient: { name: 'Recipient Name', phone: '0932222222', company_name: 'Recipient Inc' },
+        });
+        expect(templateData.recipient.company_name).toBe('Recipient Inc');
+        expect(templateData.blocks.recipient_company.visible).toBe(true);
+    });
+
+    it('hides the recipient_company block when recipient.company_name is absent (legacy behavior)', () => {
+        const templateData = buildTemplateData({
+            recipient: { name: 'Recipient Name', phone: '0932222222' },
+        });
+        expect(templateData.recipient.company_name).toBe('');
+        expect(templateData.blocks.recipient_company.visible).toBe(false);
+    });
+});
+
+describe('buildShipmentLabelTemplateData Phase 2 — partner / hop line', () => {
+    it('chooses the first route-chain hop account name when route_chain has a resolved hop', () => {
+        const templateData = buildTemplateData(
+            {
+                route_chain: {
+                    hops: [
+                        { index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' },
+                        { index: 1, account_id: HOP_ACCOUNT_B, status: 'pending' },
+                    ],
+                },
+            },
+            {
+                routingRefs: {
+                    pickup_location: null,
+                    partner: { id: PARTNER_ID, name: 'Local Partner' },
+                    route_chain_accounts: new Map([
+                        [HOP_ACCOUNT_A, { id: HOP_ACCOUNT_A, name: 'First Hop Logistics' }],
+                        [HOP_ACCOUNT_B, { id: HOP_ACCOUNT_B, name: 'Second Hop Logistics' }],
+                    ]),
+                },
+            }
+        );
+
+        expect(templateData.partner.line_text).toBe('First Hop Logistics');
+        expect(templateData.partner.visible).toBe(true);
+        expect(templateData.blocks.partner.visible).toBe(true);
+    });
+
+    it('falls back to local partner_id resolved name when route_chain is empty', () => {
+        const templateData = buildTemplateData(
+            { partner_id: PARTNER_ID },
+            {
+                routingRefs: {
+                    pickup_location: null,
+                    partner: { id: PARTNER_ID, name: 'Local Partner Co' },
+                    route_chain_accounts: new Map(),
+                },
+            }
+        );
+
+        expect(templateData.partner.line_text).toBe('Local Partner Co');
+        expect(templateData.blocks.partner.visible).toBe(true);
+    });
+
+    it('renders no partner line for private fleet / pickup-location-only paths', () => {
+        // Private fleet: no partner_id, no route_chain.
+        const privateFleet = buildTemplateData();
+        expect(privateFleet.partner.line_text).toBe('');
+        expect(privateFleet.blocks.partner.visible).toBe(false);
+
+        // Pickup-location only: pickup_location_id set, but no partner /
+        // route_chain. Partner block stays hidden.
+        const pickupOnly = buildTemplateData(
+            { pickup_location_id: PICKUP_LOCATION_ID },
+            {
+                routingRefs: {
+                    pickup_location: { id: PICKUP_LOCATION_ID, name: 'Branch', name_ar: null, destination_id: null },
+                    partner: null,
+                    route_chain_accounts: new Map(),
+                },
+            }
+        );
+        expect(pickupOnly.partner.line_text).toBe('');
+        expect(pickupOnly.blocks.partner.visible).toBe(false);
+    });
+
+    it('falls back to local partner name when the first hop account cannot be resolved', () => {
+        const templateData = buildTemplateData(
+            {
+                partner_id: PARTNER_ID,
+                route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' }] },
+            },
+            {
+                routingRefs: {
+                    pickup_location: null,
+                    partner: { id: PARTNER_ID, name: 'Linked Partner' },
+                    route_chain_accounts: new Map([[HOP_ACCOUNT_A, null]]),
+                },
+            }
+        );
+
+        expect(templateData.partner.line_text).toBe('Linked Partner');
+        expect(templateData.blocks.partner.visible).toBe(true);
+    });
+});
+
+describe('buildShipmentLabelTemplateData Phase 2 — COD + package count', () => {
+    it('blocks.cod.visible follows shipment.is_cod', () => {
+        expect(buildTemplateData({ is_cod: true, cod_amount: 12 }).blocks.cod.visible).toBe(true);
+        expect(buildTemplateData({ is_cod: false }).blocks.cod.visible).toBe(false);
+    });
+
+    it('package_count_display is "1" for single-package shipments', () => {
+        const templateData = buildTemplateData({ package_count: 1 });
+        expect(templateData.package_count_display).toBe('1');
+        expect(templateData.package.count_display).toBe('1');
+        expect(templateData.package.total).toBe(1);
+    });
+
+    it('package_count_display preserves the index/total format for multi-package shipments', () => {
+        const templateData = buildShipmentLabelTemplateData({
+            shipment: buildShipment({ package_count: 4 }),
+            shipmentPackage: { package_index: 2, package_tracking_id: '172217497848-02' },
+            resolvedNames: { from_city_name: 'HAMA', to_city_name: 'DAMASCUS' },
+        });
+        expect(templateData.package_count_display).toBe('2 / 4');
+        expect(templateData.package.count_display).toBe('2 / 4');
+        expect(templateData.package.total).toBe(4);
     });
 });
