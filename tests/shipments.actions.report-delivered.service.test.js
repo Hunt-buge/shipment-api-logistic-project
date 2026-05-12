@@ -658,7 +658,7 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             expect(action?.key).toBe('transfer_to_partner');
         });
 
-        it('does NOT fire when route_chain has any hop (linked-partner traceability — account-handoff cascade owns the next step)', () => {
+        it('does NOT fire when route_chain has a non-cancelled hop (account-backed routing owns the next step)', () => {
             const action = shipmentsService.resolveShipmentNextAction({
                 shipment: buildPartnerHeldShipment({
                     route_chain: {

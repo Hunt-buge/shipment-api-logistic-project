@@ -668,7 +668,7 @@ describe('createShipment — partner_id × route_chain coexistence rule', () => 
         ).rejects.toThrow('shipment_partner_route_chain_conflict');
     });
 
-    it('accepts partner_id alongside a route_chain when partner.linked_account_id matches a hop', async () => {
+    it('rejects partner_id alongside a route_chain even when partner.linked_account_id matches a hop (dual-mode write rejected)', async () => {
         partnersService.getPartnerById.mockImplementationOnce(async () => ({
             _id: PARTNER_ID,
             account_id: ACTIVE_CUSTOMER_ID,
@@ -677,10 +677,25 @@ describe('createShipment — partner_id × route_chain coexistence rule', () => 
             linked_account_id: HOP_ACCOUNT_A_ID,
         }));
 
+        await expect(
+            shipmentsService.createShipment(
+                customerPayload({
+                    partner_id: PARTNER_ID,
+                    route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'active' }] },
+                }),
+                {
+                    created_by: CREATED_BY_USER_ID,
+                    account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+                }
+            )
+        ).rejects.toThrow('shipment_partner_route_chain_conflict');
+        expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
+    });
+
+    it('linked/on-platform create persists route_chain.hops[0] and partner_id: null (single-mode write)', async () => {
         await shipmentsService.createShipment(
             customerPayload({
-                partner_id: PARTNER_ID,
-                route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'active' }] },
+                route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] },
             }),
             {
                 created_by: CREATED_BY_USER_ID,
@@ -689,10 +704,24 @@ describe('createShipment — partner_id × route_chain coexistence rule', () => 
         );
 
         const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
-        expect(persisted.partner_id).toBe(PARTNER_ID);
         expect(persisted.route_chain.hops).toEqual([
-            { index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'active' },
+            { index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' },
         ]);
+        expect(persisted.partner_id ?? null).toBeNull();
+    });
+
+    it('off-platform create persists partner_id and an empty route_chain (single-mode write)', async () => {
+        await shipmentsService.createShipment(
+            customerPayload({ partner_id: PARTNER_ID }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer' },
+            }
+        );
+
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.partner_id).toBe(PARTNER_ID);
+        expect(persisted.route_chain.hops).toEqual([]);
     });
 });
 
@@ -739,19 +768,10 @@ describe('createShipment — logistics creator may persist an empty route_chain'
 // to the origin logistics account on logistics-context create.
 describe('createShipment — logistics creator defaults current_account_id to origin (transfer_to_account regression)', () => {
     it('persists current_account_id = origin logistics account when payload omits it (route_chain B pending)', async () => {
-        partnersService.getPartnerById.mockImplementationOnce(async () => ({
-            _id: PARTNER_ID,
-            account_id: ACTIVE_LOGISTICS_ID,
-            is_active: true,
-            is_deleted: false,
-            linked_account_id: HOP_ACCOUNT_B_ID,
-        }));
-
         await shipmentsService.createShipment(
             basePayload({
                 fulfillment_type: 'network',
                 handover_method: undefined,
-                partner_id: PARTNER_ID,
                 route_chain: {
                     hops: [{ index: 0, account_id: HOP_ACCOUNT_B_ID, status: 'pending' }],
                 },
@@ -1650,19 +1670,11 @@ describe('createShipment — Slice 2 customer-create contract', () => {
 });
 
 describe('createShipment — customer-origin coverage protection (write-time)', () => {
-    it('passes through when a linked partner + route_chain hop has valid pair coverage', async () => {
-        partnersService.getPartnerById.mockResolvedValue({
-            _id: PARTNER_ID,
-            account_id: ACTIVE_CUSTOMER_ID,
-            is_active: true,
-            is_deleted: false,
-            linked_account_id: HOP_ACCOUNT_A_ID,
-        });
+    it('passes through when a linked/on-platform route_chain hop has valid pair coverage', async () => {
         partnersService.assertCustomerShipmentCoverage.mockResolvedValue(undefined);
 
         await shipmentsService.createShipment(
             customerPayload({
-                partner_id: PARTNER_ID,
                 route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] },
             }),
             {
@@ -1681,14 +1693,7 @@ describe('createShipment — customer-origin coverage protection (write-time)', 
         expect(shipmentsRepository.createShipment).toHaveBeenCalledTimes(1);
     });
 
-    it('rejects customer + linked partner when origin coverage is missing/inactive (shipment_coverage_ship_from_not_allowed)', async () => {
-        partnersService.getPartnerById.mockResolvedValue({
-            _id: PARTNER_ID,
-            account_id: ACTIVE_CUSTOMER_ID,
-            is_active: true,
-            is_deleted: false,
-            linked_account_id: HOP_ACCOUNT_A_ID,
-        });
+    it('rejects customer + linked/on-platform route_chain hop when origin coverage is missing/inactive (shipment_coverage_ship_from_not_allowed)', async () => {
         partnersService.assertCustomerShipmentCoverage.mockRejectedValue(
             new Error('shipment_coverage_ship_from_not_allowed')
         );
@@ -1696,7 +1701,6 @@ describe('createShipment — customer-origin coverage protection (write-time)', 
         await expect(
             shipmentsService.createShipment(
                 customerPayload({
-                    partner_id: PARTNER_ID,
                     route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] },
                 }),
                 {
@@ -1708,14 +1712,7 @@ describe('createShipment — customer-origin coverage protection (write-time)', 
         expect(shipmentsRepository.createShipment).not.toHaveBeenCalled();
     });
 
-    it('rejects customer + linked partner when destination coverage is missing/inactive (shipment_coverage_deliver_to_not_allowed)', async () => {
-        partnersService.getPartnerById.mockResolvedValue({
-            _id: PARTNER_ID,
-            account_id: ACTIVE_CUSTOMER_ID,
-            is_active: true,
-            is_deleted: false,
-            linked_account_id: HOP_ACCOUNT_A_ID,
-        });
+    it('rejects customer + linked/on-platform route_chain hop when destination coverage is missing/inactive (shipment_coverage_deliver_to_not_allowed)', async () => {
         partnersService.assertCustomerShipmentCoverage.mockRejectedValue(
             new Error('shipment_coverage_deliver_to_not_allowed')
         );
@@ -1723,7 +1720,6 @@ describe('createShipment — customer-origin coverage protection (write-time)', 
         await expect(
             shipmentsService.createShipment(
                 customerPayload({
-                    partner_id: PARTNER_ID,
                     route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A_ID, status: 'pending' }] },
                 }),
                 {

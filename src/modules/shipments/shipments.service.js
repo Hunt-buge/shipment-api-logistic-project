@@ -495,7 +495,7 @@ async function resolveCreateShipmentContext(payload, { account, membership }) {
 
 // Validate route participants at the service layer. The route validator
 // rejects bad shapes; this validates referential integrity and the
-// route_chain × partner_id coexistence rule.
+// single-mode write rule between `partner_id` and `route_chain.hops[]`.
 async function validateCreateRouting(context, payload) {
     if (context._is_logistics_context) {
         const originAccount = await accountsService.getAccountById(context.origin_account_id);
@@ -539,18 +539,21 @@ async function validateCreateRouting(context, payload) {
             throw new Error('shipment_routing_partner_inactive');
         }
 
-        // Coexistence rule: when both partner_id and a non-empty
-        // route_chain are supplied, the partner must record traceability
-        // for a local-partner selection that resolved to one of the route
-        // hops. Concretely: partner.linked_account_id must equal the
-        // account_id of one of the supplied hops.
+        // Single-mode write rule: `partner_id` denotes off-platform
+        // partner custody only, and `route_chain.hops[]` denotes
+        // on-platform/account-backed routing. Any non-cancelled hop
+        // alongside `partner_id` is an invalid create input. Cancelled
+        // hops grant no active routing standing of their own; cancelled
+        // hops cannot appear at create time today, but the explicit
+        // non-cancelled filter keeps the predicate intent clear and
+        // matches `isOffPlatformPartnerShape` on the read side.
         if (hops.length > 0) {
-            // Pickup-location carve-out: cancelled hops grant no routing
-            // eligibility, so partner_id + all-cancelled hops + a supplied
+            const nonCancelledHops = hops.filter((hop) => hop && hop.status !== 'cancelled');
+
+            // Pickup-location carve-out: cancelled-only hops + a supplied
             // pickup_location_id is local/off-platform partner pickup
             // routing — surface the specific local_partner_forbidden error
-            // instead of the generic coexistence conflict.
-            const nonCancelledHops = hops.filter((hop) => hop && hop.status !== 'cancelled');
+            // instead of the generic conflict.
             if (
                 payload
                 && payload.pickup_location_id
@@ -559,14 +562,7 @@ async function validateCreateRouting(context, payload) {
                 throw new Error('shipment_pickup_location_local_partner_forbidden');
             }
 
-            const linked = routingPartner.linked_account_id
-                ? String(routingPartner.linked_account_id)
-                : null;
-            if (!linked) {
-                throw new Error('shipment_partner_route_chain_conflict');
-            }
-            const matches = hops.some((hop) => String(hop.account_id) === linked);
-            if (!matches) {
+            if (nonCancelledHops.length > 0) {
                 throw new Error('shipment_partner_route_chain_conflict');
             }
         }

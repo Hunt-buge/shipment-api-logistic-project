@@ -244,10 +244,9 @@ describe('POST /shipments — customer + network (routing required)', () => {
         expect(Object.prototype.hasOwnProperty.call(data, 'planned_account_id')).toBe(false);
     });
 
-    it('accepts a network payload with both partner_id and route_chain (shape-level allowed; service validates linked_account_id match)', async () => {
+    it('accepts a clean linked/on-platform network payload (route_chain only, no partner_id)', async () => {
         setupCreateMock({
             fulfillment_type: 'network',
-            partner_id: PARTNER_ID,
             route_chain: {
                 hops: [{ index: 0, account_id: HOP_ACCOUNT_ID, status: 'pending' }],
             },
@@ -257,7 +256,6 @@ describe('POST /shipments — customer + network (routing required)', () => {
             .send(buildPayload({
                 fulfillment_type: 'network',
                 handover_method: 'drop_off',
-                partner_id: PARTNER_ID,
                 route_chain: {
                     hops: [{ index: 0, account_id: HOP_ACCOUNT_ID, status: 'pending' }],
                 },
