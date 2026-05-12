@@ -131,10 +131,12 @@ Current block names:
 - Recipient address details, area, and city stay in the existing address row.
 
 ### Partner / Hop Line
-- If a route-chain exists and the first hop account resolves to a name, that first hop account name is shown.
-- Otherwise, if local `partner_id` resolves to a partner name, the local partner name is shown.
-- Private fleet paths and pickup-location-only paths with no partner/hop line render no partner line.
-- Raw routing IDs are not rendered in the label.
+- The label helper consults `route_chain.hops[]` first. When `route_chain.hops[]` is non-empty AND the first hop's `account_id` resolves to a name via `routingRefs.route_chain_accounts`, the partner / hop line renders that account name. This is the on-platform / account-backed routing case.
+- When `route_chain.hops[]` is empty AND `partner_id` resolves to a partner record name via `routingRefs.partner`, the partner / hop line renders that partner name. This is the off-platform partner case.
+- The lifecycle write boundary enforces single-mode persistence: a shipment carries either a non-empty `route_chain.hops[]` (account-backed) or a non-null `partner_id` (off-platform), not both. The label helper relies on that invariant — see `docs/architecture/shipment-lifecycle-architecture.md` § Authority Model and § Disjointness rule for the broader off-platform partner shape (`isOffPlatformPartnerShape`) used by action predicates and resolvers.
+- Private fleet paths and pickup-location-only paths with neither shape render no partner line.
+- Raw routing IDs are never rendered.
+- No locally-stored linked-partner alias is preserved on the label. If product later wants to render the carrier alias the customer originally selected, that requires a separately approved non-lifecycle metadata field; it is not part of the current label contract.
 
 ### COD
 - When `is_cod` is true, the COD label, amount, and icon render inside the COD half of the package/COD row.

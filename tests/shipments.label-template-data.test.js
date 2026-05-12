@@ -396,7 +396,6 @@ describe('buildShipmentLabelTemplateData routing block', () => {
         const templateData = buildTemplateData(
             {
                 pickup_location_id: PICKUP_LOCATION_ID,
-                partner_id: PARTNER_ID,
                 route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' }] },
             },
             {
@@ -410,7 +409,7 @@ describe('buildShipmentLabelTemplateData routing block', () => {
 
         expect(templateData.routing.pickup_location_id).toBe(PICKUP_LOCATION_ID);
         expect(templateData.routing.pickup_location).toBeNull();
-        expect(templateData.routing.partner_id).toBe(PARTNER_ID);
+        expect(templateData.routing.partner_id).toBeNull();
         expect(templateData.routing.partner).toBeNull();
         expect(templateData.routing.route_chain.hops[0]).toEqual({
             index: 0,
@@ -424,13 +423,12 @@ describe('buildShipmentLabelTemplateData routing block', () => {
         const templateData = buildTemplateData(
             {
                 pickup_location_id: PICKUP_LOCATION_ID,
-                partner_id: PARTNER_ID,
                 route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' }] },
             },
             {
                 routingRefs: {
                     pickup_location: { id: PICKUP_LOCATION_ID, name: 'Branch', name_ar: null, destination_id: null },
-                    partner: { id: PARTNER_ID, name: 'Local' },
+                    partner: null,
                     route_chain_accounts: new Map([[HOP_ACCOUNT_A, { id: HOP_ACCOUNT_A, name: 'Logistics' }]]),
                 },
             }
@@ -457,13 +455,12 @@ describe('buildShipmentLabelTemplateData routing block', () => {
             {
                 handover_method: 'drop_off',
                 pickup_location_id: PICKUP_LOCATION_ID,
-                partner_id: PARTNER_ID,
                 route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' }] },
             },
             {
                 routingRefs: {
                     pickup_location: { id: PICKUP_LOCATION_ID, name: 'Branch', name_ar: null, destination_id: null },
-                    partner: { id: PARTNER_ID, name: 'Local' },
+                    partner: null,
                     route_chain_accounts: new Map([[HOP_ACCOUNT_A, { id: HOP_ACCOUNT_A, name: 'Logistics' }]]),
                 },
             }
@@ -568,7 +565,11 @@ describe('buildShipmentLabelTemplateData Phase 2 — recipient company', () => {
 });
 
 describe('buildShipmentLabelTemplateData Phase 2 — partner / hop line', () => {
-    it('chooses the first route-chain hop account name when route_chain has a resolved hop', () => {
+    // On-platform / account-backed routing renders the resolved first
+    // hop account name. The shipment carries route-chain hops only;
+    // `partner_id` is null because linked / on-platform selection
+    // resolves into `route_chain` at create time.
+    it('on-platform routing renders the first route-chain hop account name', () => {
         const templateData = buildTemplateData(
             {
                 route_chain: {
@@ -581,7 +582,7 @@ describe('buildShipmentLabelTemplateData Phase 2 — partner / hop line', () => 
             {
                 routingRefs: {
                     pickup_location: null,
-                    partner: { id: PARTNER_ID, name: 'Local Partner' },
+                    partner: null,
                     route_chain_accounts: new Map([
                         [HOP_ACCOUNT_A, { id: HOP_ACCOUNT_A, name: 'First Hop Logistics' }],
                         [HOP_ACCOUNT_B, { id: HOP_ACCOUNT_B, name: 'Second Hop Logistics' }],
@@ -595,7 +596,10 @@ describe('buildShipmentLabelTemplateData Phase 2 — partner / hop line', () => 
         expect(templateData.blocks.partner.visible).toBe(true);
     });
 
-    it('falls back to local partner_id resolved name when route_chain is empty', () => {
+    // Off-platform partner shipments — `partner_id` set, empty
+    // `route_chain.hops[]` — render the resolved partner name. The
+    // label helper's hop branch is skipped because hops is empty.
+    it('off-platform partner shape renders the resolved partner name', () => {
         const templateData = buildTemplateData(
             { partner_id: PARTNER_ID },
             {
@@ -633,23 +637,30 @@ describe('buildShipmentLabelTemplateData Phase 2 — partner / hop line', () => 
         expect(pickupOnly.blocks.partner.visible).toBe(false);
     });
 
-    it('falls back to local partner name when the first hop account cannot be resolved', () => {
+    // On-platform routing whose first hop account cannot be resolved
+    // emits an empty partner line and hides the partner block. There
+    // is no spurious local-partner fallback because the off-platform
+    // and on-platform shapes are mutually exclusive — an on-platform
+    // shipment carries no `partner_id` to fall back to. No raw IDs
+    // leak into the rendered partner line.
+    it('on-platform routing with an unresolved first-hop account hides the partner line (no spurious fallback)', () => {
         const templateData = buildTemplateData(
             {
-                partner_id: PARTNER_ID,
                 route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' }] },
             },
             {
                 routingRefs: {
                     pickup_location: null,
-                    partner: { id: PARTNER_ID, name: 'Linked Partner' },
+                    partner: null,
                     route_chain_accounts: new Map([[HOP_ACCOUNT_A, null]]),
                 },
             }
         );
 
-        expect(templateData.partner.line_text).toBe('Linked Partner');
-        expect(templateData.blocks.partner.visible).toBe(true);
+        expect(templateData.partner.line_text).toBe('');
+        expect(templateData.blocks.partner.visible).toBe(false);
+        const serialized = JSON.stringify(templateData.partner);
+        expect(serialized).not.toContain(HOP_ACCOUNT_A);
     });
 });
 
