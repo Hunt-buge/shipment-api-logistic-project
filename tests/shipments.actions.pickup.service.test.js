@@ -793,6 +793,42 @@ describe('performPickupAction — Slice 6A active-run fanout', () => {
         expect(result).toBeDefined();
     });
 
+    // Linked / on-platform final-hop pickup: the post-pickup
+    // projection carries a non-cancelled hop on the controlling
+    // account with no off-platform `partner_id`. The same picked_up +
+    // out_for_delivery sequence must fire — account-backed routing is
+    // on-platform delivery, not off-platform partner handoff.
+    it('driver pickup with LIVE active run fans out for a linked/on-platform final-hop route-chain shape (no partner_id)', async () => {
+        const linkedHop = {
+            index: 0,
+            account_id: ACTIVE_ACCOUNT,
+            status: 'active',
+            received_at: new Date('2026-05-09T00:00:00Z'),
+        };
+        shipmentsRepository.findById
+            .mockResolvedValueOnce(buildShipment({ route_chain: { hops: [linkedHop] } }))
+            .mockResolvedValueOnce(buildPostPickupShipment({ route_chain: { hops: [linkedHop] } }));
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveRun());
+
+        await shipmentsService.performPickupAction(
+            SHIPMENT_ID,
+            {},
+            {
+                account: buildAccount(),
+                user: { user_id: DRIVER_USER_ID },
+                userRoles: [driverRole(DRIVER_USER_ID, ACTIVE_ACCOUNT)],
+                activeMembership: { role: 'driver' },
+                initiated_by_user_id: DRIVER_USER_ID,
+            }
+        );
+
+        expect(recordShipmentEventSpy).toHaveBeenCalledTimes(2);
+        expect(recordShipmentEventSpy.mock.calls.map(([, p]) => p.event_type)).toEqual([
+            'picked_up',
+            'out_for_delivery',
+        ]);
+    });
+
     it('does NOT lazy-end any row even on the live-run + fanout success path (Start Run still owns end transitions)', async () => {
         shipmentsRepository.findById
             .mockResolvedValueOnce(buildShipment())

@@ -708,19 +708,16 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             expect(action).toBeNull();
         });
 
-        // Reviewer finding 2: any non-empty `route_chain.hops` must
-        // block the regular partner branch — including the all-
-        // cancelled-hops shape, which is the trickiest case (cancelled
-        // hops grant no standing of their own, so the only thing they
-        // do is signal "this shipment was wired with a route chain at
-        // some point"). The Path B predicate's `hops.length > 0` clause
-        // mirrors `isTransferToPartnerEligible`'s strictness and must
-        // reject this shape. The active actor here is the current
-        // controlling account (ORIGIN_CUSTOMER), which has standing
-        // through `current_account_id`; cancelled hops do NOT grant
-        // standing on their own. Path A also rejects (the actor is
-        // current → fails `!isCurrentControllingAccount`).
-        it('all-cancelled route_chain.hops blocks the partner outcome report (resolver returns null)', () => {
+        // Cancelled hops grant no active route-chain standing. A
+        // partner-held shipment with `partner_id` set and an all-
+        // cancelled route chain matches the off-platform partner shape
+        // (`isOffPlatformPartnerShape` returns true), so the Path B
+        // resolver must surface `report_delivered` for the current
+        // controlling account just like the empty-hops shape. Non-
+        // cancelled hops would represent active account-backed routing
+        // and would correctly suppress this branch — see the cascade
+        // tests above for that case.
+        it('all-cancelled route_chain.hops still surfaces the partner outcome report (cancelled hops grant no active routing)', () => {
             const shipment = buildPartnerHeldShipment({
                 route_chain: {
                     hops: [
@@ -733,7 +730,29 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
                 shipment,
                 ...adminContext(ORIGIN_CUSTOMER),
             });
-            expect(action).toBeNull();
+            expect(action?.key).toBe('report_delivered');
+        });
+
+        // Negative complement to the all-cancelled-hops case above:
+        // any non-cancelled hop represents active account-backed
+        // routing and must suppress the regular partner outcome
+        // report, even when `partner_id` and a partner holder are
+        // also present on the record. Standing comes from
+        // `current_account_id`; the account-route cascade owns the
+        // next step.
+        it('a non-cancelled route_chain hop suppresses the partner outcome report', () => {
+            const shipment = buildPartnerHeldShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, account_id: HOP_B, status: 'pending', received_at: null },
+                    ],
+                },
+            });
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment,
+                ...adminContext(ORIGIN_CUSTOMER),
+            });
+            expect(action?.key).not.toBe('report_delivered');
         });
     });
 
@@ -897,14 +916,13 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             ).rejects.toThrow('shipment_report_delivered_not_eligible');
         });
 
-        // Reviewer finding 2 (orchestrator side): an all-cancelled
-        // route_chain.hops shape must be rejected by the orchestrator
-        // with the shared `shipment_report_delivered_not_eligible` key.
-        // The active actor is the current controller (origin) so
-        // standing passes — the rejection must come from the predicate
-        // disjunction, not from the standing gate.
-        it('rejects all-cancelled route_chain.hops with the shared not-eligible error key', async () => {
-            setupPartner({
+        // Cancelled hops grant no active route-chain standing. A
+        // partner-held shipment with `partner_id` set and an all-
+        // cancelled route chain is the off-platform partner shape, so
+        // the orchestrator records the partner outcome event via Path B
+        // exactly like the empty-hops shape.
+        it('records the partner outcome event for an all-cancelled route_chain.hops shape (off-platform partner shape)', async () => {
+            const { recordSpy } = setupPartner({
                 route_chain: {
                     hops: [
                         { index: 0, account_id: HOP_A, status: 'cancelled', received_at: null },
@@ -912,13 +930,14 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
                     ],
                 },
             });
-            await expect(
-                shipmentsService.performReportDeliveredAction(
-                    SHIPMENT_ID,
-                    {},
-                    adminContext(ORIGIN_CUSTOMER)
-                )
-            ).rejects.toThrow('shipment_report_delivered_not_eligible');
+            await shipmentsService.performReportDeliveredAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ORIGIN_CUSTOMER)
+            );
+            expect(recordSpy).toHaveBeenCalledTimes(1);
+            expect(recordSpy.mock.calls[0][1].event_type).toBe('delivered');
+            expect(recordSpy.mock.calls[0][1].to_holder).toEqual({ holder_type: 'recipient' });
         });
     });
 });
@@ -1334,12 +1353,15 @@ describe('performReportDeliveredAction — Slice 3 current-controller orchestrat
         ).rejects.toThrow('shipment_report_delivered_not_eligible');
     });
 
-    it('rejects when current_holder is partner (Path B owns the partner shape)', async () => {
-        // Partner-held with a non-empty route_chain shape Path B
-        // explicitly rejects (Path B requires empty hops). The new
-        // current-controller path also rejects (holder is partner).
-        // Both predicates false → not-eligible.
-        setupCurrentController({
+    it('current-controller path defers to Path B for partner-held shipments (off-platform shape)', async () => {
+        // Partner-held + `partner_id` + all-cancelled hops is the
+        // off-platform partner shape. The current-controller branch
+        // (this section) rejects on the `current_holder !== partner`
+        // clause and leaves the orchestrator to record the partner
+        // outcome event via Path B (`isRegularPartnerOutcomeReportEligible`).
+        // Cancelled hops grant no active route-chain standing, so they
+        // do not suppress Path B.
+        const { recordSpy } = setupCurrentController({
             partner_id: SLICE_3_PARTNER_ID,
             current_holder: {
                 holder_type: 'partner',
@@ -1352,13 +1374,14 @@ describe('performReportDeliveredAction — Slice 3 current-controller orchestrat
                 ],
             },
         });
-        await expect(
-            shipmentsService.performReportDeliveredAction(
-                SHIPMENT_ID,
-                {},
-                adminContext(HOP_A)
-            )
-        ).rejects.toThrow('shipment_report_delivered_not_eligible');
+        await shipmentsService.performReportDeliveredAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(HOP_A)
+        );
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+        expect(recordSpy.mock.calls[0][1].event_type).toBe('delivered');
+        expect(recordSpy.mock.calls[0][1].to_holder).toEqual({ holder_type: 'recipient' });
     });
 
     it('rejects pending-downstream-hop shape with the existing not-eligible key (Slice 3 deferral)', async () => {

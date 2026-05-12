@@ -222,9 +222,11 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
         expect(action).toBeNull();
     });
 
-    // Account-route shipments (route_chain hops present) must still
-    // surface transfer_to_account, NOT transfer_to_partner — even when
-    // partner_id coexists for linked-partner traceability.
+    // Account-backed routing (any non-cancelled route_chain hop)
+    // suppresses transfer_to_partner: account-route cascade owns the
+    // next step. `partner_id` co-occurring on the record does not
+    // change that — `isOffPlatformPartnerShape` returns false whenever
+    // a non-cancelled hop exists.
     it('account route_chain shipment with partner_id still surfaces transfer_to_account', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildPartnerShipment({
@@ -236,6 +238,66 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
             ...adminContext(ACCOUNT_A),
         });
         expect(action?.key).toBe('transfer_to_account');
+    });
+
+    // Cancelled hops grant no active route-chain standing. A
+    // partner-handoff shape that also carries an all-cancelled hop is
+    // still the off-platform partner shape, so `transfer_to_partner`
+    // remains eligible for the post-pickup driver.
+    it('partner-handoff shape with all-cancelled route_chain.hops still surfaces transfer_to_partner', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPartnerShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, account_id: ACCOUNT_HOP_B, status: 'cancelled', received_at: null },
+                    ],
+                },
+            }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).toBe('transfer_to_partner');
+    });
+
+    // Negative complement: a non-cancelled hop suppresses
+    // transfer_to_partner even when `partner_id` is present, because
+    // the route-chain step is the active routing step.
+    it('partner-handoff shape with a non-cancelled route_chain hop suppresses transfer_to_partner', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPartnerShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, account_id: ACCOUNT_HOP_B, status: 'pending', received_at: null },
+                    ],
+                },
+            }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).not.toBe('transfer_to_partner');
+    });
+
+    // Clean linked / on-platform shape: route-chain hop on the
+    // controlling account, no `partner_id`. The off-platform helper
+    // returns false, so neither `transfer_to_partner` nor the partner
+    // outcome report can surface — the account-route cascade owns the
+    // shipment.
+    it('clean linked/on-platform shape (route_chain hop, no partner_id) does not surface transfer_to_partner', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPartnerShipment({
+                partner_id: null,
+                route_chain: {
+                    hops: [
+                        {
+                            index: 0,
+                            account_id: ACCOUNT_A,
+                            status: 'active',
+                            received_at: new Date('2026-05-09T00:00:00Z'),
+                        },
+                    ],
+                },
+            }),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).not.toBe('transfer_to_partner');
     });
 });
 

@@ -1077,6 +1077,37 @@ describe('performDispatchToDriverAction — active-run dispatch fanout', () => {
         expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
     });
 
+    // Linked / on-platform final-hop dispatch: the post-dispatch
+    // shape carries an active route-chain hop on the controlling
+    // account with no off-platform `partner_id`. The same
+    // transferred + out_for_delivery sequence must fire — account-
+    // backed routing is on-platform delivery, not off-platform
+    // partner handoff.
+    it('driver self-pickup with LIVE active run fans out for a linked/on-platform final-hop route-chain shape (no partner_id)', async () => {
+        const linkedHop = {
+            index: 0,
+            account_id: ACCOUNT_B,
+            status: 'active',
+            received_at: new Date('2026-05-09T00:00:00Z'),
+        };
+        shipmentsRepository.findById
+            .mockResolvedValueOnce(buildPreDispatchShipment({ route_chain: { hops: [linkedHop] } }))
+            .mockResolvedValueOnce(buildPostDispatchShipment({ route_chain: { hops: [linkedHop] } }));
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveRun());
+
+        await shipmentsService.performDispatchToDriverAction(
+            SHIPMENT_ID,
+            {},
+            driverContext(ACCOUNT_B, DRIVER_USER_ID),
+        );
+
+        expect(recordSpy).toHaveBeenCalledTimes(2);
+        expect(recordSpy.mock.calls.map(([, p]) => p.event_type)).toEqual([
+            'transferred',
+            'out_for_delivery',
+        ]);
+    });
+
     it('driver self-pickup with NO active run records transferred only and preserves in_transit', async () => {
         shipmentsRepository.findById
             .mockResolvedValueOnce(buildPreDispatchShipment())

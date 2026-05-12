@@ -843,6 +843,59 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
             expect(detailResponse.body.data.next_action.label).not.toBe('Confirm Delivery');
         });
 
+        // Linked / on-platform final-hop shape: the controlling
+        // account holds an active route-chain hop with no off-platform
+        // `partner_id`. Scan and Track must emit the same disabled
+        // `confirm_delivery` descriptor as the pure own-network
+        // shape — account-backed routing is on-platform delivery, not
+        // off-platform partner handoff.
+        it('Scan and Track emit the disabled confirm_delivery descriptor for a linked/on-platform final-hop in_transit shipment with no live run', async () => {
+            setDriverContext();
+            primeReadPaths(buildDriverHeldInTransitShipment({
+                partner_id: null,
+                route_chain: {
+                    hops: [
+                        {
+                            index: 0,
+                            account_id: ACCOUNT_A,
+                            status: 'active',
+                            received_at: new Date('2026-05-09T00:00:00Z'),
+                        },
+                    ],
+                },
+            }));
+            setNoDeliveryRun();
+
+            const [scanResponse, detailResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+            ]);
+
+            expect(scanResponse.status).toBe(200);
+            expect(scanResponse.body.data.result_type).toBe('action');
+            expect(scanResponse.body.data.action).toEqual({
+                key: 'confirm_delivery',
+                label: 'Confirm Delivery',
+                screen: 'confirm',
+                method: 'POST',
+                endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
+                requires: [],
+                enabled: false,
+                disabled_reason: expect.stringMatching(/start delivery run/i),
+            });
+
+            expect(detailResponse.status).toBe(200);
+            expect(detailResponse.body.data.next_action).toEqual({
+                key: 'confirm_delivery',
+                label: 'Confirm Delivery',
+                endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-delivery`,
+                method: 'POST',
+                requires: [],
+                enabled: false,
+                disabled_reason: expect.stringMatching(/start delivery run/i),
+            });
+        });
+
         it('wrong driver does NOT receive a disabled confirm_delivery descriptor for the in_transit shape', async () => {
             const OTHER_DRIVER = '507f1f77bcf86cd799439aaa';
             setDriverContext({ userId: OTHER_DRIVER });

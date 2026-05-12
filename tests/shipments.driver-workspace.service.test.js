@@ -418,6 +418,38 @@ describe('getDriverWorkspace — task descriptors', () => {
         expect(shipment.task.type).toBe('drop_off');
     });
 
+    // Linked / on-platform final-hop shape: route-chain hop on the
+    // controlling account with no pending downstream hop, no
+    // off-platform `partner_id`. This is the recipient-delivery
+    // surface that the off-platform partner skip previously hid.
+    it('deliver task — linked/on-platform final-hop route-chain shape classifies as deliver', async () => {
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({
+                _id: '507f1f77bcf86cd799439111',
+                current_status: 'in_transit',
+                origin_account_id: ACCOUNT_B,
+                current_account_id: ACCOUNT_A,
+                partner_id: null,
+                route_chain: {
+                    hops: [
+                        {
+                            index: 0,
+                            account_id: ACCOUNT_A,
+                            status: 'active',
+                            received_at: new Date('2026-05-09T00:00:00Z'),
+                        },
+                    ],
+                },
+            }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+        const [shipment] = result.buckets.on_route;
+        expect(shipment.task.type).toBe('deliver');
+        expect(shipment.display.drop_off_target).toBeNull();
+    });
+
     it('drop_off task — pickup_location_id set is classified as drop_off', async () => {
         deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
         shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([

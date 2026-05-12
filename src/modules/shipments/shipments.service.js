@@ -3200,11 +3200,12 @@ function isReportDeliveredEligible(shipment, accountId) {
 // accept-either logic relies on this mutual exclusion — do not add or
 // relax clauses that would let one shape match both.
 //
-// The empty-route-chain clause mirrors `isTransferToPartnerEligible` to
-// keep the regular partner flow disjoint from the account-route flow:
-// any route_chain hop (even cancelled) means the partner is a
-// linked-partner traceability record, not the off-platform recipient,
-// and the account-route cascade owns the next step.
+// The off-platform-shape clause mirrors `isTransferToPartnerEligible`
+// to keep the regular partner flow disjoint from the account-route
+// flow. `partner_id` denotes off-platform partner custody only; any
+// non-cancelled `route_chain` hop is account-backed routing and the
+// account-route cascade owns the next step. Cancelled hops grant no
+// active route-chain standing.
 //
 // `partner_id` does NOT grant standing of its own; authority comes from
 // `current_account_id` via `isCurrentControllingAccount` above. Driver
@@ -3215,12 +3216,8 @@ function isReportDeliveredEligible(shipment, accountId) {
 function isRegularPartnerOutcomeReportEligible(shipment, accountId) {
     if (!shipment || !accountId) return false;
     if (shipment.current_status !== 'in_transit') return false;
-    if (!shipment.partner_id) return false;
+    if (!isOffPlatformPartnerShape(shipment)) return false;
     if (!isCurrentControllingAccount(shipment, accountId)) return false;
-    const hops = (shipment.route_chain && Array.isArray(shipment.route_chain.hops))
-        ? shipment.route_chain.hops
-        : [];
-    if (hops.length > 0) return false;
     const holder = shipment.current_holder;
     if (!holder || holder.holder_type !== 'partner') return false;
     if (!holder.partner_id) return false;
@@ -3481,28 +3478,23 @@ function resolveTransferToAccountNextAction({ shipment, account, user, userRoles
     return null;
 }
 
-// Predicate: regular/off-platform partner handoff. The shipment carries a
-// `partner_id` (local partner traceability), no account-backed route hops
-// remain, the active account is the current controlling account, status
-// is `in_transit`, and the current_holder is a driver — i.e., the post-
-// pickup state where the shipment must be physically handed off to the
-// regular partner. partner_id grants no Shanoo standing of its own;
-// authority comes from `current_account_id`.
+// Predicate: regular/off-platform partner handoff. The shipment matches
+// the off-platform partner shape (`partner_id` set, no non-cancelled
+// route-chain hop), the active account is the current controlling
+// account, status is `in_transit`, and the current_holder is a driver
+// — i.e., the post-pickup state where the shipment must be physically
+// handed off to the regular partner. `partner_id` grants no Shanoo
+// standing of its own; authority comes from `current_account_id`.
 //
-// The empty-route-chain clause is what keeps this action from colliding
-// with `transfer_to_account`: when account hops are present, the
-// account-cascade owns the next step. partner_id may coexist with hops
-// (linked-partner traceability) but it does NOT surface this action in
-// that case.
+// The off-platform-shape clause keeps this action from colliding with
+// `transfer_to_account`: any non-cancelled route-chain hop is account-
+// backed routing and the account-cascade owns the next step. Cancelled
+// hops grant no active route-chain standing.
 function isTransferToPartnerEligible(shipment, accountId) {
     if (!shipment || !accountId) return false;
     if (shipment.current_status !== 'in_transit') return false;
-    if (!shipment.partner_id) return false;
+    if (!isOffPlatformPartnerShape(shipment)) return false;
     if (!isCurrentControllingAccount(shipment, accountId)) return false;
-    const hops = (shipment.route_chain && Array.isArray(shipment.route_chain.hops))
-        ? shipment.route_chain.hops
-        : [];
-    if (hops.length > 0) return false;
     if (!shipment.current_holder || shipment.current_holder.holder_type !== 'driver') {
         return false;
     }
@@ -5437,6 +5429,29 @@ const START_DELIVERY_RUN_SKIP_REASONS = Object.freeze({
     PICKUP_LOCATION_COLLECTION: 'pickup_location_collection',
 });
 
+// Off-platform / regular partner shape recognizer. The invariant is:
+// `partner_id` denotes off-platform partner custody only;
+// account-backed routing lives in `route_chain.hops[]`. A shipment is
+// off-platform when `partner_id` is set AND no non-cancelled hop
+// exists in `route_chain.hops`. Cancelled hops never grant routing
+// eligibility, so an all-cancelled chain is treated as no chain.
+//
+// This is the single source for off-platform-shape decisions in
+// `isStartDeliveryRunShipmentEligible`, `classifyDriverWorkspaceTask`,
+// and `buildDropOffTargetDisplay`. Inline `shipment.partner_id` checks
+// would re-introduce the misclassification of account-backed routing
+// as off-platform partner handoff.
+function isOffPlatformPartnerShape(shipment) {
+    if (!shipment || !shipment.partner_id) return false;
+    const hops = (shipment.route_chain && Array.isArray(shipment.route_chain.hops))
+        ? shipment.route_chain.hops
+        : [];
+    for (const hop of hops) {
+        if (hop && hop.status !== 'cancelled') return false;
+    }
+    return true;
+}
+
 // Returns `null` when the shipment is eligible to move to
 // out_for_delivery, otherwise a typed skip reason from
 // START_DELIVERY_RUN_SKIP_REASONS. The query in
@@ -5483,10 +5498,14 @@ function isStartDeliveryRunShipmentEligible(shipment, accountId, driverUserId) {
         return START_DELIVERY_RUN_SKIP_REASONS.PENDING_ACCOUNT_HANDOFF;
     }
 
-    // Regular partner handoff is owned by `transfer_to_partner`. A
-    // shipment with `partner_id` set and no remaining account hops is
-    // expected to be carried to the partner, not to the recipient.
-    if (shipment.partner_id) {
+    // Regular / off-platform partner handoff is owned by
+    // `transfer_to_partner`. An off-platform-shape shipment
+    // (`partner_id` set, no non-cancelled route-chain hop) is expected
+    // to be carried to the partner, not to the recipient. Account-
+    // backed routing (any non-cancelled hop) is on-platform and must
+    // continue to the recipient regardless of whether a stray
+    // `partner_id` value is also present on the record.
+    if (isOffPlatformPartnerShape(shipment)) {
         return START_DELIVERY_RUN_SKIP_REASONS.PENDING_PARTNER_HANDOFF;
     }
 
@@ -5945,7 +5964,7 @@ function classifyDriverWorkspaceTask(shipment) {
     const expectedReceiver = getExpectedRouteReceiverAccountId(shipment);
     if (
         shipment.delivery_type === 'to_address'
-        && !shipment.partner_id
+        && !isOffPlatformPartnerShape(shipment)
         && !shipment.pickup_location_id
         && expectedReceiver === null
     ) {
@@ -6030,14 +6049,11 @@ function normalizeCityIdField(value) {
 function buildDropOffTargetDisplay(shipment, refs, locale) {
     if (classifyDriverWorkspaceTask(shipment).type !== 'drop_off') return null;
 
-    if (shipment.partner_id) {
-        return {
-            type: 'partner',
-            id: String(shipment.partner_id),
-            label: refs.partner ? (refs.partner.name ?? null) : null,
-        };
-    }
-
+    // Route-chain authority comes first: a non-cancelled pending hop is
+    // an account-backed routing step regardless of whether a stray
+    // `partner_id` value also sits on the record. Only an off-platform-
+    // shape shipment (`partner_id` set, no non-cancelled hop) surfaces
+    // the partner target.
     const routeReceiverAccountId = getExpectedRouteReceiverAccountId(shipment);
     if (routeReceiverAccountId) {
         const account = refs.route_chain_accounts.get(routeReceiverAccountId);
@@ -6045,6 +6061,14 @@ function buildDropOffTargetDisplay(shipment, refs, locale) {
             type: 'account',
             id: routeReceiverAccountId,
             label: account ? (account.name ?? null) : null,
+        };
+    }
+
+    if (isOffPlatformPartnerShape(shipment)) {
+        return {
+            type: 'partner',
+            id: String(shipment.partner_id),
+            label: refs.partner ? (refs.partner.name ?? null) : null,
         };
     }
 
