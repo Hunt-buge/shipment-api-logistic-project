@@ -5,6 +5,10 @@ const {
     SHIPMENT_ROUTE_CHAIN_HOP_STATUSES,
     SHIPMENT_ROUTE_CHAIN_MAX_HOPS,
 } = require('./shipment_lifecycle.constants');
+const {
+    ROUTE_HOP_TYPES,
+    ROUTE_HOP_TYPE_ACCOUNT,
+} = require('../service_routes/service_routes.constants');
 
 const DELIVERY_TYPES = ['pickup_location', 'to_address'];
 const HANDOVER_METHODS = ['request_pickup', 'drop_off'];
@@ -131,12 +135,24 @@ currentHolderSchema.path('holder_type').validate(function () {
 // Hop count is bounded by SHIPMENT_ROUTE_CHAIN_MAX_HOPS (backend product
 // policy). The bound is NOT stored on the shipment and is NOT exposed in any
 // shipment response.
+// Persisted typed route-chain hop. `type` carries the target identity:
+// account hops use `account_id`; future location and partner hop types
+// share this subdocument and add their own ids when the runtime gains
+// support for them. Today only `account` hops are written. `type` is
+// required with NO schema default — writers must set it explicitly so
+// missing values surface as schema validation errors rather than being
+// silently filled.
 const routeChainHopSchema = new mongoose.Schema(
     {
         index: {
             type: Number,
             required: true,
             min: 0,
+        },
+        type: {
+            type: String,
+            enum: ROUTE_HOP_TYPES,
+            required: true,
         },
         account_id: {
             type: mongoose.Schema.Types.ObjectId,
@@ -163,6 +179,15 @@ const routeChainHopSchema = new mongoose.Schema(
         _id: false,
     }
 );
+
+// Today's create flow only writes `account`-typed hops. Location and
+// partner hop runtime support is deferred; persisting a non-account hop
+// type with the current `account_id`-required column constraint would
+// fail anyway. This explicit check makes the contract obvious to any
+// future caller that tries to bypass the route-plan compile.
+routeChainHopSchema.path('type').validate(function (value) {
+    return value === ROUTE_HOP_TYPE_ACCOUNT;
+}, 'route_chain.hops entry type must be "account" until typed location/partner runtime ships');
 
 // route_chain wraps the hops array so callers always see a stable shape.
 // `hops` defaults to an empty array — a shipment with no account-backed

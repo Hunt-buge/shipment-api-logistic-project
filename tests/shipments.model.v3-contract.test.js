@@ -33,14 +33,17 @@ describe('shipments.model — v3 contract', () => {
             expect(hopsPath).toBeTruthy();
         });
 
-        it('route_chain.hops items declare index, account_id, status, received_at', () => {
-            // received_at is a server-managed receipt confirmation marker
-            // for V1 account-custody actions (receive_from_account). The
-            // hop allowlist in shipments.validation rejects clients that
-            // try to set it on the create payload.
+        it('route_chain.hops items declare index, type, account_id, status, received_at', () => {
+            // `type` discriminates the hop's target identity (account
+            // today; location/partner runtime deferred). received_at is
+            // a server-managed receipt confirmation marker for account-
+            // custody actions. The hop allowlist in shipments.validation
+            // forbids clients from supplying route_chain at all.
             const hopSchema = ShipmentsModel.schema.path('route_chain').schema.path('hops').schema;
             const hopPaths = hopSchema.paths;
-            expect(Object.keys(hopPaths).sort()).toEqual(['account_id', 'index', 'received_at', 'status']);
+            expect(Object.keys(hopPaths).sort()).toEqual(
+                ['account_id', 'index', 'received_at', 'status', 'type']
+            );
         });
 
         it('route_chain.hops.status enum matches SHIPMENT_ROUTE_CHAIN_HOP_STATUSES', () => {
@@ -192,9 +195,9 @@ describe('shipments.model — v3 contract', () => {
             const doc = buildBaseShipment({
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: '507f1f77bcf86cd79943900a', status: 'completed' },
-                        { index: 1, account_id: '507f1f77bcf86cd79943900b', status: 'active' },
-                        { index: 2, account_id: '507f1f77bcf86cd79943900c', status: 'pending' },
+                        { index: 0, type: 'account', account_id: '507f1f77bcf86cd79943900a', status: 'completed' },
+                        { index: 1, type: 'account', account_id: '507f1f77bcf86cd79943900b', status: 'active' },
+                        { index: 2, type: 'account', account_id: '507f1f77bcf86cd79943900c', status: 'pending' },
                     ],
                 },
             });

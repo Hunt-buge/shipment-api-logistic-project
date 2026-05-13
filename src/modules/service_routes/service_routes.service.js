@@ -457,6 +457,11 @@ async function hydrateAvailabilityOption(route) {
 // Derives availability from active origin locations + active service
 // routes. Never reads `account_coverage`. Never reads any account's
 // private partner directory.
+//
+// Today's create-time compile only supports `account`-typed template
+// hops; routes whose template includes `location` or `partner` hops
+// are filtered out here so callers do not see options they cannot
+// create yet. The full typed runtime ships in a later cut.
 async function listAvailability({ from_city_id, to_city_id }) {
     if (!from_city_id) {
         throw new Error('service_route_from_city_id_required');
@@ -478,6 +483,11 @@ async function listAvailability({ from_city_id, to_city_id }) {
 
     const options = [];
     for (const route of routes) {
+        const hopsList = Array.isArray(route.hops) ? route.hops : [];
+        const hasUnsupportedHop = hopsList.some(
+            (hop) => !hop || hop.type !== ROUTE_HOP_TYPE_ACCOUNT
+        );
+        if (hasUnsupportedHop) continue;
         const opt = await hydrateAvailabilityOption(route);
         if (opt) options.push(opt);
     }

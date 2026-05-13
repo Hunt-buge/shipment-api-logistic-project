@@ -63,7 +63,6 @@ jest.mock('../src/modules/destinations/destinations.repository', () => ({
 }));
 jest.mock('../src/modules/package_types/package_types.service', () => ({}));
 jest.mock('../src/modules/locations/locations.service', () => ({}));
-jest.mock('../src/modules/account_coverage/account_coverage.repository', () => ({}));
 jest.mock('../src/modules/shipments/label/helpers/labelTemplateData', () => ({
     buildShipmentLabelTemplateData: jest.fn(),
 }));

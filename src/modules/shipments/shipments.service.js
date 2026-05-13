@@ -43,6 +43,16 @@ const {
     hasActiveUnresolvedHop,
     isPickupLocationCollectionState,
 } = require('./shipment_route_chain.helpers');
+const serviceRoutesRepository = require('../service_routes/service_routes.repository');
+const {
+    ROUTE_HOP_TYPE_ACCOUNT,
+    ROUTE_HOP_TYPE_LOCATION,
+    ROUTE_HOP_TYPE_PARTNER,
+} = require('../service_routes/service_routes.constants');
+const {
+    compileServiceRouteTemplateHops,
+    validatePersistedRoutePlanHops,
+} = require('./route_plan/shipment_route_plan.rules');
 
 const MAX_TRACKING_RETRIES = 12;
 const MAX_CREATE_RETRIES = 5;
@@ -151,7 +161,12 @@ function isRawObjectIdLike(value) {
     return false;
 }
 
-// Resolve the `destination_id` of the active member's default location.
+// Resolve the active member's default location and its destination city.
+// Returns `{ location_id, destination_id }` — both are required by the
+// shipment-create logistics path: `destination_id` derives the shipment
+// `from_city_id`, and `location_id` anchors the service-route exact
+// origin-location match (city alone is not sufficient).
+//
 // Shipment-create reads the *populated membership field*
 // `activeMembership.default_location_id` (with its nested populated
 // `destination_id`), not the response alias `default_location`
@@ -168,7 +183,7 @@ function isRawObjectIdLike(value) {
 //   5. Location has a destination.
 //   6. Destination resolves (if not populated, load by id).
 //   7. Destination is active and `type === 'city'`.
-async function resolveActiveMemberDefaultLocationDestinationId({ membership, account }) {
+async function resolveActiveMemberDefaultLocation({ membership, account }) {
     if (!membership || !membership.default_location_id) {
         throw new Error('member_default_location_required');
     }
@@ -213,7 +228,10 @@ async function resolveActiveMemberDefaultLocationDestinationId({ membership, acc
         throw new Error('member_default_location_destination_invalid');
     }
 
-    return String(destination._id);
+    return {
+        location_id: String(location._id),
+        destination_id: String(destination._id),
+    };
 }
 
 // Slice 1 of the customer-create plan: foundation for the customer-origin
@@ -284,29 +302,17 @@ async function resolveCustomerOriginLocationContext({ account }) {
     };
 }
 
-// Normalize the optional payload `route_chain` into a plain hop list. The
-// request validator already enforces shape/bounds/ordering; this helper
-// just produces a stable shape the service layer can persist directly.
-function normalizeRouteChainHops(routeChain) {
-    if (!routeChain || typeof routeChain !== 'object' || Array.isArray(routeChain)) {
-        return [];
-    }
-    if (!Array.isArray(routeChain.hops)) {
-        return [];
-    }
-    return routeChain.hops.map((hop) => ({
-        index: Number(hop.index),
-        account_id: String(hop.account_id),
-        status: String(hop.status),
-    }));
-}
-
 // Shipment-create owns the `from_city_id` rule. Logistics-origin
 // shipments consult the active member's default location — either to
 // derive `from_city_id` when the client omits it, or to match against
 // an explicit value. Customer-origin shipments are explicitly exempt:
 // customer memberships do not carry `default_location_id`; customer-origin
 // create derives `from_city_id` from the active account's origin location.
+//
+// Network routing is selected via top-level `service_route_id` only;
+// direct client `route_chain` and `partner_id` are rejected at the
+// request validation layer. The service-route compile happens in
+// `validateCreateRouting` after this resolver runs.
 async function resolveCreateShipmentContext(payload, { account, membership }) {
     if (!account) {
         throw new Error('shipment_legacy_lifecycle_unsupported');
@@ -315,8 +321,9 @@ async function resolveCreateShipmentContext(payload, { account, membership }) {
     const activeAccountId = String(account._id);
     const accountType = String(account.account_type);
 
-    const routeChainHops = normalizeRouteChainHops(payload.route_chain);
-    const partnerId = payload.partner_id ? String(payload.partner_id) : null;
+    const serviceRouteId = payload.service_route_id
+        ? String(payload.service_route_id)
+        : null;
 
     // Distinguish "not supplied" (undefined / null) from "supplied".
     // Empty string is NOT the same as omitted — it is an invalid id
@@ -354,10 +361,15 @@ async function resolveCreateShipmentContext(payload, { account, membership }) {
 
         // Derive-or-match against the active member's default location.
         // Throws location-named errors directly to the controller.
-        const memberDefaultDestinationId = await resolveActiveMemberDefaultLocationDestinationId({
+        // The resolver also returns the default location's id so the
+        // service-route compile can match the route's origin location
+        // exactly — same city is NOT sufficient.
+        const memberDefault = await resolveActiveMemberDefaultLocation({
             membership,
             account,
         });
+        const memberDefaultDestinationId = memberDefault.destination_id;
+        const memberDefaultLocationId = memberDefault.location_id;
 
         let resolvedFromCityId;
         if (explicitFromCityId === null) {
@@ -383,6 +395,10 @@ async function resolveCreateShipmentContext(payload, { account, membership }) {
         // operator until it reports a transfer to the next route_chain
         // hop" model. An explicit payload value still wins (e.g.
         // operator-flow tests).
+        // Logistics-network routing is selected via service_route_id when
+        // a handoff is needed. Self-handling shipments omit it. Compiled
+        // typed hops are filled by `validateCreateRouting`; persistence
+        // always writes the compiled list (or empty when self-handling).
         return {
             origin_account_id: derivedOwnerAccountId,
             current_account_id: payload.current_account_id
@@ -390,9 +406,11 @@ async function resolveCreateShipmentContext(payload, { account, membership }) {
                 : derivedOwnerAccountId,
             from_city_id: resolvedFromCityId,
             fulfillment_type: derivedFulfillmentType,
-            route_chain_hops: routeChainHops,
-            partner_id: partnerId,
+            service_route_id: serviceRouteId,
+            route_chain_hops: [],
+            partner_id: null,
             _is_logistics_context: true,
+            _member_default_location_id: memberDefaultLocationId,
         };
     }
 
@@ -442,60 +460,53 @@ async function resolveCreateShipmentContext(payload, { account, membership }) {
     }
 
     if (payload.fulfillment_type === 'private') {
-        // Customer private fulfillment: routing is optional. The customer
-        // may carry the shipment themselves with no account-backed
-        // route_chain or local partner.
-        //
-        // current_account_id is ALWAYS the customer origin — the
-        // customer-supplied-current_account_id guard above (Slice 6 P1)
-        // hard-rejects any caller-provided value. Defaulting to the
-        // origin keeps the V1 next_action cascade able to surface
-        // post-pickup actions for origin admin/ops; the picked_up event
-        // has a driver to_holder, so applyAccountResponsibility leaves
-        // current_account_id where it is. If we ever let it start null,
-        // the origin would lose `isCurrentControllingAccount` after
-        // pickup and dispatch / partner-handoff would be silently
-        // suppressed.
+        // Customer private fulfillment: the customer carries the shipment
+        // themselves. Service routes apply only to network fulfillment;
+        // a service_route_id alongside `private` is a contract error.
+        if (serviceRouteId) {
+            throw new Error('shipment_service_route_forbidden_for_private');
+        }
         return {
             origin_account_id: activeAccountId,
             current_account_id: activeAccountId,
             from_city_id: derivedFromCityId,
             fulfillment_type: 'private',
-            route_chain_hops: routeChainHops,
-            partner_id: partnerId,
+            service_route_id: null,
+            route_chain_hops: [],
+            partner_id: null,
             _is_logistics_context: false,
             _customer_origin_sender: customerOrigin.sender,
         };
     }
 
-    // Customer + network fulfillment requires explicit routing: either an
-    // account-backed `route_chain` with at least one hop, or a local
-    // `partner_id`. There is no hidden operator-default fallback.
-    if (routeChainHops.length === 0 && !partnerId) {
-        throw new Error('shipment_routing_required');
+    // Customer + network fulfillment: routing is selected via
+    // service_route_id. validateCreateRouting compiles the route into
+    // typed account hops.
+    if (!serviceRouteId) {
+        throw new Error('shipment_service_route_required');
     }
 
-    // Customer + network: current_account_id is ALWAYS the customer
-    // origin. Without this, after pickup the origin would lose current
-    // control and admin/ops would never see `transfer_to_account`
-    // (linked / account-backed partner) or `transfer_to_partner` (local
-    // / off-platform partner). Caller-provided values are rejected by
-    // the customer-create guard above (Slice 6 P1).
     return {
         origin_account_id: activeAccountId,
         current_account_id: activeAccountId,
         from_city_id: derivedFromCityId,
         fulfillment_type: payload.fulfillment_type,
-        route_chain_hops: routeChainHops,
-        partner_id: partnerId,
+        service_route_id: serviceRouteId,
+        route_chain_hops: [],
+        partner_id: null,
         _is_logistics_context: false,
         _customer_origin_sender: customerOrigin.sender,
     };
 }
 
-// Validate route participants at the service layer. The route validator
-// rejects bad shapes; this validates referential integrity and the
-// single-mode write rule between `partner_id` and `route_chain.hops[]`.
+// Validate routing inputs and compile the selected service route into
+// typed `route_chain.hops[]`. The request validator rejects direct
+// client-supplied `route_chain`/`partner_id`; this layer loads the
+// service route, validates referential integrity against the active
+// context, and replaces `context.route_chain_hops` with the compiled
+// list. Today's compile only emits `account` hops — service routes
+// whose templates include location or partner hops are rejected here
+// with `shipment_service_route_unsupported_template`.
 async function validateCreateRouting(context, payload) {
     if (context._is_logistics_context) {
         const originAccount = await accountsService.getAccountById(context.origin_account_id);
@@ -504,8 +515,90 @@ async function validateCreateRouting(context, payload) {
         }
     }
 
-    const hops = context.route_chain_hops || [];
-    for (const hop of hops) {
+    if (context.service_route_id) {
+        await compileShipmentCreateServiceRoute(context);
+    }
+
+    if (payload && payload.pickup_location_id) {
+        await validateCreatePickupLocation(context, payload);
+    }
+}
+
+// Load and compile the service route into typed account hops, then
+// mutate the create context. Throws typed errors that the controller
+// maps to the `shipmentServiceRoute*` message keys.
+async function compileShipmentCreateServiceRoute(context) {
+    const route = await serviceRoutesRepository.findById(context.service_route_id);
+    if (!route) {
+        throw new Error('shipment_service_route_not_found');
+    }
+    if (route.is_active !== true) {
+        throw new Error('shipment_service_route_inactive');
+    }
+
+    const originLocation = await locationsRepository.findById(route.origin_location_id);
+    if (!originLocation || originLocation.is_active !== true) {
+        throw new Error('shipment_service_route_not_found');
+    }
+    const ownerAccountId = originLocation.account_id ? String(originLocation.account_id) : null;
+    if (!ownerAccountId) {
+        throw new Error('shipment_service_route_not_found');
+    }
+
+    if (context._is_logistics_context) {
+        // Logistics may only consume service routes they own AND whose
+        // origin location equals the active member's default location.
+        if (ownerAccountId !== String(context.origin_account_id)) {
+            throw new Error('shipment_service_route_cross_account');
+        }
+        // Exact-location match: the service route's origin_location_id
+        // must equal the active member's default location id. Two
+        // own-locations in the same city are NOT interchangeable — the
+        // member's default location anchors who actually intakes the
+        // shipment.
+        const memberDefaultLocationId = context._member_default_location_id
+            ? String(context._member_default_location_id)
+            : null;
+        if (
+            !memberDefaultLocationId
+            || String(route.origin_location_id) !== memberDefaultLocationId
+        ) {
+            throw new Error('shipment_service_route_origin_location_mismatch');
+        }
+    } else {
+        // Customer-network: the route's origin city must equal the
+        // customer's resolved origin city.
+        if (String(originLocation.destination_id) !== String(context.from_city_id)) {
+            throw new Error('shipment_service_route_origin_city_mismatch');
+        }
+    }
+
+    const templateHops = Array.isArray(route.hops) ? route.hops : [];
+    for (const hop of templateHops) {
+        // Today only `account` template hops are compiled into persisted
+        // typed account hops. Location and partner template hops are
+        // valid setup-side but their runtime support is deferred — reject
+        // them at create with the unsupported-template error.
+        if (!hop || hop.type !== ROUTE_HOP_TYPE_ACCOUNT) {
+            throw new Error('shipment_service_route_unsupported_template');
+        }
+    }
+
+    const { hops: compiled } = compileServiceRouteTemplateHops({
+        templateHops: templateHops.map((hop) => ({
+            index: hop.index,
+            type: hop.type,
+            account_id: hop.account_id,
+        })),
+        routeOwnerAccountId: ownerAccountId,
+        originAccountId: String(context.origin_account_id),
+        isCustomerOrigin: context._is_logistics_context !== true,
+    });
+
+    // Defense-in-depth: any compiled hop pointing at an inactive or
+    // non-logistics account is a route-data drift that must surface as
+    // a hard reject rather than persist a broken shipment.
+    for (const hop of compiled) {
         const account = await accountsService.getAccountById(hop.account_id);
         if (!account) {
             throw new Error('shipment_route_chain_hop_account_not_found');
@@ -518,87 +611,11 @@ async function validateCreateRouting(context, payload) {
         }
     }
 
-    let routingPartner = null;
-    if (context.partner_id) {
-        try {
-            // Account-scoped: the partner must belong to the origin
-            // account (the creator). Local partners never grant standing
-            // and do not move shipment account responsibility.
-            routingPartner = await partnersService.getPartnerById({
-                id: context.partner_id,
-                account_id: context.origin_account_id,
-            });
-        } catch (err) {
-            if (err && err.message === 'partner_not_found') {
-                throw new Error('shipment_routing_partner_not_found');
-            }
-            throw err;
-        }
+    // Final shape check before persistence so any compile drift is
+    // surfaced via the same typed errors the rules module emits.
+    validatePersistedRoutePlanHops(compiled);
 
-        if (routingPartner.is_active !== true) {
-            throw new Error('shipment_routing_partner_inactive');
-        }
-
-        // Single-mode write rule: `partner_id` denotes off-platform
-        // partner custody only, and `route_chain.hops[]` denotes
-        // on-platform/account-backed routing. Any non-cancelled hop
-        // alongside `partner_id` is an invalid create input. Cancelled
-        // hops grant no active routing standing of their own; cancelled
-        // hops cannot appear at create time today, but the explicit
-        // non-cancelled filter keeps the predicate intent clear and
-        // matches `isOffPlatformPartnerShape` on the read side.
-        if (hops.length > 0) {
-            const nonCancelledHops = hops.filter((hop) => hop && hop.status !== 'cancelled');
-
-            // Pickup-location carve-out: cancelled-only hops + a supplied
-            // pickup_location_id is local/off-platform partner pickup
-            // routing — surface the specific local_partner_forbidden error
-            // instead of the generic conflict.
-            if (
-                payload
-                && payload.pickup_location_id
-                && nonCancelledHops.length === 0
-            ) {
-                throw new Error('shipment_pickup_location_local_partner_forbidden');
-            }
-
-            if (nonCancelledHops.length > 0) {
-                throw new Error('shipment_partner_route_chain_conflict');
-            }
-        }
-    }
-
-    if (payload && payload.pickup_location_id) {
-        await validateCreatePickupLocation(context, payload);
-    }
-
-    // Customer-origin network create: re-check the city-pair coverage
-    // of any linked logistics account that will participate in the
-    // shipment (a route_chain hop, or the linked_account of a chosen
-    // partner). Unlinked / off-platform partners are skipped because
-    // the system cannot verify their serviceability. Logistics-origin
-    // create is intentionally not covered by this gate.
-    if (
-        context._is_logistics_context !== true
-        && context.fulfillment_type === 'network'
-    ) {
-        const linkedAccountIds = new Set();
-        for (const hop of hops) {
-            if (!hop || hop.status === 'cancelled') continue;
-            if (hop.account_id) linkedAccountIds.add(String(hop.account_id));
-        }
-        if (routingPartner && routingPartner.linked_account_id) {
-            linkedAccountIds.add(String(routingPartner.linked_account_id));
-        }
-
-        if (linkedAccountIds.size > 0) {
-            await partnersService.assertCustomerShipmentCoverage({
-                linked_account_ids: Array.from(linkedAccountIds),
-                from_city_id: context.from_city_id,
-                to_city_id: payload && payload.to_city_id ? String(payload.to_city_id) : null,
-            });
-        }
-    }
+    context.route_chain_hops = compiled;
 }
 
 // pickup_location_id business validation (see shipment-routing-plan.md
@@ -641,25 +658,24 @@ async function validateCreatePickupLocation(context, payload) {
         throw new Error('shipment_pickup_location_city_mismatch');
     }
 
+    // The pickup location must belong to a routing-eligible account:
+    // any non-cancelled account-typed hop's account, or — for logistics
+    // self-handling (no service route compiled) — the origin account
+    // itself. Typed hops carry `account_id` for the `account` hop type;
+    // future location/partner hop types do NOT grant pickup-location
+    // ownership here. Customer-origin contexts with no hops fall through
+    // and reject — a customer account never operates as the logistics
+    // handler.
     const hops = context.route_chain_hops || [];
     const accountBackedHopIds = hops
-        .filter((hop) => hop && hop.status !== 'cancelled')
+        .filter((hop) => hop
+            && hop.status !== 'cancelled'
+            && hop.type === ROUTE_HOP_TYPE_ACCOUNT
+            && hop.account_id)
         .map((hop) => String(hop.account_id));
-
-    // Local/off-platform partner routing: partner_id selected with no
-    // non-cancelled hops. The local partner is the pickup party — a
-    // pickup_location_id makes no sense and is rejected.
-    if (context.partner_id && accountBackedHopIds.length === 0) {
-        throw new Error('shipment_pickup_location_local_partner_forbidden');
-    }
 
     const allowedAccountIds = new Set(accountBackedHopIds);
     if (allowedAccountIds.size === 0 && context._is_logistics_context === true) {
-        // Logistics self-handling: no non-cancelled hops, no partner_id, and
-        // the active account creating the shipment is logistics. The origin
-        // account may own the pickup location. Customer-origin contexts
-        // intentionally fall through with an empty allow-set so the final
-        // check below rejects with shipment_pickup_location_account_mismatch.
         allowedAccountIds.add(String(context.origin_account_id));
     }
 
@@ -799,6 +815,21 @@ async function createShipment(payload, { created_by, account, membership }) {
         // shipment-internal id — every event command path must carry the
         // active reporter explicitly.
         throw new Error('shipment_legacy_lifecycle_unsupported');
+    }
+
+    // Defensive guard: the request validator rejects direct client
+    // `route_chain` and top-level `partner_id` payloads with
+    // `validation.shipment_forbidden_field`. Direct service callers
+    // (internal flows / tests) must not bypass that contract — network
+    // routing is server-compiled from `service_route_id` and direct
+    // route inputs are not accepted on any code path.
+    if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+        if (Object.prototype.hasOwnProperty.call(payload, 'route_chain')) {
+            throw new Error('shipment_forbidden_field');
+        }
+        if (Object.prototype.hasOwnProperty.call(payload, 'partner_id')) {
+            throw new Error('shipment_forbidden_field');
+        }
     }
 
     let effectivePayload = payload;

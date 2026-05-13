@@ -4,8 +4,6 @@ const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone'
 const {
     SHIPMENT_STATUSES,
     HOLDER_TYPES,
-    SHIPMENT_ROUTE_CHAIN_HOP_STATUSES,
-    SHIPMENT_ROUTE_CHAIN_MAX_HOPS,
 } = require('./shipment_lifecycle.constants');
 
 // Hex-id shape check used by route_chain hop validation. Mirrors
@@ -15,8 +13,10 @@ function isMongoIdString(value) {
     return typeof value === 'string' && MONGO_ID_RE.test(value);
 }
 
-const ROUTE_CHAIN_HOP_FIELDS = new Set(['index', 'account_id', 'status']);
-const ROUTE_CHAIN_FIELDS = new Set(['hops']);
+// Direct client-supplied `route_chain` and top-level `partner_id` are
+// rejected on create. Network routing is selected via `service_route_id`
+// and server-compiled into typed `route_chain.hops[]`. Both fields are
+// added to FORBIDDEN_CREATE_FIELDS below.
 
 // Projection vocabulary (current_status, current_holder_type) is shared with
 // the model. Lifecycle action endpoints (and their payload vocabulary —
@@ -52,6 +52,10 @@ const FORBIDDEN_CREATE_FIELDS = [
     'planned_account_id',
     'sender_contact_id',
     'recipient_contact_id',
+    // Network routing is server-compiled from `service_route_id`. Direct
+    // client supply of `route_chain` or top-level `partner_id` is rejected.
+    'route_chain',
+    'partner_id',
 ];
 const LEGACY_CREATE_FIELDS = ['logistics_account_id', 'branch_location_id', 'status'];
 const ASSIGNMENT_FIELDS = ['driver_user_id', 'assignment_type'];
@@ -224,82 +228,17 @@ const createShipmentValidation = [
     body('origin_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
     body('current_account_id').optional().isMongoId().withMessage(messageKeys.validation.accountIdInvalid),
 
-    // route_chain: bounded ordered chain of real Shanoo logistics accounts
-    // participating in account-backed routing. Optional at create time;
-    // when provided, must be a well-formed object with a hops array bounded
-    // by SHIPMENT_ROUTE_CHAIN_MAX_HOPS. v1 rule: hop.index === array
-    // position (ordered + contiguous from 0). At most one active hop.
-    body('route_chain')
-        .optional({ nullable: true })
-        .custom((value) => {
-            if (value === null) return true;
-            if (typeof value !== 'object' || Array.isArray(value)) {
-                throw new Error(messageKeys.validation.shipmentRouteChainInvalid);
-            }
-            const extras = Object.keys(value).filter((key) => !ROUTE_CHAIN_FIELDS.has(key));
-            if (extras.length > 0) {
-                throw new Error(messageKeys.validation.shipmentRouteChainInvalid);
-            }
-            // When route_chain is supplied, hops must be present AND be an
-            // array. {} / { hops: null } / { hops: <non-array> } are all
-            // rejected — callers that don't want any hops must send either
-            // route_chain: null or route_chain: { hops: [] }.
-            const hops = value.hops;
-            if (!Array.isArray(hops)) {
-                throw new Error(messageKeys.validation.shipmentRouteChainInvalid);
-            }
-            if (hops.length > SHIPMENT_ROUTE_CHAIN_MAX_HOPS) {
-                throw new Error(messageKeys.validation.shipmentRouteChainTooManyHops);
-            }
-            const seenIndexes = new Set();
-            let activeCount = 0;
-            for (let i = 0; i < hops.length; i += 1) {
-                const hop = hops[i];
-                if (!hop || typeof hop !== 'object' || Array.isArray(hop)) {
-                    throw new Error(messageKeys.validation.shipmentRouteChainInvalid);
-                }
-                const hopExtras = Object.keys(hop).filter((key) => !ROUTE_CHAIN_HOP_FIELDS.has(key));
-                if (hopExtras.length > 0) {
-                    throw new Error(messageKeys.validation.shipmentRouteChainInvalid);
-                }
-                if (typeof hop.index !== 'number' || !Number.isInteger(hop.index) || hop.index < 0) {
-                    throw new Error(messageKeys.validation.shipmentRouteChainHopIndexInvalid);
-                }
-                if (seenIndexes.has(hop.index)) {
-                    throw new Error(messageKeys.validation.shipmentRouteChainHopIndexInvalid);
-                }
-                seenIndexes.add(hop.index);
-                // v1 ordered + contiguous rule: hop.index must equal its
-                // array position. Catches both out-of-order and gapped
-                // indexes alongside the duplicate/non-negative-integer
-                // checks above.
-                if (hop.index !== i) {
-                    throw new Error(messageKeys.validation.shipmentRouteChainHopIndexInvalid);
-                }
-                if (!isMongoIdString(hop.account_id)) {
-                    throw new Error(messageKeys.validation.shipmentRouteChainHopAccountInvalid);
-                }
-                if (!SHIPMENT_ROUTE_CHAIN_HOP_STATUSES.includes(hop.status)) {
-                    throw new Error(messageKeys.validation.shipmentRouteChainStatusInvalid);
-                }
-                if (hop.status === 'active') activeCount += 1;
-                if (activeCount > 1) {
-                    throw new Error(messageKeys.validation.shipmentRouteChainActiveSingletonViolation);
-                }
-            }
-            return true;
-        }),
-
-    // partner_id: top-level local/off-platform partner reference. Grants
-    // NO account standing or current-control. Optional. Service-layer
-    // validates ownership and the linked-account/route_chain coexistence
-    // semantics.
-    body('partner_id')
+    // service_route_id: create-time selector for network routing. The
+    // server loads the active service route and compiles its template
+    // into typed `route_chain.hops[]`. Customer-network create requires
+    // it; logistics-network create may use it when handoff is needed.
+    // Private fulfillment does not accept it.
+    body('service_route_id')
         .optional({ nullable: true })
         .custom((value) => {
             if (value === null) return true;
             if (!isMongoIdString(value)) {
-                throw new Error(messageKeys.validation.shipmentRoutingPartnerInvalid);
+                throw new Error(messageKeys.validation.shipmentServiceRouteIdInvalid);
             }
             return true;
         }),

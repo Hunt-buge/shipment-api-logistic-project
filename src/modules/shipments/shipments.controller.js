@@ -93,6 +93,7 @@ function mapCreateErrors(error) {
     const mapping = {
         shipment_not_found: messageKeys.validation.shipmentNotFound,
         shipment_created_by_invalid: messageKeys.validation.shipmentCreatedByInvalid,
+        shipment_forbidden_field: messageKeys.validation.shipmentForbiddenField,
         shipment_sender_phone_invalid: messageKeys.validation.phoneNumberInvalid,
         shipment_recipient_phone_invalid: messageKeys.validation.phoneNumberInvalid,
         shipment_cod_amount_invalid: messageKeys.validation.shipmentCodAmountInvalid,
@@ -104,9 +105,18 @@ function mapCreateErrors(error) {
         shipment_routing_partner_not_found: messageKeys.validation.shipmentRoutingPartnerNotFound,
         shipment_routing_partner_inactive: messageKeys.validation.shipmentRoutingPartnerInactive,
         shipment_partner_route_chain_conflict: messageKeys.validation.shipmentPartnerRouteChainConflict,
-        // Customer + network requires explicit account-backed route_chain
-        // or local partner_id; there is no operator-default fallback.
+        // Customer + network requires service_route_id; the older
+        // "supply a route_chain OR partner_id" contract was removed.
         shipment_routing_required: messageKeys.validation.shipmentRoutingRequired,
+        // Service-route compile vocabulary used by `validateCreateRouting`.
+        shipment_service_route_required: messageKeys.validation.shipmentServiceRouteRequired,
+        shipment_service_route_not_found: messageKeys.validation.shipmentServiceRouteNotFound,
+        shipment_service_route_inactive: messageKeys.validation.shipmentServiceRouteInactive,
+        shipment_service_route_origin_city_mismatch: messageKeys.validation.shipmentServiceRouteOriginCityMismatch,
+        shipment_service_route_origin_location_mismatch: messageKeys.validation.shipmentServiceRouteOriginLocationMismatch,
+        shipment_service_route_cross_account: messageKeys.validation.shipmentServiceRouteCrossAccount,
+        shipment_service_route_unsupported_template: messageKeys.validation.shipmentServiceRouteUnsupportedTemplate,
+        shipment_service_route_forbidden_for_private: messageKeys.validation.shipmentServiceRouteForbiddenForPrivate,
         // Shipment-create derives `from_city_id` from the active
         // member's default location and rejects mismatches against an
         // explicit value. These mappings carry the location-named
@@ -146,8 +156,6 @@ function mapCreateErrors(error) {
         shipment_to_city_not_found: messageKeys.validation.shipmentToCityNotFound,
         shipment_to_city_not_city: messageKeys.validation.shipmentToCityNotCity,
         shipment_to_city_not_active: messageKeys.validation.shipmentToCityNotActive,
-        shipment_coverage_ship_from_not_allowed: messageKeys.validation.shipmentCoverageShipFromNotAllowed,
-        shipment_coverage_deliver_to_not_allowed: messageKeys.validation.shipmentCoverageDeliverToNotAllowed,
         shipment_fulfillment_type_invalid: messageKeys.validation.shipmentFulfillmentTypeInvalid,
         shipment_legacy_lifecycle_unsupported: messageKeys.validation.shipmentLegacyLifecycleUnsupported,
         shipment_logistics_fulfillment_type_must_be_network: messageKeys.validation.shipmentLogisticsFulfillmentTypeMustBeNetwork,

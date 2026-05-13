@@ -178,22 +178,6 @@ const operatorPartnerLinkValidation = [
         .withMessage(messageKeys.validation.partnerLinkedAccountInvalid),
 ];
 
-const customerShipmentCandidatesValidation = [
-    query('from_city_id')
-        .exists({ checkNull: true })
-        .withMessage(messageKeys.validation.partnerPayloadInvalid)
-        .bail()
-        .isMongoId()
-        .withMessage(messageKeys.validation.partnerPayloadInvalid),
-
-    query('to_city_id')
-        .exists({ checkNull: true })
-        .withMessage(messageKeys.validation.partnerPayloadInvalid)
-        .bail()
-        .isMongoId()
-        .withMessage(messageKeys.validation.partnerPayloadInvalid),
-];
-
 module.exports = {
     createPartnerValidation,
     listPartnersValidation,
@@ -201,5 +185,4 @@ module.exports = {
     partnerIdValidation,
     operatorPartnerLinkCandidatesValidation,
     operatorPartnerLinkValidation,
-    customerShipmentCandidatesValidation,
 };

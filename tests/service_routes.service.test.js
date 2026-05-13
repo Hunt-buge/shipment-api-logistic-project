@@ -27,14 +27,8 @@ jest.mock('../src/modules/user_roles/user_roles.repository', () => ({
     findUserRolesByUserId: jest.fn(),
 }));
 
-// Coverage-related repos must never be touched by service_routes. We mock
-// them to fail the test if any caller invokes them.
-jest.mock('../src/modules/account_coverage/account_coverage.repository', () => ({
-    findActiveByAccountIdsAndDestinations: jest.fn(),
-    findAll: jest.fn(),
-    upsertCoverage: jest.fn(),
-    deactivateMissingRows: jest.fn(),
-}));
+// account_coverage runtime module was removed; service_routes never
+// imported it. There is nothing to mock for the boundary check anymore.
 
 const serviceRoutesService = require('../src/modules/service_routes/service_routes.service');
 const serviceRoutesRepository = require('../src/modules/service_routes/service_routes.repository');
@@ -43,7 +37,6 @@ const destinationsRepository = require('../src/modules/destinations/destinations
 const accountsRepository = require('../src/modules/accounts/accounts.repository');
 const partnersRepository = require('../src/modules/partners/partners.repository');
 const userRolesRepository = require('../src/modules/user_roles/user_roles.repository');
-const accountCoverageRepository = require('../src/modules/account_coverage/account_coverage.repository');
 
 const OWNER_ACCOUNT = '507f1f77bcf86cd799430001';
 const OWNER_LOCATION = '507f1f77bcf86cd799430002';
@@ -571,11 +564,6 @@ describe('service_routes.service', () => {
             ).rejects.toThrow('service_route_template_too_long');
         });
 
-        it('does not call account_coverage repositories anywhere during create', async () => {
-            await serviceRoutesService.createRoute(basePayload(), { user_id: ADMIN_USER });
-            expect(accountCoverageRepository.findActiveByAccountIdsAndDestinations).not.toHaveBeenCalled();
-            expect(accountCoverageRepository.findAll).not.toHaveBeenCalled();
-        });
     });
 
     describe('listRoutesForAccount', () => {
@@ -798,7 +786,7 @@ describe('service_routes.service', () => {
             expect(options).toEqual([]);
         });
 
-        it('includes an off-platform partner hop and hydrates partner name', async () => {
+        it('filters out routes whose template includes a partner hop until typed partner runtime ships', async () => {
             locationsRepository.findAll.mockResolvedValueOnce([originLocation()]);
             serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([
                 {
@@ -813,13 +801,10 @@ describe('service_routes.service', () => {
                 from_city_id: FROM_CITY,
                 to_city_id: TO_CITY,
             });
-            expect(options).toHaveLength(1);
-            expect(options[0].hops[0]).toEqual(
-                expect.objectContaining({
-                    type: 'partner',
-                    partner: expect.objectContaining({ id: OFF_PLATFORM_PARTNER, name: 'Off-Platform Carrier' }),
-                })
-            );
+            expect(options).toEqual([]);
+            // Partner hop hydration must NOT run for filtered-out routes;
+            // the private partner name must not leak into availability.
+            expect(partnersRepository.findById).not.toHaveBeenCalled();
         });
 
         it('excludes a route whose stored partner hop is owned by a different account (drift defense)', async () => {
@@ -877,15 +862,5 @@ describe('service_routes.service', () => {
             expect(options).toEqual([]);
         });
 
-        it('never calls account_coverage repositories or partners.findCustomerShipmentCandidates', async () => {
-            locationsRepository.findAll.mockResolvedValueOnce([originLocation()]);
-            serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([activeAccountRoute()]);
-            await serviceRoutesService.listAvailability({
-                from_city_id: FROM_CITY,
-                to_city_id: TO_CITY,
-            });
-            expect(accountCoverageRepository.findActiveByAccountIdsAndDestinations).not.toHaveBeenCalled();
-            expect(accountCoverageRepository.findAll).not.toHaveBeenCalled();
-        });
     });
 });
