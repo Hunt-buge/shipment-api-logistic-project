@@ -223,6 +223,8 @@
         "partnerLinkTargetAccountNotFound": "validation.partner_link_target_account_not_found",
         "partnerLinkTargetAccountInactive": "validation.partner_link_target_account_inactive",
         "partnerLinkTargetAccountNotLogistics": "validation.partner_link_target_account_not_logistics",
+        "partnerRelinkForbidden": "validation.partner_relink_forbidden",
+        "partnerLinkServiceRouteConversionConflict": "validation.partner_link_service_route_conversion_conflict",
         "serviceRouteNotFound": "validation.service_route_not_found",
         "serviceRouteIdInvalid": "validation.service_route_id_invalid",
         "serviceRoutePayloadInvalid": "validation.service_route_payload_invalid",

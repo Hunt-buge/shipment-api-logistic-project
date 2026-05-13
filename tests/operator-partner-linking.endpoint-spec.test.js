@@ -272,4 +272,28 @@ describe('PATCH /operator/partners/:partnerId/link-account', () => {
         expect(res.status).toBe(400);
         expect(res.body.message_key).toBe('validation.partner_linked_account_not_logistics');
     });
+
+    it('returns 400 with partner_relink_forbidden when the partner is already linked to a different non-null account', async () => {
+        partnersService.setPartnerLinkedAccount.mockRejectedValue(
+            new Error('partner_relink_forbidden')
+        );
+        const app = buildApp();
+        const res = await request(app)
+            .patch(`/operator/partners/${PARTNER_ID}/link-account`)
+            .send({ linked_account_id: LINKED_ACCOUNT_ID });
+        expect(res.status).toBe(400);
+        expect(res.body.message_key).toBe('validation.partner_relink_forbidden');
+    });
+
+    it('returns 400 with partner_link_service_route_conversion_conflict when a service-route template would become invalid after conversion', async () => {
+        partnersService.setPartnerLinkedAccount.mockRejectedValue(
+            new Error('partner_link_service_route_conversion_conflict')
+        );
+        const app = buildApp();
+        const res = await request(app)
+            .patch(`/operator/partners/${PARTNER_ID}/link-account`)
+            .send({ linked_account_id: LINKED_ACCOUNT_ID });
+        expect(res.status).toBe(400);
+        expect(res.body.message_key).toBe('validation.partner_link_service_route_conversion_conflict');
+    });
 });

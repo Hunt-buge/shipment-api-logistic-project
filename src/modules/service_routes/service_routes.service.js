@@ -489,6 +489,150 @@ async function listAvailability({ from_city_id, to_city_id }) {
     return options;
 }
 
+// Converts every service-route template hop that references the given
+// `partner_id` from `{ type: 'partner', partner_id }` to
+// `{ type: 'account', account_id: linked_account_id }`. Scope:
+//
+//   - Only routes owned by the same account that owns the partner
+//     (origin_location.account_id === partner.account_id).
+//   - Only partner hops whose `partner_id` matches.
+//   - Other hop types are untouched. Hop `index`, hop order, route
+//     active state, route owner, origin location, and destination city
+//     are preserved. `partner_id` is removed from the converted hop.
+//
+// Atomicity: pre-validates every affected route's converted template
+// against the same template invariants that setup-time validation
+// enforces (no owner duplication, no duplicate account hop in the same
+// template). If any conversion would conflict, this throws
+// `partner_link_service_route_conversion_conflict` BEFORE any write so
+// the caller can leave the partner link untouched.
+//
+// Existing `route_chain.hops[]` on already-created shipments are never
+// touched — those are a compiled snapshot owned by the shipments
+// module and are out of scope here.
+async function convertServiceRouteTemplatesForPartnerLink({
+    partner_id,
+    partner_owner_account_id,
+    linked_account_id,
+} = {}) {
+    if (!partner_id || !partner_owner_account_id || !linked_account_id) {
+        throw new Error('partner_link_service_route_conversion_invalid_args');
+    }
+    const ownerLocations = await locationsRepository.findAll({
+        account_id: partner_owner_account_id,
+    });
+    if (ownerLocations.length === 0) {
+        return { converted: [] };
+    }
+    const originLocationIds = ownerLocations.map((loc) => loc._id);
+    const routes = await serviceRoutesRepository.findRoutesWithPartnerHop({
+        origin_location_ids: originLocationIds,
+        partner_id,
+    });
+    if (routes.length === 0) {
+        return { converted: [] };
+    }
+
+    const partnerIdStr = String(partner_id);
+    const ownerIdStr = String(partner_owner_account_id);
+    const linkedAccountIdStr = String(linked_account_id);
+
+    // Pre-validate every route's converted template before any
+    // persist call. Build the converted hop list and check for the
+    // two structural conflicts the partner-link contract names:
+    //   (a) converted account hop equals the route owner;
+    //   (b) converted account hop duplicates another account hop in
+    //       the same template.
+    // Any conflict throws BEFORE any persist call runs so the caller's
+    // partner_link write never lands on a partial mutation.
+    const pendingUpdates = [];
+    for (const route of routes) {
+        const sourceHops = Array.isArray(route.hops) ? route.hops : [];
+        const convertedHops = sourceHops.map((hop) => {
+            if (
+                hop
+                && hop.type === ROUTE_HOP_TYPE_PARTNER
+                && hop.partner_id
+                && String(hop.partner_id) === partnerIdStr
+            ) {
+                return {
+                    index: hop.index,
+                    type: ROUTE_HOP_TYPE_ACCOUNT,
+                    account_id: linked_account_id,
+                };
+            }
+            return cloneTemplateHopForConversion(hop);
+        });
+        assertConvertedTemplateInvariants({
+            converted_hops: convertedHops,
+            owner_account_id: ownerIdStr,
+            linked_account_id: linkedAccountIdStr,
+        });
+        pendingUpdates.push({ routeId: route._id, convertedHops });
+    }
+
+    // Apply updates. All routes have already been pre-validated;
+    // each persist call only normalizes the new hops through the
+    // shared emit helper so the persisted shape matches what
+    // `createRoute` and `updateRoute` write.
+    const converted = [];
+    for (const { routeId, convertedHops } of pendingUpdates) {
+        const updated = await serviceRoutesRepository.updateById(routeId, {
+            hops: normalizeTemplateHops(convertedHops),
+        });
+        converted.push(updated);
+    }
+    return { converted };
+}
+
+function cloneTemplateHopForConversion(hop) {
+    if (!hop) return hop;
+    const source = typeof hop.toObject === 'function' ? hop.toObject() : hop;
+    const out = { index: source.index, type: source.type };
+    if (source.type === ROUTE_HOP_TYPE_ACCOUNT) {
+        out.account_id = source.account_id;
+    } else if (source.type === ROUTE_HOP_TYPE_LOCATION) {
+        out.account_id = source.account_id;
+        out.location_id = source.location_id;
+    } else if (source.type === ROUTE_HOP_TYPE_PARTNER) {
+        out.partner_id = source.partner_id;
+    }
+    return out;
+}
+
+function assertConvertedTemplateInvariants({
+    converted_hops,
+    owner_account_id,
+    linked_account_id,
+}) {
+    const seenAccountIds = new Set();
+    for (const hop of converted_hops) {
+        if (!hop || hop.type !== ROUTE_HOP_TYPE_ACCOUNT) continue;
+        const accountIdStr = hop.account_id ? String(hop.account_id) : null;
+        if (!accountIdStr) continue;
+        if (accountIdStr === owner_account_id) {
+            throw new Error('partner_link_service_route_conversion_conflict');
+        }
+        if (seenAccountIds.has(accountIdStr)) {
+            throw new Error('partner_link_service_route_conversion_conflict');
+        }
+        seenAccountIds.add(accountIdStr);
+    }
+    // Defensive: the converted hop's account must equal the linked
+    // account being introduced. Any drift here means the caller built
+    // converted hops from stale state and the link must not proceed.
+    const hasConverted = converted_hops.some(
+        (hop) =>
+            hop
+            && hop.type === ROUTE_HOP_TYPE_ACCOUNT
+            && hop.account_id
+            && String(hop.account_id) === linked_account_id
+    );
+    if (!hasConverted) {
+        throw new Error('partner_link_service_route_conversion_conflict');
+    }
+}
+
 module.exports = {
     createRoute,
     listRoutesForAccount,
@@ -496,6 +640,7 @@ module.exports = {
     updateRoute,
     deactivateRoute,
     listAvailability,
+    convertServiceRouteTemplatesForPartnerLink,
     // exposed for focused tests / future internal callers
     assertRouteAuthority,
     validateRouteTemplate,

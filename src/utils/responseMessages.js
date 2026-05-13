@@ -110,6 +110,8 @@ const arMessages = {
     'validation.service_route_template_hop_partner_inactive': 'شريك محطة القالب غير مفعّل أو محذوف',
     'validation.service_route_template_hop_partner_account_mismatch': 'الشريك لا يخص الحساب المالك للمسار',
     'validation.service_route_template_hop_partner_linked_forbidden': 'الشريك المرتبط بحساب لوجستي يجب أن يظهر كمحطة حساب وليس كمحطة شريك',
+    'validation.partner_relink_forbidden': 'الشريك مرتبط بالفعل بحساب؛ قم بإلغاء الربط قبل ربطه بحساب آخر',
+    'validation.partner_link_service_route_conversion_conflict': 'الربط سيؤدي إلى تعارض في قالب مسار الخدمة (الحساب المراد ربطه موجود مسبقاً كمالك للمسار أو كمحطة حساب أخرى في نفس القالب)',
     'validation.service_route_from_city_id_required': 'مدينة الانطلاق مطلوبة',
     'validation.service_route_to_city_id_required': 'مدينة الوجهة مطلوبة',
     'validation.shipment_service_route_required': 'يجب اختيار مسار خدمة (service_route_id) للشحنات التي تستخدم الشبكة',
@@ -484,6 +486,8 @@ function mapReadableMessage(key, locale) {
         'validation.partner_link_target_account_not_found': 'Target account was not found',
         'validation.partner_link_target_account_inactive': 'Target account is inactive',
         'validation.partner_link_target_account_not_logistics': 'Target account must be a logistics account',
+        'validation.partner_relink_forbidden': 'Partner is already linked to an account; unlink before linking to a different account',
+        'validation.partner_link_service_route_conversion_conflict': 'Linking would create a conflicting service-route template (the linked account already appears as the route owner or as another account hop on the same template)',
 
         'success.partner_created': 'Partner created successfully',
         'success.partners_fetched': 'Partners fetched successfully',

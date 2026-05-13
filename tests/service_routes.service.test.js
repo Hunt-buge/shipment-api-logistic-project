@@ -3,6 +3,7 @@ jest.mock('../src/modules/service_routes/service_routes.repository', () => ({
     findById: jest.fn(),
     findByOriginLocations: jest.fn(),
     findByOriginLocation: jest.fn(),
+    findRoutesWithPartnerHop: jest.fn(),
     updateById: jest.fn(),
 }));
 
@@ -907,6 +908,281 @@ describe('service_routes.service', () => {
                     location: expect.objectContaining({ id: TARGET_LOCATION }),
                 }),
             ]);
+        });
+    });
+
+    // Partner-link template conversion. When a partner is linked to a
+    // logistics account, matching `partner` template hops on routes
+    // owned by the partner's account are rewritten to `account` hops.
+    // The helper pre-validates every affected route before any persist
+    // call runs so a conversion conflict leaves all templates and the
+    // partner link untouched.
+    describe('convertServiceRouteTemplatesForPartnerLink', () => {
+        const PARTNER_ID = '507f1f77bcf86cd799430030';
+        const PARTNER_OWNER_ACCOUNT = '507f1f77bcf86cd799430031';
+        const LINKED_ACCOUNT = '507f1f77bcf86cd799430032';
+        const OTHER_ACCOUNT_HOP = '507f1f77bcf86cd799430033';
+        const ORIGIN_LOC_A = '507f1f77bcf86cd799430034';
+        const ORIGIN_LOC_B = '507f1f77bcf86cd799430035';
+        const ROUTE_ACTIVE = '507f1f77bcf86cd799430036';
+        const ROUTE_INACTIVE = '507f1f77bcf86cd799430037';
+        const ROUTE_NO_MATCH = '507f1f77bcf86cd799430038';
+        const ROUTE_DEST_CITY = '507f1f77bcf86cd799430039';
+
+        beforeEach(() => {
+            // Default: the partner-owner account has two origin
+            // locations. Tests opt into specific routes per the helper
+            // contract.
+            locationsRepository.findAll.mockImplementation(async (filter) => {
+                if (filter && String(filter.account_id) === PARTNER_OWNER_ACCOUNT) {
+                    return [
+                        { _id: ORIGIN_LOC_A, account_id: PARTNER_OWNER_ACCOUNT },
+                        { _id: ORIGIN_LOC_B, account_id: PARTNER_OWNER_ACCOUNT },
+                    ];
+                }
+                return [];
+            });
+        });
+
+        it('rewrites a matching partner hop to an account hop and persists the converted template (active route)', async () => {
+            serviceRoutesRepository.findRoutesWithPartnerHop.mockResolvedValueOnce([
+                {
+                    _id: ROUTE_ACTIVE,
+                    origin_location_id: ORIGIN_LOC_A,
+                    destination_city_id: ROUTE_DEST_CITY,
+                    is_active: true,
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID },
+                    ],
+                },
+            ]);
+            serviceRoutesRepository.updateById.mockImplementation(async (id, update) => ({
+                _id: id,
+                ...update,
+            }));
+
+            const result = await serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({
+                partner_id: PARTNER_ID,
+                partner_owner_account_id: PARTNER_OWNER_ACCOUNT,
+                linked_account_id: LINKED_ACCOUNT,
+            });
+
+            // Repo finder receives every owner-account origin location id.
+            expect(serviceRoutesRepository.findRoutesWithPartnerHop)
+                .toHaveBeenCalledWith({
+                    origin_location_ids: [ORIGIN_LOC_A, ORIGIN_LOC_B],
+                    partner_id: PARTNER_ID,
+                });
+            // The route's matching partner hop is rewritten as an
+            // account hop with index preserved and partner_id removed.
+            expect(serviceRoutesRepository.updateById).toHaveBeenCalledTimes(1);
+            const [updatedId, updatedPayload] = serviceRoutesRepository.updateById.mock.calls[0];
+            expect(String(updatedId)).toBe(ROUTE_ACTIVE);
+            expect(updatedPayload.hops).toEqual([
+                { index: 0, type: 'account', account_id: LINKED_ACCOUNT },
+            ]);
+            expect(result.converted).toHaveLength(1);
+        });
+
+        it('converts inactive routes alongside active ones (route active state is preserved by the persist call)', async () => {
+            serviceRoutesRepository.findRoutesWithPartnerHop.mockResolvedValueOnce([
+                {
+                    _id: ROUTE_ACTIVE,
+                    origin_location_id: ORIGIN_LOC_A,
+                    destination_city_id: ROUTE_DEST_CITY,
+                    is_active: true,
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID },
+                    ],
+                },
+                {
+                    _id: ROUTE_INACTIVE,
+                    origin_location_id: ORIGIN_LOC_B,
+                    destination_city_id: ROUTE_DEST_CITY,
+                    is_active: false,
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID },
+                    ],
+                },
+            ]);
+            serviceRoutesRepository.updateById.mockImplementation(async (id, update) => ({
+                _id: id,
+                ...update,
+            }));
+
+            const result = await serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({
+                partner_id: PARTNER_ID,
+                partner_owner_account_id: PARTNER_OWNER_ACCOUNT,
+                linked_account_id: LINKED_ACCOUNT,
+            });
+
+            expect(serviceRoutesRepository.updateById).toHaveBeenCalledTimes(2);
+            // The persist call only ships `hops`; `is_active` is never
+            // mentioned and therefore not modified by updateById.
+            const updateCalls = serviceRoutesRepository.updateById.mock.calls;
+            for (const [, update] of updateCalls) {
+                expect(Object.keys(update)).toEqual(['hops']);
+            }
+            expect(result.converted).toHaveLength(2);
+        });
+
+        it('preserves hop index and order; unrelated hops in the same template stay untouched', async () => {
+            serviceRoutesRepository.findRoutesWithPartnerHop.mockResolvedValueOnce([
+                {
+                    _id: ROUTE_ACTIVE,
+                    origin_location_id: ORIGIN_LOC_A,
+                    destination_city_id: ROUTE_DEST_CITY,
+                    is_active: true,
+                    hops: [
+                        { index: 0, type: 'account', account_id: OTHER_ACCOUNT_HOP },
+                        { index: 1, type: 'partner', partner_id: PARTNER_ID },
+                    ],
+                },
+            ]);
+            serviceRoutesRepository.updateById.mockImplementation(async (id, update) => ({
+                _id: id,
+                ...update,
+            }));
+
+            await serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({
+                partner_id: PARTNER_ID,
+                partner_owner_account_id: PARTNER_OWNER_ACCOUNT,
+                linked_account_id: LINKED_ACCOUNT,
+            });
+
+            const [, updatedPayload] = serviceRoutesRepository.updateById.mock.calls[0];
+            expect(updatedPayload.hops).toEqual([
+                { index: 0, type: 'account', account_id: OTHER_ACCOUNT_HOP },
+                { index: 1, type: 'account', account_id: LINKED_ACCOUNT },
+            ]);
+        });
+
+        it('skips routes that the repo finder does not return (no matching partner hop on the route)', async () => {
+            // Repo finder narrows to routes that contain a matching
+            // partner hop. When no such route exists, the helper is a
+            // no-op — no persist call.
+            serviceRoutesRepository.findRoutesWithPartnerHop.mockResolvedValueOnce([]);
+
+            const result = await serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({
+                partner_id: PARTNER_ID,
+                partner_owner_account_id: PARTNER_OWNER_ACCOUNT,
+                linked_account_id: LINKED_ACCOUNT,
+            });
+
+            expect(serviceRoutesRepository.updateById).not.toHaveBeenCalled();
+            expect(result.converted).toEqual([]);
+        });
+
+        it('rejects with partner_link_service_route_conversion_conflict when the converted account hop equals the route owner (owner duplication)', async () => {
+            // Linked account == partner owner. The converted hop would
+            // duplicate the route owner inside the template, which the
+            // template invariant forbids. The helper throws BEFORE any
+            // persist call lands.
+            serviceRoutesRepository.findRoutesWithPartnerHop.mockResolvedValueOnce([
+                {
+                    _id: ROUTE_ACTIVE,
+                    origin_location_id: ORIGIN_LOC_A,
+                    destination_city_id: ROUTE_DEST_CITY,
+                    is_active: true,
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID },
+                    ],
+                },
+            ]);
+
+            await expect(
+                serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({
+                    partner_id: PARTNER_ID,
+                    partner_owner_account_id: PARTNER_OWNER_ACCOUNT,
+                    linked_account_id: PARTNER_OWNER_ACCOUNT,
+                })
+            ).rejects.toThrow('partner_link_service_route_conversion_conflict');
+            expect(serviceRoutesRepository.updateById).not.toHaveBeenCalled();
+        });
+
+        it('rejects with partner_link_service_route_conversion_conflict when the converted account hop duplicates another account hop on the same template', async () => {
+            // Existing account hop already names the to-be-linked
+            // account. After conversion the same account_id would appear
+            // twice on the template.
+            serviceRoutesRepository.findRoutesWithPartnerHop.mockResolvedValueOnce([
+                {
+                    _id: ROUTE_ACTIVE,
+                    origin_location_id: ORIGIN_LOC_A,
+                    destination_city_id: ROUTE_DEST_CITY,
+                    is_active: true,
+                    hops: [
+                        { index: 0, type: 'account', account_id: LINKED_ACCOUNT },
+                        { index: 1, type: 'partner', partner_id: PARTNER_ID },
+                    ],
+                },
+            ]);
+
+            await expect(
+                serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({
+                    partner_id: PARTNER_ID,
+                    partner_owner_account_id: PARTNER_OWNER_ACCOUNT,
+                    linked_account_id: LINKED_ACCOUNT,
+                })
+            ).rejects.toThrow('partner_link_service_route_conversion_conflict');
+            expect(serviceRoutesRepository.updateById).not.toHaveBeenCalled();
+        });
+
+        it('fails before any persist call when ONE of multiple routes would conflict (atomic pre-validation)', async () => {
+            // Two affected routes. The first is fine; the second would
+            // duplicate the route owner after conversion. The whole
+            // batch rejects with zero persist calls.
+            serviceRoutesRepository.findRoutesWithPartnerHop.mockResolvedValueOnce([
+                {
+                    _id: ROUTE_ACTIVE,
+                    origin_location_id: ORIGIN_LOC_A,
+                    destination_city_id: ROUTE_DEST_CITY,
+                    is_active: true,
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID },
+                    ],
+                },
+                {
+                    _id: ROUTE_NO_MATCH,
+                    origin_location_id: ORIGIN_LOC_B,
+                    destination_city_id: ROUTE_DEST_CITY,
+                    is_active: true,
+                    // After conversion, the partner hop becomes
+                    // `account_id: PARTNER_OWNER_ACCOUNT` (the route
+                    // owner) → duplicate.
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID },
+                    ],
+                },
+            ]);
+
+            await expect(
+                serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({
+                    partner_id: PARTNER_ID,
+                    partner_owner_account_id: PARTNER_OWNER_ACCOUNT,
+                    linked_account_id: PARTNER_OWNER_ACCOUNT,
+                })
+            ).rejects.toThrow('partner_link_service_route_conversion_conflict');
+            expect(serviceRoutesRepository.updateById).not.toHaveBeenCalled();
+        });
+
+        it('returns empty conversion list when the partner-owner account has no origin locations', async () => {
+            locationsRepository.findAll.mockResolvedValueOnce([]);
+
+            const result = await serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({
+                partner_id: PARTNER_ID,
+                partner_owner_account_id: PARTNER_OWNER_ACCOUNT,
+                linked_account_id: LINKED_ACCOUNT,
+            });
+
+            expect(serviceRoutesRepository.findRoutesWithPartnerHop).not.toHaveBeenCalled();
+            expect(serviceRoutesRepository.updateById).not.toHaveBeenCalled();
+            expect(result.converted).toEqual([]);
+        });
+
+        it('rejects with partner_link_service_route_conversion_invalid_args when required args are missing', async () => {
+            await expect(
+                serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({})
+            ).rejects.toThrow('partner_link_service_route_conversion_invalid_args');
         });
     });
 });

@@ -25,10 +25,15 @@ jest.mock('../src/modules/user_roles/user_roles.repository', () => ({
     findActiveAdminRolesForAccount: jest.fn(),
 }));
 
+jest.mock('../src/modules/service_routes/service_routes.service', () => ({
+    convertServiceRouteTemplatesForPartnerLink: jest.fn().mockResolvedValue({ converted: [] }),
+}));
+
 const partnersService = require('../src/modules/partners/partners.service');
 const partnersRepository = require('../src/modules/partners/partners.repository');
 const accountsRepository = require('../src/modules/accounts/accounts.repository');
 const userRolesRepository = require('../src/modules/user_roles/user_roles.repository');
+const serviceRoutesService = require('../src/modules/service_routes/service_routes.service');
 
 const TARGET_ACCOUNT_ID = '507f1f77bcf86cd799439010';
 const PARTNER_ID = '507f1f77bcf86cd799439020';
@@ -356,48 +361,78 @@ describe('partnersService.setPartnerLinkedAccount', () => {
         expect(result.linked_account_id).toBe(LINKED_ACCOUNT_ID);
     });
 
-    // Already-linked relink coverage: a partner that already has
-    // linked_account_id set must be relinkable to a different valid
-    // active logistics account. Only linked_account_id changes; the
-    // mutation goes through the dedicated repo helper that touches that
-    // field exclusively.
-    it('relinks an already-linked partner to a different valid active logistics account (only linked_account_id changes)', async () => {
+    // Re-link to a different account is rejected: once partner P has
+    // been linked to account A, the service-route templates that
+    // referenced P were rewritten to `{ type: 'account', account_id: A }`
+    // hops with no surviving provenance back to P. Re-pointing those
+    // hops at a different account B would require guessing which
+    // existing account hops "came from" P, so the operation rejects
+    // before any partner-link or template mutation runs.
+    it('rejects a relink that targets a different non-null account with partner_relink_forbidden (no partner write, no template conversion)', async () => {
         const PREVIOUSLY_LINKED_ACCOUNT_ID = '507f1f77bcf86cd7994390a1';
         const NEW_LINKED_ACCOUNT_ID = '507f1f77bcf86cd7994390a2';
 
         partnersRepository.findById.mockResolvedValue(
             buildPartner({ linked_account_id: PREVIOUSLY_LINKED_ACCOUNT_ID })
         );
+
+        await expect(
+            partnersService.setPartnerLinkedAccount({
+                partnerId: PARTNER_ID,
+                linkedAccountId: NEW_LINKED_ACCOUNT_ID,
+            })
+        ).rejects.toThrow('partner_relink_forbidden');
+
+        // Reject before any external state mutation: no target-account
+        // lookup, no template conversion, no partner-link write.
+        expect(accountsRepository.findById).not.toHaveBeenCalled();
+        expect(serviceRoutesService.convertServiceRouteTemplatesForPartnerLink).not.toHaveBeenCalled();
+        expect(partnersRepository.updateLinkedAccountById).not.toHaveBeenCalled();
+        expect(partnersRepository.updateById).not.toHaveBeenCalled();
+    });
+
+    // Same-value re-link is idempotent: the partner is already linked
+    // to the requested account, so the conversion helper finds zero
+    // matching partner hops left to convert and the partner-link write
+    // is a no-op overwrite. No `partner_relink_forbidden` reject.
+    it('accepts a same-value relink as an idempotent no-op (conversion helper is invoked but finds zero matching hops)', async () => {
+        partnersRepository.findById.mockResolvedValue(
+            buildPartner({ linked_account_id: LINKED_ACCOUNT_ID })
+        );
         accountsRepository.findById.mockResolvedValue({
-            _id: NEW_LINKED_ACCOUNT_ID,
+            _id: LINKED_ACCOUNT_ID,
             account_type: 'logistics',
             is_active: true,
         });
         partnersRepository.updateLinkedAccountById.mockResolvedValue(
-            buildPartner({ linked_account_id: NEW_LINKED_ACCOUNT_ID })
+            buildPartner({ linked_account_id: LINKED_ACCOUNT_ID })
         );
 
         const result = await partnersService.setPartnerLinkedAccount({
             partnerId: PARTNER_ID,
-            linkedAccountId: NEW_LINKED_ACCOUNT_ID,
+            linkedAccountId: LINKED_ACCOUNT_ID,
         });
 
-        expect(accountsRepository.findById).toHaveBeenCalledWith(NEW_LINKED_ACCOUNT_ID);
-        // The dedicated link-only helper is the only repo write call.
-        // No other partner field is mutated.
+        expect(serviceRoutesService.convertServiceRouteTemplatesForPartnerLink)
+            .toHaveBeenCalledWith({
+                partner_id: PARTNER_ID,
+                partner_owner_account_id: OWNER_ACCOUNT_OTHER,
+                linked_account_id: LINKED_ACCOUNT_ID,
+            });
         expect(partnersRepository.updateLinkedAccountById).toHaveBeenCalledTimes(1);
         expect(partnersRepository.updateLinkedAccountById).toHaveBeenCalledWith(
             PARTNER_ID,
-            NEW_LINKED_ACCOUNT_ID
+            LINKED_ACCOUNT_ID
         );
-        expect(partnersRepository.updateById).not.toHaveBeenCalled();
-        expect(result.linked_account_id).toBe(NEW_LINKED_ACCOUNT_ID);
+        expect(result.linked_account_id).toBe(LINKED_ACCOUNT_ID);
     });
 
     // Already-linked clear coverage: passing null on a partner that
     // already has linked_account_id set MUST clear the link and only the
-    // link. No account-existence check runs in this path.
-    it('clears an already-linked partner with null (only linked_account_id changes; no account lookup)', async () => {
+    // link. No account-existence check runs in this path, and service-
+    // route templates are NEVER reverse-converted from `account` hops
+    // back to `partner` hops.
+    it('clears an already-linked partner with null (only linked_account_id changes; no account lookup; no template reverse-conversion)', async () => {
         const PREVIOUSLY_LINKED_ACCOUNT_ID = '507f1f77bcf86cd7994390a1';
 
         partnersRepository.findById.mockResolvedValue(
@@ -415,9 +450,153 @@ describe('partnersService.setPartnerLinkedAccount', () => {
         // Clearing does NOT validate the previous account; we go straight
         // to the link-only repo write.
         expect(accountsRepository.findById).not.toHaveBeenCalled();
+        // Service-route templates are NOT touched on unlink — converted
+        // account hops are sticky.
+        expect(serviceRoutesService.convertServiceRouteTemplatesForPartnerLink).not.toHaveBeenCalled();
         expect(partnersRepository.updateLinkedAccountById).toHaveBeenCalledTimes(1);
         expect(partnersRepository.updateLinkedAccountById).toHaveBeenCalledWith(PARTNER_ID, null);
         expect(partnersRepository.updateById).not.toHaveBeenCalled();
         expect(result.linked_account_id).toBeNull();
+    });
+});
+
+// First-link service-route template conversion. When a partner is
+// linked to a logistics account, matching service-route template hops
+// owned by the partner's account convert from typed `partner` hops to
+// typed `account` hops via the route-routes service. The partner-link
+// flow invokes the conversion helper atomically BEFORE the partner
+// record's link-only repo write so a conversion conflict leaves both
+// the partner and the route templates untouched.
+describe('partnersService.setPartnerLinkedAccount — service-route template conversion', () => {
+    it('invokes the service-routes conversion helper with the partner + owner + linked account ids when first-linking', async () => {
+        partnersRepository.findById.mockResolvedValue(buildPartner());
+        accountsRepository.findById.mockResolvedValue({
+            _id: LINKED_ACCOUNT_ID,
+            account_type: 'logistics',
+            is_active: true,
+        });
+        partnersRepository.updateLinkedAccountById.mockResolvedValue(
+            buildPartner({ linked_account_id: LINKED_ACCOUNT_ID })
+        );
+        serviceRoutesService.convertServiceRouteTemplatesForPartnerLink.mockResolvedValue({
+            converted: [{ _id: 'route_1' }, { _id: 'route_2' }],
+        });
+
+        const result = await partnersService.setPartnerLinkedAccount({
+            partnerId: PARTNER_ID,
+            linkedAccountId: LINKED_ACCOUNT_ID,
+        });
+
+        expect(serviceRoutesService.convertServiceRouteTemplatesForPartnerLink)
+            .toHaveBeenCalledTimes(1);
+        expect(serviceRoutesService.convertServiceRouteTemplatesForPartnerLink)
+            .toHaveBeenCalledWith({
+                partner_id: PARTNER_ID,
+                partner_owner_account_id: OWNER_ACCOUNT_OTHER,
+                linked_account_id: LINKED_ACCOUNT_ID,
+            });
+        expect(partnersRepository.updateLinkedAccountById)
+            .toHaveBeenCalledWith(PARTNER_ID, LINKED_ACCOUNT_ID);
+        expect(result.linked_account_id).toBe(LINKED_ACCOUNT_ID);
+    });
+
+    it('conversion-conflict thrown by the helper aborts the partner-link write (no partner mutation)', async () => {
+        partnersRepository.findById.mockResolvedValue(buildPartner());
+        accountsRepository.findById.mockResolvedValue({
+            _id: LINKED_ACCOUNT_ID,
+            account_type: 'logistics',
+            is_active: true,
+        });
+        serviceRoutesService.convertServiceRouteTemplatesForPartnerLink.mockRejectedValue(
+            new Error('partner_link_service_route_conversion_conflict')
+        );
+
+        await expect(
+            partnersService.setPartnerLinkedAccount({
+                partnerId: PARTNER_ID,
+                linkedAccountId: LINKED_ACCOUNT_ID,
+            })
+        ).rejects.toThrow('partner_link_service_route_conversion_conflict');
+
+        // Partner-link write must NOT run when the conversion helper
+        // throws — the contract is "fail before any partner-link
+        // mutation lands."
+        expect(partnersRepository.updateLinkedAccountById).not.toHaveBeenCalled();
+    });
+
+    it('conversion runs BEFORE the partner-link write (call order is helper → updateLinkedAccountById)', async () => {
+        const callOrder = [];
+        partnersRepository.findById.mockResolvedValue(buildPartner());
+        accountsRepository.findById.mockResolvedValue({
+            _id: LINKED_ACCOUNT_ID,
+            account_type: 'logistics',
+            is_active: true,
+        });
+        serviceRoutesService.convertServiceRouteTemplatesForPartnerLink.mockImplementation(async () => {
+            callOrder.push('convertServiceRouteTemplatesForPartnerLink');
+            return { converted: [] };
+        });
+        partnersRepository.updateLinkedAccountById.mockImplementation(async () => {
+            callOrder.push('updateLinkedAccountById');
+            return buildPartner({ linked_account_id: LINKED_ACCOUNT_ID });
+        });
+
+        await partnersService.setPartnerLinkedAccount({
+            partnerId: PARTNER_ID,
+            linkedAccountId: LINKED_ACCOUNT_ID,
+        });
+
+        expect(callOrder).toEqual([
+            'convertServiceRouteTemplatesForPartnerLink',
+            'updateLinkedAccountById',
+        ]);
+    });
+
+    it('unlink (linkedAccountId=null) does not invoke the service-route conversion helper', async () => {
+        partnersRepository.findById.mockResolvedValue(
+            buildPartner({ linked_account_id: LINKED_ACCOUNT_ID })
+        );
+        partnersRepository.updateLinkedAccountById.mockResolvedValue(
+            buildPartner({ linked_account_id: null })
+        );
+
+        await partnersService.setPartnerLinkedAccount({
+            partnerId: PARTNER_ID,
+            linkedAccountId: null,
+        });
+
+        expect(serviceRoutesService.convertServiceRouteTemplatesForPartnerLink)
+            .not.toHaveBeenCalled();
+    });
+
+    it('partner not found rejects before any conversion runs', async () => {
+        partnersRepository.findById.mockResolvedValue(null);
+
+        await expect(
+            partnersService.setPartnerLinkedAccount({
+                partnerId: PARTNER_ID,
+                linkedAccountId: LINKED_ACCOUNT_ID,
+            })
+        ).rejects.toThrow('partner_not_found');
+
+        expect(serviceRoutesService.convertServiceRouteTemplatesForPartnerLink)
+            .not.toHaveBeenCalled();
+        expect(partnersRepository.updateLinkedAccountById).not.toHaveBeenCalled();
+    });
+
+    it('target-account validation failure rejects before any conversion runs', async () => {
+        partnersRepository.findById.mockResolvedValue(buildPartner());
+        accountsRepository.findById.mockResolvedValue(null);
+
+        await expect(
+            partnersService.setPartnerLinkedAccount({
+                partnerId: PARTNER_ID,
+                linkedAccountId: LINKED_ACCOUNT_ID,
+            })
+        ).rejects.toThrow('partner_linked_account_invalid');
+
+        expect(serviceRoutesService.convertServiceRouteTemplatesForPartnerLink)
+            .not.toHaveBeenCalled();
+        expect(partnersRepository.updateLinkedAccountById).not.toHaveBeenCalled();
     });
 });

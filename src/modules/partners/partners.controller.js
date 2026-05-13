@@ -15,6 +15,8 @@ const ERROR_MESSAGE_KEY_MAP = {
     partner_link_target_account_not_found: messageKeys.validation.partnerLinkTargetAccountNotFound,
     partner_link_target_account_inactive: messageKeys.validation.partnerLinkTargetAccountInactive,
     partner_link_target_account_not_logistics: messageKeys.validation.partnerLinkTargetAccountNotLogistics,
+    partner_relink_forbidden: messageKeys.validation.partnerRelinkForbidden,
+    partner_link_service_route_conversion_conflict: messageKeys.validation.partnerLinkServiceRouteConversionConflict,
 };
 
 function resolveErrorStatus(error) {

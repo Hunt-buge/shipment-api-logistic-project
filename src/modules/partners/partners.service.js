@@ -1,6 +1,7 @@
 const partnersRepository = require('./partners.repository');
 const accountsRepository = require('../accounts/accounts.repository');
 const userRolesRepository = require('../user_roles/user_roles.repository');
+const serviceRoutesService = require('../service_routes/service_routes.service');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
 
 // Normalizes the input through normalizePhoneNumber and validates the result.
@@ -395,8 +396,32 @@ async function setPartnerLinkedAccount({ partnerId, linkedAccountId } = {}) {
         throw new Error('partner_not_found');
     }
 
+    // Unlink: clear the partner link and leave service-route templates
+    // untouched. Account hops produced by an earlier link are not
+    // reverse-converted (no template provenance survives once the link
+    // has flipped the hop type).
     if (linkedAccountId === null) {
         return await partnersRepository.updateLinkedAccountById(partner._id, null);
+    }
+
+    const existingLinkedAccountId = partner.linked_account_id
+        ? String(partner.linked_account_id)
+        : null;
+    const requestedLinkedAccountId = String(linkedAccountId);
+
+    // Re-link to a different account is rejected. Once partner P has
+    // been linked to account A, any service-route template hops that
+    // referenced P are stored as `{ type: 'account', account_id: A }`
+    // with no surviving provenance back to P, so re-pointing those
+    // hops at a different account B would require guessing which
+    // existing account hops "came from" P. Refuse rather than guess.
+    // Operators must unlink first if the intent really is to drop the
+    // link; switching the target account is not a supported operation.
+    if (
+        existingLinkedAccountId
+        && existingLinkedAccountId !== requestedLinkedAccountId
+    ) {
+        throw new Error('partner_relink_forbidden');
     }
 
     const account = await accountsRepository.findById(linkedAccountId);
@@ -409,6 +434,26 @@ async function setPartnerLinkedAccount({ partnerId, linkedAccountId } = {}) {
     if (String(account.account_type) !== 'logistics') {
         throw new Error('partner_linked_account_not_logistics');
     }
+
+    // Convert matching service-route template hops from `partner` hops
+    // to `account` hops BEFORE updating the partner link so a conversion
+    // conflict (owner duplication, duplicate account hop in the same
+    // template) leaves both the partner record and the route templates
+    // untouched. The conversion helper pre-validates every affected
+    // route's resulting template and throws
+    // `partner_link_service_route_conversion_conflict` before any
+    // persist call runs.
+    //
+    // Idempotency on same-value relink: when the partner is already
+    // linked to the same account, the template's matching partner hops
+    // have already been converted to account hops and the helper finds
+    // zero matching partner hops left. The conversion call is a no-op
+    // and the link write below is also a no-op.
+    await serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({
+        partner_id: partner._id,
+        partner_owner_account_id: partner.account_id,
+        linked_account_id: linkedAccountId,
+    });
 
     return await partnersRepository.updateLinkedAccountById(partner._id, linkedAccountId);
 }
