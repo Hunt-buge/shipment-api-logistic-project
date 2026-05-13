@@ -33,6 +33,13 @@ This is a local clean cut. We do not preserve old coverage-based routing behavio
 - `location` hop requires `account_id + location_id`; service validates the location belongs to that account.
 - `partner` hop requires `partner_id`; partner must be off-platform/unlinked.
 - Linked partners compile to `account` hops, not `partner` hops.
+- When an off-platform partner becomes linked to a logistics account, service
+  route templates that reference that partner are converted in place from
+  `partner` hops to `account` hops.
+- Partner-link conversion updates service route templates only. Already-created
+  shipments keep their compiled route snapshot and continue on the old route.
+- Clearing a partner link does not convert `account` hops back to `partner`
+  hops.
 - Customer choosing a route owned by logistics account A always starts with A as the first account hop/custodian.
 - Logistics account A using its own service route does not duplicate A as a hop; A is already the origin/current controller, so only downstream template hops compile.
 - Logistics-origin use of another account's service route is not allowed in v1.
@@ -70,6 +77,27 @@ Implement these API changes as one coherent core cut, not as independently shipp
   - route owner account is not duplicated inside the template.
 - Availability endpoint derives options from active origin locations + active service routes only.
 - Availability must not read `account_coverage` or customer partner directories.
+
+### Partner Linking And Service Routes
+
+- Operator partner linking is allowed to mutate service route templates in one
+  targeted case only: when partner P is linked to logistics account A, every
+  service route template hop owned by P's owner account with
+  `{ type: "partner", partner_id: P }` becomes
+  `{ type: "account", account_id: A }`.
+- The conversion preserves hop `index`, route active/inactive state, route
+  owner, origin location, destination city, and all other hops.
+- The conversion removes `partner_id` from the converted hop.
+- The conversion must not touch already-created shipments. Shipment
+  `route_chain.hops[]` is a compiled snapshot.
+- The conversion must not run when a link is cleared. Unlinking is not a
+  lossy reverse-migration from account hop back to partner hop.
+- The link operation must fail instead of partially converting if any affected
+  route would become invalid, including a duplicate route-owner account hop or
+  a duplicate account hop in the same template.
+- Tests must prove the conversion is targeted: unrelated routes, unrelated
+  partners, already-account hops, route ordering, and route active state remain
+  unchanged.
 
 ### Typed Route Plan Rules
 
@@ -318,6 +346,71 @@ Commit boundary:
 
 - Safe as an additive local commit. Do not merge as the final product cut while
   old coverage/candidate flows are still the shipment-create source.
+
+### Slice 1A — API Partner Linking Converts Service Route Templates
+
+Goal:
+
+- Keep service route templates canonical when an off-platform partner becomes
+  linked to an on-platform logistics account.
+
+Files / modules:
+
+- `src/modules/partners/partners.service.js`
+- `src/modules/partners/partners.repository.js` if needed for existing link
+  flow wiring.
+- `src/modules/service_routes/service_routes.repository.js`
+- `src/modules/service_routes/service_routes.service.js`
+- Operator partner-linking tests.
+- Service-routes tests for the targeted conversion behavior.
+
+Required behavior:
+
+- In the operator partner-link flow, after validating the target linked account
+  is an active logistics account, convert affected service route template hops:
+  - from `{ type: "partner", partner_id: P }`;
+  - to `{ type: "account", account_id: A }`.
+- Only convert service routes owned by the same account that owns partner P.
+- Only convert hops whose type is `partner` and whose `partner_id` is P.
+- Preserve hop `index`, route active/inactive state, route owner, origin
+  location, destination city, and all unrelated hops.
+- Remove `partner_id` from converted hops.
+- Do not mutate existing shipment route chains.
+- Do not convert account hops back to partner hops when a partner link is
+  cleared.
+
+Failure behavior:
+
+- If conversion would duplicate the route owner account inside the template,
+  fail the link and report a typed validation error.
+- If conversion would duplicate another `account` hop in the same template,
+  fail the link and report a typed validation error.
+- Do not partially convert some routes and then fail others.
+
+Must not do:
+
+- Do not change shipment create.
+- Do not change lifecycle/action predicates.
+- Do not introduce a runtime fallback that treats linked partner hops as
+  account hops without converting the template.
+- Do not mutate already-created shipments.
+
+Verification:
+
+- Tests prove partner P linking to account A converts only matching partner
+  hops on routes owned by P's owner account.
+- Tests prove unrelated routes, unrelated partners, already-account hops, route
+  active state, and hop order are unchanged.
+- Tests prove active and inactive service routes are both converted.
+- Tests prove unlinking does not reverse-convert account hops.
+- Tests prove duplicate route-owner/account conflicts fail before mutation.
+- Grep or test evidence proves shipment records are not updated.
+- `git diff --check`.
+
+Commit boundary:
+
+- This slice depends on Slice 1 service routes existing. It should land before
+  shipment create compile relies on service route templates as canonical truth.
 
 ### Slice 2 — API Typed Route Plan Rules
 
@@ -799,6 +892,13 @@ Commit boundary:
   - availability derives from service routes only;
   - inactive origin locations, destinations, routes, accounts, locations, partners excluded;
   - no `account_coverage` read.
+- Partner linking:
+  - linking partner P to account A converts matching service route template
+    hops from partner to account;
+  - already-created shipments are not mutated;
+  - unlinking does not reverse-convert;
+  - duplicate account/route-owner conflicts fail before mutation;
+  - unrelated routes/hops are unchanged.
 - Route plan rules:
   - typed-hop normalization;
   - hop target validation by type;

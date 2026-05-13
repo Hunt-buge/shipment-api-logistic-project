@@ -1,0 +1,176 @@
+const serviceRoutesService = require('./service_routes.service');
+const { messageKeys } = require('../../config/messageKeys');
+const { mapReadableMessage } = require('../../utils/responseMessages');
+
+const SERVICE_ROUTE_ERROR_MAP = {
+    service_route_forbidden: { status: 403, key: messageKeys.auth.forbidden },
+    service_route_payload_invalid: { status: 400, key: messageKeys.validation.serviceRoutePayloadInvalid },
+    service_route_id_required: { status: 400, key: messageKeys.validation.serviceRouteIdInvalid },
+    service_route_account_id_required: { status: 400, key: messageKeys.validation.accountIdInvalid },
+    service_route_not_found: { status: 404, key: messageKeys.validation.serviceRouteNotFound },
+    service_route_origin_location_id_required: { status: 400, key: messageKeys.validation.serviceRouteOriginLocationIdInvalid },
+    service_route_destination_city_id_required: { status: 400, key: messageKeys.validation.serviceRouteDestinationCityIdInvalid },
+    service_route_origin_location_not_found: { status: 400, key: messageKeys.validation.serviceRouteOriginLocationNotFound },
+    service_route_origin_location_inactive: { status: 400, key: messageKeys.validation.serviceRouteOriginLocationInactive },
+    service_route_origin_location_not_logistics: { status: 400, key: messageKeys.validation.serviceRouteOriginLocationNotLogistics },
+    service_route_destination_not_found: { status: 400, key: messageKeys.validation.serviceRouteDestinationNotFound },
+    service_route_destination_not_city: { status: 400, key: messageKeys.validation.serviceRouteDestinationNotCity },
+    service_route_destination_inactive: { status: 400, key: messageKeys.validation.serviceRouteDestinationInactive },
+    service_route_template_empty: { status: 400, key: messageKeys.validation.serviceRouteTemplateEmpty },
+    service_route_template_too_long: { status: 400, key: messageKeys.validation.serviceRouteTemplateTooLong },
+    service_route_template_hop_invalid: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopInvalid },
+    service_route_template_hop_index_invalid: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopIndexInvalid },
+    service_route_template_hop_type_invalid: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopTypeInvalid },
+    service_route_template_hop_account_id_required: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopAccountIdRequired },
+    service_route_template_hop_location_id_required: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopLocationIdRequired },
+    service_route_template_hop_partner_id_required: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopPartnerIdRequired },
+    service_route_template_hop_extraneous_ref: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopExtraneousRef },
+    service_route_template_hop_unknown_field: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopUnknownField },
+    service_route_template_owner_account_duplicate: { status: 400, key: messageKeys.validation.serviceRouteTemplateOwnerAccountDuplicate },
+    service_route_template_hop_account_not_found: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopAccountNotFound },
+    service_route_template_hop_account_not_logistics: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopAccountNotLogistics },
+    service_route_template_hop_location_not_found: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopLocationNotFound },
+    service_route_template_hop_location_inactive: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopLocationInactive },
+    service_route_template_hop_location_account_mismatch: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopLocationAccountMismatch },
+    service_route_template_hop_partner_not_found: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopPartnerNotFound },
+    service_route_template_hop_partner_inactive: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopPartnerInactive },
+    service_route_template_hop_partner_account_mismatch: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopPartnerAccountMismatch },
+    service_route_template_hop_partner_linked_forbidden: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopPartnerLinkedForbidden },
+    service_route_update_payload_invalid: { status: 400, key: messageKeys.validation.serviceRouteUpdatePayloadInvalid },
+    service_route_update_field_not_allowed: { status: 400, key: messageKeys.validation.serviceRouteUpdateFieldNotAllowed },
+    service_route_from_city_id_required: { status: 400, key: messageKeys.validation.serviceRouteFromCityIdRequired },
+    service_route_to_city_id_required: { status: 400, key: messageKeys.validation.serviceRouteToCityIdRequired },
+};
+
+function mapHop(hop) {
+    return {
+        index: hop.index,
+        type: hop.type,
+        account_id: hop.account_id || null,
+        location_id: hop.location_id || null,
+        partner_id: hop.partner_id || null,
+    };
+}
+
+function mapRoute(route) {
+    return {
+        id: route._id,
+        origin_location_id: route.origin_location_id,
+        destination_city_id: route.destination_city_id,
+        hops: (route.hops || []).map(mapHop),
+        is_active: route.is_active,
+        created_by: route.created_by,
+        created_at: route.created_at,
+        updated_at: route.updated_at,
+    };
+}
+
+function handleError(res, error) {
+    const mapped = SERVICE_ROUTE_ERROR_MAP[error && error.message];
+    if (mapped) {
+        return res.status(mapped.status).json({
+            message_key: mapped.key,
+            message: mapReadableMessage(mapped.key),
+        });
+    }
+    return res.status(400).json({
+        message: (error && error.message) || 'service_route_operation_failed',
+    });
+}
+
+async function createServiceRoute(req, res) {
+    try {
+        const user_id = req.user && req.user.user_id;
+        const route = await serviceRoutesService.createRoute(req.body, { user_id });
+        return res.status(201).json({
+            message_key: messageKeys.success.serviceRouteCreated,
+            message: mapReadableMessage(messageKeys.success.serviceRouteCreated),
+            data: mapRoute(route),
+        });
+    } catch (error) {
+        return handleError(res, error);
+    }
+}
+
+async function listServiceRoutes(req, res) {
+    try {
+        const user_id = req.user && req.user.user_id;
+        const { account_id } = req.query;
+        const rows = await serviceRoutesService.listRoutesForAccount({ account_id }, { user_id });
+        return res.status(200).json({
+            message_key: messageKeys.success.serviceRoutesFetched,
+            message: mapReadableMessage(messageKeys.success.serviceRoutesFetched),
+            data: rows.map(mapRoute),
+        });
+    } catch (error) {
+        return handleError(res, error);
+    }
+}
+
+async function getServiceRouteById(req, res) {
+    try {
+        const user_id = req.user && req.user.user_id;
+        const { id } = req.params;
+        const route = await serviceRoutesService.getRouteById({ id }, { user_id });
+        return res.status(200).json({
+            message_key: messageKeys.success.serviceRouteFetched,
+            message: mapReadableMessage(messageKeys.success.serviceRouteFetched),
+            data: mapRoute(route),
+        });
+    } catch (error) {
+        return handleError(res, error);
+    }
+}
+
+async function updateServiceRoute(req, res) {
+    try {
+        const user_id = req.user && req.user.user_id;
+        const { id } = req.params;
+        const route = await serviceRoutesService.updateRoute({ id, update: req.body }, { user_id });
+        return res.status(200).json({
+            message_key: messageKeys.success.serviceRouteUpdated,
+            message: mapReadableMessage(messageKeys.success.serviceRouteUpdated),
+            data: mapRoute(route),
+        });
+    } catch (error) {
+        return handleError(res, error);
+    }
+}
+
+async function deactivateServiceRoute(req, res) {
+    try {
+        const user_id = req.user && req.user.user_id;
+        const { id } = req.params;
+        const route = await serviceRoutesService.deactivateRoute({ id }, { user_id });
+        return res.status(200).json({
+            message_key: messageKeys.success.serviceRouteDeactivated,
+            message: mapReadableMessage(messageKeys.success.serviceRouteDeactivated),
+            data: mapRoute(route),
+        });
+    } catch (error) {
+        return handleError(res, error);
+    }
+}
+
+async function listAvailability(req, res) {
+    try {
+        const { from_city_id, to_city_id } = req.query;
+        const options = await serviceRoutesService.listAvailability({ from_city_id, to_city_id });
+        return res.status(200).json({
+            message_key: messageKeys.success.serviceRouteAvailabilityFetched,
+            message: mapReadableMessage(messageKeys.success.serviceRouteAvailabilityFetched),
+            data: options,
+        });
+    } catch (error) {
+        return handleError(res, error);
+    }
+}
+
+module.exports = {
+    createServiceRoute,
+    listServiceRoutes,
+    getServiceRouteById,
+    updateServiceRoute,
+    deactivateServiceRoute,
+    listAvailability,
+};

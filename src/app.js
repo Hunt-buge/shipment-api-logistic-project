@@ -14,6 +14,7 @@ const shipmentsRoutes = require('./modules/shipments/shipments.routes');
 const contactsRoutes = require('./modules/contacts/contacts.routes');
 const partnersRoutes = require('./modules/partners/partners.routes');
 const operatorPartnerRoutes = require('./modules/partners/operator_partner.routes');
+const serviceRoutesRoutes = require('./modules/service_routes/service_routes.routes');
 
 const app = express();
 const storageDriver = (process.env.LABEL_STORAGE_DRIVER || 'local').toLowerCase();
@@ -48,6 +49,7 @@ app.use('/shipments', shipmentsRoutes);
 app.use('/contacts', contactsRoutes);
 app.use('/partners', partnersRoutes);
 app.use('/operator', operatorPartnerRoutes);
+app.use('/service-routes', serviceRoutesRoutes);
 
 // global error handler — must be last
 app.use((err, req, res, next) => {
