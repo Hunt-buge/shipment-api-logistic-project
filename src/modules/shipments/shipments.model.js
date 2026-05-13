@@ -9,6 +9,7 @@ const {
     ROUTE_HOP_TYPES,
     ROUTE_HOP_TYPE_ACCOUNT,
     ROUTE_HOP_TYPE_LOCATION,
+    ROUTE_HOP_TYPE_PARTNER,
 } = require('../service_routes/service_routes.constants');
 
 const DELIVERY_TYPES = ['pickup_location', 'to_address'];
@@ -131,20 +132,19 @@ currentHolderSchema.path('holder_type').validate(function () {
     return rejectAuthorityFieldsOnPersonHolder(this);
 }, 'Sender/recipient holders must not carry account_id, location_id, or partner_id');
 
-// Route-chain hop. Each hop is a real Shanoo logistics account participating
-// in the account-backed route. Hops carry route standing per their status.
-// Hop count is bounded by SHIPMENT_ROUTE_CHAIN_MAX_HOPS (backend product
-// policy). The bound is NOT stored on the shipment and is NOT exposed in any
-// shipment response.
 // Persisted typed route-chain hop. `type` carries the target identity:
-//   - `account`  hops carry `account_id`.
-//   - `location` hops carry `account_id` (the location's owning account
-//                — ownership context only, NOT account standing) and
-//                `location_id` (the actual handoff target).
+//   - `account`  hops carry `account_id` (the custody anchor).
+//   - `location` hops carry `account_id` (the location's owning
+//                account — ownership context only, NOT account
+//                standing) and `location_id` (the actual handoff
+//                target).
+//   - `partner`  hops carry `partner_id` (an off-platform, non-linked
+//                partner of the route owner account).
 // `type` is required with NO schema default; writers must set it
 // explicitly so missing values surface as schema validation errors.
-// `partner` hop persistence is not enabled; the partner route runtime
-// remains setup-side only and persisted shipment hops reject it.
+// Hop count is bounded by SHIPMENT_ROUTE_CHAIN_MAX_HOPS (backend
+// product policy). The bound is NOT stored on the shipment and is NOT
+// exposed in any shipment response.
 const routeChainHopSchema = new mongoose.Schema(
     {
         index: {
@@ -157,18 +157,26 @@ const routeChainHopSchema = new mongoose.Schema(
             enum: ROUTE_HOP_TYPES,
             required: true,
         },
-        // Always set on `account` hops (custody anchor) and on
-        // `location` hops (the location's owning account). Required at
-        // the schema level so writes that omit it fail fast.
+        // Required on `account` hops (custody anchor) and on `location`
+        // hops (the location's owning account). Must be unset on
+        // `partner` hops. Per-type required check below.
         account_id: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'accounts',
-            required: true,
+            required: false,
+            default: null,
         },
         // Set only on `location` hops. Per-type required check below.
         location_id: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'locations',
+            required: false,
+            default: null,
+        },
+        // Set only on `partner` hops. Per-type required check below.
+        partner_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'partners',
             required: false,
             default: null,
         },
@@ -195,19 +203,22 @@ const routeChainHopSchema = new mongoose.Schema(
 
 // Per-type invariants on the persisted hop:
 //   - `account`  hops persist with `account_id` only; `location_id`
-//                must be null.
+//                and `partner_id` must be unset.
 //   - `location` hops persist with both `account_id` (owning account)
-//                AND `location_id` (handoff target).
-//   - `partner`  hops are not yet enabled for persisted route-chain
-//                runtime; the partner route flow stays setup-only.
+//                AND `location_id` (handoff target); `partner_id` must
+//                be unset.
+//   - `partner`  hops persist with `partner_id` only; `account_id` and
+//                `location_id` must be unset.
 routeChainHopSchema.path('type').validate(function (value) {
     if (value === ROUTE_HOP_TYPE_ACCOUNT) {
-        return Boolean(this.account_id) && !this.location_id;
+        return Boolean(this.account_id) && !this.location_id && !this.partner_id;
     }
     if (value === ROUTE_HOP_TYPE_LOCATION) {
-        return Boolean(this.account_id) && Boolean(this.location_id);
+        return Boolean(this.account_id) && Boolean(this.location_id) && !this.partner_id;
     }
-    // Any other type (including `partner`) is not persistable yet.
+    if (value === ROUTE_HOP_TYPE_PARTNER) {
+        return Boolean(this.partner_id) && !this.account_id && !this.location_id;
+    }
     return false;
 }, 'route_chain.hops entry shape does not match its declared type');
 

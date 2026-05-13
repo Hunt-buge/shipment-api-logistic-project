@@ -65,6 +65,10 @@ jest.mock('../src/modules/partners/partners.service', () => ({
     getPartnerById: jest.fn(),
 }));
 
+jest.mock('../src/modules/partners/partners.repository', () => ({
+    findById: jest.fn(),
+}));
+
 jest.mock('../src/modules/service_routes/service_routes.repository', () => ({
     findById: jest.fn(),
 }));
@@ -86,6 +90,7 @@ const packageTypesService = require('../src/modules/package_types/package_types.
 const contactsService = require('../src/modules/contacts/contacts.service');
 const locationsRepository = require('../src/modules/locations/locations.repository');
 const serviceRoutesRepository = require('../src/modules/service_routes/service_routes.repository');
+const partnersRepository = require('../src/modules/partners/partners.repository');
 
 const ACTIVE_CUSTOMER_ID = '507f1f77bcf86cd799439001';
 const ACTIVE_LOGISTICS_ID = '507f1f77bcf86cd799439002';
@@ -395,13 +400,14 @@ describe('createShipment — customer-network service-route compile', () => {
         expect(persisted.partner_id).toBeNull();
     });
 
-    it('rejects a service route whose template includes a partner hop', async () => {
+    it('compiles a customer service route owned by A → partner P into [account A, partner P] (top-level partner_id stays null)', async () => {
+        const TARGET_PARTNER_ID = '507f1f77bcf86cd799439044';
         serviceRoutesRepository.findById.mockResolvedValue({
             _id: SERVICE_ROUTE_ID,
             origin_location_id: ROUTE_OWNER_LOCATION_ID,
             destination_city_id: TO_CITY_ID,
             is_active: true,
-            hops: [{ index: 0, type: 'partner', partner_id: '507f1f77bcf86cd799439044' }],
+            hops: [{ index: 0, type: 'partner', partner_id: TARGET_PARTNER_ID }],
         });
         locationsRepository.findById.mockImplementation(async (id) => {
             if (String(id) === ROUTE_OWNER_LOCATION_ID) {
@@ -414,6 +420,205 @@ describe('createShipment — customer-network service-route compile', () => {
             }
             return null;
         });
+        partnersRepository.findById.mockResolvedValue({
+            _id: TARGET_PARTNER_ID,
+            account_id: ROUTE_OWNER_A_ID,
+            is_active: true,
+            is_deleted: false,
+            linked_account_id: null,
+            name: 'Off-Platform Partner',
+        });
+        await shipmentsService.createShipment(
+            customerPayload({ service_route_id: SERVICE_ROUTE_ID }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer', is_active: true },
+                membership: { _id: 'm', role: 'admin' },
+            }
+        );
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.route_chain.hops).toEqual([
+            { index: 0, type: 'account', account_id: ROUTE_OWNER_A_ID, status: 'pending' },
+            { index: 1, type: 'partner', partner_id: TARGET_PARTNER_ID, status: 'pending' },
+        ]);
+        // Service-route-created shipments never write top-level partner_id;
+        // the partner target lives only on the typed route hop.
+        expect(persisted.partner_id).toBeNull();
+    });
+
+    it('rejects a service route whose partner template hop references a linked partner', async () => {
+        const LINKED_PARTNER_ID = '507f1f77bcf86cd799439045';
+        serviceRoutesRepository.findById.mockResolvedValue({
+            _id: SERVICE_ROUTE_ID,
+            origin_location_id: ROUTE_OWNER_LOCATION_ID,
+            destination_city_id: TO_CITY_ID,
+            is_active: true,
+            hops: [{ index: 0, type: 'partner', partner_id: LINKED_PARTNER_ID }],
+        });
+        locationsRepository.findById.mockImplementation(async (id) => {
+            if (String(id) === ROUTE_OWNER_LOCATION_ID) {
+                return {
+                    _id: ROUTE_OWNER_LOCATION_ID,
+                    account_id: ROUTE_OWNER_A_ID,
+                    destination_id: FROM_CITY_ID,
+                    is_active: true,
+                };
+            }
+            return null;
+        });
+        partnersRepository.findById.mockResolvedValue({
+            _id: LINKED_PARTNER_ID,
+            account_id: ROUTE_OWNER_A_ID,
+            is_active: true,
+            is_deleted: false,
+            linked_account_id: TARGET_ACCOUNT_B_ID,
+            name: 'Linked Partner',
+        });
+        await expect(shipmentsService.createShipment(
+            customerPayload({ service_route_id: SERVICE_ROUTE_ID }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer', is_active: true },
+                membership: { _id: 'm', role: 'admin' },
+            }
+        )).rejects.toThrow('shipment_service_route_unsupported_template');
+    });
+
+    it('rejects a service route whose partner template hop references a foreign-owned partner', async () => {
+        const FOREIGN_PARTNER_ID = '507f1f77bcf86cd799439046';
+        serviceRoutesRepository.findById.mockResolvedValue({
+            _id: SERVICE_ROUTE_ID,
+            origin_location_id: ROUTE_OWNER_LOCATION_ID,
+            destination_city_id: TO_CITY_ID,
+            is_active: true,
+            hops: [{ index: 0, type: 'partner', partner_id: FOREIGN_PARTNER_ID }],
+        });
+        locationsRepository.findById.mockImplementation(async (id) => {
+            if (String(id) === ROUTE_OWNER_LOCATION_ID) {
+                return {
+                    _id: ROUTE_OWNER_LOCATION_ID,
+                    account_id: ROUTE_OWNER_A_ID,
+                    destination_id: FROM_CITY_ID,
+                    is_active: true,
+                };
+            }
+            return null;
+        });
+        partnersRepository.findById.mockResolvedValue({
+            _id: FOREIGN_PARTNER_ID,
+            account_id: TARGET_ACCOUNT_B_ID,
+            is_active: true,
+            is_deleted: false,
+            linked_account_id: null,
+            name: 'Other Account Partner',
+        });
+        await expect(shipmentsService.createShipment(
+            customerPayload({ service_route_id: SERVICE_ROUTE_ID }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer', is_active: true },
+                membership: { _id: 'm', role: 'admin' },
+            }
+        )).rejects.toThrow('shipment_service_route_unsupported_template');
+    });
+
+    it('rejects a service route whose partner template hop is soft-deleted', async () => {
+        const DELETED_PARTNER_ID = '507f1f77bcf86cd799439047';
+        serviceRoutesRepository.findById.mockResolvedValue({
+            _id: SERVICE_ROUTE_ID,
+            origin_location_id: ROUTE_OWNER_LOCATION_ID,
+            destination_city_id: TO_CITY_ID,
+            is_active: true,
+            hops: [{ index: 0, type: 'partner', partner_id: DELETED_PARTNER_ID }],
+        });
+        locationsRepository.findById.mockImplementation(async (id) => {
+            if (String(id) === ROUTE_OWNER_LOCATION_ID) {
+                return {
+                    _id: ROUTE_OWNER_LOCATION_ID,
+                    account_id: ROUTE_OWNER_A_ID,
+                    destination_id: FROM_CITY_ID,
+                    is_active: true,
+                };
+            }
+            return null;
+        });
+        partnersRepository.findById.mockResolvedValue({
+            _id: DELETED_PARTNER_ID,
+            account_id: ROUTE_OWNER_A_ID,
+            is_active: true,
+            is_deleted: true,
+            linked_account_id: null,
+            name: 'Soft Deleted',
+        });
+        await expect(shipmentsService.createShipment(
+            customerPayload({ service_route_id: SERVICE_ROUTE_ID }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer', is_active: true },
+                membership: { _id: 'm', role: 'admin' },
+            }
+        )).rejects.toThrow('shipment_service_route_unsupported_template');
+    });
+
+    it('rejects a service route whose partner template hop is inactive', async () => {
+        const INACTIVE_PARTNER_ID = '507f1f77bcf86cd799439048';
+        serviceRoutesRepository.findById.mockResolvedValue({
+            _id: SERVICE_ROUTE_ID,
+            origin_location_id: ROUTE_OWNER_LOCATION_ID,
+            destination_city_id: TO_CITY_ID,
+            is_active: true,
+            hops: [{ index: 0, type: 'partner', partner_id: INACTIVE_PARTNER_ID }],
+        });
+        locationsRepository.findById.mockImplementation(async (id) => {
+            if (String(id) === ROUTE_OWNER_LOCATION_ID) {
+                return {
+                    _id: ROUTE_OWNER_LOCATION_ID,
+                    account_id: ROUTE_OWNER_A_ID,
+                    destination_id: FROM_CITY_ID,
+                    is_active: true,
+                };
+            }
+            return null;
+        });
+        partnersRepository.findById.mockResolvedValue({
+            _id: INACTIVE_PARTNER_ID,
+            account_id: ROUTE_OWNER_A_ID,
+            is_active: false,
+            is_deleted: false,
+            linked_account_id: null,
+            name: 'Inactive',
+        });
+        await expect(shipmentsService.createShipment(
+            customerPayload({ service_route_id: SERVICE_ROUTE_ID }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer', is_active: true },
+                membership: { _id: 'm', role: 'admin' },
+            }
+        )).rejects.toThrow('shipment_service_route_unsupported_template');
+    });
+
+    it('rejects a service route whose partner template hop is missing', async () => {
+        const MISSING_PARTNER_ID = '507f1f77bcf86cd799439049';
+        serviceRoutesRepository.findById.mockResolvedValue({
+            _id: SERVICE_ROUTE_ID,
+            origin_location_id: ROUTE_OWNER_LOCATION_ID,
+            destination_city_id: TO_CITY_ID,
+            is_active: true,
+            hops: [{ index: 0, type: 'partner', partner_id: MISSING_PARTNER_ID }],
+        });
+        locationsRepository.findById.mockImplementation(async (id) => {
+            if (String(id) === ROUTE_OWNER_LOCATION_ID) {
+                return {
+                    _id: ROUTE_OWNER_LOCATION_ID,
+                    account_id: ROUTE_OWNER_A_ID,
+                    destination_id: FROM_CITY_ID,
+                    is_active: true,
+                };
+            }
+            return null;
+        });
+        partnersRepository.findById.mockResolvedValue(null);
         await expect(shipmentsService.createShipment(
             customerPayload({ service_route_id: SERVICE_ROUTE_ID }),
             {
@@ -606,6 +811,49 @@ describe('createShipment — logistics-network service-route compile', () => {
                 location_id: TARGET_LOCATION_ID,
                 status: 'pending',
             },
+        ]);
+        expect(persisted.partner_id).toBeNull();
+    });
+
+    it('compiles a logistics service route owned by self → partner P into [partner P] (no owner duplication, top-level partner_id stays null)', async () => {
+        const TARGET_PARTNER_ID = '507f1f77bcf86cd799439055';
+        serviceRoutesRepository.findById.mockResolvedValue({
+            _id: SERVICE_ROUTE_ID,
+            origin_location_id: ROUTE_OWNER_LOCATION_ID,
+            destination_city_id: TO_CITY_ID,
+            is_active: true,
+            hops: [{ index: 0, type: 'partner', partner_id: TARGET_PARTNER_ID }],
+        });
+        locationsRepository.findById.mockImplementation(async (id) => {
+            if (String(id) === ROUTE_OWNER_LOCATION_ID) {
+                return {
+                    _id: ROUTE_OWNER_LOCATION_ID,
+                    account_id: ACTIVE_LOGISTICS_ID,
+                    destination_id: FROM_CITY_ID,
+                    is_active: true,
+                };
+            }
+            return null;
+        });
+        partnersRepository.findById.mockResolvedValue({
+            _id: TARGET_PARTNER_ID,
+            account_id: ACTIVE_LOGISTICS_ID,
+            is_active: true,
+            is_deleted: false,
+            linked_account_id: null,
+            name: 'Logistics-owned Off-Platform',
+        });
+        await shipmentsService.createShipment(
+            basePayload({ service_route_id: SERVICE_ROUTE_ID }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics', is_active: true },
+                membership: buildLogisticsMembership(),
+            }
+        );
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.route_chain.hops).toEqual([
+            { index: 0, type: 'partner', partner_id: TARGET_PARTNER_ID, status: 'pending' },
         ]);
         expect(persisted.partner_id).toBeNull();
     });

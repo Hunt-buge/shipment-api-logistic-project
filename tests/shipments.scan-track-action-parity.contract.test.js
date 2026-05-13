@@ -625,15 +625,20 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
         }
 
         it('detail-view of a partner-bound in_transit shipment does not call the delivery-run repo', async () => {
-            // `partner_id` set means the driver is en-route to a
-            // partner handoff; this shape never produces a
-            // confirm_delivery descriptor (Start Run also skips it as
-            // PENDING_PARTNER_HANDOFF).
+            // A typed partner hop on the route means the driver is
+            // en-route to a partner handoff; this shape never produces
+            // a confirm_delivery descriptor (Start Run also skips it
+            // as PENDING_PARTNER_HANDOFF).
             setDriverContext();
             const fixture = {
                 ...buildOutForDeliveryShipment(),
                 current_status: 'in_transit',
-                partner_id: '507f1f77bcf86cd799439b01',
+                partner_id: null,
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: '507f1f77bcf86cd799439b01', status: 'pending' },
+                    ],
+                },
             };
             primeReadPaths(fixture);
             rejectIfRunRepoCalled();
@@ -948,10 +953,14 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
             expect(detailResponse.body.data.next_action?.key).not.toBe('confirm_delivery');
         });
 
-        it('partner shipment does NOT receive a confirm_delivery descriptor', async () => {
+        it('partner shipment (typed partner-hop pre-handoff) does NOT receive a confirm_delivery descriptor', async () => {
             setDriverContext();
             primeReadPaths(buildDriverHeldInTransitShipment({
-                partner_id: '507f1f77bcf86cd799439b01',
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: '507f1f77bcf86cd799439b01', status: 'pending' },
+                    ],
+                },
             }));
             setNoDeliveryRun();
 
@@ -1044,8 +1053,14 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
                 current_status: 'in_transit',
                 delivery_type: 'to_address',
                 pickup_location_id: null,
-                partner_id: PARTNER_ID,
-                route_chain: { hops: [] },
+                partner_id: null,
+                // Typed `partner` hop is the route's next pending step
+                // — the plan transfer_to_partner executes.
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                    ],
+                },
                 current_holder: {
                     holder_type: 'driver',
                     user_id: DRIVER_USER_ID,

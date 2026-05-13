@@ -226,6 +226,104 @@ describe('GET /shipments/:id/view — context.routing block', () => {
         ]);
     });
 
+    it('preserves typed location-hop refs (account_id + location_id) and emits no resolved account block for location hops', async () => {
+        const LOCATION_ID = '507f1f77bcf86cd799439040';
+        setActiveAccountContext();
+        setupViewById({
+            shipment: buildShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'completed' },
+                        { index: 1, type: 'location', account_id: HOP_ACCOUNT_B, location_id: LOCATION_ID, status: 'pending' },
+                    ],
+                },
+            }),
+            routing_refs: {
+                pickup_location: null,
+                partner: null,
+                route_chain_accounts: new Map([
+                    [HOP_ACCOUNT_A, { id: HOP_ACCOUNT_A, name: 'Origin Logistics' }],
+                ]),
+            },
+        });
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        const hops = response.body.data.context.routing.route_chain.hops;
+        expect(hops).toEqual([
+            {
+                index: 0,
+                type: 'account', account_id: HOP_ACCOUNT_A,
+                account: { id: HOP_ACCOUNT_A, name: 'Origin Logistics' },
+                status: 'completed',
+            },
+            {
+                index: 1,
+                type: 'location',
+                account_id: HOP_ACCOUNT_B,
+                location_id: LOCATION_ID,
+                status: 'pending',
+            },
+        ]);
+        // Location hop must NOT carry partner_id or the resolved account
+        // sub-record (no hydration policy lives in the formatter).
+        const locationHop = hops[1];
+        expect(Object.prototype.hasOwnProperty.call(locationHop, 'partner_id')).toBe(false);
+        expect(Object.prototype.hasOwnProperty.call(locationHop, 'account')).toBe(false);
+    });
+
+    it('preserves typed partner-hop ref (partner_id) without account_id or location_id, while top-level partner_id stays null', async () => {
+        const TYPED_PARTNER_ID = '507f1f77bcf86cd799439071';
+        setActiveAccountContext();
+        setupViewById({
+            shipment: buildShipment({
+                partner_id: null,
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'completed' },
+                        { index: 1, type: 'partner', partner_id: TYPED_PARTNER_ID, status: 'pending' },
+                    ],
+                },
+            }),
+            routing_refs: {
+                pickup_location: null,
+                partner: null,
+                route_chain_accounts: new Map([
+                    [HOP_ACCOUNT_A, { id: HOP_ACCOUNT_A, name: 'Origin Logistics' }],
+                ]),
+            },
+        });
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        const routing = response.body.data.context.routing;
+        // Top-level partner_id is null — typed partner hops are the only
+        // routing truth; the formatter must still expose partner_id on
+        // the typed hop.
+        expect(routing.partner_id).toBeNull();
+        const hops = routing.route_chain.hops;
+        expect(hops).toEqual([
+            {
+                index: 0,
+                type: 'account', account_id: HOP_ACCOUNT_A,
+                account: { id: HOP_ACCOUNT_A, name: 'Origin Logistics' },
+                status: 'completed',
+            },
+            {
+                index: 1,
+                type: 'partner',
+                partner_id: TYPED_PARTNER_ID,
+                status: 'pending',
+            },
+        ]);
+        const partnerHop = hops[1];
+        expect(Object.prototype.hasOwnProperty.call(partnerHop, 'account_id')).toBe(false);
+        expect(Object.prototype.hasOwnProperty.call(partnerHop, 'location_id')).toBe(false);
+        expect(Object.prototype.hasOwnProperty.call(partnerHop, 'account')).toBe(false);
+    });
+
     it('returns null resolved refs when a side document cannot be loaded but keeps raw IDs', async () => {
         setActiveAccountContext();
         setupViewById({

@@ -458,10 +458,10 @@ async function hydrateAvailabilityOption(route) {
 // routes. Never reads `account_coverage`. Never reads any account's
 // private partner directory.
 //
-// Create-time compile supports `account` and `location` template hops.
-// Routes whose template includes a `partner` hop are filtered out so
-// callers do not see options that cannot compile into a shipment yet —
-// the partner route runtime remains setup-side only.
+// Compile supports `account`, `location`, and `partner` template hops.
+// Hydration validates per-hop target activity, ownership, and (for
+// partner hops) the not-linked-account invariant — any drift on a
+// stored route is excluded here rather than surfaced to callers.
 async function listAvailability({ from_city_id, to_city_id }) {
     if (!from_city_id) {
         throw new Error('service_route_from_city_id_required');
@@ -483,11 +483,6 @@ async function listAvailability({ from_city_id, to_city_id }) {
 
     const options = [];
     for (const route of routes) {
-        const hopsList = Array.isArray(route.hops) ? route.hops : [];
-        const hasPartnerHop = hopsList.some(
-            (hop) => hop && hop.type === ROUTE_HOP_TYPE_PARTNER
-        );
-        if (hasPartnerHop) continue;
         const opt = await hydrateAvailabilityOption(route);
         if (opt) options.push(opt);
     }

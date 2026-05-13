@@ -5,20 +5,33 @@ const { resolveLocale } = require('../../utils/locale');
 const { hasShipmentStanding } = require('./shipment_route_chain.helpers');
 
 // Strip Mongoose-populated subdocs / ObjectIds back to plain values for
-// the response. Returns hop objects with stable shape:
-// { index, type, account_id, status }. The route_chain hop limit
+// the response. Returned hops carry the per-type target identity:
+//   - `account`  hops emit `account_id`.
+//   - `location` hops emit `account_id` (owning account) + `location_id`.
+//   - `partner`  hops emit `partner_id`.
+// Wrong-type refs are never emitted (no account_id on partner hops, no
+// partner_id on account/location hops, etc.). The route_chain hop limit
 // (SHIPMENT_ROUTE_CHAIN_MAX_HOPS) is backend product policy and is
 // intentionally NOT exposed.
 function formatRouteChain(routeChain) {
     const hops = routeChain && Array.isArray(routeChain.hops) ? routeChain.hops : [];
     return {
-        hops: hops.map((hop) => ({
-            index: hop.index,
-            type: hop.type,
-            account_id: hop.account_id ? String(hop.account_id) : null,
-            status: hop.status,
-        })),
+        hops: hops.map((hop) => formatRouteChainHop(hop)),
     };
+}
+
+function formatRouteChainHop(hop) {
+    const base = { index: hop.index, type: hop.type };
+    if (hop.type === 'account') {
+        base.account_id = hop.account_id ? String(hop.account_id) : null;
+    } else if (hop.type === 'location') {
+        base.account_id = hop.account_id ? String(hop.account_id) : null;
+        base.location_id = hop.location_id ? String(hop.location_id) : null;
+    } else if (hop.type === 'partner') {
+        base.partner_id = hop.partner_id ? String(hop.partner_id) : null;
+    }
+    base.status = hop.status;
+    return base;
 }
 
 function formatShipment(shipment) {
@@ -1184,26 +1197,37 @@ function buildDetailRoutingSection(shipment, routingRefs) {
             }
             : null,
         route_chain: {
-            hops: hops.map((hop) => {
-                const accountId = hop.account_id ? String(hop.account_id) : null;
-                const resolvedAccount = accountId && routeChainAccounts.has(accountId)
-                    ? routeChainAccounts.get(accountId)
-                    : null;
-                return {
-                    index: hop.index,
-                    type: hop.type,
-                    account_id: accountId,
-                    account: accountId && resolvedAccount
-                        ? {
-                            id: resolvedAccount.id,
-                            name: resolvedAccount.name ?? null,
-                        }
-                        : null,
-                    status: hop.status,
-                };
-            }),
+            hops: hops.map((hop) => formatDetailRouteChainHop(hop, routeChainAccounts)),
         },
     };
+}
+
+// Detail-view per-hop emitter. Same per-type ref rules as the public
+// formatter (`formatRouteChain`), with the addition that account hops
+// may carry an optional resolved `account: { id, name }` block when the
+// detail-view ref loader hydrated it. Location and partner hops do NOT
+// receive a hydrated sub-record here — their raw typed refs are exposed
+// directly and any name resolution belongs to a dedicated ref bag, not
+// to this builder.
+function formatDetailRouteChainHop(hop, routeChainAccounts) {
+    const out = { index: hop.index, type: hop.type };
+    if (hop.type === 'account') {
+        const accountId = hop.account_id ? String(hop.account_id) : null;
+        const resolvedAccount = accountId && routeChainAccounts.has(accountId)
+            ? routeChainAccounts.get(accountId)
+            : null;
+        out.account_id = accountId;
+        out.account = accountId && resolvedAccount
+            ? { id: resolvedAccount.id, name: resolvedAccount.name ?? null }
+            : null;
+    } else if (hop.type === 'location') {
+        out.account_id = hop.account_id ? String(hop.account_id) : null;
+        out.location_id = hop.location_id ? String(hop.location_id) : null;
+    } else if (hop.type === 'partner') {
+        out.partner_id = hop.partner_id ? String(hop.partner_id) : null;
+    }
+    out.status = hop.status;
+    return out;
 }
 
 function formatShipmentView(result, account, locale) {

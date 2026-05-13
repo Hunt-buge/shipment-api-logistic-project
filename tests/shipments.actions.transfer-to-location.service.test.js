@@ -209,15 +209,20 @@ describe('resolveShipmentNextAction — transfer_to_location cascade', () => {
         expect(action?.key).toBe('transfer_to_account');
     });
 
-    it('does NOT shadow transfer_to_partner for regular/off-platform partner handoff shipments', () => {
-        // Off-platform partner-handoff shipments have no typed location
-        // hop in the route plan; that shape (driver-held + partner_id +
-        // empty pending hops) is exactly where transfer_to_partner takes
-        // priority, so transfer_to_location must yield.
+    it('does NOT shadow transfer_to_partner when the next route hop is a typed partner hop', () => {
+        // A typed partner hop is the next pending route step; the
+        // transfer_to_partner cascade owns this state, so
+        // transfer_to_location must yield.
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkInTransitShipment({
-                partner_id: PARTNER_ID,
-                route_chain: { hops: [] },
+                partner_id: null,
+                pickup_location_id: null,
+                delivery_type: 'to_address',
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                    ],
+                },
             }),
             ...adminContext(ACCOUNT_A),
         });

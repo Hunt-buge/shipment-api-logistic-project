@@ -44,6 +44,7 @@ const {
     isPickupLocationCollectionState,
 } = require('./shipment_route_chain.helpers');
 const serviceRoutesRepository = require('../service_routes/service_routes.repository');
+const partnersRepository = require('../partners/partners.repository');
 const {
     ROUTE_HOP_TYPE_ACCOUNT,
     ROUTE_HOP_TYPE_LOCATION,
@@ -53,7 +54,9 @@ const {
     compileServiceRouteTemplateHops,
     validatePersistedRoutePlanHops,
     getExpectedLocationReceiver,
+    getExpectedPartnerReceiverId,
     advanceTransferToLocation,
+    advanceTransferToPartner,
 } = require('./route_plan/shipment_route_plan.rules');
 
 const MAX_TRACKING_RETRIES = 12;
@@ -506,9 +509,12 @@ async function resolveCreateShipmentContext(payload, { account, membership }) {
 // client-supplied `route_chain`/`partner_id`; this layer loads the
 // service route, validates referential integrity against the active
 // context, and replaces `context.route_chain_hops` with the compiled
-// list. Today's compile only emits `account` hops — service routes
-// whose templates include location or partner hops are rejected here
-// with `shipment_service_route_unsupported_template`.
+// list. Compile supports typed `account`, `location`, and `partner`
+// template hops; any other type or a partner hop whose target fails
+// the active/non-deleted/owned/not-linked checks is rejected with
+// `shipment_service_route_unsupported_template`. Top-level
+// `shipment.partner_id` is not new routing truth — partner targets
+// are persisted as typed `partner` route_chain hops.
 async function validateCreateRouting(context, payload) {
     if (context._is_logistics_context) {
         const originAccount = await accountsService.getAccountById(context.origin_account_id);
@@ -577,14 +583,16 @@ async function compileShipmentCreateServiceRoute(context) {
 
     const templateHops = Array.isArray(route.hops) ? route.hops : [];
     for (const hop of templateHops) {
-        // Account and location template hops compile into persisted
-        // typed hops. Partner template hops remain setup-only — the
-        // partner route runtime is not enabled, so reject any partner
-        // (or unrecognised) hop at create with the unsupported-template
-        // error.
+        // Account, location, and partner template hops all compile into
+        // persisted typed hops. Any other (or missing) type is rejected
+        // with the unsupported-template error.
         if (
             !hop
-            || (hop.type !== ROUTE_HOP_TYPE_ACCOUNT && hop.type !== ROUTE_HOP_TYPE_LOCATION)
+            || (
+                hop.type !== ROUTE_HOP_TYPE_ACCOUNT
+                && hop.type !== ROUTE_HOP_TYPE_LOCATION
+                && hop.type !== ROUTE_HOP_TYPE_PARTNER
+            )
         ) {
             throw new Error('shipment_service_route_unsupported_template');
         }
@@ -598,6 +606,13 @@ async function compileShipmentCreateServiceRoute(context) {
                     type: hop.type,
                     account_id: hop.account_id,
                     location_id: hop.location_id,
+                };
+            }
+            if (hop.type === ROUTE_HOP_TYPE_PARTNER) {
+                return {
+                    index: hop.index,
+                    type: hop.type,
+                    partner_id: hop.partner_id,
                 };
             }
             return {
@@ -616,8 +631,13 @@ async function compileShipmentCreateServiceRoute(context) {
     //     account;
     //   - every location-typed hop must point at an active location
     //     owned by an active logistics account, and its `account_id`
-    //     must match that owner (template-side service-route validation
-    //     enforces this at setup; this is the read-time mirror).
+    //     must match that owner;
+    //   - every partner-typed hop must point at an active, non-deleted,
+    //     non-linked partner owned by the route owner account.
+    // Template-side service-route validation enforces these invariants
+    // at setup; this is the read-time mirror that surfaces stored-route
+    // drift (deactivation, soft-delete, post-setup linking) as a hard
+    // reject rather than silently producing an unusable shipment.
     for (const hop of compiled) {
         if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
             const account = await accountsService.getAccountById(hop.account_id);
@@ -646,6 +666,26 @@ async function compileShipmentCreateServiceRoute(context) {
                 || String(owner.account_type) !== 'logistics'
                 || owner.is_active !== true
             ) {
+                throw new Error('shipment_service_route_unsupported_template');
+            }
+            continue;
+        }
+        if (hop.type === ROUTE_HOP_TYPE_PARTNER) {
+            const partner = await partnersRepository.findById(hop.partner_id);
+            if (!partner) {
+                throw new Error('shipment_service_route_unsupported_template');
+            }
+            if (partner.is_active !== true || partner.is_deleted === true) {
+                throw new Error('shipment_service_route_unsupported_template');
+            }
+            // Partner must be owned by the route owner account, and
+            // must NOT be linked to an on-platform logistics account.
+            // Linked partners are represented as `account` hops, never
+            // as `partner` hops.
+            if (String(partner.account_id) !== String(ownerAccountId)) {
+                throw new Error('shipment_service_route_unsupported_template');
+            }
+            if (partner.linked_account_id) {
                 throw new Error('shipment_service_route_unsupported_template');
             }
             continue;
@@ -1932,9 +1972,17 @@ async function loadShipmentRoutingRefs(shipment) {
         };
     }
 
+    // The detail-view's partner ref represents the partner the shipment
+    // is associated with for display. Typed-route shipments carry the
+    // partner as a route_chain `partner` hop; shipments persisted before
+    // typed routing carry it on top-level `partner_id`. Resolve typed
+    // hop first, fall back to top-level only when no typed partner hop
+    // exists.
+    const partnerIdForDisplay = resolvePartnerIdForDisplay(shipment);
+
     const [pickupLocationDoc, partnerDoc, routeChainAccounts] = await Promise.all([
         loadDetailPickupLocationDoc(shipment.pickup_location_id),
-        loadDetailPartnerDoc(shipment.partner_id),
+        loadDetailPartnerDoc(partnerIdForDisplay),
         loadDetailRouteChainAccounts(shipment.route_chain),
     ]);
 
@@ -1966,6 +2014,22 @@ async function loadDetailPickupLocationDoc(pickupLocationId) {
     } catch (_) {
         return null;
     }
+}
+
+// Picks the partner id used for detail-view display. Typed `partner`
+// route_chain hops are the route truth; top-level `shipment.partner_id`
+// is used only when no typed partner hop is present on the chain.
+function resolvePartnerIdForDisplay(shipment) {
+    if (!shipment) return null;
+    const hops = (shipment.route_chain && Array.isArray(shipment.route_chain.hops))
+        ? shipment.route_chain.hops
+        : [];
+    for (const hop of hops) {
+        if (!hop || hop.type !== ROUTE_HOP_TYPE_PARTNER) continue;
+        if (hop.status === 'cancelled') continue;
+        if (hop.partner_id) return hop.partner_id;
+    }
+    return shipment.partner_id || null;
 }
 
 async function loadDetailPartnerDoc(partnerId) {
@@ -2447,10 +2511,11 @@ function resolveScannerAction(result, context = {}) {
     if (status === 'in_transit') {
         // Driver `in_transit` cascade. Predicates are mutually
         // predicate-safe by shape so order does not affect correctness:
-        //   - `transfer_to_location` requires the driver to already be
-        //     the current holder of an own-location dropoff plan;
-        //   - `transfer_to_partner` requires `partner_id`, empty
-        //     `route_chain.hops`, and current_holder = driver;
+        //   - `transfer_to_location` requires the route's next pending
+        //     hop to be a typed `location` hop and the driver to be
+        //     the current holder;
+        //   - `transfer_to_partner` requires the route's next pending
+        //     hop to be a typed `partner` hop and current_holder = driver;
         //   - `transfer_to_account` requires
         //     `getExpectedRouteReceiverAccountId !== null`;
         //   - `dispatch_to_driver` driver self-pickup applies when the
@@ -3269,15 +3334,12 @@ function isReportDeliveredEligible(shipment, accountId) {
 // accept-either logic relies on this mutual exclusion — do not add or
 // relax clauses that would let one shape match both.
 //
-// The off-platform-shape clause mirrors `isTransferToPartnerEligible`
-// to keep the regular partner flow disjoint from the account-route
-// flow. `partner_id` denotes off-platform partner custody only; any
-// non-cancelled `route_chain` hop is account-backed routing and the
-// account-route cascade owns the next step. Cancelled hops grant no
-// active route-chain standing.
-//
-// `partner_id` does NOT grant standing of its own; authority comes from
-// `current_account_id` via `isCurrentControllingAccount` above. Driver
+// The typed-partner-hop clause keeps this flow disjoint from the
+// account-route flow. A partner-routed shipment after handoff has
+// `current_holder.holder_type === 'partner'` AND the matching typed
+// partner hop is the active hop on the route_chain. Authority comes
+// from `current_account_id` via `isCurrentControllingAccount` above;
+// partner hops grant no Shanoo standing of their own. Driver
 // eligibility is intentionally false: once the partner becomes the
 // current holder, the Shanoo driver is no longer carrying the parcel.
 // Role gating happens at the resolver / orchestrator (mirrors the
@@ -3285,13 +3347,11 @@ function isReportDeliveredEligible(shipment, accountId) {
 function isRegularPartnerOutcomeReportEligible(shipment, accountId) {
     if (!shipment || !accountId) return false;
     if (shipment.current_status !== 'in_transit') return false;
-    if (!isOffPlatformPartnerShape(shipment)) return false;
     if (!isCurrentControllingAccount(shipment, accountId)) return false;
     const holder = shipment.current_holder;
     if (!holder || holder.holder_type !== 'partner') return false;
     if (!holder.partner_id) return false;
-    if (String(holder.partner_id) !== String(shipment.partner_id)) return false;
-    return true;
+    return isPartnerHolderBackedByActiveRouteHop(shipment, holder.partner_id);
 }
 
 // Slice 3 of the Delivery Run lifecycle correction — current-controller
@@ -3345,12 +3405,12 @@ function isCurrentControllerReportDeliveredEligible(shipment, accountId) {
     if (holderType === 'partner') return false;
     if (holderType === 'recipient') return false;
     if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
-    // Defer to `transfer_to_partner` for the regular off-platform
-    // partner pre-handoff shape (`partner_id` set, empty `route_chain`,
-    // driver-held). That shape's correct next step is the partner
+    // Defer to `transfer_to_partner` for the typed-partner pre-handoff
+    // shape (next pending hop is a `partner` hop and the driver is the
+    // current holder). That shape's correct next step is the partner
     // handoff; once handoff completes, Path B owns the post-handoff
     // partner outcome report. Mirrors `isDispatchToDriverEligibleCommon`'s
-    // identical clause so dispatch and the new report-delivered path
+    // identical clause so dispatch and the report-delivered path
     // both decline to shadow `transfer_to_partner`.
     if (isTransferToPartnerEligible(shipment, accountId)) return false;
     // Defensive accepted-custody guard, symmetric with
@@ -3547,22 +3607,21 @@ function resolveTransferToAccountNextAction({ shipment, account, user, userRoles
     return null;
 }
 
-// Predicate: regular/off-platform partner handoff. The shipment matches
-// the off-platform partner shape (`partner_id` set, no non-cancelled
-// route-chain hop), the active account is the current controlling
+// Predicate: off-platform partner handoff. The route's next step is a
+// typed `partner` hop, the active account is the current controlling
 // account, status is `in_transit`, and the current_holder is a driver
-// — i.e., the post-pickup state where the shipment must be physically
-// handed off to the regular partner. `partner_id` grants no Shanoo
-// standing of its own; authority comes from `current_account_id`.
+// — the post-pickup state where the shipment must be physically handed
+// off to the off-platform partner. Partner hops grant no account
+// standing; authority comes from `current_account_id`.
 //
-// The off-platform-shape clause keeps this action from colliding with
-// `transfer_to_account`: any non-cancelled route-chain hop is account-
-// backed routing and the account-cascade owns the next step. Cancelled
-// hops grant no active route-chain standing.
+// The first-pending-overall gate keeps this action from leapfrogging
+// an earlier pending account or location hop — the route-plan rules
+// module's `getExpectedPartnerReceiverId` returns non-null only when
+// the first pending non-cancelled hop is a `partner` hop.
 function isTransferToPartnerEligible(shipment, accountId) {
     if (!shipment || !accountId) return false;
     if (shipment.current_status !== 'in_transit') return false;
-    if (!isOffPlatformPartnerShape(shipment)) return false;
+    if (!getExpectedPartnerReceiverId(shipment)) return false;
     if (!isCurrentControllingAccount(shipment, accountId)) return false;
     if (!shipment.current_holder || shipment.current_holder.holder_type !== 'driver') {
         return false;
@@ -3655,16 +3714,17 @@ function isDispatchToDriverEligibleCommon(shipment, accountId) {
     }
     // Re-dispatch block: a shipment already held by a driver is in
     // `in_transit` driver custody. Moving it to a different driver is
-    // Slice 5's `take_over_delivery`, not Slice 1's dispatch.
+    // `take_over_delivery`, not dispatch.
     if (shipment.current_holder && shipment.current_holder.holder_type === 'driver') {
         return false;
     }
     // Don't shadow account-handoff actions. A pending downstream account
     // hop means transfer_to_account (or report_*) owns the next step.
     if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
-    // Don't shadow regular-partner handoff. The transfer_to_partner
-    // predicate fires for the exact shape "partner_id, empty hops,
-    // current_holder = driver". When that shape holds, dispatch defers.
+    // Don't shadow off-platform-partner handoff. `transfer_to_partner`
+    // is eligible when the route's next pending hop is a typed `partner`
+    // hop and the driver is the current holder. When that shape holds,
+    // dispatch defers.
     if (isTransferToPartnerEligible(shipment, accountId)) return false;
     // Defensive guard: pickup_location shipments transition to
     // ready_for_pickup automatically when the final account hop confirms
@@ -4739,20 +4799,24 @@ async function performReportHandoverAction(shipmentId, payload, context = {}) {
     );
 }
 
-// V1 regular/off-platform partner handoff action. Records a `transferred`
-// event whose `to_holder` is the regular partner so the operator's
-// detail view (and the driver who carried the parcel) can capture the
-// physical handoff without inventing a new event type. partner_id grants
-// no Shanoo standing of its own; the eligibility predicate enforces
+// Off-platform partner handoff action. Records a `transferred` event
+// whose `to_holder` is the typed partner hop's partner. The target
+// partner is derived server-side from the route's next pending
+// `partner` hop via the route-plan rules module — clients never select
+// a partner at action time, and the action does not read top-level
+// `shipment.partner_id` as routing truth. Partner hops grant no Shanoo
+// account standing of their own; the eligibility predicate enforces
 // admin/operations OR driver-as-current-holder.
 //
-// Strict non-mutation rules:
-//   - route_chain is NOT touched (regular partner is not a hop).
-//   - current_account_id is NOT moved by this action — the partner
-//     to_holder is `partner`, not `account`, so projection's
-//     applyAccountResponsibility is a no-op.
-//   - Status stays `in_transit`. Out-for-delivery / dispatch-to-driver
-//     transitions are deferred.
+// Route_chain advancement:
+//   - The matching pending partner hop moves to `active`; any active
+//     sender hop on the chain moves to `completed`. The advancement
+//     is pre-computed and committed via `afterProjectionWrite` so
+//     event / projection / route_chain land in the same transaction.
+//
+// current_account_id rule:
+//   - Not moved. Partner to_holder is non-account, so the projection's
+//     applyAccountResponsibility is a no-op. Status stays `in_transit`.
 async function performTransferToPartnerAction(shipmentId, payload, context = {}) {
     if (!shipmentId) {
         throw new Error('shipment_event_payload_invalid');
@@ -4817,10 +4881,29 @@ async function performTransferToPartnerAction(shipmentId, payload, context = {})
         shipment.current_holder,
         'shipment_transfer_to_partner_not_eligible'
     );
+
+    // Derive the target from the route_chain's next typed `partner`
+    // hop. The eligibility predicate already enforced this exists;
+    // re-deriving here keeps the contract local to readers of this
+    // function and surfaces drift as a hard reject rather than a
+    // silent fallback to top-level `shipment.partner_id`.
+    const targetPartnerId = getExpectedPartnerReceiverId(shipment);
+    if (!targetPartnerId) {
+        throw new Error('shipment_transfer_to_partner_not_eligible');
+    }
     const toHolder = {
         holder_type: 'partner',
-        partner_id: String(shipment.partner_id),
+        partner_id: String(targetPartnerId),
     };
+
+    // Pre-compute the typed partner-hop advancement so the event,
+    // projection, and route_chain write commit together inside the
+    // recordShipmentEvent transaction. The advancement is idempotent —
+    // re-applying the same args after a successful run is a no-op —
+    // so withTransaction retries re-run safely.
+    const advancedRouteChain = advanceTransferToPartner(shipment.route_chain, {
+        partnerId: String(targetPartnerId),
+    });
 
     return module.exports.recordShipmentEvent(
         shipmentId,
@@ -4829,7 +4912,18 @@ async function performTransferToPartnerAction(shipmentId, payload, context = {})
             from_holder: fromHolder,
             to_holder: toHolder,
         },
-        { account, user, initiated_by_user_id }
+        {
+            account,
+            user,
+            initiated_by_user_id,
+            afterProjectionWrite: async ({ session }) => {
+                await shipmentsRepository.updateShipmentRouteChain(
+                    shipmentId,
+                    advancedRouteChain.hops,
+                    { session }
+                );
+            },
+        }
     );
 }
 
@@ -5488,27 +5582,41 @@ const START_DELIVERY_RUN_SKIP_REASONS = Object.freeze({
     PICKUP_LOCATION_COLLECTION: 'pickup_location_collection',
 });
 
-// Off-platform / regular partner shape recognizer. The invariant is:
-// `partner_id` denotes off-platform partner custody only;
-// account-backed routing lives in `route_chain.hops[]`. A shipment is
-// off-platform when `partner_id` is set AND no non-cancelled hop
-// exists in `route_chain.hops`. Cancelled hops never grant routing
-// eligibility, so an all-cancelled chain is treated as no chain.
-//
-// This is the single source for off-platform-shape decisions in
-// `isStartDeliveryRunShipmentEligible`, `classifyDriverWorkspaceTask`,
-// and `buildDropOffTargetDisplay`. Inline `shipment.partner_id` checks
-// would re-introduce the misclassification of account-backed routing
-// as off-platform partner handoff.
-function isOffPlatformPartnerShape(shipment) {
-    if (!shipment || !shipment.partner_id) return false;
+// True when the route_chain carries a non-cancelled `partner` hop —
+// either pending (pre-handoff) or active (post-handoff, awaiting the
+// outcome report). Single source for "this shipment is partner-routed"
+// decisions in `isStartDeliveryRunShipmentEligible`,
+// `classifyDriverWorkspaceTask`, and `buildDropOffTargetDisplay`. Top-
+// level `shipment.partner_id` is NOT consulted — typed partner hops
+// are the only routing truth.
+function hasNonCancelledPartnerHop(shipment) {
+    const hops = (shipment && shipment.route_chain && Array.isArray(shipment.route_chain.hops))
+        ? shipment.route_chain.hops
+        : [];
+    for (const hop of hops) {
+        if (!hop || hop.type !== ROUTE_HOP_TYPE_PARTNER) continue;
+        if (hop.status === 'cancelled') continue;
+        return true;
+    }
+    return false;
+}
+
+// True when the supplied partner_id matches an `active` (post-handoff)
+// `partner` hop on the route_chain. Used by the post-handoff partner
+// outcome report path to confirm `current_holder.partner_id` is backed
+// by the route plan, not an orphaned custody snapshot.
+function isPartnerHolderBackedByActiveRouteHop(shipment, partnerId) {
+    if (!shipment || !partnerId) return false;
     const hops = (shipment.route_chain && Array.isArray(shipment.route_chain.hops))
         ? shipment.route_chain.hops
         : [];
     for (const hop of hops) {
-        if (hop && hop.status !== 'cancelled') return false;
+        if (!hop || hop.type !== ROUTE_HOP_TYPE_PARTNER) continue;
+        if (hop.status !== 'active') continue;
+        if (String(hop.partner_id) !== String(partnerId)) continue;
+        return true;
     }
-    return true;
+    return false;
 }
 
 // Returns `null` when the shipment is eligible to move to
@@ -5557,14 +5665,11 @@ function isStartDeliveryRunShipmentEligible(shipment, accountId, driverUserId) {
         return START_DELIVERY_RUN_SKIP_REASONS.PENDING_ACCOUNT_HANDOFF;
     }
 
-    // Regular / off-platform partner handoff is owned by
-    // `transfer_to_partner`. An off-platform-shape shipment
-    // (`partner_id` set, no non-cancelled route-chain hop) is expected
-    // to be carried to the partner, not to the recipient. Account-
-    // backed routing (any non-cancelled hop) is on-platform and must
-    // continue to the recipient regardless of whether a stray
-    // `partner_id` value is also present on the record.
-    if (isOffPlatformPartnerShape(shipment)) {
+    // Off-platform partner handoff is owned by `transfer_to_partner`.
+    // A shipment whose route_chain carries a non-cancelled `partner`
+    // hop is expected to be carried to that partner, not to the
+    // recipient. Account-only routing continues to the recipient.
+    if (hasNonCancelledPartnerHop(shipment)) {
         return START_DELIVERY_RUN_SKIP_REASONS.PENDING_PARTNER_HANDOFF;
     }
 
@@ -6023,7 +6128,7 @@ function classifyDriverWorkspaceTask(shipment) {
     const expectedReceiver = getExpectedRouteReceiverAccountId(shipment);
     if (
         shipment.delivery_type === 'to_address'
-        && !isOffPlatformPartnerShape(shipment)
+        && !hasNonCancelledPartnerHop(shipment)
         && !shipment.pickup_location_id
         && expectedReceiver === null
     ) {
@@ -6108,11 +6213,9 @@ function normalizeCityIdField(value) {
 function buildDropOffTargetDisplay(shipment, refs, locale) {
     if (classifyDriverWorkspaceTask(shipment).type !== 'drop_off') return null;
 
-    // Route-chain authority comes first: a non-cancelled pending hop is
-    // an account-backed routing step regardless of whether a stray
-    // `partner_id` value also sits on the record. Only an off-platform-
-    // shape shipment (`partner_id` set, no non-cancelled hop) surfaces
-    // the partner target.
+    // Route-chain authority comes first: a non-cancelled account hop is
+    // an account-backed routing step. After exhausting account hops, a
+    // typed partner hop on the route surfaces the partner target.
     const routeReceiverAccountId = getExpectedRouteReceiverAccountId(shipment);
     if (routeReceiverAccountId) {
         const account = refs.route_chain_accounts.get(routeReceiverAccountId);
@@ -6123,10 +6226,11 @@ function buildDropOffTargetDisplay(shipment, refs, locale) {
         };
     }
 
-    if (isOffPlatformPartnerShape(shipment)) {
+    const partnerHopId = resolvePartnerIdForDisplay(shipment);
+    if (partnerHopId && hasNonCancelledPartnerHop(shipment)) {
         return {
             type: 'partner',
-            id: String(shipment.partner_id),
+            id: String(partnerHopId),
             label: refs.partner ? (refs.partner.name ?? null) : null,
         };
     }

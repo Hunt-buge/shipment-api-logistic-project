@@ -530,21 +530,22 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
         expect(response.body.data.action).toBeUndefined();
     });
 
-    // Slice 6B (Scan / Track Action Parity) — partner-handoff scanner
-    // parity. The previous fixture below built an in-transit shipment
-    // whose `pickup_location_id` is set AND `partner_id` is set;
-    // `transfer_to_location` wins by predicate so the partner branch
-    // is unreachable from this fixture. Build a true partner-handoff
-    // shape (no pickup_location_id, partner_id set, current_holder =
-    // driver, empty hops) to prove the new scanner descriptor.
-    it('returns transfer_to_partner action for the current driver on a regular partner-handoff shipment (Slice 6B)', async () => {
+    // Scanner parity for the typed-partner-hop pre-handoff state. The
+    // route_chain carries a pending partner hop and current_holder is
+    // the driver who picked up the parcel. The scanner must surface
+    // the same `transfer_to_partner` descriptor as the detail view.
+    it('returns transfer_to_partner action for the current driver on a typed partner-hop pre-handoff shipment', async () => {
         setDriverContext();
         setupTrackingFetch(buildInTransitShipment({
-            partner_id: PARTNER_ID,
+            partner_id: null,
             pickup_location_id: null,
             delivery_type: 'to_address',
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date('2026-05-06T00:30:00Z') },
-            route_chain: { hops: [] },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                ],
+            },
         }));
 
         const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);

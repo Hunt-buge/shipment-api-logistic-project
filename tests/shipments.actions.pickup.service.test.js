@@ -851,8 +851,8 @@ describe('performPickupAction — Slice 6A active-run fanout', () => {
 
     it.each([
         [
-            'partner_id (partner-handoff shape)',
-            { partner_id: '507f1f77bcf86cd799439701' },
+            'typed partner-hop pre-handoff shape',
+            { route_chain: { hops: [{ index: 0, type: 'partner', partner_id: '507f1f77bcf86cd799439701', status: 'pending' }] } },
         ],
         [
             'pickup_location_id (planned own-location dropoff)',

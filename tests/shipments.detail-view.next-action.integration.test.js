@@ -304,8 +304,15 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
             origin_account_id: ACCOUNT_A,
             current_account_id: ACCOUNT_A,
             current_holder: { holder_type: 'driver', user_id: POST_PICKUP_DRIVER_USER_ID },
-            route_chain: { hops: [] },
-            partner_id: PARTNER_ID,
+            // Typed partner hop is the route's next pending step;
+            // top-level partner_id stays null — typed partner hops are
+            // the only routing truth.
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                ],
+            },
+            partner_id: null,
             pickup_location_id: null,
             last_event_at: new Date('2026-05-04T01:00:00Z'),
             created_at: new Date('2026-05-04T00:00:00Z'),
@@ -419,11 +426,16 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
         expect(response.body.data.next_action).toBeNull();
     });
 
-    it('post-handoff (current_holder = partner) admin now sees report_delivered (Slice 1 partner outcome report)', async () => {
+    it('post-handoff (current_holder = partner) admin now sees report_delivered (partner outcome report)', async () => {
         setAccountAAdminContext();
         shipmentsRepository.findById.mockResolvedValue({
             ...buildPartnerHandoffShipment(),
             current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date('2026-05-04T02:00:00Z') },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'active', received_at: null },
+                ],
+            },
         });
 
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
@@ -446,6 +458,11 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
             ...buildPartnerHandoffShipment(),
             delivery_type: 'pickup_location',
             current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date('2026-05-04T02:00:00Z') },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'active', received_at: null },
+                ],
+            },
         });
 
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
@@ -486,6 +503,11 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
         shipmentsRepository.findById.mockResolvedValue({
             ...buildPartnerHandoffShipment(),
             current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date('2026-05-04T02:00:00Z') },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'active', received_at: null },
+                ],
+            },
         });
 
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
@@ -1980,14 +2002,19 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
         expect(response.body.data.next_action?.key).toBe('transfer_to_account');
     });
 
-    it('regular partner handoff shape still receives transfer_to_partner, not transfer_to_location', async () => {
-        // Partner-handoff shipments have no typed location hop in the
-        // route plan — that empty-hops driver-held shape is exactly
-        // what transfer_to_partner owns.
+    it('typed partner-hop shipment receives transfer_to_partner, not transfer_to_location', async () => {
+        // A typed partner hop is the route's next pending step;
+        // transfer_to_partner is the correct next action regardless of
+        // any `pickup_location_id` on the record. The eligibility
+        // cascade defers transfer_to_location to transfer_to_partner.
         setAccountAAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkInTransitShipment({
-            partner_id: PARTNER_ID,
-            route_chain: { hops: [] },
+            partner_id: null,
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                ],
+            },
         }));
 
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
@@ -1996,19 +2023,16 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
         expect(response.body.data.next_action?.key).toBe('transfer_to_partner');
     });
 
-    it('post-partner-handoff (current_holder=partner) does NOT surface transfer_to_location — own-location custody is not eligible after partner handoff', async () => {
-        // The partner outcome report (`report_delivered`) owns this
-        // state. The original assertion of `null` is stale — what this
-        // describe block actually pins is that `transfer_to_location`
-        // does not surface for partner-held shipments. Assert that
-        // explicitly so the test name keeps its original intent. The
-        // partner-handoff shape has an empty route_chain (no typed
-        // hops): partner custody is the route's terminal state.
+    it('post-partner-handoff (current_holder=partner, active partner hop) does NOT surface transfer_to_location — partner outcome report owns this state', async () => {
         setAccountAAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkInTransitShipment({
             current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date() },
-            partner_id: PARTNER_ID,
-            route_chain: { hops: [] },
+            partner_id: null,
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'active', received_at: null },
+                ],
+            },
         }));
 
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);

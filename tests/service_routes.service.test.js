@@ -786,7 +786,7 @@ describe('service_routes.service', () => {
             expect(options).toEqual([]);
         });
 
-        it('filters out routes whose template includes a partner hop (partner runtime is not enabled)', async () => {
+        it('includes an active route whose template has an off-platform partner hop owned by the route owner', async () => {
             locationsRepository.findAll.mockResolvedValueOnce([originLocation()]);
             serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([
                 {
@@ -801,10 +801,13 @@ describe('service_routes.service', () => {
                 from_city_id: FROM_CITY,
                 to_city_id: TO_CITY,
             });
-            expect(options).toEqual([]);
-            // Partner hop hydration must NOT run for filtered-out routes;
-            // the private partner name must not leak into availability.
-            expect(partnersRepository.findById).not.toHaveBeenCalled();
+            expect(options).toHaveLength(1);
+            expect(options[0].hops).toEqual([
+                expect.objectContaining({
+                    type: 'partner',
+                    partner: expect.objectContaining({ id: OFF_PLATFORM_PARTNER }),
+                }),
+            ]);
         });
 
         it('excludes a route whose stored partner hop is owned by a different account (drift defense)', async () => {

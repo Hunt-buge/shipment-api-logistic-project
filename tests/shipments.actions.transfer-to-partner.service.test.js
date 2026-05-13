@@ -36,9 +36,10 @@ const ADMIN_USER_ID = '507f1f77bcf86cd799439011';
 const OTHER_DRIVER_USER_ID = '507f1f77bcf86cd799439056';
 
 function buildPartnerShipment(overrides = {}) {
-    // Manual smoke shape: regular/off-platform partner shipment after
-    // pickup. partner_id present, route_chain.hops empty, status
-    // in_transit, current_holder = driver who picked up.
+    // Off-platform partner shipment after pickup: the route_chain
+    // carries a typed `partner` hop as the next pending step. Top-level
+    // partner_id stays null — typed partner hops are the only routing
+    // truth. Status in_transit, current_holder = driver who picked up.
     return {
         _id: SHIPMENT_ID,
         tracking_id: '123456789012',
@@ -46,8 +47,12 @@ function buildPartnerShipment(overrides = {}) {
         origin_account_id: ACCOUNT_A,
         current_account_id: ACCOUNT_A,
         current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
-        route_chain: { hops: [] },
-        partner_id: PARTNER_ID,
+        route_chain: {
+            hops: [
+                { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+            ],
+        },
+        partner_id: null,
         ...overrides,
     };
 }
@@ -187,9 +192,11 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
         expect(action).toBeNull();
     });
 
-    it('does NOT surface transfer_to_partner when partner_id is missing', () => {
+    it('does NOT surface transfer_to_partner when the route has no pending partner hop', () => {
         const action = shipmentsService.resolveShipmentNextAction({
-            shipment: buildPartnerShipment({ partner_id: null }),
+            shipment: buildPartnerShipment({
+                route_chain: { hops: [] },
+            }),
             ...adminContext(ACCOUNT_A),
         });
         expect(action?.key).not.toBe('transfer_to_partner');
@@ -222,17 +229,19 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
         expect(action).toBeNull();
     });
 
-    // Account-backed routing (any non-cancelled route_chain hop)
-    // suppresses transfer_to_partner: account-route cascade owns the
-    // next step. `partner_id` co-occurring on the record does not
-    // change that — `isOffPlatformPartnerShape` returns false whenever
-    // a non-cancelled hop exists.
-    it('account route_chain shipment with partner_id still surfaces transfer_to_account', () => {
+    // First-pending-overall gate: an earlier pending account hop
+    // blocks transfer_to_partner — the account-route cascade owns
+    // the next step. The driver must hand off to the account hop
+    // first; the typed partner hop activates only after that.
+    it('earlier pending account hop suppresses transfer_to_partner (cannot leapfrog)', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildPartnerShipment({
                 current_holder: { holder_type: 'account', account_id: ACCOUNT_A },
                 route_chain: {
-                    hops: [{ index: 0, type: 'account', account_id: ACCOUNT_HOP_B, status: 'pending', received_at: null }],
+                    hops: [
+                        { index: 0, type: 'account', account_id: ACCOUNT_HOP_B, status: 'pending', received_at: null },
+                        { index: 1, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                    ],
                 },
             }),
             ...adminContext(ACCOUNT_A),
@@ -240,16 +249,16 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
         expect(action?.key).toBe('transfer_to_account');
     });
 
-    // Cancelled hops grant no active route-chain standing. A
-    // partner-handoff shape that also carries an all-cancelled hop is
-    // still the off-platform partner shape, so `transfer_to_partner`
-    // remains eligible for the post-pickup driver.
-    it('partner-handoff shape with all-cancelled route_chain.hops still surfaces transfer_to_partner', () => {
+    // Cancelled account hop earlier in the chain grants no route
+    // standing, so the typed partner hop is the first pending hop
+    // overall and transfer_to_partner remains eligible.
+    it('cancelled earlier account hop does NOT suppress transfer_to_partner', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildPartnerShipment({
                 route_chain: {
                     hops: [
                         { index: 0, type: 'account', account_id: ACCOUNT_HOP_B, status: 'cancelled', received_at: null },
+                        { index: 1, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
                     ],
                 },
             }),
@@ -258,15 +267,15 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
         expect(action?.key).toBe('transfer_to_partner');
     });
 
-    // Negative complement: a non-cancelled hop suppresses
-    // transfer_to_partner even when `partner_id` is present, because
-    // the route-chain step is the active routing step.
-    it('partner-handoff shape with a non-cancelled route_chain hop suppresses transfer_to_partner', () => {
+    // Earlier pending location hop also blocks transfer_to_partner:
+    // typed partner hop is not first-pending overall.
+    it('earlier pending location hop suppresses transfer_to_partner', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildPartnerShipment({
                 route_chain: {
                     hops: [
-                        { index: 0, type: 'account', account_id: ACCOUNT_HOP_B, status: 'pending', received_at: null },
+                        { index: 0, type: 'location', account_id: ACCOUNT_A, location_id: '507f1f77bcf86cd799439040', status: 'pending' },
+                        { index: 1, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
                     ],
                 },
             }),
@@ -275,15 +284,12 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
         expect(action?.key).not.toBe('transfer_to_partner');
     });
 
-    // Clean linked / on-platform shape: route-chain hop on the
-    // controlling account, no `partner_id`. The off-platform helper
-    // returns false, so neither `transfer_to_partner` nor the partner
-    // outcome report can surface — the account-route cascade owns the
-    // shipment.
-    it('clean linked/on-platform shape (route_chain hop, no partner_id) does not surface transfer_to_partner', () => {
+    // Pure account-only route: no typed partner hop anywhere. The
+    // typed partner-hop eligibility predicate must not fire — the
+    // account-route cascade owns the shipment.
+    it('account-only route (no typed partner hop) does NOT surface transfer_to_partner', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildPartnerShipment({
-                partner_id: null,
                 route_chain: {
                     hops: [
                         {
@@ -308,9 +314,14 @@ describe('performTransferToPartnerAction', () => {
         const recordSpy = jest
             .spyOn(shipmentsService, 'recordShipmentEvent')
             .mockImplementation(async (_id, payload, opts = {}) => {
-                // partner handoff intentionally does NOT pass an
-                // afterProjectionWrite hook (no route_chain mutation).
-                expect(opts.afterProjectionWrite).toBeUndefined();
+                // The action commits the typed partner-hop advancement
+                // inside the recordShipmentEvent transaction via the
+                // afterProjectionWrite hook. Invoke the hook here so
+                // tests can assert the route_chain write side-effect
+                // on the repo mock.
+                if (typeof opts.afterProjectionWrite === 'function') {
+                    await opts.afterProjectionWrite({ session: 'mock-session' });
+                }
                 return {
                     event: { _id: 'evt_p', event_type: 'transferred', confirmation_state: 'reported' },
                     projection: {
@@ -354,14 +365,58 @@ describe('performTransferToPartnerAction', () => {
         }));
     });
 
-    it('does NOT mutate route_chain (no updateShipmentRouteChain call)', async () => {
-        setup();
+    it('advances the route_chain inside the recordShipmentEvent transaction (typed partner hop pending → active)', async () => {
+        // The orchestrator pre-computes the advanced route_chain and
+        // commits it via the afterProjectionWrite hook so the event,
+        // projection, and route_chain mutation land in the same
+        // transaction.
+        const { recordSpy } = setup();
         await shipmentsService.performTransferToPartnerAction(
             SHIPMENT_ID,
             {},
             adminContext(ACCOUNT_A)
         );
-        expect(shipmentsRepository.updateShipmentRouteChain).not.toHaveBeenCalled();
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+        const [, , opts] = recordSpy.mock.calls[0];
+        expect(typeof opts.afterProjectionWrite).toBe('function');
+        expect(shipmentsRepository.updateShipmentRouteChain).toHaveBeenCalledTimes(1);
+        const [shipmentIdArg, hopsArg, optsArg] = shipmentsRepository.updateShipmentRouteChain.mock.calls[0];
+        expect(shipmentIdArg).toBe(SHIPMENT_ID);
+        expect(hopsArg).toEqual([
+            {
+                index: 0,
+                type: 'partner',
+                partner_id: PARTNER_ID,
+                status: 'active',
+                received_at: null,
+            },
+        ]);
+        expect(optsArg).toEqual({ session: 'mock-session' });
+    });
+
+    it('completes the active sender hop and activates the matching partner hop (account → partner handoff)', async () => {
+        // Pre-state: account A's hop is active (route owner already
+        // received custody), partner P's hop is the next pending step.
+        // After transfer_to_partner: account A's hop is completed,
+        // partner P's hop becomes active.
+        setup({
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'account', account_id: ACCOUNT_A, status: 'active', received_at: new Date('2026-05-05T01:00:00Z') },
+                    { index: 1, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                ],
+            },
+        });
+        await shipmentsService.performTransferToPartnerAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(ACCOUNT_A)
+        );
+        const [, hopsArg] = shipmentsRepository.updateShipmentRouteChain.mock.calls[0];
+        expect(hopsArg).toEqual([
+            expect.objectContaining({ index: 0, type: 'account', account_id: ACCOUNT_A, status: 'completed' }),
+            expect.objectContaining({ index: 1, type: 'partner', partner_id: PARTNER_ID, status: 'active' }),
+        ]);
     });
 
     it('preserves current_account_id (partner to_holder is non-account, so applyAccountResponsibility is a no-op)', async () => {
@@ -412,8 +467,8 @@ describe('performTransferToPartnerAction', () => {
         ).rejects.toThrow('shipment_transfer_to_partner_not_eligible');
     });
 
-    it('rejects when partner_id is missing', async () => {
-        setup({ partner_id: null });
+    it('rejects when the route has no pending partner hop', async () => {
+        setup({ route_chain: { hops: [] } });
         await expect(
             shipmentsService.performTransferToPartnerAction(
                 SHIPMENT_ID,
@@ -421,6 +476,42 @@ describe('performTransferToPartnerAction', () => {
                 adminContext(ACCOUNT_A)
             )
         ).rejects.toThrow('shipment_transfer_to_partner_not_eligible');
+    });
+
+    it('rejects when the first pending hop is an account hop (cannot skip past earlier route step)', async () => {
+        setup({
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'account', account_id: ACCOUNT_HOP_B, status: 'pending', received_at: null },
+                    { index: 1, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                ],
+            },
+        });
+        await expect(
+            shipmentsService.performTransferToPartnerAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ACCOUNT_A)
+            )
+        ).rejects.toThrow('shipment_transfer_to_partner_not_eligible');
+    });
+
+    it('derives to_holder.partner_id from the typed partner hop (ignores top-level shipment.partner_id even if set)', async () => {
+        // Set top-level partner_id to a DIFFERENT id so the assertion
+        // proves derivation comes from the route hop, not the top-level
+        // column.
+        const OTHER_PARTNER_ID = '507f1f77bcf86cd799439888';
+        const { recordSpy } = setup({ partner_id: OTHER_PARTNER_ID });
+        await shipmentsService.performTransferToPartnerAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(ACCOUNT_A)
+        );
+        const [, payload] = recordSpy.mock.calls[0];
+        expect(payload.to_holder).toEqual({
+            holder_type: 'partner',
+            partner_id: PARTNER_ID,
+        });
     });
 
     it('rejects when current_status is not in_transit', async () => {
@@ -513,14 +604,19 @@ describe('performTransferToPartnerAction', () => {
 });
 
 // Post-handover state — current_holder = partner, status = in_transit,
-// no route_chain hops, partner_id still present. After Slice 1 lands,
-// admin/operations now see the partner outcome report (`report_delivered`)
-// as the next action. Drivers continue to see no next action because the
+// route_chain carries the typed partner hop in `active` status. Admin /
+// operations see the partner outcome report (`report_delivered`) as the
+// next action. Drivers continue to see no next action because the
 // driver is no longer the current holder.
 describe('resolveShipmentNextAction — post-partner-handoff outcome cascade', () => {
     function buildPostHandoverShipment(overrides = {}) {
         return buildPartnerShipment({
             current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date() },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'active', received_at: null },
+                ],
+            },
             ...overrides,
         });
     }

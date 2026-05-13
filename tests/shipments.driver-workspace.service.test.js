@@ -387,12 +387,17 @@ describe('getDriverWorkspace — task descriptors', () => {
         });
     });
 
-    it('drop_off task — partner-handoff shape is classified as drop_off', async () => {
+    it('drop_off task — typed partner-hop shape is classified as drop_off', async () => {
         deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
         shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
             buildHeldShipment({
                 _id: '507f1f77bcf86cd799439111',
-                partner_id: PARTNER_ID,
+                partner_id: null,
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                    ],
+                },
                 current_status: 'in_transit',
             }),
         ]);
@@ -470,7 +475,12 @@ describe('getDriverWorkspace — task descriptors', () => {
         shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
             buildHeldShipment({
                 _id: '507f1f77bcf86cd799439111',
-                partner_id: PARTNER_ID,
+                partner_id: null,
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                    ],
+                },
                 current_status: 'in_transit',
             }),
         ]);
@@ -580,11 +590,19 @@ describe('getDriverWorkspace — display fields', () => {
         expect(shipment.display.destination_city).toBeNull();
     });
 
-    it('display.drop_off_target — type=partner when partner_id is set', async () => {
+    it('display.drop_off_target — type=partner when route_chain has a typed partner hop', async () => {
         partnersService.getPartnerById.mockResolvedValueOnce({ _id: PARTNER_ID, name: 'FastShip' });
         deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
         shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
-            buildHeldShipment({ partner_id: PARTNER_ID, current_status: 'in_transit' }),
+            buildHeldShipment({
+                partner_id: null,
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                    ],
+                },
+                current_status: 'in_transit',
+            }),
         ]);
 
         const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
@@ -657,7 +675,15 @@ describe('getDriverWorkspace — display fields', () => {
         partnersService.getPartnerById.mockRejectedValueOnce(new Error('partner_not_found'));
         deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
         shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
-            buildHeldShipment({ partner_id: PARTNER_ID, current_status: 'in_transit' }),
+            buildHeldShipment({
+                partner_id: null,
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                    ],
+                },
+                current_status: 'in_transit',
+            }),
         ]);
 
         const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));

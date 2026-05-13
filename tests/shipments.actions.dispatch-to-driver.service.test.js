@@ -356,15 +356,19 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         expect(action?.key).toBe('transfer_to_account');
     });
 
-    it('Regular partner shipment after pickup still surfaces transfer_to_partner, not dispatch_to_driver', () => {
+    it('Typed partner-hop shipment after pickup surfaces transfer_to_partner, not dispatch_to_driver', () => {
         const shipment = {
             _id: SHIPMENT_ID,
             current_status: 'in_transit',
             origin_account_id: ACCOUNT_A,
             current_account_id: ACCOUNT_A,
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
-            route_chain: { hops: [] },
-            partner_id: PARTNER_ID,
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                ],
+            },
+            partner_id: null,
         };
         const action = shipmentsService.resolveShipmentNextAction({
             shipment,
@@ -373,19 +377,19 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         expect(action?.key).toBe('transfer_to_partner');
     });
 
-    it('After transfer_to_partner, current_holder=partner does NOT surface dispatch_to_driver (Slice 1 surfaces report_delivered instead)', () => {
-        // After Slice 1, the partner outcome report (`report_delivered`)
-        // owns this state. What this test pins for the dispatch_to_driver
-        // suite is that dispatch is NOT eligible for partner-held
-        // shipments — the partner-handoff cascade owns the next step.
+    it('After transfer_to_partner, current_holder=partner does NOT surface dispatch_to_driver (partner outcome report owns this state)', () => {
         const shipment = {
             _id: SHIPMENT_ID,
             current_status: 'in_transit',
             origin_account_id: ACCOUNT_A,
             current_account_id: ACCOUNT_A,
             current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date() },
-            route_chain: { hops: [] },
-            partner_id: PARTNER_ID,
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'active', received_at: null },
+                ],
+            },
+            partner_id: null,
         };
         const action = shipmentsService.resolveShipmentNextAction({
             shipment,

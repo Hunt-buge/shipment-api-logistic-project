@@ -536,6 +536,9 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
     function buildPartnerHeldShipment(overrides = {}) {
         // Post-transfer_to_partner state: current controller A still
         // owns the shipment, off-platform partner is holding the parcel.
+        // The route_chain carries the typed partner hop in `active`
+        // status (the post-handoff state); top-level partner_id stays
+        // null because typed partner hops are the only routing truth.
         return {
             _id: SHIPMENT_ID,
             tracking_id: '123456789030',
@@ -547,8 +550,12 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
                 partner_id: SLICE_PARTNER_ID,
                 acquired_at: new Date('2026-05-05T01:00:00Z'),
             },
-            route_chain: { hops: [] },
-            partner_id: SLICE_PARTNER_ID,
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'partner', partner_id: SLICE_PARTNER_ID, status: 'active', received_at: null },
+                ],
+            },
+            partner_id: null,
             delivery_type: 'to_address',
             ...overrides,
         };
@@ -634,7 +641,7 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             expect(action).toBeNull();
         });
 
-        it('does NOT fire when current_holder.partner_id mismatches shipment.partner_id', () => {
+        it('does NOT fire when current_holder.partner_id does not match the active route-chain partner hop', () => {
             const action = shipmentsService.resolveShipmentNextAction({
                 shipment: buildPartnerHeldShipment({
                     current_holder: {
@@ -649,9 +656,17 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
         });
 
         it('does NOT fire while current_holder is still a driver (pre-handoff state surfaces transfer_to_partner instead)', () => {
+            // Pre-handoff: partner hop is pending (the route's next
+            // step), current_holder is the driver who picked up the
+            // parcel. transfer_to_partner is the correct action.
             const action = shipmentsService.resolveShipmentNextAction({
                 shipment: buildPartnerHeldShipment({
                     current_holder: { holder_type: 'driver', user_id: SLICE_DRIVER_USER_ID },
+                    route_chain: {
+                        hops: [
+                            { index: 0, type: 'partner', partner_id: SLICE_PARTNER_ID, status: 'pending' },
+                        ],
+                    },
                 }),
                 ...adminContext(ORIGIN_CUSTOMER),
             });
@@ -708,21 +723,18 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             expect(action).toBeNull();
         });
 
-        // Cancelled hops grant no active route-chain standing. A
-        // partner-held shipment with `partner_id` set and an all-
-        // cancelled route chain matches the off-platform partner shape
-        // (`isOffPlatformPartnerShape` returns true), so the Path B
-        // resolver must surface `report_delivered` for the current
-        // controlling account just like the empty-hops shape. Non-
-        // cancelled hops would represent active account-backed routing
-        // and would correctly suppress this branch — see the cascade
-        // tests above for that case.
-        it('all-cancelled route_chain.hops still surfaces the partner outcome report (cancelled hops grant no active routing)', () => {
+        // Earlier cancelled account hops grant no active route
+        // standing. A partner-held typed-route shipment where the
+        // active partner hop sits after a cancelled account hop still
+        // surfaces the partner outcome report for the current
+        // controlling account — the post-handoff truth is the active
+        // typed partner hop.
+        it('an earlier cancelled account hop does NOT suppress the partner outcome report', () => {
             const shipment = buildPartnerHeldShipment({
                 route_chain: {
                     hops: [
                         { index: 0, type: 'account', account_id: HOP_A, status: 'cancelled', received_at: null },
-                        { index: 1, type: 'account', account_id: HOP_B, status: 'cancelled', received_at: null },
+                        { index: 1, type: 'partner', partner_id: SLICE_PARTNER_ID, status: 'active', received_at: null },
                     ],
                 },
             });
@@ -733,14 +745,12 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             expect(action?.key).toBe('report_delivered');
         });
 
-        // Negative complement to the all-cancelled-hops case above:
-        // any non-cancelled hop represents active account-backed
-        // routing and must suppress the regular partner outcome
-        // report, even when `partner_id` and a partner holder are
-        // also present on the record. Standing comes from
-        // `current_account_id`; the account-route cascade owns the
-        // next step.
-        it('a non-cancelled route_chain hop suppresses the partner outcome report', () => {
+        // Negative complement: the post-handoff truth requires an
+        // ACTIVE typed partner hop matching `current_holder.partner_id`.
+        // A route chain without an active partner hop (only an account
+        // hop) means there is no typed-route partner outcome to report,
+        // and the predicate must not fire.
+        it('a route_chain with no active partner hop suppresses the partner outcome report', () => {
             const shipment = buildPartnerHeldShipment({
                 route_chain: {
                     hops: [
@@ -805,7 +815,7 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             expect(payload.to_holder).toEqual({ holder_type: 'recipient' });
         });
 
-        it('preserves route_chain, current_account_id, and partner_id (no mutations)', async () => {
+        it('preserves route_chain and current_account_id (no mutations)', async () => {
             const { shipment, recordSpy } = setupPartner();
             const result = await shipmentsService.performReportDeliveredAction(
                 SHIPMENT_ID,
@@ -819,9 +829,8 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             const [, , opts] = recordSpy.mock.calls[0];
             expect(opts.afterProjectionWrite).toBeUndefined();
             // Projection result mirrors the partner-held shape — current
-            // account preserved, partner_id preserved, status delivered.
+            // account preserved, status delivered.
             expect(result.projection.current_account_id).toBe(shipment.current_account_id);
-            expect(shipment.partner_id).toBe(SLICE_PARTNER_ID);
             expect(result.projection.current_status).toBe('delivered');
         });
 
@@ -861,13 +870,22 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             ).rejects.toThrow('shipment_report_delivered_not_eligible');
         });
 
-        it('rejects with the SAME not-eligible error key as Path A when the shape does not match either predicate', async () => {
-            // Holder is still a driver — Path A predicate is false
-            // (current controller) AND Path B predicate is false
-            // (holder is not partner). Orchestrator must throw the
-            // shared error key, not invent a partner-specific one.
+        it('rejects with the SAME not-eligible error key as Path A when the shape is the typed partner pre-handoff state', async () => {
+            // Pre-handoff typed-partner state: route_chain has a
+            // pending partner hop AND current_holder is still the
+            // driver. Path B (partner outcome) is false because the
+            // holder is not partner. The new current-controller path
+            // is also false because `isTransferToPartnerEligible` is
+            // true (the route's next step is the partner handoff).
+            // Orchestrator must throw the shared error key, not
+            // invent a partner-specific one.
             setupPartner({
                 current_holder: { holder_type: 'driver', user_id: SLICE_DRIVER_USER_ID },
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: SLICE_PARTNER_ID, status: 'pending' },
+                    ],
+                },
             });
             await expect(
                 shipmentsService.performReportDeliveredAction(
@@ -916,17 +934,17 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             ).rejects.toThrow('shipment_report_delivered_not_eligible');
         });
 
-        // Cancelled hops grant no active route-chain standing. A
-        // partner-held shipment with `partner_id` set and an all-
-        // cancelled route chain is the off-platform partner shape, so
-        // the orchestrator records the partner outcome event via Path B
-        // exactly like the empty-hops shape.
-        it('records the partner outcome event for an all-cancelled route_chain.hops shape (off-platform partner shape)', async () => {
+        // Earlier cancelled hops grant no active route standing. A
+        // partner-held shipment whose route chain has an earlier
+        // cancelled account hop followed by the active partner hop is
+        // still the post-handoff typed-partner shape; the orchestrator
+        // records the partner outcome event.
+        it('records the partner outcome event when an earlier hop is cancelled and the partner hop is active', async () => {
             const { recordSpy } = setupPartner({
                 route_chain: {
                     hops: [
                         { index: 0, type: 'account', account_id: HOP_A, status: 'cancelled', received_at: null },
-                        { index: 1, type: 'account', account_id: HOP_B, status: 'cancelled', received_at: null },
+                        { index: 1, type: 'partner', partner_id: SLICE_PARTNER_ID, status: 'active', received_at: null },
                     ],
                 },
             });
@@ -1178,15 +1196,21 @@ describe('resolveShipmentNextAction — Slice 3 current-controller report_delive
     });
 
     it('partner-held shape continues to use Path B (Report Delivered / Report Collected) and is not stolen by the new path', () => {
-        // Path B requires partner holder; the new path requires NOT
-        // partner. Disjoint by construction.
+        // Path B requires partner holder backed by an active typed
+        // partner hop; the new path requires NOT partner. Disjoint
+        // by construction.
         const partnerShipment = {
             ...buildCurrentControllerToAddressShipment(),
-            partner_id: SLICE_3_PARTNER_ID,
+            partner_id: null,
             current_holder: {
                 holder_type: 'partner',
                 partner_id: SLICE_3_PARTNER_ID,
                 acquired_at: new Date(),
+            },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'partner', partner_id: SLICE_3_PARTNER_ID, status: 'active', received_at: null },
+                ],
             },
         };
         const action = shipmentsService.resolveShipmentNextAction({
@@ -1198,14 +1222,21 @@ describe('resolveShipmentNextAction — Slice 3 current-controller report_delive
         expect(action?.label).toBe('Report Delivered');
     });
 
-    it('regular partner pre-handoff shape (driver-held + partner_id, empty hops) surfaces transfer_to_partner, not Report Delivered', () => {
+    it('typed partner pre-handoff shape (driver-held + pending partner hop) surfaces transfer_to_partner, not Report Delivered', () => {
         // The new path rejects the partner pre-handoff shape via
         // `isTransferToPartnerEligible`, leaving the cascade free to
-        // surface `transfer_to_partner` (rank 6).
+        // surface `transfer_to_partner` (rank 6). Pre-handoff state:
+        // route_chain carries a pending partner hop and the driver
+        // who picked up holds the parcel.
         const shipment = {
             ...buildCurrentControllerToAddressShipment(),
-            partner_id: SLICE_3_PARTNER_ID,
+            partner_id: null,
             current_holder: { holder_type: 'driver', user_id: SLICE_3_DRIVER_USER_ID },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'partner', partner_id: SLICE_3_PARTNER_ID, status: 'pending' },
+                ],
+            },
         };
         const action = shipmentsService.resolveShipmentNextAction({
             shipment,
@@ -1353,16 +1384,15 @@ describe('performReportDeliveredAction — Slice 3 current-controller orchestrat
         ).rejects.toThrow('shipment_report_delivered_not_eligible');
     });
 
-    it('current-controller path defers to Path B for partner-held shipments (off-platform shape)', async () => {
-        // Partner-held + `partner_id` + all-cancelled hops is the
-        // off-platform partner shape. The current-controller branch
-        // (this section) rejects on the `current_holder !== partner`
-        // clause and leaves the orchestrator to record the partner
-        // outcome event via Path B (`isRegularPartnerOutcomeReportEligible`).
-        // Cancelled hops grant no active route-chain standing, so they
-        // do not suppress Path B.
+    it('current-controller path defers to Path B for partner-held shipments (typed partner hop active)', async () => {
+        // Post-handoff typed-partner shape: current_holder is the
+        // partner AND the route chain carries the matching partner hop
+        // in `active` status. The current-controller branch (this
+        // section) rejects on the `current_holder !== partner` clause
+        // and leaves the orchestrator to record the partner outcome
+        // event via Path B (`isRegularPartnerOutcomeReportEligible`).
         const { recordSpy } = setupCurrentController({
-            partner_id: SLICE_3_PARTNER_ID,
+            partner_id: null,
             current_holder: {
                 holder_type: 'partner',
                 partner_id: SLICE_3_PARTNER_ID,
@@ -1370,7 +1400,7 @@ describe('performReportDeliveredAction — Slice 3 current-controller orchestrat
             },
             route_chain: {
                 hops: [
-                    { index: 0, type: 'account', account_id: HOP_B, status: 'cancelled', received_at: null },
+                    { index: 0, type: 'partner', partner_id: SLICE_3_PARTNER_ID, status: 'active', received_at: null },
                 ],
             },
         });

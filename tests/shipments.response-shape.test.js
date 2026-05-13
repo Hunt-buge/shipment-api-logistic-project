@@ -100,6 +100,114 @@ describe('formatShipment response shape — Phase 2 route_chain + partner_id', (
         expect(data.route_chain.max_hops).toBeUndefined();
     });
 
+    it('preserves typed location-hop refs (account_id + location_id) and never carries partner_id on a location hop', async () => {
+        shipmentsService.createShipment.mockResolvedValue({
+            shipment: {
+                _id: 'shp_loc',
+                tracking_id: '111122223340',
+                sender: { name: 'S', phone: '+963900000001' },
+                recipient: { name: 'R', phone: '+963900000002' },
+                from_city_id: 'city_a',
+                to_city_id: 'city_b',
+                delivery_type: 'to_address',
+                handover_method: 'drop_off',
+                pickup_location_id: null,
+                package_type_id: 'pkg_1',
+                package_count: 1,
+                is_cod: false,
+                fulfillment_type: 'network',
+                origin_account_id: 'acc_origin',
+                current_account_id: null,
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: 'acc_hop_a', status: 'pending' },
+                        { index: 1, type: 'location', account_id: 'acc_loc_owner', location_id: 'loc_dest', status: 'pending' },
+                    ],
+                },
+                partner_id: null,
+                current_status: 'created',
+                created_by: 'user_1',
+            },
+            packages: [],
+        });
+
+        const req = { user: { user_id: 'user_1' }, account: { _id: 'acc_origin', account_type: 'customer' } };
+        const res = buildResponse();
+        await shipmentsController.createShipment(req, res, () => {});
+
+        const data = res.body.data;
+        expect(data.route_chain).toEqual({
+            hops: [
+                { index: 0, type: 'account', account_id: 'acc_hop_a', status: 'pending' },
+                {
+                    index: 1,
+                    type: 'location',
+                    account_id: 'acc_loc_owner',
+                    location_id: 'loc_dest',
+                    status: 'pending',
+                },
+            ],
+        });
+        // Per-type ref discipline: location hop must NOT carry partner_id;
+        // account hop must NOT carry location_id or partner_id.
+        const accountHop = data.route_chain.hops[0];
+        const locationHop = data.route_chain.hops[1];
+        expect(Object.prototype.hasOwnProperty.call(accountHop, 'location_id')).toBe(false);
+        expect(Object.prototype.hasOwnProperty.call(accountHop, 'partner_id')).toBe(false);
+        expect(Object.prototype.hasOwnProperty.call(locationHop, 'partner_id')).toBe(false);
+    });
+
+    it('preserves typed partner-hop ref (partner_id) and never carries account_id or location_id on a partner hop', async () => {
+        shipmentsService.createShipment.mockResolvedValue({
+            shipment: {
+                _id: 'shp_p',
+                tracking_id: '111122223341',
+                sender: { name: 'S', phone: '+963900000001' },
+                recipient: { name: 'R', phone: '+963900000002' },
+                from_city_id: 'city_a',
+                to_city_id: 'city_b',
+                delivery_type: 'to_address',
+                handover_method: 'drop_off',
+                pickup_location_id: null,
+                package_type_id: 'pkg_1',
+                package_count: 1,
+                is_cod: false,
+                fulfillment_type: 'network',
+                origin_account_id: 'acc_origin',
+                current_account_id: null,
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: 'acc_hop_a', status: 'pending' },
+                        { index: 1, type: 'partner', partner_id: 'partner_dest', status: 'pending' },
+                    ],
+                },
+                // Typed partner-hop shipments persist top-level partner_id
+                // as null — typed partner hops are the only routing truth.
+                partner_id: null,
+                current_status: 'created',
+                created_by: 'user_1',
+            },
+            packages: [],
+        });
+
+        const req = { user: { user_id: 'user_1' }, account: { _id: 'acc_origin', account_type: 'customer' } };
+        const res = buildResponse();
+        await shipmentsController.createShipment(req, res, () => {});
+
+        const data = res.body.data;
+        expect(data.route_chain).toEqual({
+            hops: [
+                { index: 0, type: 'account', account_id: 'acc_hop_a', status: 'pending' },
+                { index: 1, type: 'partner', partner_id: 'partner_dest', status: 'pending' },
+            ],
+        });
+        // Top-level partner_id stays null; the partner_id is on the typed hop.
+        expect(data.partner_id).toBeNull();
+        const partnerHop = data.route_chain.hops[1];
+        expect(Object.prototype.hasOwnProperty.call(partnerHop, 'account_id')).toBe(false);
+        expect(Object.prototype.hasOwnProperty.call(partnerHop, 'location_id')).toBe(false);
+    });
+
     it('emits an empty hops array when no account-backed routing exists, with partner_id null', async () => {
         shipmentsService.createShipment.mockResolvedValue({
             shipment: {

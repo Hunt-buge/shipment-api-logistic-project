@@ -195,8 +195,14 @@ describe('isStartDeliveryRunShipmentEligible', () => {
         expect(predicate(shipment, ACCOUNT_A, DRIVER_USER_ID)).toBe(REASONS.PENDING_ACCOUNT_HANDOFF);
     });
 
-    it('skips when partner_id is set (partner-handoff shape)', () => {
-        const shipment = buildEligibleShipment({ partner_id: PARTNER_ID });
+    it('skips when route_chain has a non-cancelled partner hop (partner-handoff shape)', () => {
+        const shipment = buildEligibleShipment({
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                ],
+            },
+        });
         expect(predicate(shipment, ACCOUNT_A, DRIVER_USER_ID)).toBe(REASONS.PENDING_PARTNER_HANDOFF);
     });
 
@@ -314,7 +320,11 @@ describe('performStartDeliveryRunAction', () => {
         const eligible = buildEligibleShipment({ _id: '507f1f77bcf86cd799439111' });
         const partnerShape = buildEligibleShipment({
             _id: '507f1f77bcf86cd799439112',
-            partner_id: PARTNER_ID,
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                ],
+            },
         });
         const locationDropoff = buildEligibleShipment({
             _id: '507f1f77bcf86cd799439113',
