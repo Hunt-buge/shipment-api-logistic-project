@@ -52,6 +52,8 @@ const {
 const {
     compileServiceRouteTemplateHops,
     validatePersistedRoutePlanHops,
+    getExpectedLocationReceiver,
+    advanceTransferToLocation,
 } = require('./route_plan/shipment_route_plan.rules');
 
 const MAX_TRACKING_RETRIES = 12;
@@ -575,39 +577,78 @@ async function compileShipmentCreateServiceRoute(context) {
 
     const templateHops = Array.isArray(route.hops) ? route.hops : [];
     for (const hop of templateHops) {
-        // Today only `account` template hops are compiled into persisted
-        // typed account hops. Location and partner template hops are
-        // valid setup-side but their runtime support is deferred — reject
-        // them at create with the unsupported-template error.
-        if (!hop || hop.type !== ROUTE_HOP_TYPE_ACCOUNT) {
+        // Account and location template hops compile into persisted
+        // typed hops. Partner template hops remain setup-only — the
+        // partner route runtime is not enabled, so reject any partner
+        // (or unrecognised) hop at create with the unsupported-template
+        // error.
+        if (
+            !hop
+            || (hop.type !== ROUTE_HOP_TYPE_ACCOUNT && hop.type !== ROUTE_HOP_TYPE_LOCATION)
+        ) {
             throw new Error('shipment_service_route_unsupported_template');
         }
     }
 
     const { hops: compiled } = compileServiceRouteTemplateHops({
-        templateHops: templateHops.map((hop) => ({
-            index: hop.index,
-            type: hop.type,
-            account_id: hop.account_id,
-        })),
+        templateHops: templateHops.map((hop) => {
+            if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
+                return {
+                    index: hop.index,
+                    type: hop.type,
+                    account_id: hop.account_id,
+                    location_id: hop.location_id,
+                };
+            }
+            return {
+                index: hop.index,
+                type: hop.type,
+                account_id: hop.account_id,
+            };
+        }),
         routeOwnerAccountId: ownerAccountId,
         originAccountId: String(context.origin_account_id),
         isCustomerOrigin: context._is_logistics_context !== true,
     });
 
-    // Defense-in-depth: any compiled hop pointing at an inactive or
-    // non-logistics account is a route-data drift that must surface as
-    // a hard reject rather than persist a broken shipment.
+    // Defense-in-depth on compiled hops:
+    //   - every account-typed hop must point at an active logistics
+    //     account;
+    //   - every location-typed hop must point at an active location
+    //     owned by an active logistics account, and its `account_id`
+    //     must match that owner (template-side service-route validation
+    //     enforces this at setup; this is the read-time mirror).
     for (const hop of compiled) {
-        const account = await accountsService.getAccountById(hop.account_id);
-        if (!account) {
-            throw new Error('shipment_route_chain_hop_account_not_found');
+        if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
+            const account = await accountsService.getAccountById(hop.account_id);
+            if (!account) {
+                throw new Error('shipment_route_chain_hop_account_not_found');
+            }
+            if (String(account.account_type) !== 'logistics') {
+                throw new Error('shipment_route_chain_hop_account_not_logistics');
+            }
+            if (account.is_active !== true) {
+                throw new Error('shipment_route_chain_hop_account_inactive');
+            }
+            continue;
         }
-        if (String(account.account_type) !== 'logistics') {
-            throw new Error('shipment_route_chain_hop_account_not_logistics');
-        }
-        if (account.is_active !== true) {
-            throw new Error('shipment_route_chain_hop_account_inactive');
+        if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
+            const location = await locationsRepository.findById(hop.location_id);
+            if (!location || location.is_active !== true) {
+                throw new Error('shipment_service_route_unsupported_template');
+            }
+            if (String(location.account_id) !== String(hop.account_id)) {
+                throw new Error('shipment_service_route_unsupported_template');
+            }
+            const owner = await accountsService.getAccountById(hop.account_id);
+            if (
+                !owner
+                || String(owner.account_type) !== 'logistics'
+                || owner.is_active !== true
+            ) {
+                throw new Error('shipment_service_route_unsupported_template');
+            }
+            continue;
         }
     }
 
@@ -2595,9 +2636,10 @@ function resolveScannerConfirmDeliveryAction(result, context) {
 // own-network shipment whose current driver IS the authenticated user.
 // Eligibility mirrors `isTransferToLocationEligible` + the driver
 // current-holder + active-driver-role gates. Mobile submits an empty
-// body — the action endpoint server-derives the receiving location
-// from `shipment.pickup_location_id`, so the scanner does not need
-// the actor's membership default location to surface.
+// body — the scanner never carries a target location. The action
+// endpoint server-derives the receiving location from the next typed
+// `location` hop on `shipment.route_chain`, so the scanner does not
+// need the actor's membership default location to surface.
 function resolveScannerTransferToLocationAction(result, context) {
     const shipment = result?.shipment;
     if (!shipment) return null;
@@ -3735,41 +3777,31 @@ function resolveDispatchToDriverNextAction({
     return null;
 }
 
-// Slice 3 own-network custody action: transfer_to_location records
-// custody moving into one of the active account's own active locations.
-// This is the normal in-network warehouse / hub stop, NOT a delivery
-// terminal — projection keeps current_status='in_transit' and only
-// moves current_holder to the location holder.
+// Own-network custody action: transfer_to_location records custody
+// moving into a location on the route plan. This is the normal
+// in-network warehouse / hub stop, NOT a delivery terminal — projection
+// keeps current_status='in_transit' and only moves current_holder to
+// the location holder.
 //
-// Predicate is current-control based:
-//   - status === 'in_transit'
-//   - active account === current_account_id
-//   - no pending downstream account hop (account handoff would win
-//     above this in the cascade — defense in depth keeps the predicate
-//     from surfacing for an inconsistent route_chain)
-//   - transfer_to_partner is NOT eligible (regular partner handoff
-//     wins above this; this clause keeps the cascade order honest if
-//     transfer_to_location were ever reordered)
+// The target location is the typed `location` hop that is the route's
+// NEXT step. The route-plan rules module's `getExpectedLocationReceiver`
+// returns non-null only when the first pending non-cancelled hop overall
+// is a location hop — that gate is what prevents this action from
+// skipping past an earlier pending account or partner hop.
 //
-// Note: location_id is supplied by the request body. The resolver does
-// NOT need a specific location id to surface the action; the
-// orchestrator validates location ownership server-side at submit time.
-// `transfer_to_location` executes the shipment's predetermined location
-// transfer. The receiving location is derived server-side from
-// `shipment.pickup_location_id` — clients never select a location at
-// action time. Changing the planned location is a separate
-// reroute/edit-location workflow, not this action.
+// Note: clients do not select a location at action time. The
+// orchestrator derives `to_holder.location_id` from the route_chain's
+// next location hop and validates the location server-side at submit.
 //
 // Eligibility:
 //   - shipment exists, active account is current controller
 //   - status === 'in_transit'
-//   - shipment has a predetermined target (`pickup_location_id`); shipment
-//     shapes without one (e.g. plain to_address) are NOT eligible
+//   - the next pending hop overall is a `location` hop (typed location
+//     receiver); shipment shapes without one are NOT eligible
 //   - current_holder is NOT already a location (defense against repeat
 //     loop after a successful transfer to the same target)
 //   - current_holder is NOT a partner (post-partner-handoff: parcel is
 //     out of our network)
-//   - no pending downstream account hop
 //   - transfer_to_partner is not eligible (partner handoff wins)
 //   - not in pickup-location collection state (final-hop active received
 //     shape — parcel is awaiting recipient collection)
@@ -3789,11 +3821,11 @@ function isTransferToLocationEligible(shipment, accountId) {
     if (shipment.current_holder && shipment.current_holder.holder_type === 'location') {
         return false;
     }
-    // No predetermined target → action is not applicable. The membership
-    // default location is actor authority, not shipment plan, and this
-    // action must not invent a target from it.
-    if (!shipment.pickup_location_id) return false;
-    if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
+    // The route's next step must be a typed location hop. This getter
+    // returns null when the first pending non-cancelled hop overall is
+    // not a `location` — preserving the no-skip-past-earlier-hops
+    // invariant for any earlier pending account/partner hop.
+    if (!getExpectedLocationReceiver(shipment)) return false;
     if (isTransferToPartnerEligible(shipment, accountId)) return false;
     // Pickup_location collection shape: a final-hop pickup-location
     // shipment is heading toward recipient collection, not toward
@@ -6540,15 +6572,23 @@ async function performConfirmCollectionAction(shipmentId, payload, context = {})
 }
 
 // Own-location custody action: transfer_to_location. Records a
-// `transferred` event whose to_holder is the shipment's predetermined
-// pickup location. Clients never select a location at action time —
+// `transferred` event whose to_holder is the route's next typed
+// `location` hop. Clients never select a location at action time —
 // changing the planned location is a separate reroute/edit-location
 // workflow.
 //
-// Strict non-mutation rules:
-//   - route_chain is NOT touched (warehouse stop is custody-only).
-//   - current_account_id is NOT moved (location holder is non-account,
-//     so projection's applyAccountResponsibility is a no-op).
+// Route_chain advancement:
+//   - The matching pending location hop is moved to `active`, and any
+//     active sender hop on the chain is moved to `completed`. The
+//     advancement is pre-computed and committed via
+//     `afterProjectionWrite` so event / projection / route_chain land
+//     in the same transaction.
+//
+// current_account_id rule:
+//   - Not moved. The location holder is non-account, so the
+//     projection's applyAccountResponsibility is a no-op for this
+//     event. Account responsibility movement is exclusively an
+//     account-hop concept.
 //
 // Authority rules:
 //   - body must be empty (`{}`); any field is rejected.
@@ -6557,8 +6597,12 @@ async function performConfirmCollectionAction(shipmentId, payload, context = {})
 //     (shipment.current_holder.user_id === auth user).
 //
 // Target derivation:
-//   - target = shipment.pickup_location_id (predetermined plan).
-//   - Eligibility guard already requires the field to be set.
+//   - target = the route's next typed `location` hop (the route-plan
+//     rules module's `getExpectedLocationReceiver`).
+//   - The eligibility guard already required a typed location hop to
+//     be first-pending overall (no skipping past earlier hops).
+//   - The shipment-level `pickup_location_id` is the recipient-
+//     collection field; it is NOT used for routing.
 //
 // Confirmation rule (action-local — does not change the global
 // /events confirmation derivation):
@@ -6572,7 +6616,8 @@ async function performConfirmCollectionAction(shipmentId, payload, context = {})
 // other action's behavior.
 //
 // Defense-in-depth location ownership: the derived location must exist,
-// be active, and belong to the active account. The locations repository
+// be active, and its `account_id` must equal the route hop's
+// `account_id` (the hop names the owner). The locations repository
 // is the source of truth.
 function readMembershipDefaultLocationId(activeMembership) {
     if (!activeMembership) return null;
@@ -6647,20 +6692,27 @@ async function performTransferToLocationAction(shipmentId, payload, context = {}
         }
     }
 
-    // Derive the target from the shipment's predetermined plan.
-    // `isTransferToLocationEligible` already enforces this field is
-    // set; the explicit guard here makes the contract local to readers
-    // of this function.
-    const targetLocationId = shipment.pickup_location_id
-        ? String(shipment.pickup_location_id)
-        : null;
-    if (!targetLocationId) {
+    // Derive the target from the route_chain's next typed `location`
+    // hop. The eligibility predicate already enforced this exists;
+    // re-deriving here keeps the contract local to readers of this
+    // function and surfaces drift as a hard reject rather than a
+    // silent fallback.
+    const expectedLocationReceiver = getExpectedLocationReceiver(shipment);
+    if (!expectedLocationReceiver || !expectedLocationReceiver.location_id) {
         throw new Error('shipment_transfer_to_location_not_eligible');
     }
+    const targetLocationId = String(expectedLocationReceiver.location_id);
+    const hopOwnerAccountId = expectedLocationReceiver.account_id
+        ? String(expectedLocationReceiver.account_id)
+        : null;
 
-    // Server-resolve location ownership + active state. The target
-    // came from the shipment, but defense-in-depth verifies the
-    // location is still owned by the active account and active.
+    // Server-resolve location ownership + active state. The target came
+    // from the shipment's route plan; defense-in-depth verifies the
+    // location still exists, is active, and is owned by the same
+    // account the route_chain hop names. The location may belong to a
+    // different account than the current controller (e.g. customer
+    // route owned by A with a downstream location hop owned by B): the
+    // hop names the owner, not the active account.
     const location = await locationsRepository.findById(targetLocationId);
     if (!location) {
         throw new Error('shipment_transfer_to_location_location_invalid');
@@ -6669,7 +6721,11 @@ async function performTransferToLocationAction(shipmentId, payload, context = {}
         throw new Error('shipment_transfer_to_location_location_invalid');
     }
     const locationAccountId = location.account_id ? String(location.account_id) : null;
-    if (!locationAccountId || locationAccountId !== String(account._id)) {
+    if (
+        !locationAccountId
+        || !hopOwnerAccountId
+        || locationAccountId !== hopOwnerAccountId
+    ) {
         throw new Error('shipment_transfer_to_location_location_invalid');
     }
 
@@ -6693,6 +6749,15 @@ async function performTransferToLocationAction(shipmentId, payload, context = {}
         }
     }
 
+    // Pre-compute the advanced route_chain so the event/projection/
+    // route_chain write commit together inside the recordShipmentEvent
+    // transaction. The advancement is idempotent — re-applying the
+    // same args after a successful run is a no-op — so withTransaction
+    // retries re-run safely.
+    const advancedRouteChain = advanceTransferToLocation(shipment.route_chain, {
+        locationId: targetLocationId,
+    });
+
     return module.exports.recordShipmentEvent(
         shipmentId,
         {
@@ -6700,7 +6765,19 @@ async function performTransferToLocationAction(shipmentId, payload, context = {}
             from_holder: fromHolder,
             to_holder: toHolder,
         },
-        { account, user, initiated_by_user_id, confirmationStateOverride }
+        {
+            account,
+            user,
+            initiated_by_user_id,
+            confirmationStateOverride,
+            afterProjectionWrite: async ({ session }) => {
+                await shipmentsRepository.updateShipmentRouteChain(
+                    shipmentId,
+                    advancedRouteChain.hops,
+                    { session }
+                );
+            },
+        }
     );
 }
 

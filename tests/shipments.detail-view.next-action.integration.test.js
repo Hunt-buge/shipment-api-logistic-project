@@ -1869,8 +1869,11 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
             recipient: { name: 'Recipient', phone: '+963900333444' },
             from_city_id: '507f1f77bcf86cd799439020',
             to_city_id: '507f1f77bcf86cd799439021',
-            // Shipment has a predetermined target location: the action
-            // executes that plan, no client picker.
+            // The shipment's route_chain carries a typed `location` hop
+            // as the next pending step — that hop is the plan the
+            // action executes. `pickup_location_id` is set to the same
+            // location id so the recipient-collection branch of
+            // projection fires on transfer.
             delivery_type: 'pickup_location',
             handover_method: null,
             is_cod: false,
@@ -1880,7 +1883,11 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
             origin_account_id: ACCOUNT_A,
             current_account_id: ACCOUNT_A,
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date('2026-05-06T01:00:00Z') },
-            route_chain: { hops: [] },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'location', account_id: ACCOUNT_A, location_id: PICKUP_LOCATION_ID, status: 'pending' },
+                ],
+            },
             partner_id: null,
             pickup_location_id: PICKUP_LOCATION_ID,
             last_event_at: new Date('2026-05-06T01:00:00Z'),
@@ -1974,9 +1981,13 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
     });
 
     it('regular partner handoff shape still receives transfer_to_partner, not transfer_to_location', async () => {
+        // Partner-handoff shipments have no typed location hop in the
+        // route plan — that empty-hops driver-held shape is exactly
+        // what transfer_to_partner owns.
         setAccountAAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkInTransitShipment({
             partner_id: PARTNER_ID,
+            route_chain: { hops: [] },
         }));
 
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
@@ -1986,16 +1997,18 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
     });
 
     it('post-partner-handoff (current_holder=partner) does NOT surface transfer_to_location — own-location custody is not eligible after partner handoff', async () => {
-        // After Slice 1, the partner outcome report (`report_delivered`)
-        // owns this state. The original assertion of `null` is stale —
-        // what this describe block actually pins is that
-        // `transfer_to_location` does not surface for partner-held
-        // shipments. Assert that explicitly so the test name keeps its
-        // original intent.
+        // The partner outcome report (`report_delivered`) owns this
+        // state. The original assertion of `null` is stale — what this
+        // describe block actually pins is that `transfer_to_location`
+        // does not surface for partner-held shipments. Assert that
+        // explicitly so the test name keeps its original intent. The
+        // partner-handoff shape has an empty route_chain (no typed
+        // hops): partner custody is the route's terminal state.
         setAccountAAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkInTransitShipment({
             current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date() },
             partner_id: PARTNER_ID,
+            route_chain: { hops: [] },
         }));
 
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
@@ -2022,11 +2035,12 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
         expect(response.body.data.next_action?.key).not.toBe('transfer_to_location');
     });
 
-    it('shipment without a predetermined pickup_location_id does NOT surface transfer_to_location (membership default is actor authority, not shipment plan)', async () => {
+    it('shipment without a typed location hop on route_chain does NOT surface transfer_to_location (the route plan, not membership default, is the source of authority)', async () => {
         setAccountAAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkInTransitShipment({
             delivery_type: 'to_address',
             pickup_location_id: null,
+            route_chain: { hops: [] },
         }));
 
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);

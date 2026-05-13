@@ -81,9 +81,11 @@ function driverContext(accountId, userId = DRIVER_USER_ID, controllingAccountId 
 }
 
 // Own-network in_transit shipment with the parcel currently held by a
-// driver (the typical post-pickup state). The shipment carries a
-// predetermined `pickup_location_id` — that's the plan the action
-// executes. No pending downstream hop, no partner.
+// driver (the typical post-pickup state). The shipment carries a typed
+// `location` hop as the route's next pending step — that hop is the
+// plan the action executes. `pickup_location_id` is set to the same
+// location id so the recipient-collection branch of projection also
+// fires on transfer (the `delivery_type === 'pickup_location'` shape).
 function buildOwnNetworkInTransitShipment(overrides = {}) {
     return {
         _id: SHIPMENT_ID,
@@ -93,7 +95,11 @@ function buildOwnNetworkInTransitShipment(overrides = {}) {
         origin_account_id: ACCOUNT_A,
         current_account_id: ACCOUNT_A,
         current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date('2026-05-06T01:00:00Z') },
-        route_chain: { hops: [] },
+        route_chain: {
+            hops: [
+                { index: 0, type: 'location', account_id: ACCOUNT_A, location_id: LOCATION_ID, status: 'pending' },
+            ],
+        },
         partner_id: null,
         ...overrides,
     };
@@ -152,11 +158,12 @@ describe('resolveShipmentNextAction — transfer_to_location cascade', () => {
         });
     });
 
-    it('does NOT surface transfer_to_location when the shipment has no predetermined pickup_location_id', () => {
+    it('does NOT surface transfer_to_location when the route has no pending location hop', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkInTransitShipment({
                 delivery_type: 'to_address',
                 pickup_location_id: null,
+                route_chain: { hops: [] },
             }),
             ...adminContext(ACCOUNT_A),
         });
@@ -203,9 +210,14 @@ describe('resolveShipmentNextAction — transfer_to_location cascade', () => {
     });
 
     it('does NOT shadow transfer_to_partner for regular/off-platform partner handoff shipments', () => {
+        // Off-platform partner-handoff shipments have no typed location
+        // hop in the route plan; that shape (driver-held + partner_id +
+        // empty pending hops) is exactly where transfer_to_partner takes
+        // priority, so transfer_to_location must yield.
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkInTransitShipment({
                 partner_id: PARTNER_ID,
+                route_chain: { hops: [] },
             }),
             ...adminContext(ACCOUNT_A),
         });
@@ -281,7 +293,14 @@ describe('performTransferToLocationAction', () => {
         const recordSpy = jest
             .spyOn(shipmentsService, 'recordShipmentEvent')
             .mockImplementation(recordImpl || (async (_id, payload, opts = {}) => {
-                expect(opts.afterProjectionWrite).toBeUndefined();
+                // The action commits the typed location-hop advancement
+                // inside the recordShipmentEvent transaction via the
+                // afterProjectionWrite hook. Invoke the hook here so
+                // tests can assert the route_chain write side-effect on
+                // the repo mock.
+                if (typeof opts.afterProjectionWrite === 'function') {
+                    await opts.afterProjectionWrite({ session: 'mock-session' });
+                }
                 // Capture the override on the shape used by tests; it
                 // determines the recorded confirmation_state.
                 const recordedConfirmation = opts.confirmationStateOverride || 'reported';
@@ -399,11 +418,19 @@ describe('performTransferToLocationAction', () => {
         });
 
         it('admin with default_location_id pointing at a DIFFERENT location than the shipment plan records reported', async () => {
-            // Shipment plan = OTHER_LOCATION_ID, member default = LOCATION_ID
-            // → derived target (OTHER_LOCATION_ID) does not match member default,
-            //   so confirmation stays at 'reported'.
+            // Shipment plan's typed location hop = OTHER_LOCATION_ID,
+            // member default = LOCATION_ID → derived target
+            // (OTHER_LOCATION_ID) does not match member default, so
+            // confirmation stays at 'reported'.
             const { recordSpy } = setup(
-                { pickup_location_id: OTHER_LOCATION_ID },
+                {
+                    pickup_location_id: OTHER_LOCATION_ID,
+                    route_chain: {
+                        hops: [
+                            { index: 0, type: 'location', account_id: ACCOUNT_A, location_id: OTHER_LOCATION_ID, status: 'pending' },
+                        ],
+                    },
+                },
                 { _id: OTHER_LOCATION_ID, account_id: ACCOUNT_A, is_active: true }
             );
             const result = await shipmentsService.performTransferToLocationAction(
@@ -456,7 +483,14 @@ describe('performTransferToLocationAction', () => {
 
         it('operations with default_location_id pointing at a DIFFERENT location than the shipment plan records reported', async () => {
             const { recordSpy } = setup(
-                { pickup_location_id: OTHER_LOCATION_ID },
+                {
+                    pickup_location_id: OTHER_LOCATION_ID,
+                    route_chain: {
+                        hops: [
+                            { index: 0, type: 'location', account_id: ACCOUNT_A, location_id: OTHER_LOCATION_ID, status: 'pending' },
+                        ],
+                    },
+                },
                 { _id: OTHER_LOCATION_ID, account_id: ACCOUNT_A, is_active: true }
             );
             const result = await shipmentsService.performTransferToLocationAction(
@@ -506,19 +540,87 @@ describe('performTransferToLocationAction', () => {
         expect(result.projection.current_account_id).toBe(shipment.current_account_id);
     });
 
-    it('does NOT mutate route_chain (no updateShipmentRouteChain call, no afterProjectionWrite hook)', async () => {
+    it('advances the route_chain inside the recordShipmentEvent transaction (typed location hop pending → active)', async () => {
+        // The orchestrator pre-computes the advanced route_chain and
+        // commits it via the afterProjectionWrite hook so the event,
+        // projection, and route_chain mutation land in the same
+        // transaction.
         const { recordSpy } = setup();
         await shipmentsService.performTransferToLocationAction(
             SHIPMENT_ID,
             {},
             adminContext(ACCOUNT_A)
         );
-        expect(shipmentsRepository.updateShipmentRouteChain).not.toHaveBeenCalled();
         expect(recordSpy).toHaveBeenCalledTimes(1);
+        const [, , opts] = recordSpy.mock.calls[0];
+        expect(typeof opts.afterProjectionWrite).toBe('function');
+        expect(shipmentsRepository.updateShipmentRouteChain).toHaveBeenCalledTimes(1);
+        const [shipmentIdArg, hopsArg, optsArg] = shipmentsRepository.updateShipmentRouteChain.mock.calls[0];
+        expect(shipmentIdArg).toBe(SHIPMENT_ID);
+        expect(hopsArg).toEqual([
+            {
+                index: 0,
+                type: 'location',
+                account_id: ACCOUNT_A,
+                location_id: LOCATION_ID,
+                status: 'active',
+                received_at: null,
+            },
+        ]);
+        expect(optsArg).toEqual({ session: 'mock-session' });
+    });
+
+    it('completes the active sender hop and activates the matching location hop (account → location handoff)', async () => {
+        // Pre-state: account A's hop is active (route owner already
+        // received custody), location L's hop is the next pending step.
+        // After transfer_to_location: account A's hop is completed,
+        // location L's hop becomes active.
+        setup({
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'account', account_id: ACCOUNT_A, status: 'active', received_at: new Date('2026-05-05T01:00:00Z') },
+                    { index: 1, type: 'location', account_id: ACCOUNT_A, location_id: LOCATION_ID, status: 'pending' },
+                ],
+            },
+        });
+        await shipmentsService.performTransferToLocationAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(ACCOUNT_A)
+        );
+        const [, hopsArg] = shipmentsRepository.updateShipmentRouteChain.mock.calls[0];
+        expect(hopsArg).toEqual([
+            expect.objectContaining({ index: 0, type: 'account', account_id: ACCOUNT_A, status: 'completed' }),
+            expect.objectContaining({ index: 1, type: 'location', account_id: ACCOUNT_A, location_id: LOCATION_ID, status: 'active' }),
+        ]);
     });
 
     it('rejects when active account is unrelated (no standing)', async () => {
         setup();
+        await expect(
+            shipmentsService.performTransferToLocationAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(ACCOUNT_OTHER)
+            )
+        ).rejects.toThrow('shipment_event_no_standing');
+    });
+
+    it('rejects when the actor account appears ONLY as a location-hop owner (location_hop.account_id does NOT grant account standing)', async () => {
+        // ACCOUNT_OTHER owns the destination location's hop, but is
+        // neither origin nor current controller and has no account hop
+        // of its own. The location hop's account_id is target-
+        // ownership metadata for the location, not custody authority,
+        // so ACCOUNT_OTHER must have no standing.
+        setup({
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_A,
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'location', account_id: ACCOUNT_OTHER, location_id: LOCATION_ID, status: 'pending' },
+                ],
+            },
+        });
         await expect(
             shipmentsService.performTransferToLocationAction(
                 SHIPMENT_ID,
@@ -670,8 +772,19 @@ describe('performTransferToLocationAction', () => {
     });
 
     describe('predetermined target derivation', () => {
-        it('derives to_holder.location_id from shipment.pickup_location_id (not from any client input)', async () => {
-            const { recordSpy } = setup({ pickup_location_id: OTHER_LOCATION_ID }, {
+        it('derives to_holder.location_id from the typed location hop on route_chain (not from pickup_location_id or any client input)', async () => {
+            // The route_chain's typed location hop names the route's
+            // next location target. The recipient-collection
+            // pickup_location_id is intentionally a DIFFERENT id here
+            // so the test proves derivation is route-plan driven.
+            const { recordSpy } = setup({
+                pickup_location_id: LOCATION_ID,
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'location', account_id: ACCOUNT_A, location_id: OTHER_LOCATION_ID, status: 'pending' },
+                    ],
+                },
+            }, {
                 _id: OTHER_LOCATION_ID,
                 account_id: ACCOUNT_A,
                 is_active: true,
@@ -688,8 +801,30 @@ describe('performTransferToLocationAction', () => {
             });
         });
 
-        it('rejects with not_eligible when shipment has no predetermined pickup_location_id', async () => {
-            setup({ pickup_location_id: null, delivery_type: 'to_address' });
+        it('rejects with not_eligible when route_chain has no pending location hop', async () => {
+            setup({
+                pickup_location_id: null,
+                delivery_type: 'to_address',
+                route_chain: { hops: [] },
+            });
+            await expect(
+                shipmentsService.performTransferToLocationAction(
+                    SHIPMENT_ID,
+                    {},
+                    adminContext(ACCOUNT_A)
+                )
+            ).rejects.toThrow('shipment_transfer_to_location_not_eligible');
+        });
+
+        it('rejects with not_eligible when the first pending hop is an account hop (cannot skip past earlier route step)', async () => {
+            setup({
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null },
+                        { index: 1, type: 'location', account_id: ACCOUNT_A, location_id: LOCATION_ID, status: 'pending' },
+                    ],
+                },
+            });
             await expect(
                 shipmentsService.performTransferToLocationAction(
                     SHIPMENT_ID,

@@ -786,7 +786,7 @@ describe('service_routes.service', () => {
             expect(options).toEqual([]);
         });
 
-        it('filters out routes whose template includes a partner hop until typed partner runtime ships', async () => {
+        it('filters out routes whose template includes a partner hop (partner runtime is not enabled)', async () => {
             locationsRepository.findAll.mockResolvedValueOnce([originLocation()]);
             serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([
                 {
@@ -862,5 +862,48 @@ describe('service_routes.service', () => {
             expect(options).toEqual([]);
         });
 
+        it('includes an active route whose template has a location hop (account-owned location)', async () => {
+            locationsRepository.findAll.mockResolvedValueOnce([originLocation()]);
+            serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([
+                {
+                    _id: ROUTE_ID,
+                    origin_location_id: OWNER_LOCATION,
+                    destination_city_id: TO_CITY,
+                    is_active: true,
+                    hops: [
+                        {
+                            index: 0,
+                            type: 'location',
+                            account_id: TARGET_LOCATION_OWNER,
+                            location_id: TARGET_LOCATION,
+                        },
+                    ],
+                },
+            ]);
+            locationsRepository.findById.mockImplementation(async (id) => {
+                if (String(id) === OWNER_LOCATION) return originLocation();
+                if (String(id) === TARGET_LOCATION) {
+                    return {
+                        _id: TARGET_LOCATION,
+                        account_id: TARGET_LOCATION_OWNER,
+                        is_active: true,
+                        name: 'Target Hub',
+                        name_ar: 'مستودع الهدف',
+                    };
+                }
+                return null;
+            });
+            const options = await serviceRoutesService.listAvailability({
+                from_city_id: FROM_CITY,
+                to_city_id: TO_CITY,
+            });
+            expect(options).toHaveLength(1);
+            expect(options[0].hops).toEqual([
+                expect.objectContaining({
+                    type: 'location',
+                    location: expect.objectContaining({ id: TARGET_LOCATION }),
+                }),
+            ]);
+        });
     });
 });

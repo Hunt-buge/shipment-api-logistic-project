@@ -161,8 +161,10 @@ function buildInTransitShipment(overrides = {}) {
         from_city_name: 'Damascus',
         to_city_name: 'Aleppo',
         // transfer_to_location executes the shipment's predetermined
-        // target. The fixture carries `pickup_location_id` so the
-        // scanner-side resolver is exercised with an eligible shape.
+        // target. The route_chain carries a typed `location` hop as the
+        // next pending step (the plan the action executes);
+        // `pickup_location_id` is set to the same location id so the
+        // recipient-collection projection branch also fires on transfer.
         delivery_type: 'pickup_location',
         pickup_location_id: '507f1f77bcf86cd799439040',
         handover_method: 'drop_off',
@@ -171,7 +173,11 @@ function buildInTransitShipment(overrides = {}) {
         fulfillment_type: 'network',
         origin_account_id: ACCOUNT_A,
         current_account_id: ACCOUNT_A,
-        route_chain: { hops: [] },
+        route_chain: {
+            hops: [
+                { index: 0, type: 'location', account_id: ACCOUNT_A, location_id: '507f1f77bcf86cd799439040', status: 'pending' },
+            ],
+        },
         partner_id: null,
         current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date('2026-05-06T00:30:00Z') },
         ...overrides,

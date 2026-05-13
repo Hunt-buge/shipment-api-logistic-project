@@ -8,6 +8,7 @@ const {
 const {
     ROUTE_HOP_TYPES,
     ROUTE_HOP_TYPE_ACCOUNT,
+    ROUTE_HOP_TYPE_LOCATION,
 } = require('../service_routes/service_routes.constants');
 
 const DELIVERY_TYPES = ['pickup_location', 'to_address'];
@@ -136,12 +137,14 @@ currentHolderSchema.path('holder_type').validate(function () {
 // policy). The bound is NOT stored on the shipment and is NOT exposed in any
 // shipment response.
 // Persisted typed route-chain hop. `type` carries the target identity:
-// account hops use `account_id`; future location and partner hop types
-// share this subdocument and add their own ids when the runtime gains
-// support for them. Today only `account` hops are written. `type` is
-// required with NO schema default — writers must set it explicitly so
-// missing values surface as schema validation errors rather than being
-// silently filled.
+//   - `account`  hops carry `account_id`.
+//   - `location` hops carry `account_id` (the location's owning account
+//                — ownership context only, NOT account standing) and
+//                `location_id` (the actual handoff target).
+// `type` is required with NO schema default; writers must set it
+// explicitly so missing values surface as schema validation errors.
+// `partner` hop persistence is not enabled; the partner route runtime
+// remains setup-side only and persisted shipment hops reject it.
 const routeChainHopSchema = new mongoose.Schema(
     {
         index: {
@@ -154,10 +157,20 @@ const routeChainHopSchema = new mongoose.Schema(
             enum: ROUTE_HOP_TYPES,
             required: true,
         },
+        // Always set on `account` hops (custody anchor) and on
+        // `location` hops (the location's owning account). Required at
+        // the schema level so writes that omit it fail fast.
         account_id: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'accounts',
             required: true,
+        },
+        // Set only on `location` hops. Per-type required check below.
+        location_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'locations',
+            required: false,
+            default: null,
         },
         status: {
             type: String,
@@ -180,14 +193,23 @@ const routeChainHopSchema = new mongoose.Schema(
     }
 );
 
-// Today's create flow only writes `account`-typed hops. Location and
-// partner hop runtime support is deferred; persisting a non-account hop
-// type with the current `account_id`-required column constraint would
-// fail anyway. This explicit check makes the contract obvious to any
-// future caller that tries to bypass the route-plan compile.
+// Per-type invariants on the persisted hop:
+//   - `account`  hops persist with `account_id` only; `location_id`
+//                must be null.
+//   - `location` hops persist with both `account_id` (owning account)
+//                AND `location_id` (handoff target).
+//   - `partner`  hops are not yet enabled for persisted route-chain
+//                runtime; the partner route flow stays setup-only.
 routeChainHopSchema.path('type').validate(function (value) {
-    return value === ROUTE_HOP_TYPE_ACCOUNT;
-}, 'route_chain.hops entry type must be "account" until typed location/partner runtime ships');
+    if (value === ROUTE_HOP_TYPE_ACCOUNT) {
+        return Boolean(this.account_id) && !this.location_id;
+    }
+    if (value === ROUTE_HOP_TYPE_LOCATION) {
+        return Boolean(this.account_id) && Boolean(this.location_id);
+    }
+    // Any other type (including `partner`) is not persistable yet.
+    return false;
+}, 'route_chain.hops entry shape does not match its declared type');
 
 // route_chain wraps the hops array so callers always see a stable shape.
 // `hops` defaults to an empty array — a shipment with no account-backed

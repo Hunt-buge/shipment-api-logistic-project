@@ -33,16 +33,18 @@ describe('shipments.model — v3 contract', () => {
             expect(hopsPath).toBeTruthy();
         });
 
-        it('route_chain.hops items declare index, type, account_id, status, received_at', () => {
-            // `type` discriminates the hop's target identity (account
-            // today; location/partner runtime deferred). received_at is
-            // a server-managed receipt confirmation marker for account-
-            // custody actions. The hop allowlist in shipments.validation
-            // forbids clients from supplying route_chain at all.
+        it('route_chain.hops items declare index, type, account_id, location_id, status, received_at', () => {
+            // `type` discriminates the hop's target identity. `account`
+            // hops carry `account_id`; `location` hops carry both
+            // `account_id` (owning account, ownership context only) and
+            // `location_id` (handoff target). received_at is a
+            // server-managed receipt confirmation marker. The hop
+            // allowlist in shipments.validation forbids clients from
+            // supplying route_chain at all.
             const hopSchema = ShipmentsModel.schema.path('route_chain').schema.path('hops').schema;
             const hopPaths = hopSchema.paths;
             expect(Object.keys(hopPaths).sort()).toEqual(
-                ['account_id', 'index', 'received_at', 'status', 'type']
+                ['account_id', 'index', 'location_id', 'received_at', 'status', 'type']
             );
         });
 
@@ -258,6 +260,131 @@ describe('shipments.model — v3 contract', () => {
             const err = doc.validateSync();
             expect(err).toBeTruthy();
             expect(err.errors['route_chain.hops']).toBeTruthy();
+        });
+
+        // Typed hop persistence: account hops carry account_id only;
+        // location hops carry account_id + location_id; partner hops
+        // are not persistable at runtime; the discriminator field
+        // `type` is required (no schema default).
+        it('persists an account hop (account_id only, no location_id)', () => {
+            const doc = buildBaseShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: '507f1f77bcf86cd79943900a', status: 'pending' },
+                    ],
+                },
+            });
+            expect(doc.validateSync()).toBeUndefined();
+        });
+
+        it('persists a location hop with both account_id and location_id', () => {
+            const doc = buildBaseShipment({
+                route_chain: {
+                    hops: [
+                        {
+                            index: 0,
+                            type: 'location',
+                            account_id: '507f1f77bcf86cd79943900a',
+                            location_id: '507f1f77bcf86cd79943900b',
+                            status: 'pending',
+                        },
+                    ],
+                },
+            });
+            expect(doc.validateSync()).toBeUndefined();
+        });
+
+        it('rejects a location hop missing account_id', () => {
+            const doc = buildBaseShipment({
+                route_chain: {
+                    hops: [
+                        {
+                            index: 0,
+                            type: 'location',
+                            location_id: '507f1f77bcf86cd79943900b',
+                            status: 'pending',
+                        },
+                    ],
+                },
+            });
+            const err = doc.validateSync();
+            expect(err).toBeTruthy();
+            expect(err.errors['route_chain.hops.0.type']).toBeTruthy();
+        });
+
+        it('rejects a location hop missing location_id', () => {
+            const doc = buildBaseShipment({
+                route_chain: {
+                    hops: [
+                        {
+                            index: 0,
+                            type: 'location',
+                            account_id: '507f1f77bcf86cd79943900a',
+                            status: 'pending',
+                        },
+                    ],
+                },
+            });
+            const err = doc.validateSync();
+            expect(err).toBeTruthy();
+            expect(err.errors['route_chain.hops.0.type']).toBeTruthy();
+        });
+
+        it('rejects an account hop that also carries a location_id', () => {
+            const doc = buildBaseShipment({
+                route_chain: {
+                    hops: [
+                        {
+                            index: 0,
+                            type: 'account',
+                            account_id: '507f1f77bcf86cd79943900a',
+                            location_id: '507f1f77bcf86cd79943900b',
+                            status: 'pending',
+                        },
+                    ],
+                },
+            });
+            const err = doc.validateSync();
+            expect(err).toBeTruthy();
+            expect(err.errors['route_chain.hops.0.type']).toBeTruthy();
+        });
+
+        it('rejects a partner-typed hop (partner runtime hops are not persistable)', () => {
+            const doc = buildBaseShipment({
+                route_chain: {
+                    hops: [
+                        {
+                            index: 0,
+                            type: 'partner',
+                            partner_id: '507f1f77bcf86cd799439701',
+                            status: 'pending',
+                        },
+                    ],
+                },
+            });
+            const err = doc.validateSync();
+            expect(err).toBeTruthy();
+            expect(
+                err.errors['route_chain.hops.0.type']
+                || err.errors['route_chain.hops']
+            ).toBeTruthy();
+        });
+
+        it('rejects a hop missing the type discriminator (no schema default)', () => {
+            const doc = buildBaseShipment({
+                route_chain: {
+                    hops: [
+                        {
+                            index: 0,
+                            account_id: '507f1f77bcf86cd79943900a',
+                            status: 'pending',
+                        },
+                    ],
+                },
+            });
+            const err = doc.validateSync();
+            expect(err).toBeTruthy();
+            expect(err.errors['route_chain.hops.0.type']).toBeTruthy();
         });
     });
 

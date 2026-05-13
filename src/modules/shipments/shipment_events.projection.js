@@ -252,13 +252,15 @@ function applyTransferred(prev, event, shipment) {
         nextStatus = 'ready_for_pickup';
     }
 
-    // Pickup-location collection close-out for the location-holder
-    // shape. After `transfer_to_location` records a transferred event
-    // whose `to_holder` is the shipment's predetermined
-    // `pickup_location_id`, the parcel is physically at the final
-    // collection point — recipient pickup is the next step. The status
-    // must move to `ready_for_pickup` so admin/ops surface
-    // `confirm_collection` as the next action.
+    // Recipient-collection close-out for the location-holder shape.
+    // When a `transferred` event lands custody at the location-holder
+    // whose id matches the shipment's recipient `pickup_location_id`,
+    // the parcel is physically at the recipient's collection point and
+    // the next step is `confirm_collection`. This branch is bound to
+    // the recipient-collection field `pickup_location_id`, NOT to the
+    // route-plan's internal location hops — an internal warehouse
+    // hop on the route is just another in-transit stop and does not
+    // trigger ready_for_pickup.
     //
     // Gated on PRESERVE_ON_TRANSFERRED for the same reason as the
     // account-holder branch above: do not downgrade out_for_delivery /

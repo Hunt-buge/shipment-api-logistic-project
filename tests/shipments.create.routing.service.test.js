@@ -339,7 +339,8 @@ describe('createShipment — customer-network service-route compile', () => {
         )).rejects.toThrow('shipment_service_route_inactive');
     });
 
-    it('rejects a service route whose template includes a location hop', async () => {
+    it('compiles a customer service route owned by A → location L into [account A, location L]', async () => {
+        const TARGET_LOCATION_ID = '507f1f77bcf86cd799439033';
         serviceRoutesRepository.findById.mockResolvedValue({
             _id: SERVICE_ROUTE_ID,
             origin_location_id: ROUTE_OWNER_LOCATION_ID,
@@ -350,7 +351,7 @@ describe('createShipment — customer-network service-route compile', () => {
                     index: 0,
                     type: 'location',
                     account_id: TARGET_ACCOUNT_B_ID,
-                    location_id: '507f1f77bcf86cd799439033',
+                    location_id: TARGET_LOCATION_ID,
                 },
             ],
         });
@@ -363,16 +364,35 @@ describe('createShipment — customer-network service-route compile', () => {
                     is_active: true,
                 };
             }
+            if (String(id) === TARGET_LOCATION_ID) {
+                return {
+                    _id: TARGET_LOCATION_ID,
+                    account_id: TARGET_ACCOUNT_B_ID,
+                    is_active: true,
+                };
+            }
             return null;
         });
-        await expect(shipmentsService.createShipment(
+        await shipmentsService.createShipment(
             customerPayload({ service_route_id: SERVICE_ROUTE_ID }),
             {
                 created_by: CREATED_BY_USER_ID,
                 account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer', is_active: true },
                 membership: { _id: 'm', role: 'admin' },
             }
-        )).rejects.toThrow('shipment_service_route_unsupported_template');
+        );
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.route_chain.hops).toEqual([
+            { index: 0, type: 'account', account_id: ROUTE_OWNER_A_ID, status: 'pending' },
+            {
+                index: 1,
+                type: 'location',
+                account_id: TARGET_ACCOUNT_B_ID,
+                location_id: TARGET_LOCATION_ID,
+                status: 'pending',
+            },
+        ]);
+        expect(persisted.partner_id).toBeNull();
     });
 
     it('rejects a service route whose template includes a partner hop', async () => {
@@ -533,6 +553,61 @@ describe('createShipment — logistics-network service-route compile', () => {
                 membership: buildLogisticsMembership(),
             }
         )).rejects.toThrow('shipment_service_route_origin_location_mismatch');
+    });
+
+    it('compiles a logistics service route owned by self → location L into [location L] (no owner duplication)', async () => {
+        const TARGET_LOCATION_ID = '507f1f77bcf86cd799439034';
+        serviceRoutesRepository.findById.mockResolvedValue({
+            _id: SERVICE_ROUTE_ID,
+            origin_location_id: ROUTE_OWNER_LOCATION_ID,
+            destination_city_id: TO_CITY_ID,
+            is_active: true,
+            hops: [
+                {
+                    index: 0,
+                    type: 'location',
+                    account_id: ACTIVE_LOGISTICS_ID,
+                    location_id: TARGET_LOCATION_ID,
+                },
+            ],
+        });
+        locationsRepository.findById.mockImplementation(async (id) => {
+            if (String(id) === ROUTE_OWNER_LOCATION_ID) {
+                return {
+                    _id: ROUTE_OWNER_LOCATION_ID,
+                    account_id: ACTIVE_LOGISTICS_ID,
+                    destination_id: FROM_CITY_ID,
+                    is_active: true,
+                };
+            }
+            if (String(id) === TARGET_LOCATION_ID) {
+                return {
+                    _id: TARGET_LOCATION_ID,
+                    account_id: ACTIVE_LOGISTICS_ID,
+                    is_active: true,
+                };
+            }
+            return null;
+        });
+        await shipmentsService.createShipment(
+            basePayload({ service_route_id: SERVICE_ROUTE_ID }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics', is_active: true },
+                membership: buildLogisticsMembership(),
+            }
+        );
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.route_chain.hops).toEqual([
+            {
+                index: 0,
+                type: 'location',
+                account_id: ACTIVE_LOGISTICS_ID,
+                location_id: TARGET_LOCATION_ID,
+                status: 'pending',
+            },
+        ]);
+        expect(persisted.partner_id).toBeNull();
     });
 
     it('logistics self-handling without service_route_id still persists empty hops', async () => {

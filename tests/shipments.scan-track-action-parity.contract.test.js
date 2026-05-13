@@ -1079,7 +1079,13 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
                 delivery_type: 'to_address',
                 pickup_location_id: PICKUP_LOCATION_ID,
                 partner_id: null,
-                route_chain: { hops: [] },
+                // Typed `location` hop is the route's next pending step
+                // — the plan transfer_to_location executes.
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'location', account_id: ACCOUNT_A, location_id: PICKUP_LOCATION_ID, status: 'pending' },
+                    ],
+                },
                 current_holder: {
                     holder_type: 'driver',
                     user_id: DRIVER_USER_ID,
