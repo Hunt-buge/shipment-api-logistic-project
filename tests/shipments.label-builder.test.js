@@ -402,7 +402,7 @@ describe('buildShipmentLabelHtml Phase 2 — partner / hop rendered HTML', () =>
     it('renders the first route-chain hop account name under the route section when route_chain has a resolved hop', async () => {
         const { html } = await buildPhase2Html({
             shipment: buildPhase2Shipment({
-                route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' }] },
+                route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
             }),
             routingRefs: {
                 pickup_location: null,
@@ -570,7 +570,7 @@ describe('buildShipmentLabelHtml — rendered HTML never leaks planning vocabula
                 package_count: 4,
                 recipient: { name: 'Recipient Name', phone: '0932222222', company_name: 'Recipient Inc' },
                 partner_id: '507f1f77bcf86cd799439777',
-                route_chain: { hops: [{ index: 0, account_id: '507f1f77bcf86cd799439888', status: 'pending' }] },
+                route_chain: { hops: [{ index: 0, type: 'account', account_id: '507f1f77bcf86cd799439888', status: 'pending' }] },
             }),
             shipmentPackage: { package_index: 2, package_tracking_id: '172217497848-02' },
             routingRefs: {

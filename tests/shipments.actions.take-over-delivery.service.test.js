@@ -404,7 +404,7 @@ describe('performTakeOverDeliveryAction', () => {
         const { recordSpy } = setup({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_A, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                    { index: 0, type: 'account', account_id: ACCOUNT_A, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
                 ],
             },
         });

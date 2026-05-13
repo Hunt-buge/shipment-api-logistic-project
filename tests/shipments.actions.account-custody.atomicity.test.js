@@ -65,8 +65,8 @@ function buildShipmentReadyForTransfer(overrides = {}) {
         current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439055' },
         route_chain: {
             hops: [
-                { index: 0, account_id: HOP_A, status: 'pending', received_at: null },
-                { index: 1, account_id: HOP_B, status: 'pending', received_at: null },
+                { index: 0, type: 'account', account_id: HOP_A, status: 'pending', received_at: null },
+                { index: 1, type: 'account', account_id: HOP_B, status: 'pending', received_at: null },
             ],
         },
         partner_id: null,
@@ -84,8 +84,8 @@ function buildShipmentReadyForReceive(overrides = {}) {
         current_holder: { holder_type: 'account', account_id: HOP_A },
         route_chain: {
             hops: [
-                { index: 0, account_id: HOP_A, status: 'active', received_at: null },
-                { index: 1, account_id: HOP_B, status: 'pending', received_at: null },
+                { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: null },
+                { index: 1, type: 'account', account_id: HOP_B, status: 'pending', received_at: null },
             ],
         },
         partner_id: null,

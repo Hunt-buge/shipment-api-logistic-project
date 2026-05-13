@@ -23,10 +23,10 @@ function buildShipment(overrides = {}) {
         partner_id: PARTNER_ID,
         route_chain: {
             hops: [
-                { index: 0, account_id: HOP_COMPLETED_ID, status: HOP_STATUSES.COMPLETED },
-                { index: 1, account_id: HOP_ACTIVE_ID,    status: HOP_STATUSES.ACTIVE },
-                { index: 2, account_id: HOP_PENDING_ID,   status: HOP_STATUSES.PENDING },
-                { index: 3, account_id: HOP_CANCELLED_ID, status: HOP_STATUSES.CANCELLED },
+                { index: 0, type: 'account', account_id: HOP_COMPLETED_ID, status: HOP_STATUSES.COMPLETED },
+                { index: 1, type: 'account', account_id: HOP_ACTIVE_ID,    status: HOP_STATUSES.ACTIVE },
+                { index: 2, type: 'account', account_id: HOP_PENDING_ID,   status: HOP_STATUSES.PENDING },
+                { index: 3, type: 'account', account_id: HOP_CANCELLED_ID, status: HOP_STATUSES.CANCELLED },
             ],
         },
         ...overrides,
@@ -161,8 +161,8 @@ describe('shipment_route_chain.helpers — expected route receiver', () => {
         const shipment = buildShipment({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_COMPLETED_ID, status: HOP_STATUSES.COMPLETED },
-                    { index: 1, account_id: HOP_ACTIVE_ID,    status: HOP_STATUSES.ACTIVE },
+                    { index: 0, type: 'account', account_id: HOP_COMPLETED_ID, status: HOP_STATUSES.COMPLETED },
+                    { index: 1, type: 'account', account_id: HOP_ACTIVE_ID,    status: HOP_STATUSES.ACTIVE },
                 ],
             },
         });
@@ -173,9 +173,9 @@ describe('shipment_route_chain.helpers — expected route receiver', () => {
         const shipment = buildShipment({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_ACTIVE_ID,  status: HOP_STATUSES.ACTIVE },
-                    { index: 1, account_id: HOP_PENDING_ID, status: HOP_STATUSES.PENDING },
-                    { index: 2, account_id: '507f1f77bcf86cd799439010', status: HOP_STATUSES.PENDING },
+                    { index: 0, type: 'account', account_id: HOP_ACTIVE_ID,  status: HOP_STATUSES.ACTIVE },
+                    { index: 1, type: 'account', account_id: HOP_PENDING_ID, status: HOP_STATUSES.PENDING },
+                    { index: 2, type: 'account', account_id: '507f1f77bcf86cd799439010', status: HOP_STATUSES.PENDING },
                 ],
             },
         });
@@ -191,9 +191,145 @@ describe('shipment_route_chain.helpers — expected route receiver', () => {
     it('isExpectedRouteReceiver returns false when route_chain has no pending hops', () => {
         const shipment = buildShipment({
             route_chain: {
-                hops: [{ index: 0, account_id: HOP_ACTIVE_ID, status: HOP_STATUSES.ACTIVE }],
+                hops: [{ index: 0, type: 'account', account_id: HOP_ACTIVE_ID, status: HOP_STATUSES.ACTIVE }],
             },
         });
         expect(isExpectedRouteReceiver(shipment, HOP_PENDING_ID)).toBe(false);
+    });
+});
+
+// Future-proofing guards: when location-hop and partner-hop runtime
+// ships in a later cut, account-route readers MUST NOT silently accept
+// those hops as account hops. The route-plan rules module is the
+// authority for typed-hop invariants; these tests pin the same gate
+// in the account-route surface that lives in `shipment_route_chain.helpers.js`.
+describe('shipment_route_chain.helpers — non-account hop guards', () => {
+    const LOCATION_ID = '507f1f77bcf86cd7994390aa';
+    const FUTURE_PARTNER_ID = '507f1f77bcf86cd7994390bb';
+
+    it('does NOT grant account standing from a location hop whose account_id matches', () => {
+        const shipment = buildShipment({
+            route_chain: {
+                hops: [
+                    {
+                        index: 0,
+                        type: 'location',
+                        account_id: HOP_PENDING_ID,
+                        location_id: LOCATION_ID,
+                        status: HOP_STATUSES.PENDING,
+                    },
+                ],
+            },
+        });
+        expect(hasRouteChainStanding(shipment, HOP_PENDING_ID)).toBe(false);
+    });
+
+    it('does NOT grant account standing from a partner hop', () => {
+        const shipment = buildShipment({
+            route_chain: {
+                hops: [
+                    {
+                        index: 0,
+                        type: 'partner',
+                        partner_id: FUTURE_PARTNER_ID,
+                        status: HOP_STATUSES.PENDING,
+                    },
+                ],
+            },
+        });
+        // Partner hops carry no account_id, and `hasRouteChainStanding`
+        // is account-typed: any random accountId checked against this
+        // chain must be false.
+        expect(hasRouteChainStanding(shipment, HOP_PENDING_ID)).toBe(false);
+        expect(hasRouteChainStanding(shipment, FUTURE_PARTNER_ID)).toBe(false);
+    });
+
+    it('does NOT grant standing for cancelled account hops even with matching account_id', () => {
+        const shipment = buildShipment({
+            route_chain: {
+                hops: [
+                    {
+                        index: 0,
+                        type: 'account',
+                        account_id: HOP_CANCELLED_ID,
+                        status: HOP_STATUSES.CANCELLED,
+                    },
+                ],
+            },
+        });
+        expect(hasRouteChainStanding(shipment, HOP_CANCELLED_ID)).toBe(false);
+    });
+
+    it('getExpectedRouteReceiverAccountId returns null when the next pending hop is a location hop', () => {
+        // First-pending overall is the location hop at index 0; the
+        // account-route receiver getter must NOT skip past it to the
+        // later account hop at index 1.
+        const shipment = buildShipment({
+            route_chain: {
+                hops: [
+                    {
+                        index: 0,
+                        type: 'location',
+                        account_id: HOP_PENDING_ID,
+                        location_id: LOCATION_ID,
+                        status: HOP_STATUSES.PENDING,
+                    },
+                    {
+                        index: 1,
+                        type: 'account',
+                        account_id: HOP_PENDING_ID,
+                        status: HOP_STATUSES.PENDING,
+                    },
+                ],
+            },
+        });
+        expect(getExpectedRouteReceiverAccountId(shipment)).toBeNull();
+    });
+
+    it('getExpectedRouteReceiverAccountId returns null when the next pending hop is a partner hop', () => {
+        const shipment = buildShipment({
+            route_chain: {
+                hops: [
+                    {
+                        index: 0,
+                        type: 'partner',
+                        partner_id: FUTURE_PARTNER_ID,
+                        status: HOP_STATUSES.PENDING,
+                    },
+                    {
+                        index: 1,
+                        type: 'account',
+                        account_id: HOP_PENDING_ID,
+                        status: HOP_STATUSES.PENDING,
+                    },
+                ],
+            },
+        });
+        expect(getExpectedRouteReceiverAccountId(shipment)).toBeNull();
+    });
+
+    it('getExpectedRouteReceiverAccountId returns the account_id when the next pending hop is account', () => {
+        // Lower-index location hop is COMPLETED so it does not block;
+        // first pending overall is the account hop at index 1.
+        const shipment = buildShipment({
+            route_chain: {
+                hops: [
+                    {
+                        index: 0,
+                        type: 'location',
+                        account_id: HOP_COMPLETED_ID,
+                        location_id: LOCATION_ID,
+                        status: HOP_STATUSES.COMPLETED,
+                    },
+                    {
+                        index: 1,
+                        type: 'account',
+                        account_id: HOP_PENDING_ID,
+                        status: HOP_STATUSES.PENDING,
+                    },
+                ],
+            },
+        });
+        expect(getExpectedRouteReceiverAccountId(shipment)).toBe(HOP_PENDING_ID);
     });
 });

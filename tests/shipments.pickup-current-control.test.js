@@ -32,14 +32,14 @@ function buildRequestPickupShipment(overrides = {}) {
         partner_id: PARTNER_ID,
         route_chain: {
             hops: [
-                { index: 0, account_id: COMPLETED_HOP_ID,     status: 'completed' },
-                { index: 1, account_id: ACTIVE_HOP_ID,        status: 'active' },
+                { index: 0, type: 'account', account_id: COMPLETED_HOP_ID,     status: 'completed' },
+                { index: 1, type: 'account', account_id: ACTIVE_HOP_ID,        status: 'active' },
                 // Expected receiver = first pending by index. With index
                 // 2 below and index 3 after it, the first pending hop is
                 // EXPECTED_RECEIVER_ID.
-                { index: 2, account_id: EXPECTED_RECEIVER_ID, status: 'pending' },
-                { index: 3, account_id: NON_EXPECTED_PENDING, status: 'pending' },
-                { index: 4, account_id: CANCELLED_HOP_ID,     status: 'cancelled' },
+                { index: 2, type: 'account', account_id: EXPECTED_RECEIVER_ID, status: 'pending' },
+                { index: 3, type: 'account', account_id: NON_EXPECTED_PENDING, status: 'pending' },
+                { index: 4, type: 'account', account_id: CANCELLED_HOP_ID,     status: 'cancelled' },
             ],
         },
         ...overrides,

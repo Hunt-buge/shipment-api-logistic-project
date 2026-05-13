@@ -166,7 +166,7 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
                     _id: 'PENDING_HOP',
                     origin_account_id: OTHER,
                     current_account_id: OTHER,
-                    ...withHops([{ index: 0, account_id: ACTIVE, status: 'pending' }]),
+                    ...withHops([{ index: 0, type: 'account', account_id: ACTIVE, status: 'pending' }]),
                 }),
             ]);
             const { items, total } = await shipmentsRepository.listShipments({
@@ -182,7 +182,7 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
                     _id: 'ACTIVE_HOP',
                     origin_account_id: OTHER,
                     current_account_id: OTHER,
-                    ...withHops([{ index: 0, account_id: ACTIVE, status: 'active' }]),
+                    ...withHops([{ index: 0, type: 'account', account_id: ACTIVE, status: 'active' }]),
                 }),
             ]);
             const { items, total } = await shipmentsRepository.listShipments({
@@ -198,7 +198,7 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
                     _id: 'COMPLETED_HOP',
                     origin_account_id: OTHER,
                     current_account_id: OTHER,
-                    ...withHops([{ index: 0, account_id: ACTIVE, status: 'completed' }]),
+                    ...withHops([{ index: 0, type: 'account', account_id: ACTIVE, status: 'completed' }]),
                 }),
             ]);
             const { items, total } = await shipmentsRepository.listShipments({
@@ -214,7 +214,7 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
                     _id: 'CANCELLED_ONLY',
                     origin_account_id: OTHER,
                     current_account_id: OTHER,
-                    ...withHops([{ index: 0, account_id: ACTIVE, status: 'cancelled' }]),
+                    ...withHops([{ index: 0, type: 'account', account_id: ACTIVE, status: 'cancelled' }]),
                 }),
             ]);
             const { items, total } = await shipmentsRepository.listShipments({
@@ -231,8 +231,8 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
                     origin_account_id: OTHER,
                     current_account_id: OTHER,
                     ...withHops([
-                        { index: 0, account_id: ACTIVE, status: 'cancelled' },
-                        { index: 1, account_id: ACTIVE, status: 'pending' },
+                        { index: 0, type: 'account', account_id: ACTIVE, status: 'cancelled' },
+                        { index: 1, type: 'account', account_id: ACTIVE, status: 'pending' },
                     ]),
                 }),
             ]);
@@ -250,8 +250,8 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
                     origin_account_id: OTHER,
                     current_account_id: OTHER,
                     ...withHops([
-                        { index: 0, account_id: ACTIVE, status: 'cancelled' },
-                        { index: 1, account_id: OTHER,  status: 'pending' },
+                        { index: 0, type: 'account', account_id: ACTIVE, status: 'cancelled' },
+                        { index: 1, type: 'account', account_id: OTHER,  status: 'pending' },
                     ]),
                 }),
             ]);
@@ -288,7 +288,7 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
                     _id: 'OUT',
                     origin_account_id: OTHER,
                     current_account_id: OTHER,
-                    ...withHops([{ index: 0, account_id: OTHER, status: 'active' }]),
+                    ...withHops([{ index: 0, type: 'account', account_id: OTHER, status: 'active' }]),
                 }),
             ]);
             const { items, total } = await shipmentsRepository.listShipments({
@@ -392,7 +392,7 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
                     _id: 'IN_SCOPE',
                     origin_account_id: OTHER,
                     current_account_id: OTHER,
-                    ...withHops([{ index: 0, account_id: ACTIVE, status: 'pending' }]),
+                    ...withHops([{ index: 0, type: 'account', account_id: ACTIVE, status: 'pending' }]),
                     to_city_id: 'city_target',
                 }),
             ]);
@@ -413,7 +413,7 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
                     _id: 'IN_3',
                     origin_account_id: OTHER,
                     current_account_id: OTHER,
-                    ...withHops([{ index: 0, account_id: ACTIVE, status: 'pending' }]),
+                    ...withHops([{ index: 0, type: 'account', account_id: ACTIVE, status: 'pending' }]),
                 }),
                 // Out-of-scope shipments. Includes a holder-only,
                 // partner_id-only, and cancelled-hop-only shipment to lock
@@ -436,7 +436,7 @@ describe('shipmentsRepository.listShipments — visibility scoping at the result
                     _id: 'OUT_CANCELLED_HOP',
                     origin_account_id: OTHER,
                     current_account_id: OTHER,
-                    ...withHops([{ index: 0, account_id: ACTIVE, status: 'cancelled' }]),
+                    ...withHops([{ index: 0, type: 'account', account_id: ACTIVE, status: 'cancelled' }]),
                 }),
                 makeShipment({ _id: 'OUT_3', origin_account_id: THIRD, current_account_id: THIRD }),
             ]);

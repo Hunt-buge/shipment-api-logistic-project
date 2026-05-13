@@ -36,7 +36,7 @@ function buildShipment(overrides = {}) {
         _id: SHIPMENT_ID,
         origin_account_id: ORIGIN_ACCOUNT_ID,
         route_chain: {
-            hops: [{ index: 0, account_id: ROUTE_HOP_ACCOUNT_ID, status: 'pending' }],
+            hops: [{ index: 0, type: 'account', account_id: ROUTE_HOP_ACCOUNT_ID, status: 'pending' }],
         },
         partner_id: null,
         current_account_id: ORIGIN_ACCOUNT_ID,
@@ -478,7 +478,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
                 current_status: 'in_transit',
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: HANDOFF_ACCOUNT_ID, status: 'active', received_at: null },
+                        { index: 0, type: 'account', account_id: HANDOFF_ACCOUNT_ID, status: 'active', received_at: null },
                     ],
                 },
             });
@@ -521,7 +521,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
                 current_status: 'in_transit',
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: HANDOFF_ACCOUNT_ID, status: 'pending', received_at: null },
+                        { index: 0, type: 'account', account_id: HANDOFF_ACCOUNT_ID, status: 'pending', received_at: null },
                     ],
                 },
             });
@@ -553,8 +553,8 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
                 current_status: 'in_transit',
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: HANDOFF_ACCOUNT_ID, status: 'active', received_at: null },
-                        { index: 1, account_id: downstreamAccountId, status: 'pending', received_at: null },
+                        { index: 0, type: 'account', account_id: HANDOFF_ACCOUNT_ID, status: 'active', received_at: null },
+                        { index: 1, type: 'account', account_id: downstreamAccountId, status: 'pending', received_at: null },
                     ],
                 },
             });
@@ -602,7 +602,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
                 current_status: 'in_transit',
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: HANDOFF_ACCOUNT_ID, status: 'active', received_at: null },
+                        { index: 0, type: 'account', account_id: HANDOFF_ACCOUNT_ID, status: 'active', received_at: null },
                     ],
                 },
             };
@@ -646,7 +646,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
                 current_status: 'in_transit',
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: HANDOFF_ACCOUNT_ID, status: 'pending', received_at: null },
+                        { index: 0, type: 'account', account_id: HANDOFF_ACCOUNT_ID, status: 'pending', received_at: null },
                     ],
                 },
             });
@@ -680,7 +680,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
                 current_status: 'in_transit',
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: HANDOFF_ACCOUNT_ID, status: 'pending', received_at: null },
+                        { index: 0, type: 'account', account_id: HANDOFF_ACCOUNT_ID, status: 'pending', received_at: null },
                     ],
                 },
             });
@@ -891,7 +891,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
                 current_status: 'ready_for_pickup',
                 current_holder: PICKUP_ACCOUNT_HOLDER,
                 route_chain: {
-                    hops: [{ index: 0, account_id: PICKUP_ACCOUNT_ID, status: 'active', received_at: T2 }],
+                    hops: [{ index: 0, type: 'account', account_id: PICKUP_ACCOUNT_ID, status: 'active', received_at: T2 }],
                 },
             });
             const events = [
@@ -1003,7 +1003,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
         it('never returns origin_account_id, route_chain, or partner_id in its output', () => {
             const shipment = buildShipment({
                 route_chain: {
-                    hops: [{ index: 0, account_id: ROUTE_HOP_ACCOUNT_ID, status: 'pending' }],
+                    hops: [{ index: 0, type: 'account', account_id: ROUTE_HOP_ACCOUNT_ID, status: 'pending' }],
                 },
                 partner_id: null,
                 current_account_id: ORIGIN_ACCOUNT_ID,
@@ -1407,6 +1407,99 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             // itself MUST NOT have been carried into the projected
             // holder.
             expect(typeof projection.current_holder.toObject).toBe('undefined');
+        });
+    });
+
+    describe('typed account-hop preservation', () => {
+        it('does not mutate the source shipment route_chain when projecting (typed `type` field survives)', () => {
+            const HOP_A = '507f1f77bcf86cd799430101';
+            const HOP_B = '507f1f77bcf86cd799430102';
+            const hopAt1 = T1;
+            const shipment = buildShipment({
+                current_account_id: HOP_B,
+                current_holder: { holder_type: 'account', account_id: HOP_B },
+                current_status: 'in_transit',
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: HOP_A, status: 'completed', received_at: hopAt1 },
+                        { index: 1, type: 'account', account_id: HOP_B, status: 'active', received_at: null },
+                    ],
+                },
+            });
+            const hopsRef = shipment.route_chain.hops;
+            const hop0Ref = shipment.route_chain.hops[0];
+            const hop1Ref = shipment.route_chain.hops[1];
+            projectShipment({ shipment, events: [] });
+            // The projection does not own route_chain; the source hops
+            // (including their `type: 'account'` discriminator) must
+            // remain reference-identical and field-identical.
+            expect(shipment.route_chain.hops).toBe(hopsRef);
+            expect(shipment.route_chain.hops[0]).toBe(hop0Ref);
+            expect(shipment.route_chain.hops[1]).toBe(hop1Ref);
+            expect(shipment.route_chain.hops[0]).toEqual({
+                index: 0,
+                type: 'account',
+                account_id: HOP_A,
+                status: 'completed',
+                received_at: hopAt1,
+            });
+            expect(shipment.route_chain.hops[1]).toEqual({
+                index: 1,
+                type: 'account',
+                account_id: HOP_B,
+                status: 'active',
+                received_at: null,
+            });
+        });
+
+        it('account-holder transferred events move current_account_id; non-account holder events do not', () => {
+            const HOP_B = '507f1f77bcf86cd799430102';
+            const partnerHolder = { holder_type: 'partner', partner_id: PARTNER_ID };
+            const accountHolderB = { holder_type: 'account', account_id: HOP_B };
+            const shipment = buildShipment({
+                current_account_id: ORIGIN_ACCOUNT_ID,
+                current_holder: ORIGIN_ACCOUNT_HOLDER,
+                current_status: 'in_transit',
+            });
+
+            // Partner-holder transferred event does not move
+            // current_account_id (partner holders do not grant account
+            // responsibility).
+            const events = [
+                buildEvent({
+                    sequence_no: 1,
+                    event_type: 'picked_up',
+                    from_holder: ORIGIN_ACCOUNT_HOLDER,
+                    to_holder: DRIVER_HOLDER,
+                    created_at: T1,
+                }),
+                buildEvent({
+                    sequence_no: 2,
+                    event_type: 'transferred',
+                    from_holder: DRIVER_HOLDER,
+                    to_holder: partnerHolder,
+                    created_at: T2,
+                }),
+            ];
+            const afterPartner = projectShipment({ shipment, events });
+            expect(afterPartner.current_account_id).toBe(ORIGIN_ACCOUNT_ID);
+
+            // A subsequent account-holder transferred event DOES move
+            // current_account_id to that account.
+            const eventsWithAccountTransfer = events.concat(
+                buildEvent({
+                    sequence_no: 3,
+                    event_type: 'transferred',
+                    from_holder: partnerHolder,
+                    to_holder: accountHolderB,
+                    created_at: T2,
+                })
+            );
+            const afterAccount = projectShipment({
+                shipment,
+                events: eventsWithAccountTransfer,
+            });
+            expect(afterAccount.current_account_id).toBe(HOP_B);
         });
     });
 });

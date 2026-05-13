@@ -151,7 +151,7 @@ describe('GET /shipments — list contract for the production list view', () => 
                     origin_account_id: '507f1f77bcf86cd799439012',
                     current_account_id: '507f1f77bcf86cd799439088',
                     route_chain: {
-                        hops: [{ index: 0, account_id: '507f1f77bcf86cd799439099', status: 'pending' }],
+                        hops: [{ index: 0, type: 'account', account_id: '507f1f77bcf86cd799439099', status: 'pending' }],
                     },
                     partner_id: null,
                     pickup_location_id: '507f1f77bcf86cd799439024',

@@ -123,7 +123,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
                 ],
             },
             partner_id: null,
@@ -202,7 +202,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: new Date() },
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: new Date() },
                 ],
             },
             partner_id: null,
@@ -227,7 +227,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: new Date() },
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: new Date() },
                 ],
             },
             partner_id: null,
@@ -264,7 +264,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: new Date() },
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: new Date() },
                 ],
             },
             partner_id: null,
@@ -320,7 +320,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: new Date() },
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: new Date() },
                 ],
             },
             partner_id: null,
@@ -345,7 +345,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             current_account_id: ACCOUNT_A,
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
             route_chain: {
-                hops: [{ index: 0, account_id: ACCOUNT_B, status: 'pending', received_at: null }],
+                hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null }],
             },
             partner_id: null,
         };
@@ -404,7 +404,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             current_account_id: ACCOUNT_B,
             current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
             route_chain: {
-                hops: [{ index: 0, account_id: ACCOUNT_B, status: 'active', received_at: null }],
+                hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: null }],
             },
             partner_id: null,
         };
@@ -427,7 +427,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             current_account_id: ACCOUNT_B,
             current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
             route_chain: {
-                hops: [{ index: 0, account_id: ACCOUNT_B, status: 'active', received_at: null }],
+                hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: null }],
             },
             partner_id: null,
             delivery_type: 'to_address',
@@ -461,7 +461,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: new Date() },
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: new Date() },
                 ],
             },
             partner_id: null,
@@ -486,7 +486,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             current_holder: { holder_type: 'driver', user_id: OTHER_DRIVER_USER_ID },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: new Date() },
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: new Date() },
                 ],
             },
             partner_id: null,
@@ -531,7 +531,7 @@ describe('performDispatchToDriverAction', () => {
             current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: new Date('2026-05-04') },
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: new Date('2026-05-04') },
                 ],
             },
             partner_id: null,
@@ -710,7 +710,7 @@ describe('performDispatchToDriverAction', () => {
         setup({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: null },
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: null },
                 ],
             },
         });
@@ -730,7 +730,7 @@ describe('performDispatchToDriverAction', () => {
         const { recordSpy } = setup({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: null },
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: null },
                 ],
             },
         });
@@ -773,7 +773,7 @@ describe('performDispatchToDriverAction', () => {
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_B, status: 'pending', received_at: null },
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null },
                 ],
             },
         });
@@ -1086,7 +1086,7 @@ describe('performDispatchToDriverAction — active-run dispatch fanout', () => {
     it('driver self-pickup with LIVE active run fans out for a linked/on-platform final-hop route-chain shape (no partner_id)', async () => {
         const linkedHop = {
             index: 0,
-            account_id: ACCOUNT_B,
+            type: 'account', account_id: ACCOUNT_B,
             status: 'active',
             received_at: new Date('2026-05-09T00:00:00Z'),
         };
@@ -1202,8 +1202,8 @@ describe('performDispatchToDriverAction — active-run dispatch fanout', () => {
             .mockResolvedValueOnce(buildPostDispatchShipment({
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: new Date('2026-05-04') },
-                        { index: 1, account_id: NEXT_ACCOUNT, status: 'pending' },
+                        { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: new Date('2026-05-04') },
+                        { index: 1, type: 'account', account_id: NEXT_ACCOUNT, status: 'pending' },
                     ],
                 },
             }));
@@ -1237,7 +1237,7 @@ describe('dispatch_to_driver — pickup_location collection state', () => {
             current_holder: { holder_type: 'account', account_id: ACCOUNT_B, acquired_at: new Date() },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
                 ],
             },
             partner_id: null,

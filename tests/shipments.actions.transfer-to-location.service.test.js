@@ -194,7 +194,7 @@ describe('resolveShipmentNextAction — transfer_to_location cascade', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkInTransitShipment({
                 route_chain: {
-                    hops: [{ index: 0, account_id: ACCOUNT_B, status: 'pending', received_at: null }],
+                    hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null }],
                 },
             }),
             ...adminContext(ACCOUNT_A),
@@ -261,7 +261,7 @@ describe('resolveShipmentNextAction — transfer_to_location cascade', () => {
                 current_account_id: ACCOUNT_B,
                 current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
                 route_chain: {
-                    hops: [{ index: 0, account_id: ACCOUNT_B, status: 'active', received_at: null }],
+                    hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: null }],
                 },
             }),
             ...adminContext(ACCOUNT_B),
@@ -531,7 +531,7 @@ describe('performTransferToLocationAction', () => {
     it('rejects when an account has standing but is NOT the current controller', async () => {
         setup({
             route_chain: {
-                hops: [{ index: 0, account_id: ACCOUNT_OTHER, status: 'completed', received_at: new Date('2026-05-05') }],
+                hops: [{ index: 0, type: 'account', account_id: ACCOUNT_OTHER, status: 'completed', received_at: new Date('2026-05-05') }],
             },
         });
         await expect(
@@ -834,7 +834,7 @@ describe('exclusion guards', () => {
                 current_holder: { holder_type: 'account', account_id: ACCOUNT_A, acquired_at: new Date() },
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: ACCOUNT_A, status: 'active', received_at: new Date('2026-05-06T01:00:00Z') },
+                        { index: 0, type: 'account', account_id: ACCOUNT_A, status: 'active', received_at: new Date('2026-05-06T01:00:00Z') },
                     ],
                 },
                 pickup_location_id: LOCATION_ID,

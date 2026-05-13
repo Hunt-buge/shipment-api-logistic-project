@@ -676,7 +676,7 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
                 current_status: 'in_transit',
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: '507f1f77bcf86cd799439c02', status: 'pending', received_at: null },
+                        { index: 0, type: 'account', account_id: '507f1f77bcf86cd799439c02', status: 'pending', received_at: null },
                     ],
                 },
             };
@@ -857,7 +857,7 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
                     hops: [
                         {
                             index: 0,
-                            account_id: ACCOUNT_A,
+                            type: 'account', account_id: ACCOUNT_A,
                             status: 'active',
                             received_at: new Date('2026-05-09T00:00:00Z'),
                         },
@@ -969,7 +969,7 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
             primeReadPaths(buildDriverHeldInTransitShipment({
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: '507f1f77bcf86cd799439c02', status: 'pending', received_at: null },
+                        { index: 0, type: 'account', account_id: '507f1f77bcf86cd799439c02', status: 'pending', received_at: null },
                     ],
                 },
             }));
@@ -1062,7 +1062,7 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
                 pickup_location_id: null,
                 partner_id: null,
                 route_chain: {
-                    hops: [{ index: 0, account_id: ACCOUNT_B, status: 'pending', received_at: null }],
+                    hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null }],
                 },
                 current_holder: {
                     holder_type: 'driver',

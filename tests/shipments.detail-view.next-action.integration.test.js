@@ -162,9 +162,9 @@ function buildHandoverShipment() {
         current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
         route_chain: {
             hops: [
-                { index: 0, account_id: ACCOUNT_A, status: 'completed', received_at: new Date('2026-05-04T00:00:00Z') },
-                { index: 1, account_id: ACCOUNT_B, status: 'active', received_at: null },
-                { index: 2, account_id: ACCOUNT_C, status: 'pending', received_at: null },
+                { index: 0, type: 'account', account_id: ACCOUNT_A, status: 'completed', received_at: new Date('2026-05-04T00:00:00Z') },
+                { index: 1, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: null },
+                { index: 2, type: 'account', account_id: ACCOUNT_C, status: 'pending', received_at: null },
             ],
         },
         partner_id: null,
@@ -237,7 +237,7 @@ describe('GET /shipments/:id/view — post-pickup logistics A with B pending hop
             // After pickup, current_holder is the driver.
             current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439055' },
             route_chain: {
-                hops: [{ index: 0, account_id: ACCOUNT_B, status: 'pending', received_at: null }],
+                hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null }],
             },
             partner_id: null,
             pickup_location_id: null,
@@ -526,7 +526,7 @@ describe('GET /shipments/:id/view — Slice 6B downstream account-hop driver han
             // hand off to the next pending account hop.
             current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439011' },
             route_chain: {
-                hops: [{ index: 0, account_id: ACCOUNT_B, status: 'pending', received_at: null }],
+                hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null }],
             },
             partner_id: null,
             pickup_location_id: null,
@@ -746,7 +746,7 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
             current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
                 ],
             },
             partner_id: null,
@@ -845,7 +845,7 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         setBAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment({
             route_chain: {
-                hops: [{ index: 0, account_id: ACCOUNT_B, status: 'active', received_at: null }],
+                hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: null }],
             },
         }));
 
@@ -879,7 +879,7 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         setBDriverContext();
         shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment({
             route_chain: {
-                hops: [{ index: 0, account_id: ACCOUNT_B, status: 'active', received_at: null }],
+                hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: null }],
             },
         }));
 
@@ -970,7 +970,7 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
             current_account_id: ACCOUNT_A,
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
             route_chain: {
-                hops: [{ index: 0, account_id: ACCOUNT_B, status: 'pending', received_at: null }],
+                hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null }],
             },
         });
 
@@ -1015,7 +1015,7 @@ describe('GET /shipments/:id/view — pickup_location ready_for_pickup (Ready fo
             current_holder: { holder_type: 'account', account_id: ACCOUNT_B, acquired_at: new Date('2026-05-04T01:00:00Z') },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
                 ],
             },
             partner_id: null,
@@ -1107,7 +1107,7 @@ describe('GET /shipments/:id/view — pickup_location B sees Confirm Receipt whi
             current_holder: { holder_type: 'account', account_id: ACCOUNT_B, acquired_at: new Date('2026-05-04T01:00:00Z') },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_B, status: 'active', received_at: null },
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: null },
                 ],
             },
             partner_id: null,
@@ -1185,7 +1185,7 @@ describe('GET /shipments/:id/view — recipient/sender holder display_name resol
             current_holder: { holder_type: 'recipient', acquired_at: new Date('2026-05-04T02:00:00Z') },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_A, status: 'completed', received_at: new Date('2026-05-04T01:00:00Z') },
+                    { index: 0, type: 'account', account_id: ACCOUNT_A, status: 'completed', received_at: new Date('2026-05-04T01:00:00Z') },
                 ],
             },
             partner_id: null,
@@ -1639,7 +1639,7 @@ describe('GET /shipments/:id/view — confirm_collection (own-network pickup_loc
             current_holder: { holder_type: 'account', account_id: ACCOUNT_A, acquired_at: new Date('2026-05-05T01:00:00Z') },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_A, status: 'active', received_at: new Date('2026-05-05T01:00:00Z') },
+                    { index: 0, type: 'account', account_id: ACCOUNT_A, status: 'active', received_at: new Date('2026-05-05T01:00:00Z') },
                 ],
             },
             partner_id: null,
@@ -1963,7 +1963,7 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
         setAccountAAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkInTransitShipment({
             route_chain: {
-                hops: [{ index: 0, account_id: ACCOUNT_B, status: 'pending', received_at: null }],
+                hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null }],
             },
         }));
 

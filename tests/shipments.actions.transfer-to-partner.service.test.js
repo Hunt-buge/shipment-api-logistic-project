@@ -232,7 +232,7 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
             shipment: buildPartnerShipment({
                 current_holder: { holder_type: 'account', account_id: ACCOUNT_A },
                 route_chain: {
-                    hops: [{ index: 0, account_id: ACCOUNT_HOP_B, status: 'pending', received_at: null }],
+                    hops: [{ index: 0, type: 'account', account_id: ACCOUNT_HOP_B, status: 'pending', received_at: null }],
                 },
             }),
             ...adminContext(ACCOUNT_A),
@@ -249,7 +249,7 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
             shipment: buildPartnerShipment({
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: ACCOUNT_HOP_B, status: 'cancelled', received_at: null },
+                        { index: 0, type: 'account', account_id: ACCOUNT_HOP_B, status: 'cancelled', received_at: null },
                     ],
                 },
             }),
@@ -266,7 +266,7 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
             shipment: buildPartnerShipment({
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: ACCOUNT_HOP_B, status: 'pending', received_at: null },
+                        { index: 0, type: 'account', account_id: ACCOUNT_HOP_B, status: 'pending', received_at: null },
                     ],
                 },
             }),
@@ -288,7 +288,7 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
                     hops: [
                         {
                             index: 0,
-                            account_id: ACCOUNT_A,
+                            type: 'account', account_id: ACCOUNT_A,
                             status: 'active',
                             received_at: new Date('2026-05-09T00:00:00Z'),
                         },

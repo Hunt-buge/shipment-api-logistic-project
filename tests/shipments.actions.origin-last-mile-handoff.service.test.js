@@ -249,8 +249,8 @@ describe('performOriginLastMileHandoffAction', () => {
         setup({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: CARRIER_ACCOUNT, status: 'completed', received_at: new Date('2026-05-04') },
-                    { index: 1, account_id: FOREIGN_ACCOUNT, status: 'cancelled', received_at: null },
+                    { index: 0, type: 'account', account_id: CARRIER_ACCOUNT, status: 'completed', received_at: new Date('2026-05-04') },
+                    { index: 1, type: 'account', account_id: FOREIGN_ACCOUNT, status: 'cancelled', received_at: null },
                 ],
             },
         });
@@ -272,7 +272,7 @@ describe('performOriginLastMileHandoffAction', () => {
             },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: CARRIER_ACCOUNT, status: 'active', received_at: stamp },
+                    { index: 0, type: 'account', account_id: CARRIER_ACCOUNT, status: 'active', received_at: stamp },
                 ],
             },
         });
@@ -286,7 +286,7 @@ describe('performOriginLastMileHandoffAction', () => {
         expect(hopsArg).toEqual([
             expect.objectContaining({
                 index: 0,
-                account_id: CARRIER_ACCOUNT,
+                type: 'account', account_id: CARRIER_ACCOUNT,
                 status: 'completed',
                 received_at: stamp, // preserved for audit
             }),
@@ -379,8 +379,8 @@ describe('performOriginLastMileHandoffAction', () => {
         setup({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: CARRIER_ACCOUNT, status: 'active', received_at: new Date() },
-                    { index: 1, account_id: FOREIGN_ACCOUNT, status: 'pending', received_at: null },
+                    { index: 0, type: 'account', account_id: CARRIER_ACCOUNT, status: 'active', received_at: new Date() },
+                    { index: 1, type: 'account', account_id: FOREIGN_ACCOUNT, status: 'pending', received_at: null },
                 ],
             },
         });
@@ -397,7 +397,7 @@ describe('performOriginLastMileHandoffAction', () => {
         setup({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: CARRIER_ACCOUNT, status: 'active', received_at: null },
+                    { index: 0, type: 'account', account_id: CARRIER_ACCOUNT, status: 'active', received_at: null },
                 ],
             },
         });
@@ -414,7 +414,7 @@ describe('performOriginLastMileHandoffAction', () => {
         setup({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: CARRIER_ACCOUNT, status: 'active', received_at: null },
+                    { index: 0, type: 'account', account_id: CARRIER_ACCOUNT, status: 'active', received_at: null },
                 ],
             },
         });
@@ -611,8 +611,8 @@ describe('performOriginLastMileHandoffAction', () => {
             // still reject — supersede design is deferred.
             route_chain: {
                 hops: [
-                    { index: 0, account_id: CARRIER_ACCOUNT, status: 'completed', received_at: new Date('2026-05-04') },
-                    { index: 1, account_id: FOREIGN_HOP, status: 'active', received_at: null },
+                    { index: 0, type: 'account', account_id: CARRIER_ACCOUNT, status: 'completed', received_at: new Date('2026-05-04') },
+                    { index: 1, type: 'account', account_id: FOREIGN_HOP, status: 'active', received_at: null },
                 ],
             },
         });
@@ -630,8 +630,8 @@ describe('performOriginLastMileHandoffAction', () => {
         setup({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: CARRIER_ACCOUNT, status: 'completed', received_at: new Date('2026-05-04') },
-                    { index: 1, account_id: FOREIGN_HOP, status: 'active', received_at: null },
+                    { index: 0, type: 'account', account_id: CARRIER_ACCOUNT, status: 'completed', received_at: new Date('2026-05-04') },
+                    { index: 1, type: 'account', account_id: FOREIGN_HOP, status: 'active', received_at: null },
                 ],
             },
         });

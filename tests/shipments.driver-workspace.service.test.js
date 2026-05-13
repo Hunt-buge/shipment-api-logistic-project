@@ -408,7 +408,7 @@ describe('getDriverWorkspace — task descriptors', () => {
         shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
             buildHeldShipment({
                 _id: '507f1f77bcf86cd799439111',
-                route_chain: { hops: [{ index: 0, account_id: ACCOUNT_B, status: 'pending', received_at: null }] },
+                route_chain: { hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null }] },
                 current_status: 'in_transit',
             }),
         ]);
@@ -435,7 +435,7 @@ describe('getDriverWorkspace — task descriptors', () => {
                     hops: [
                         {
                             index: 0,
-                            account_id: ACCOUNT_A,
+                            type: 'account', account_id: ACCOUNT_A,
                             status: 'active',
                             received_at: new Date('2026-05-09T00:00:00Z'),
                         },
@@ -601,7 +601,7 @@ describe('getDriverWorkspace — display fields', () => {
         deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
         shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
             buildHeldShipment({
-                route_chain: { hops: [{ index: 0, account_id: ACCOUNT_B, status: 'pending', received_at: null }] },
+                route_chain: { hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null }] },
                 current_status: 'in_transit',
             }),
         ]);

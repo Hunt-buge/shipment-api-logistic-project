@@ -338,8 +338,8 @@ describe('buildShipmentLabelTemplateData routing block', () => {
             {
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: HOP_ACCOUNT_A, status: 'completed' },
-                        { index: 1, account_id: HOP_ACCOUNT_B, status: 'pending' },
+                        { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'completed' },
+                        { index: 1, type: 'account', account_id: HOP_ACCOUNT_B, status: 'pending' },
                     ],
                 },
             },
@@ -358,13 +358,13 @@ describe('buildShipmentLabelTemplateData routing block', () => {
         expect(templateData.routing.route_chain.hops).toEqual([
             {
                 index: 0,
-                account_id: HOP_ACCOUNT_A,
+                type: 'account', account_id: HOP_ACCOUNT_A,
                 account: { id: HOP_ACCOUNT_A, name: 'Origin Logistics' },
                 status: 'completed',
             },
             {
                 index: 1,
-                account_id: HOP_ACCOUNT_B,
+                type: 'account', account_id: HOP_ACCOUNT_B,
                 account: { id: HOP_ACCOUNT_B, name: 'Destination Logistics' },
                 status: 'pending',
             },
@@ -375,7 +375,7 @@ describe('buildShipmentLabelTemplateData routing block', () => {
         const templateData = buildTemplateData(
             {
                 route_chain: {
-                    hops: [{ index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' }],
+                    hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }],
                 },
             },
             {
@@ -396,7 +396,7 @@ describe('buildShipmentLabelTemplateData routing block', () => {
         const templateData = buildTemplateData(
             {
                 pickup_location_id: PICKUP_LOCATION_ID,
-                route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' }] },
+                route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
             },
             {
                 routingRefs: {
@@ -413,7 +413,7 @@ describe('buildShipmentLabelTemplateData routing block', () => {
         expect(templateData.routing.partner).toBeNull();
         expect(templateData.routing.route_chain.hops[0]).toEqual({
             index: 0,
-            account_id: HOP_ACCOUNT_A,
+            type: 'account', account_id: HOP_ACCOUNT_A,
             account: null,
             status: 'pending',
         });
@@ -423,7 +423,7 @@ describe('buildShipmentLabelTemplateData routing block', () => {
         const templateData = buildTemplateData(
             {
                 pickup_location_id: PICKUP_LOCATION_ID,
-                route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' }] },
+                route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
             },
             {
                 routingRefs: {
@@ -455,7 +455,7 @@ describe('buildShipmentLabelTemplateData routing block', () => {
             {
                 handover_method: 'drop_off',
                 pickup_location_id: PICKUP_LOCATION_ID,
-                route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' }] },
+                route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
             },
             {
                 routingRefs: {
@@ -574,8 +574,8 @@ describe('buildShipmentLabelTemplateData Phase 2 — partner / hop line', () => 
             {
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' },
-                        { index: 1, account_id: HOP_ACCOUNT_B, status: 'pending' },
+                        { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' },
+                        { index: 1, type: 'account', account_id: HOP_ACCOUNT_B, status: 'pending' },
                     ],
                 },
             },
@@ -646,7 +646,7 @@ describe('buildShipmentLabelTemplateData Phase 2 — partner / hop line', () => 
     it('on-platform routing with an unresolved first-hop account hides the partner line (no spurious fallback)', () => {
         const templateData = buildTemplateData(
             {
-                route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' }] },
+                route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
             },
             {
                 routingRefs: {

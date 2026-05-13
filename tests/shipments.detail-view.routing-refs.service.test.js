@@ -106,8 +106,8 @@ describe('getShipmentViewById — routing_refs resolver', () => {
             partner_id: PARTNER_ID,
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_ACCOUNT_A, status: 'completed' },
-                    { index: 1, account_id: HOP_ACCOUNT_B, status: 'pending' },
+                    { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'completed' },
+                    { index: 1, type: 'account', account_id: HOP_ACCOUNT_B, status: 'pending' },
                 ],
             },
         });
@@ -162,7 +162,7 @@ describe('getShipmentViewById — routing_refs resolver', () => {
         shipmentsRepository.findById.mockResolvedValue(shipmentDoc({
             pickup_location_id: PICKUP_LOCATION_ID,
             partner_id: PARTNER_ID,
-            route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' }] },
+            route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
         }));
 
         // locationsRepository.findById default mock returns null → pickup_location null.

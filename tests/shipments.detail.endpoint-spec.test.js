@@ -336,7 +336,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                 origin_account_id: '507f1f77bcf86cd799439012',
                 current_account_id: '507f1f77bcf86cd799439088',
                 route_chain: {
-                    hops: [{ index: 0, account_id: '507f1f77bcf86cd799439099', status: 'pending' }],
+                    hops: [{ index: 0, type: 'account', account_id: '507f1f77bcf86cd799439099', status: 'pending' }],
                 },
                 current_holder: {
                     holder_type: 'account',
@@ -921,7 +921,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                 // Pending route_chain hop on the actor account so visibility
                 // is `context` via non-cancelled hop standing.
                 route_chain: {
-                    hops: [{ index: 0, account_id: HOLDER_ACCOUNT_ID, status: 'pending' }],
+                    hops: [{ index: 0, type: 'account', account_id: HOLDER_ACCOUNT_ID, status: 'pending' }],
                 },
             });
         }

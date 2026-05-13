@@ -81,10 +81,10 @@ function buildShipment(overrides = {}) {
         // standing.
         route_chain: {
             hops: [
-                { index: 0, account_id: HOP_COMPLETED_ID, status: 'completed' },
-                { index: 1, account_id: HOP_ACTIVE_ID, status: 'active' },
-                { index: 2, account_id: HOP_PENDING_ID, status: 'pending' },
-                { index: 3, account_id: HOP_CANCELLED_ID, status: 'cancelled' },
+                { index: 0, type: 'account', account_id: HOP_COMPLETED_ID, status: 'completed' },
+                { index: 1, type: 'account', account_id: HOP_ACTIVE_ID, status: 'active' },
+                { index: 2, type: 'account', account_id: HOP_PENDING_ID, status: 'pending' },
+                { index: 3, type: 'account', account_id: HOP_CANCELLED_ID, status: 'cancelled' },
             ],
         },
         partner_id: PARTNER_ID,

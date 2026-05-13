@@ -1,18 +1,31 @@
-// Pure predicates for shipment standing and current-control derivation.
+// Pure predicates for shipment standing and current-control derivation
+// over the ACCOUNT-typed route-chain hop family.
 //
 // These helpers are the single source of truth for "does this account have
 // standing on this shipment?" and "does this account have current-control
 // over the next operational action?". They MUST stay pure: no DB access, no
 // async, no side effects.
 //
-// Architecture rules (see docs/architecture/shipment-routing-plan.md):
+// Typed-hop contract:
+//   Every shipment hop carries a `type` discriminator. Account-route
+//   helpers process only account hops; location and partner hops are
+//   not account-route candidates. The helpers in this file gate every
+//   hop scan on `hop.type === 'account'` so that:
+//     - `location` hops cannot grant account standing or current-control
+//       merely through their `account_id` field (location hops carry
+//       `account_id` as ownership metadata, not custody authority);
+//     - `partner` hops cannot grant any account standing at all.
+//   No compatibility branch exists for untyped hops — persistence and
+//   compile both write `type` explicitly.
 //
 // Standing
 //   - origin_account_id always grants standing.
 //   - current_account_id grants standing.
-//   - Non-cancelled account-backed route_chain hops (pending/active/completed)
-//     grant route standing.
+//   - Non-cancelled ACCOUNT hops (pending/active/completed) grant route
+//     standing to their `account_id`.
 //   - cancelled hops never grant standing.
+//   - location hops do not grant account standing.
+//   - partner hops do not grant account standing.
 //   - partner_id never grants standing (local/off-platform partners).
 //   - A missing/unresolvable accountId never has standing.
 //
@@ -20,19 +33,21 @@
 //   - Current-control is a separate concept from standing. Standing alone is
 //     not enough to perform every next action.
 //   - The canonical current-control account is current_account_id.
-//   - An active hop carries current-control only when aligned with
-//     current_account_id (the documented invariant).
+//   - A hop with status `active` carries current-control only when its
+//     account matches current_account_id (the documented alignment rule).
 //   - Completed hops keep route standing but never keep current-control.
 //   - Cancelled hops keep neither.
 //   - partner_id never carries current-control.
 //
 // Expected route receiver
-//   - The first pending hop (lowest stable index) is the expected receiver of
-//     route-targeted handoffs (e.g., transferred-to-account events).
-//   - Pending hops other than the expected receiver do not carry receive
-//     authority.
+//   - The first pending non-cancelled ACCOUNT hop (lowest stable index)
+//     is the expected receiver of account-targeted handoffs. When the
+//     next-by-index pending hop is a non-account type, this helper
+//     returns null — `transfer_to_account` does not skip past location
+//     or partner hops.
 
 const { SHIPMENT_ROUTE_CHAIN_HOP_STATUSES } = require('./shipment_lifecycle.constants');
+const { ROUTE_HOP_TYPE_ACCOUNT } = require('../service_routes/service_routes.constants');
 
 const HOP_STATUSES = Object.freeze({
     PENDING: 'pending',
@@ -82,10 +97,19 @@ function getRouteChainHops(shipment) {
     return Array.isArray(hops) ? hops : [];
 }
 
+// True when the hop is the typed `account` family. All account-route
+// readers in this module gate on this so location/partner hops cannot
+// accidentally grant account standing/control through their
+// `account_id` field. There is no fallback for missing `type`:
+// persistence and compile both write `type` explicitly.
+function isAccountHop(hop) {
+    return Boolean(hop) && hop.type === ROUTE_HOP_TYPE_ACCOUNT;
+}
+
 function findHopForAccount(shipment, accountIdString) {
     const hops = getRouteChainHops(shipment);
     for (const hop of hops) {
-        if (!hop) continue;
+        if (!isAccountHop(hop)) continue;
         if (toIdString(hop.account_id) === accountIdString) {
             return hop;
         }
@@ -102,7 +126,7 @@ function findHopForAccount(shipment, accountIdString) {
 function findActiveHopForAccount(shipment, accountIdString) {
     const hops = getRouteChainHops(shipment);
     for (const hop of hops) {
-        if (!hop) continue;
+        if (!isAccountHop(hop)) continue;
         if (hop.status !== HOP_STATUSES.ACTIVE) continue;
         if (toIdString(hop.account_id) === accountIdString) {
             return hop;
@@ -116,7 +140,7 @@ function hasRouteChainStanding(shipment, accountId) {
     if (!target) return false;
     const hops = getRouteChainHops(shipment);
     for (const hop of hops) {
-        if (!hop) continue;
+        if (!isAccountHop(hop)) continue;
         if (!STANDING_HOP_STATUSES.has(hop.status)) continue;
         if (toIdString(hop.account_id) === target) return true;
     }
@@ -153,22 +177,27 @@ function hasShipmentCurrentControl(shipment, accountId) {
     return toIdString(shipment && shipment.current_account_id) === target;
 }
 
-// First pending hop (by stable index order) is the expected receiver of
-// route-targeted handoffs. Returns null when no pending hop exists.
+// Returns the account_id of the next account-typed receiver on the
+// route chain, or null. "Next" is defined by stable hop.index over ALL
+// hop types: if the lowest-index pending non-cancelled hop is NOT an
+// account hop, this returns null even when a later pending account hop
+// exists. Account handoffs must not skip past an earlier pending
+// location or partner hop.
 function getExpectedRouteReceiverAccountId(shipment) {
     const hops = getRouteChainHops(shipment);
-    let expected = null;
-    let expectedIndex = Infinity;
+    let nextHop = null;
+    let nextIndex = Infinity;
     for (const hop of hops) {
         if (!hop || hop.status !== HOP_STATUSES.PENDING) continue;
         const idx = Number(hop.index);
         const safeIdx = Number.isFinite(idx) ? idx : Infinity;
-        if (safeIdx < expectedIndex) {
-            expected = toIdString(hop.account_id);
-            expectedIndex = safeIdx;
+        if (safeIdx < nextIndex) {
+            nextHop = hop;
+            nextIndex = safeIdx;
         }
     }
-    return expected;
+    if (!nextHop || !isAccountHop(nextHop)) return null;
+    return toIdString(nextHop.account_id);
 }
 
 function isExpectedRouteReceiver(shipment, accountId) {
@@ -183,23 +212,45 @@ function isExpectedRouteReceiver(shipment, accountId) {
 // build new route_chain shapes the action service can persist via the
 // shipments repository.
 
+// Clone an account-typed hop into a fresh plain object. The advancement
+// helpers operate on cloned arrays so callers never mutate the source
+// shipment. `type` is preserved so the advancement gates can re-check
+// `isAccountHop` after cloning. Non-account hops are passed through as
+// clones with their type intact so the caller can pin behavior without
+// silent-dropping fields.
 function cloneHop(hop) {
     if (!hop) return hop;
     const source = typeof hop.toObject === 'function' ? hop.toObject() : hop;
+    if (source.type === ROUTE_HOP_TYPE_ACCOUNT) {
+        return {
+            index: source.index,
+            type: source.type,
+            account_id: source.account_id,
+            status: source.status,
+            received_at: source.received_at ?? null,
+        };
+    }
+    // Non-account hop: clone shape unchanged so advancement helpers can
+    // see and skip them via `isAccountHop` without surprise field drops.
     return {
         index: source.index,
-        account_id: source.account_id,
+        type: source.type,
+        account_id: source.account_id ?? null,
+        location_id: source.location_id ?? null,
+        partner_id: source.partner_id ?? null,
         status: source.status,
         received_at: source.received_at ?? null,
     };
 }
 
+// Returns the account-typed `active` hop (at most one across the chain),
+// or null. Non-account hops are not considered "active hops" for this
+// account-route family.
 function getActiveHop(shipment) {
     const hops = getRouteChainHops(shipment);
     for (const hop of hops) {
-        if (hop && hop.status === HOP_STATUSES.ACTIVE) {
-            return hop;
-        }
+        if (!isAccountHop(hop)) continue;
+        if (hop.status === HOP_STATUSES.ACTIVE) return hop;
     }
     return null;
 }
@@ -231,15 +282,16 @@ function applyTransferToAccountAdvance(routeChain, { fromAccountId, toAccountId 
     // Resolve the active sender hop (if any). In a same-account-revisit
     // route (fromAccountId === toAccountId), this hop is the SENDER being
     // completed by the current step, not an already-advanced receiver —
-    // so the receiver candidate must come AFTER its index.
+    // so the receiver candidate must come AFTER its index. Non-account
+    // hops are skipped: `transfer_to_account` only moves account hops.
     let senderPosition = -1;
     let activeSenderIndex = -1;
     if (targetSenderId) {
         for (let i = 0; i < hops.length; i += 1) {
             const hop = hops[i];
+            if (!isAccountHop(hop)) continue;
             if (
-                hop
-                && hop.status === HOP_STATUSES.ACTIVE
+                hop.status === HOP_STATUSES.ACTIVE
                 && toIdString(hop.account_id) === targetSenderId
             ) {
                 senderPosition = i;
@@ -254,12 +306,13 @@ function applyTransferToAccountAdvance(routeChain, { fromAccountId, toAccountId 
     // Pick the receiver hop in stable index order. In a same-account-revisit
     // step the candidate must lie after the active sender's index — that
     // guarantees we activate the NEXT pending occurrence of the same
-    // account, not the active sender hop itself.
+    // account, not the active sender hop itself. Non-account hops are
+    // skipped here too.
     let receiverPosition = -1;
     let bestReceiverIndex = Infinity;
     for (let i = 0; i < hops.length; i += 1) {
         const hop = hops[i];
-        if (!hop) continue;
+        if (!isAccountHop(hop)) continue;
         if (hop.status !== HOP_STATUSES.PENDING) continue;
         if (toIdString(hop.account_id) !== targetReceiverId) continue;
         const hopIndex = Number.isFinite(Number(hop.index)) ? Number(hop.index) : i;
@@ -267,6 +320,32 @@ function applyTransferToAccountAdvance(routeChain, { fromAccountId, toAccountId 
         if (hopIndex < bestReceiverIndex) {
             bestReceiverIndex = hopIndex;
             receiverPosition = i;
+        }
+    }
+
+    // Route-order invariant: the chosen account receiver hop must be
+    // the first pending non-cancelled hop overall by stable index.
+    // A pending location or partner hop sitting between the active
+    // sender and the receiver is the route's next step; the
+    // account-route helper must NOT skip past it. Same-account
+    // revisits stay valid because the relevant "first pending" lookup
+    // also obeys the sender-revisit advancement rule (sender hop is
+    // active, not pending, so it cannot be the first-pending-overall).
+    if (receiverPosition !== -1) {
+        const receiverIndex = bestReceiverIndex;
+        let firstPendingOverallIndex = Infinity;
+        for (let i = 0; i < hops.length; i += 1) {
+            const hop = hops[i];
+            if (!hop || hop.status !== HOP_STATUSES.PENDING) continue;
+            const idx = Number.isFinite(Number(hop.index)) ? Number(hop.index) : i;
+            if (idx < firstPendingOverallIndex) {
+                firstPendingOverallIndex = idx;
+            }
+        }
+        if (firstPendingOverallIndex < receiverIndex) {
+            // A non-account pending hop (or a different-account hop)
+            // sits ahead — refuse to advance.
+            return { hops };
         }
     }
 
@@ -280,13 +359,13 @@ function applyTransferToAccountAdvance(routeChain, { fromAccountId, toAccountId 
 
     if (!sameAccountRevisit) {
         // Normal-case idempotency: when we're not in a same-account-revisit
-        // step, an active hop matching the receiver_id is the post-state of
-        // an earlier transfer step — re-applying the same args is a no-op.
-        // This guard is intentionally narrower than before: it does NOT
-        // fire when fromAccountId === toAccountId, so a same-account
-        // revisit is never blocked.
+        // step, an account hop already active matching the receiver_id is
+        // the post-state of an earlier transfer step — re-applying the
+        // same args is a no-op. This guard is intentionally narrower than
+        // before: it does NOT fire when fromAccountId === toAccountId,
+        // so a same-account revisit is never blocked.
         const receiverAlreadyActive = hops.some((hop) =>
-            hop
+            isAccountHop(hop)
             && hop.status === HOP_STATUSES.ACTIVE
             && toIdString(hop.account_id) === targetReceiverId
         );
@@ -334,11 +413,11 @@ function applyReceiveFromAccountAdvance(routeChain, { accountId, receivedAt }) {
         return { hops };
     }
 
-    // Path A: stamp received_at on existing active hop matching the
-    // receiving account. If we hit one, we're done.
+    // Path A: stamp received_at on existing active ACCOUNT hop matching
+    // the receiving account. If we hit one, we're done.
     let activeMatched = false;
     for (const hop of hops) {
-        if (!hop) continue;
+        if (!isAccountHop(hop)) continue;
         if (hop.status !== HOP_STATUSES.ACTIVE) continue;
         if (toIdString(hop.account_id) !== targetAccountId) continue;
         if (!hop.received_at) hop.received_at = stamp;
@@ -346,10 +425,12 @@ function applyReceiveFromAccountAdvance(routeChain, { accountId, receivedAt }) {
     }
     if (activeMatched) return { hops };
 
-    // Path B: no active hop matched. Allow pending → active acceptance ONLY
-    // when there is no other active hop in the chain (single-active
-    // invariant) and the matching hop is the first pending non-cancelled
-    // hop by stable index order.
+    // Path B: no active account hop matched. Allow pending → active
+    // acceptance ONLY when there is no other active hop in the chain
+    // (the single-active invariant spans all hop types: an active
+    // location or partner hop also blocks Path B) AND the first
+    // pending hop OVERALL is the matching account hop. We must not
+    // skip past an earlier pending location/partner hop.
     const anyActive = hops.some((h) => h && h.status === HOP_STATUSES.ACTIVE);
     if (anyActive) return { hops };
 
@@ -365,10 +446,12 @@ function applyReceiveFromAccountAdvance(routeChain, { accountId, receivedAt }) {
         }
     }
     if (firstPendingPosition === -1) return { hops };
-    if (toIdString(hops[firstPendingPosition].account_id) !== targetAccountId) return { hops };
+    const candidate = hops[firstPendingPosition];
+    if (!isAccountHop(candidate)) return { hops };
+    if (toIdString(candidate.account_id) !== targetAccountId) return { hops };
 
-    hops[firstPendingPosition].status = HOP_STATUSES.ACTIVE;
-    hops[firstPendingPosition].received_at = stamp;
+    candidate.status = HOP_STATUSES.ACTIVE;
+    candidate.received_at = stamp;
 
     return { hops };
 }
@@ -409,11 +492,15 @@ function findReportHandoverDownstreamTarget(routeChainOrShipment) {
         : getRouteChainHops(routeChainOrShipment);
     if (!hops.length) return null;
 
+    // Find the active-unresolved account hop. Non-account hops are not
+    // candidates: report_handover in this helper surface is account-route
+    // only. Non-account hops are preserved by cloning, but account-route
+    // advancement does not act on them.
     let activePosition = -1;
     let activeIndex = -1;
     for (let i = 0; i < hops.length; i += 1) {
         const hop = hops[i];
-        if (!hop) continue;
+        if (!isAccountHop(hop)) continue;
         if (hop.status !== HOP_STATUSES.ACTIVE) continue;
         if (hop.received_at) continue;
         activePosition = i;
@@ -422,6 +509,10 @@ function findReportHandoverDownstreamTarget(routeChainOrShipment) {
     }
     if (activePosition === -1) return null;
 
+    // The next-pending downstream hop must also be account-typed for
+    // the account-route handover to activate it. A pending location or
+    // partner hop in between is the correct next route step; this
+    // handover MUST NOT skip past it.
     let nextPendingPosition = -1;
     let nextPendingIndex = Infinity;
     for (let i = 0; i < hops.length; i += 1) {
@@ -434,6 +525,7 @@ function findReportHandoverDownstreamTarget(routeChainOrShipment) {
         }
     }
     if (nextPendingPosition === -1) return null;
+    if (!isAccountHop(hops[nextPendingPosition])) return null;
 
     return {
         hops,
@@ -502,7 +594,7 @@ function applyOriginReclaimRouteChain(routeChain, { previousControllerAccountId 
     }
     let mutated = false;
     for (const hop of hops) {
-        if (!hop) continue;
+        if (!isAccountHop(hop)) continue;
         if (hop.status !== HOP_STATUSES.ACTIVE) continue;
         if (toIdString(hop.account_id) !== target) continue;
         if (!hop.received_at) continue;
@@ -553,7 +645,7 @@ function hasUnconfirmedInboundReceipt(shipment, accountId) {
     if (!target) return false;
     const hops = getRouteChainHops(shipment);
     for (const hop of hops) {
-        if (!hop) continue;
+        if (!isAccountHop(hop)) continue;
         if (hop.status !== HOP_STATUSES.ACTIVE) continue;
         if (toIdString(hop.account_id) !== target) continue;
         return !hop.received_at;
@@ -591,7 +683,7 @@ function hasAcceptedCustodyHistory(shipment, accountId) {
     }
     const hops = getRouteChainHops(shipment);
     for (const hop of hops) {
-        if (!hop) continue;
+        if (!isAccountHop(hop)) continue;
         if (hop.status === HOP_STATUSES.CANCELLED) continue;
         if (toIdString(hop.account_id) !== target) continue;
         if (hop.received_at) return true;
@@ -622,13 +714,14 @@ function isFinalAccountReceiverByRouteChain(shipment, accountId) {
     const hops = getRouteChainHops(shipment);
     if (!hops.length) return false;
 
-    // Find the matched receiving hop. Active wins (Path A pre/post or
-    // Path B post-receive); otherwise the first pending non-cancelled
-    // hop (Path B pre-receive).
+    // Find the matched ACCOUNT receiving hop. Active wins (Path A
+    // pre/post or Path B post-receive); otherwise the first pending
+    // non-cancelled hop (Path B pre-receive). Non-account hops are
+    // never candidates here.
     let matched = null;
     let matchedIndex = Infinity;
     for (const hop of hops) {
-        if (!hop) continue;
+        if (!isAccountHop(hop)) continue;
         if (toIdString(hop.account_id) !== target) continue;
         if (hop.status !== HOP_STATUSES.ACTIVE && hop.status !== HOP_STATUSES.PENDING) continue;
         const idx = Number.isFinite(Number(hop.index)) ? Number(hop.index) : -1;
@@ -646,7 +739,9 @@ function isFinalAccountReceiverByRouteChain(shipment, accountId) {
     if (!matched) return false;
 
     // Final means: no non-cancelled `pending` or `active` hop strictly
-    // AFTER matchedIndex by stable index.
+    // AFTER matchedIndex by stable index — across any hop type. A
+    // pending or active downstream location/partner hop still
+    // disqualifies the match as the route's final receiver.
     for (const hop of hops) {
         if (!hop) continue;
         if (hop === matched) continue;
@@ -680,7 +775,7 @@ function isPickupLocationCollectionState(shipment, accountId) {
     if (!target) return false;
     const hops = getRouteChainHops(shipment);
     for (const hop of hops) {
-        if (!hop) continue;
+        if (!isAccountHop(hop)) continue;
         if (hop.status !== HOP_STATUSES.ACTIVE) continue;
         if (toIdString(hop.account_id) !== target) continue;
         // received_at may be null (post-A-reported-handover, B not yet

@@ -34,7 +34,7 @@ const HOP_B = '507f1f77bcf86cd799439802';
 const HOP_C = '507f1f77bcf86cd799439803';
 
 function hop(index, accountId, status, received_at = null) {
-    return { index, account_id: accountId, status, received_at };
+    return { index, type: 'account', account_id: accountId, status, received_at };
 }
 
 describe('applyTransferToAccountAdvance', () => {
@@ -44,7 +44,7 @@ describe('applyTransferToAccountAdvance', () => {
             { fromAccountId: ORIGIN_CUSTOMER, toAccountId: HOP_A }
         );
         expect(result.hops).toEqual([
-            expect.objectContaining({ index: 0, account_id: HOP_A, status: 'active' }),
+            expect.objectContaining({ index: 0, type: 'account', account_id: HOP_A, status: 'active' }),
         ]);
     });
 
@@ -945,5 +945,93 @@ describe('applyOriginReclaimRouteChain', () => {
         expect(result.hops[0]).not.toBe(inputHopRef);
         expect(initial.hops[0].status).toBe(HOP_STATUSES.ACTIVE);
         expect(initial.hops[0].received_at).toEqual(stamp);
+    });
+});
+
+// Future-proofing: when location-hop and partner-hop runtime ships,
+// the account-route advancement helpers MUST NOT silently activate
+// or skip past those hops. These tests pin the gate.
+describe('account-route advancement — non-account hop guards', () => {
+    const LOCATION_ID = '507f1f77bcf86cd7994390aa';
+    const FUTURE_PARTNER_ID = '507f1f77bcf86cd7994390bb';
+
+    function locationHop(index, accountId, status) {
+        return { index, type: 'location', account_id: accountId, location_id: LOCATION_ID, status };
+    }
+    function partnerHop(index, partnerId, status) {
+        return { index, type: 'partner', partner_id: partnerId, status };
+    }
+
+    it('applyTransferToAccountAdvance does not activate an account hop sitting behind a pending location hop', () => {
+        // First pending overall is the location hop at index 0; the
+        // account-route transfer must NOT skip past it.
+        const initial = {
+            hops: [
+                locationHop(0, HOP_A, HOP_STATUSES.PENDING),
+                hop(1, HOP_B, HOP_STATUSES.PENDING),
+            ],
+        };
+        const result = applyTransferToAccountAdvance(initial, {
+            fromAccountId: ORIGIN_CUSTOMER,
+            toAccountId: HOP_B,
+        });
+        // The receiver at index 1 must stay pending; the location hop
+        // ahead is what should be processed first by typed location
+        // runtime (deferred).
+        expect(result.hops[0].status).toBe(HOP_STATUSES.PENDING);
+        expect(result.hops[1].status).toBe(HOP_STATUSES.PENDING);
+    });
+
+    it('applyReceiveFromAccountAdvance Path B does not activate an account hop when the first pending is a partner hop', () => {
+        const stamp = new Date('2026-05-08T00:00:00Z');
+        const initial = {
+            hops: [
+                partnerHop(0, FUTURE_PARTNER_ID, HOP_STATUSES.PENDING),
+                hop(1, HOP_B, HOP_STATUSES.PENDING),
+            ],
+        };
+        const result = applyReceiveFromAccountAdvance(initial, {
+            accountId: HOP_B,
+            receivedAt: stamp,
+        });
+        // Account hop at index 1 must stay pending — path B cannot
+        // skip past the partner hop at index 0.
+        expect(result.hops[0].status).toBe(HOP_STATUSES.PENDING);
+        expect(result.hops[1].status).toBe(HOP_STATUSES.PENDING);
+        expect(result.hops[1].received_at).toBeNull();
+    });
+
+    it('applyReportHandoverAdvance does not advance when the next pending hop after the active-unresolved is non-account', () => {
+        const initial = {
+            hops: [
+                hop(0, HOP_A, HOP_STATUSES.ACTIVE, null),
+                locationHop(1, HOP_B, HOP_STATUSES.PENDING),
+            ],
+        };
+        const result = applyReportHandoverAdvance(initial);
+        expect(result.advanced).toBe(false);
+        expect(result.hops[0].status).toBe(HOP_STATUSES.ACTIVE);
+        expect(result.hops[1].status).toBe(HOP_STATUSES.PENDING);
+    });
+
+    it('applyOriginReclaimRouteChain ignores active+received_at location hops', () => {
+        const stamp = new Date('2026-05-08T00:00:00Z');
+        const initial = {
+            hops: [
+                {
+                    index: 0,
+                    type: 'location',
+                    account_id: HOP_A,
+                    location_id: LOCATION_ID,
+                    status: HOP_STATUSES.ACTIVE,
+                    received_at: stamp,
+                },
+            ],
+        };
+        const result = applyOriginReclaimRouteChain(initial, {
+            previousControllerAccountId: HOP_A,
+        });
+        expect(result.mutated).toBe(false);
+        expect(result.hops[0].status).toBe(HOP_STATUSES.ACTIVE);
     });
 });

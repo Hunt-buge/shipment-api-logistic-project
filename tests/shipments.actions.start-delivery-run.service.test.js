@@ -190,7 +190,7 @@ describe('isStartDeliveryRunShipmentEligible', () => {
 
     it('skips when there is a pending downstream account hop (route responsibility)', () => {
         const shipment = buildEligibleShipment({
-            route_chain: { hops: [{ index: 0, account_id: ACCOUNT_B, status: 'pending', received_at: null }] },
+            route_chain: { hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null }] },
         });
         expect(predicate(shipment, ACCOUNT_A, DRIVER_USER_ID)).toBe(REASONS.PENDING_ACCOUNT_HANDOFF);
     });
@@ -322,7 +322,7 @@ describe('performStartDeliveryRunAction', () => {
         });
         const pendingHop = buildEligibleShipment({
             _id: '507f1f77bcf86cd799439114',
-            route_chain: { hops: [{ index: 0, account_id: ACCOUNT_B, status: 'pending', received_at: null }] },
+            route_chain: { hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null }] },
         });
         const pickupLocation = buildEligibleShipment({
             _id: '507f1f77bcf86cd799439115',

@@ -117,6 +117,7 @@ function buildLabelRoutingBlock(shipment, routingRefs) {
                     : null;
                 return {
                     index: hop.index,
+                    type: hop.type,
                     account_id: accountId,
                     account: resolved
                         ? { id: resolved.id, name: resolved.name ?? null }

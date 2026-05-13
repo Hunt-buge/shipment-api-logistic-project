@@ -4,15 +4,17 @@ const { mapReadableMessage } = require('../../utils/responseMessages');
 const { resolveLocale } = require('../../utils/locale');
 const { hasShipmentStanding } = require('./shipment_route_chain.helpers');
 
-// Strip Mongoose-populated subdocs / ObjectIds back to plain values for the
-// response. Returns hop objects with stable shape: { index, account_id,
-// status }. The route_chain hop limit (SHIPMENT_ROUTE_CHAIN_MAX_HOPS) is
-// backend product policy and is intentionally NOT exposed.
+// Strip Mongoose-populated subdocs / ObjectIds back to plain values for
+// the response. Returns hop objects with stable shape:
+// { index, type, account_id, status }. The route_chain hop limit
+// (SHIPMENT_ROUTE_CHAIN_MAX_HOPS) is backend product policy and is
+// intentionally NOT exposed.
 function formatRouteChain(routeChain) {
     const hops = routeChain && Array.isArray(routeChain.hops) ? routeChain.hops : [];
     return {
         hops: hops.map((hop) => ({
             index: hop.index,
+            type: hop.type,
             account_id: hop.account_id ? String(hop.account_id) : null,
             status: hop.status,
         })),
@@ -1189,6 +1191,7 @@ function buildDetailRoutingSection(shipment, routingRefs) {
                     : null;
                 return {
                     index: hop.index,
+                    type: hop.type,
                     account_id: accountId,
                     account: accountId && resolvedAccount
                         ? {

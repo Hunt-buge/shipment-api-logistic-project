@@ -205,13 +205,13 @@ describe('GET /shipments/:id/view — strict-standing visibility', () => {
         // plan. Pending, active, and completed hops are all valid; cancelled
         // hops are not (covered separately below).
         ['route_chain pending hop', {
-            route_chain: { hops: [{ index: 0, account_id: ACTIVE_ACCOUNT, status: 'pending' }] },
+            route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE_ACCOUNT, status: 'pending' }] },
         }],
         ['route_chain active hop', {
-            route_chain: { hops: [{ index: 0, account_id: ACTIVE_ACCOUNT, status: 'active' }] },
+            route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE_ACCOUNT, status: 'active' }] },
         }],
         ['route_chain completed hop', {
-            route_chain: { hops: [{ index: 0, account_id: ACTIVE_ACCOUNT, status: 'completed' }] },
+            route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE_ACCOUNT, status: 'completed' }] },
         }],
     ])('returns Context view when %s matches the active account', async (_field, overrides) => {
         setupResolved(overrides);
@@ -270,7 +270,7 @@ describe('GET /shipments/:id/view — strict-standing visibility', () => {
             origin_account_id: OTHER_ACCOUNT,
             current_account_id: OTHER_ACCOUNT,
             route_chain: {
-                hops: [{ index: 0, account_id: ACTIVE_ACCOUNT, status: 'cancelled' }],
+                hops: [{ index: 0, type: 'account', account_id: ACTIVE_ACCOUNT, status: 'cancelled' }],
             },
         });
 

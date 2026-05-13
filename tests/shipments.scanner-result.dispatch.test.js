@@ -136,7 +136,7 @@ function buildAccountHeldShipment(overrides = {}) {
         current_holder: { holder_type: 'account', account_id: ACCOUNT_A },
         route_chain: {
             hops: [
-                { index: 0, account_id: ACCOUNT_A, status: 'active', received_at: null },
+                { index: 0, type: 'account', account_id: ACCOUNT_A, status: 'active', received_at: null },
             ],
         },
         partner_id: null,
@@ -205,7 +205,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — dispatch_to
         setupTrackingFetch({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_A, status: 'active', received_at: null },
+                    { index: 0, type: 'account', account_id: ACCOUNT_A, status: 'active', received_at: null },
                 ],
             },
         });
@@ -291,7 +291,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — dispatch_to
         setupTrackingFetch({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_A, status: 'active', received_at: null },
+                    { index: 0, type: 'account', account_id: ACCOUNT_A, status: 'active', received_at: null },
                 ],
             },
         });
@@ -358,8 +358,8 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — dispatch_to
         setupTrackingFetch({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_A, status: 'active', received_at: null },
-                    { index: 1, account_id: HOP_ACCOUNT_NEXT, status: 'pending', received_at: null },
+                    { index: 0, type: 'account', account_id: ACCOUNT_A, status: 'active', received_at: null },
+                    { index: 1, type: 'account', account_id: HOP_ACCOUNT_NEXT, status: 'pending', received_at: null },
                 ],
             },
         });

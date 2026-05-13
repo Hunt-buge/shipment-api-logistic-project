@@ -191,8 +191,8 @@ describe('GET /shipments/:id/view — context.routing block', () => {
             shipment: buildShipment({
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: HOP_ACCOUNT_A, status: 'completed' },
-                        { index: 1, account_id: HOP_ACCOUNT_B, status: 'pending' },
+                        { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'completed' },
+                        { index: 1, type: 'account', account_id: HOP_ACCOUNT_B, status: 'pending' },
                     ],
                 },
             }),
@@ -213,13 +213,13 @@ describe('GET /shipments/:id/view — context.routing block', () => {
         expect(hops).toEqual([
             {
                 index: 0,
-                account_id: HOP_ACCOUNT_A,
+                type: 'account', account_id: HOP_ACCOUNT_A,
                 account: { id: HOP_ACCOUNT_A, name: 'Origin Logistics' },
                 status: 'completed',
             },
             {
                 index: 1,
-                account_id: HOP_ACCOUNT_B,
+                type: 'account', account_id: HOP_ACCOUNT_B,
                 account: { id: HOP_ACCOUNT_B, name: 'Destination Logistics' },
                 status: 'pending',
             },
@@ -232,7 +232,7 @@ describe('GET /shipments/:id/view — context.routing block', () => {
             shipment: buildShipment({
                 pickup_location_id: PICKUP_LOCATION_ID,
                 partner_id: PARTNER_ID,
-                route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' }] },
+                route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
             }),
             routing_refs: {
                 pickup_location: null,
@@ -251,7 +251,7 @@ describe('GET /shipments/:id/view — context.routing block', () => {
         expect(routing.partner).toBeNull();
         expect(routing.route_chain.hops[0]).toEqual({
             index: 0,
-            account_id: HOP_ACCOUNT_A,
+            type: 'account', account_id: HOP_ACCOUNT_A,
             account: null,
             status: 'pending',
         });
@@ -280,7 +280,7 @@ describe('GET /shipments/:id/view — context.routing block', () => {
             shipment: buildShipment({
                 pickup_location_id: PICKUP_LOCATION_ID,
                 partner_id: PARTNER_ID,
-                route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' }] },
+                route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
             }),
             routing_refs: {
                 pickup_location: { id: PICKUP_LOCATION_ID, name: 'Branch', name_ar: null, destination_id: null },
@@ -307,7 +307,7 @@ describe('GET /shipments/:id/view — visibility', () => {
             shipment: buildShipment({
                 origin_account_id: '507f1f77bcf86cd799439999',
                 current_account_id: '507f1f77bcf86cd799439999',
-                route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' }] },
+                route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
                 partner_id: PARTNER_ID,
                 pickup_location_id: PICKUP_LOCATION_ID,
             }),
@@ -354,7 +354,7 @@ describe('regression — list and create surfaces stay lean', () => {
                 fulfillment_type: 'network',
                 origin_account_id: ACTIVE_ACCOUNT,
                 current_account_id: ACTIVE_ACCOUNT,
-                route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' }] },
+                route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
                 partner_id: PARTNER_ID,
                 pickup_location_id: PICKUP_LOCATION_ID,
                 current_holder: { holder_type: 'account', account_id: ACTIVE_ACCOUNT },
@@ -376,7 +376,7 @@ describe('regression — list and create surfaces stay lean', () => {
         expect(row.partner_id).toBe(PARTNER_ID);
         expect(row.pickup_location_id).toBe(PICKUP_LOCATION_ID);
         expect(row.route_chain.hops).toEqual([
-            { index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' },
+            { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' },
         ]);
     });
 
@@ -399,7 +399,7 @@ describe('regression — list and create surfaces stay lean', () => {
                 fulfillment_type: 'network',
                 origin_account_id: ACTIVE_ACCOUNT,
                 current_account_id: ACTIVE_ACCOUNT,
-                route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' }] },
+                route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
                 partner_id: PARTNER_ID,
                 current_status: 'created',
                 created_by: '507f1f77bcf86cd799439011',
@@ -427,7 +427,7 @@ describe('regression — list and create surfaces stay lean', () => {
         expect(data.partner_id).toBe(PARTNER_ID);
         expect(data.pickup_location_id).toBe(PICKUP_LOCATION_ID);
         expect(data.route_chain.hops).toEqual([
-            { index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' },
+            { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' },
         ]);
     });
 });
@@ -439,7 +439,7 @@ describe('regression — tracking and next_action surface contracts', () => {
             shipment: buildShipment({
                 pickup_location_id: PICKUP_LOCATION_ID,
                 partner_id: PARTNER_ID,
-                route_chain: { hops: [{ index: 0, account_id: HOP_ACCOUNT_A, status: 'pending' }] },
+                route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
             }),
         });
 

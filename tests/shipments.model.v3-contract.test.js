@@ -128,6 +128,7 @@ describe('shipments.model — v3 contract', () => {
             for (let i = 0; i <= SHIPMENT_ROUTE_CHAIN_MAX_HOPS; i += 1) {
                 hops.push({
                     index: i,
+                    type: 'account',
                     account_id: '507f1f77bcf86cd79943900a',
                     status: 'pending',
                 });
@@ -142,8 +143,8 @@ describe('shipments.model — v3 contract', () => {
             const doc = buildBaseShipment({
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: '507f1f77bcf86cd79943900a', status: 'active' },
-                        { index: 1, account_id: '507f1f77bcf86cd79943900b', status: 'active' },
+                        { index: 0, type: 'account', account_id: '507f1f77bcf86cd79943900a', status: 'active' },
+                        { index: 1, type: 'account', account_id: '507f1f77bcf86cd79943900b', status: 'active' },
                     ],
                 },
             });
@@ -156,8 +157,8 @@ describe('shipments.model — v3 contract', () => {
             const doc = buildBaseShipment({
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: '507f1f77bcf86cd79943900a', status: 'active' },
-                        { index: 0, account_id: '507f1f77bcf86cd79943900b', status: 'pending' },
+                        { index: 0, type: 'account', account_id: '507f1f77bcf86cd79943900a', status: 'active' },
+                        { index: 0, type: 'account', account_id: '507f1f77bcf86cd79943900b', status: 'pending' },
                     ],
                 },
             });
@@ -170,7 +171,7 @@ describe('shipments.model — v3 contract', () => {
             const doc = buildBaseShipment({
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: '507f1f77bcf86cd79943900a', status: 'bogus' },
+                        { index: 0, type: 'account', account_id: '507f1f77bcf86cd79943900a', status: 'bogus' },
                     ],
                 },
             });
@@ -222,8 +223,8 @@ describe('shipments.model — v3 contract', () => {
             const doc = buildBaseShipment({
                 route_chain: {
                     hops: [
-                        { index: 1, account_id: '507f1f77bcf86cd79943900a', status: 'active' },
-                        { index: 0, account_id: '507f1f77bcf86cd79943900b', status: 'pending' },
+                        { index: 1, type: 'account', account_id: '507f1f77bcf86cd79943900a', status: 'active' },
+                        { index: 0, type: 'account', account_id: '507f1f77bcf86cd79943900b', status: 'pending' },
                     ],
                 },
             });
@@ -236,8 +237,8 @@ describe('shipments.model — v3 contract', () => {
             const doc = buildBaseShipment({
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: '507f1f77bcf86cd79943900a', status: 'active' },
-                        { index: 2, account_id: '507f1f77bcf86cd79943900b', status: 'pending' },
+                        { index: 0, type: 'account', account_id: '507f1f77bcf86cd79943900a', status: 'active' },
+                        { index: 2, type: 'account', account_id: '507f1f77bcf86cd79943900b', status: 'pending' },
                     ],
                 },
             });
@@ -250,7 +251,7 @@ describe('shipments.model — v3 contract', () => {
             const doc = buildBaseShipment({
                 route_chain: {
                     hops: [
-                        { index: 1, account_id: '507f1f77bcf86cd79943900a', status: 'active' },
+                        { index: 1, type: 'account', account_id: '507f1f77bcf86cd79943900a', status: 'active' },
                     ],
                 },
             });

@@ -277,7 +277,7 @@ describe('resolveShipmentNextAction — confirm_delivery cascade', () => {
             shipment: buildOwnNetworkOutForDeliveryShipment({
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: ACCOUNT_OTHER, status: 'pending', received_at: null },
+                        { index: 0, type: 'account', account_id: ACCOUNT_OTHER, status: 'pending', received_at: null },
                     ],
                 },
             }),
@@ -427,7 +427,7 @@ describe('performConfirmDeliveryAction', () => {
         // and reject with the action-specific not_eligible error.
         setup({
             route_chain: {
-                hops: [{ index: 0, account_id: ACCOUNT_OTHER, status: 'completed', received_at: new Date('2026-05-04') }],
+                hops: [{ index: 0, type: 'account', account_id: ACCOUNT_OTHER, status: 'completed', received_at: new Date('2026-05-04') }],
             },
         });
         await expect(
@@ -534,7 +534,7 @@ describe('performConfirmDeliveryAction', () => {
         setup({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_OTHER, status: 'pending', received_at: null },
+                    { index: 0, type: 'account', account_id: ACCOUNT_OTHER, status: 'pending', received_at: null },
                 ],
             },
         });

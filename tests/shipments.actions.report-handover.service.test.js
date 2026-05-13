@@ -48,8 +48,8 @@ function buildShipment(overrides = {}) {
         current_holder: { holder_type: 'account', account_id: HOP_A },
         route_chain: {
             hops: [
-                { index: 0, account_id: HOP_A, status: 'active', received_at: null },
-                { index: 1, account_id: HOP_B, status: 'pending', received_at: null },
+                { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: null },
+                { index: 1, type: 'account', account_id: HOP_B, status: 'pending', received_at: null },
             ],
         },
         partner_id: null,
@@ -104,9 +104,9 @@ describe('resolveShipmentNextAction — report_handover cascade', () => {
             current_holder: { holder_type: 'account', account_id: HOP_B },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_A, status: 'completed', received_at: new Date('2026-05-04') },
-                    { index: 1, account_id: HOP_B, status: 'active', received_at: null },
-                    { index: 2, account_id: HOP_C, status: 'pending', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'completed', received_at: new Date('2026-05-04') },
+                    { index: 1, type: 'account', account_id: HOP_B, status: 'active', received_at: null },
+                    { index: 2, type: 'account', account_id: HOP_C, status: 'pending', received_at: null },
                 ],
             },
         });
@@ -135,8 +135,8 @@ describe('resolveShipmentNextAction — report_handover cascade', () => {
             current_holder: { holder_type: 'account', account_id: HOP_B },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_A, status: 'completed', received_at: new Date('2026-05-04') },
-                    { index: 1, account_id: HOP_B, status: 'active', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'completed', received_at: new Date('2026-05-04') },
+                    { index: 1, type: 'account', account_id: HOP_B, status: 'active', received_at: null },
                 ],
             },
         });
@@ -152,8 +152,8 @@ describe('resolveShipmentNextAction — report_handover cascade', () => {
             current_account_id: HOP_A,
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04') },
-                    { index: 1, account_id: HOP_B, status: 'pending', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04') },
+                    { index: 1, type: 'account', account_id: HOP_B, status: 'pending', received_at: null },
                 ],
             },
         });
@@ -169,9 +169,9 @@ describe('resolveShipmentNextAction — report_handover cascade', () => {
         const shipment = buildShipment({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_A, status: 'active', received_at: null },
-                    { index: 1, account_id: HOP_B, status: 'pending', received_at: null },
-                    { index: 2, account_id: HOP_C, status: 'pending', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: null },
+                    { index: 1, type: 'account', account_id: HOP_B, status: 'pending', received_at: null },
+                    { index: 2, type: 'account', account_id: HOP_C, status: 'pending', received_at: null },
                 ],
             },
         });
@@ -287,8 +287,8 @@ describe('performReportHandoverAction', () => {
             current_holder: { holder_type: 'account', account_id: HOP_B },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_A, status: 'completed', received_at: new Date('2026-05-04') },
-                    { index: 1, account_id: HOP_B, status: 'active', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'completed', received_at: new Date('2026-05-04') },
+                    { index: 1, type: 'account', account_id: HOP_B, status: 'active', received_at: null },
                 ],
             },
         });
@@ -305,9 +305,9 @@ describe('performReportHandoverAction', () => {
         setup({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_A, status: 'active', received_at: null },
-                    { index: 1, account_id: HOP_B, status: 'pending', received_at: null },
-                    { index: 2, account_id: HOP_C, status: 'pending', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: null },
+                    { index: 1, type: 'account', account_id: HOP_B, status: 'pending', received_at: null },
+                    { index: 2, type: 'account', account_id: HOP_C, status: 'pending', received_at: null },
                 ],
             },
         });
@@ -326,8 +326,8 @@ describe('performReportHandoverAction', () => {
             current_holder: { holder_type: 'account', account_id: HOP_A },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04') },
-                    { index: 1, account_id: HOP_B, status: 'pending', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04') },
+                    { index: 1, type: 'account', account_id: HOP_B, status: 'pending', received_at: null },
                 ],
             },
         });
@@ -404,10 +404,10 @@ describe('performReportHandoverAction', () => {
             current_holder: { holder_type: 'account', account_id: HOP_B },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_C, status: 'pending', received_at: null },
-                    { index: 1, account_id: HOP_A, status: 'completed', received_at: new Date('2026-05-04') },
-                    { index: 2, account_id: HOP_B, status: 'active', received_at: null },
-                    { index: 3, account_id: HOP_D, status: 'pending', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_C, status: 'pending', received_at: null },
+                    { index: 1, type: 'account', account_id: HOP_A, status: 'completed', received_at: new Date('2026-05-04') },
+                    { index: 2, type: 'account', account_id: HOP_B, status: 'active', received_at: null },
+                    { index: 3, type: 'account', account_id: HOP_D, status: 'pending', received_at: null },
                 ],
             },
         });
@@ -471,9 +471,9 @@ describe('performReportHandoverAction', () => {
             current_holder: { holder_type: 'account', account_id: HOP_B },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_C, status: 'pending', received_at: null },
-                    { index: 1, account_id: HOP_A, status: 'completed', received_at: new Date('2026-05-04') },
-                    { index: 2, account_id: HOP_B, status: 'active', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_C, status: 'pending', received_at: null },
+                    { index: 1, type: 'account', account_id: HOP_A, status: 'completed', received_at: new Date('2026-05-04') },
+                    { index: 2, type: 'account', account_id: HOP_B, status: 'active', received_at: null },
                 ],
             },
         });

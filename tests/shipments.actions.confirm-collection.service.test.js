@@ -91,7 +91,7 @@ function buildOwnNetworkReadyForPickupShipment(overrides = {}) {
         current_holder: { holder_type: 'account', account_id: ACCOUNT_A, acquired_at: new Date('2026-05-05T01:00:00Z') },
         route_chain: {
             hops: [
-                { index: 0, account_id: ACCOUNT_A, status: 'active', received_at: new Date('2026-05-05T01:00:00Z') },
+                { index: 0, type: 'account', account_id: ACCOUNT_A, status: 'active', received_at: new Date('2026-05-05T01:00:00Z') },
             ],
         },
         partner_id: null,
@@ -153,7 +153,7 @@ describe('resolveShipmentNextAction — confirm_collection cascade', () => {
             shipment: buildOwnNetworkReadyForPickupShipment({
                 current_status: 'created',
                 current_holder: { holder_type: 'account', account_id: ACCOUNT_A },
-                route_chain: { hops: [{ index: 0, account_id: ACCOUNT_A, status: 'pending', received_at: null }] },
+                route_chain: { hops: [{ index: 0, type: 'account', account_id: ACCOUNT_A, status: 'pending', received_at: null }] },
             }),
             ...adminContext(ACCOUNT_A),
         });
@@ -244,8 +244,8 @@ describe('resolveShipmentNextAction — confirm_collection cascade', () => {
             shipment: buildOwnNetworkReadyForPickupShipment({
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: ACCOUNT_A, status: 'completed', received_at: new Date('2026-05-05T00:00:00Z') },
-                        { index: 1, account_id: ACCOUNT_OTHER, status: 'pending', received_at: null },
+                        { index: 0, type: 'account', account_id: ACCOUNT_A, status: 'completed', received_at: new Date('2026-05-05T00:00:00Z') },
+                        { index: 1, type: 'account', account_id: ACCOUNT_OTHER, status: 'pending', received_at: null },
                     ],
                 },
             }),
@@ -390,7 +390,7 @@ describe('performConfirmCollectionAction', () => {
     it('rejects when an account has standing but is NOT the current controller', async () => {
         setup({
             route_chain: {
-                hops: [{ index: 0, account_id: ACCOUNT_OTHER, status: 'completed', received_at: new Date('2026-05-05') }],
+                hops: [{ index: 0, type: 'account', account_id: ACCOUNT_OTHER, status: 'completed', received_at: new Date('2026-05-05') }],
             },
         });
         await expect(

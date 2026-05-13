@@ -64,8 +64,8 @@ describe('formatShipment response shape — Phase 2 route_chain + partner_id', (
                 current_account_id: null,
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: 'acc_hop_a', status: 'active' },
-                        { index: 1, account_id: 'acc_hop_b', status: 'pending' },
+                        { index: 0, type: 'account', account_id: 'acc_hop_a', status: 'active' },
+                        { index: 1, type: 'account', account_id: 'acc_hop_b', status: 'pending' },
                     ],
                 },
                 partner_id: 'partner_1',
@@ -85,8 +85,8 @@ describe('formatShipment response shape — Phase 2 route_chain + partner_id', (
         // Affirmative: route_chain + partner_id surfaced.
         expect(data.route_chain).toEqual({
             hops: [
-                { index: 0, account_id: 'acc_hop_a', status: 'active' },
-                { index: 1, account_id: 'acc_hop_b', status: 'pending' },
+                { index: 0, type: 'account', account_id: 'acc_hop_a', status: 'active' },
+                { index: 1, type: 'account', account_id: 'acc_hop_b', status: 'pending' },
             ],
         });
         expect(data.partner_id).toBe('partner_1');
@@ -164,7 +164,7 @@ describe('detail (per-shipment GET) response shape — Phase 2 route_chain + par
                 origin_account_id: 'acc_origin',
                 current_account_id: 'acc_origin',
                 route_chain: {
-                    hops: [{ index: 0, account_id: 'acc_hop_a', status: 'pending' }],
+                    hops: [{ index: 0, type: 'account', account_id: 'acc_hop_a', status: 'pending' }],
                 },
                 partner_id: 'partner_detail',
                 current_status: 'created',
@@ -183,7 +183,7 @@ describe('detail (per-shipment GET) response shape — Phase 2 route_chain + par
 
         // Detail-style response must surface route_chain and partner_id.
         expect(data.route_chain).toEqual({
-            hops: [{ index: 0, account_id: 'acc_hop_a', status: 'pending' }],
+            hops: [{ index: 0, type: 'account', account_id: 'acc_hop_a', status: 'pending' }],
         });
         expect(data.partner_id).toBe('partner_detail');
 
@@ -232,7 +232,7 @@ describe('list response shape — Phase 2 route_chain + partner_id', () => {
                 origin_account_id: 'acc_origin',
                 current_account_id: 'acc_hop_a',
                 route_chain: {
-                    hops: [{ index: 0, account_id: 'acc_hop_a', status: 'active' }],
+                    hops: [{ index: 0, type: 'account', account_id: 'acc_hop_a', status: 'active' }],
                 },
                 partner_id: null,
                 current_holder: { holder_type: 'account', account_id: 'acc_hop_a' },
@@ -247,7 +247,7 @@ describe('list response shape — Phase 2 route_chain + partner_id', () => {
 
         const row = res.body.data[0];
         expect(row.route_chain).toEqual({
-            hops: [{ index: 0, account_id: 'acc_hop_a', status: 'active' }],
+            hops: [{ index: 0, type: 'account', account_id: 'acc_hop_a', status: 'active' }],
         });
         expect(row.partner_id).toBeNull();
         expect(Object.prototype.hasOwnProperty.call(row, 'planned_account_id')).toBe(false);

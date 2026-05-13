@@ -144,8 +144,8 @@ describe('resolveShipmentNextAction — Phase 1 (pickup-only)', () => {
                 current_holder: { holder_type: 'account', account_id: OTHER_ACCOUNT },
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: ACTIVE_ACCOUNT, status: 'pending' },
-                        { index: 1, account_id: THIRD_ACCOUNT, status: 'pending' },
+                        { index: 0, type: 'account', account_id: ACTIVE_ACCOUNT, status: 'pending' },
+                        { index: 1, type: 'account', account_id: THIRD_ACCOUNT, status: 'pending' },
                     ],
                 },
             }),
@@ -172,8 +172,8 @@ describe('resolveShipmentNextAction — Phase 1 (pickup-only)', () => {
                 current_holder: { holder_type: 'account', account_id: OTHER_ACCOUNT },
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: THIRD_ACCOUNT, status: 'pending' },
-                        { index: 1, account_id: ACTIVE_ACCOUNT, status: 'pending' },
+                        { index: 0, type: 'account', account_id: THIRD_ACCOUNT, status: 'pending' },
+                        { index: 1, type: 'account', account_id: ACTIVE_ACCOUNT, status: 'pending' },
                     ],
                 },
             }),
@@ -247,7 +247,7 @@ describe('resolveShipmentNextAction — Phase 1 (pickup-only)', () => {
                 current_account_id: OTHER_ACCOUNT,
                 current_holder: { holder_type: 'account', account_id: OTHER_ACCOUNT },
                 route_chain: {
-                    hops: [{ index: 0, account_id: ACTIVE_ACCOUNT, status: 'completed' }],
+                    hops: [{ index: 0, type: 'account', account_id: ACTIVE_ACCOUNT, status: 'completed' }],
                 },
             }),
             account: buildAccount(),
@@ -266,7 +266,7 @@ describe('resolveShipmentNextAction — Phase 1 (pickup-only)', () => {
                 current_account_id: OTHER_ACCOUNT,
                 current_holder: { holder_type: 'account', account_id: OTHER_ACCOUNT },
                 route_chain: {
-                    hops: [{ index: 0, account_id: ACTIVE_ACCOUNT, status: 'cancelled' }],
+                    hops: [{ index: 0, type: 'account', account_id: ACTIVE_ACCOUNT, status: 'cancelled' }],
                 },
             }),
             account: buildAccount(),
@@ -801,7 +801,7 @@ describe('performPickupAction — Slice 6A active-run fanout', () => {
     it('driver pickup with LIVE active run fans out for a linked/on-platform final-hop route-chain shape (no partner_id)', async () => {
         const linkedHop = {
             index: 0,
-            account_id: ACTIVE_ACCOUNT,
+            type: 'account', account_id: ACTIVE_ACCOUNT,
             status: 'active',
             received_at: new Date('2026-05-09T00:00:00Z'),
         };
@@ -860,7 +860,7 @@ describe('performPickupAction — Slice 6A active-run fanout', () => {
         ],
         [
             'pending downstream account hop (route still owns the step)',
-            { route_chain: { hops: [{ index: 0, account_id: OTHER_ACCOUNT, status: 'pending' }] } },
+            { route_chain: { hops: [{ index: 0, type: 'account', account_id: OTHER_ACCOUNT, status: 'pending' }] } },
         ],
         [
             'delivery_type: pickup_location (collection shape, not to-address)',

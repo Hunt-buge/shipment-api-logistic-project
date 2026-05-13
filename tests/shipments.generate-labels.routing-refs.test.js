@@ -281,8 +281,8 @@ describe('generateLabels — routing refs wiring', () => {
         setupBaseMocks({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_ACCOUNT_A, status: 'completed' },
-                    { index: 1, account_id: HOP_ACCOUNT_B, status: 'pending' },
+                    { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'completed' },
+                    { index: 1, type: 'account', account_id: HOP_ACCOUNT_B, status: 'pending' },
                 ],
             },
         });

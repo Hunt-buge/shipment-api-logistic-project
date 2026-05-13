@@ -42,7 +42,7 @@ function buildShipment(overrides = {}) {
         current_account_id: HOP_A,
         current_holder: { holder_type: 'account', account_id: HOP_A },
         route_chain: {
-            hops: [{ index: 0, account_id: HOP_A, status: 'active', received_at: null }],
+            hops: [{ index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: null }],
         },
         partner_id: null,
         ...overrides,
@@ -97,8 +97,8 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
             current_holder: { holder_type: 'account', account_id: HOP_B },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_A, status: 'completed', received_at: new Date('2026-05-04') },
-                    { index: 1, account_id: HOP_B, status: 'active', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'completed', received_at: new Date('2026-05-04') },
+                    { index: 1, type: 'account', account_id: HOP_B, status: 'active', received_at: null },
                 ],
             },
         });
@@ -114,8 +114,8 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
             current_account_id: HOP_A,
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_A, status: 'active', received_at: new Date() },
-                    { index: 1, account_id: HOP_B, status: 'pending', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: new Date() },
+                    { index: 1, type: 'account', account_id: HOP_B, status: 'pending', received_at: null },
                 ],
             },
         });
@@ -177,8 +177,8 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
             current_holder: { holder_type: 'account', account_id: HOP_A },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_A, status: 'active', received_at: null },
-                    { index: 1, account_id: '507f1f77bcf86cd799439901', status: 'pending', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: null },
+                    { index: 1, type: 'account', account_id: '507f1f77bcf86cd799439901', status: 'pending', received_at: null },
                 ],
             },
         });
@@ -205,7 +205,7 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
                 current_account_id: HOP_A,
                 current_holder: { holder_type: 'account', account_id: HOP_A },
                 route_chain: {
-                    hops: [{ index: 0, account_id: HOP_A, status: 'active', received_at: null }],
+                    hops: [{ index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: null }],
                 },
             });
             const action = shipmentsService.resolveShipmentNextAction({
@@ -222,7 +222,7 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
                 current_account_id: HOP_A,
                 current_holder: { holder_type: 'account', account_id: HOP_A },
                 route_chain: {
-                    hops: [{ index: 0, account_id: HOP_A, status: 'active', received_at: null }],
+                    hops: [{ index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: null }],
                 },
             });
             const action = shipmentsService.resolveShipmentNextAction({
@@ -241,8 +241,8 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
                 current_holder: { holder_type: 'account', account_id: HOP_A },
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: HOP_A, status: 'active', received_at: null },
-                        { index: 1, account_id: HOP_C, status: 'pending', received_at: null },
+                        { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: null },
+                        { index: 1, type: 'account', account_id: HOP_C, status: 'pending', received_at: null },
                     ],
                 },
             });
@@ -268,7 +268,7 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
                 current_account_id: ORIGIN_CUSTOMER,
                 current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439055' },
                 route_chain: {
-                    hops: [{ index: 0, account_id: HOP_A, status: 'pending', received_at: null }],
+                    hops: [{ index: 0, type: 'account', account_id: HOP_A, status: 'pending', received_at: null }],
                 },
             });
             const action = shipmentsService.resolveShipmentNextAction({
@@ -287,7 +287,7 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
                 current_account_id: HOP_A,
                 current_holder: { holder_type: 'account', account_id: HOP_A },
                 route_chain: {
-                    hops: [{ index: 0, account_id: HOP_A, status: 'active', received_at: null }],
+                    hops: [{ index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: null }],
                 },
             });
             const action = shipmentsService.resolveShipmentNextAction({
@@ -306,7 +306,7 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
                 current_account_id: HOP_A,
                 current_holder: { holder_type: 'account', account_id: HOP_A },
                 route_chain: {
-                    hops: [{ index: 0, account_id: HOP_A, status: 'active', received_at: null }],
+                    hops: [{ index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: null }],
                 },
             });
             shipmentsRepository.findById.mockResolvedValue(shipment);
@@ -408,8 +408,8 @@ describe('performReportDeliveredAction', () => {
         setup({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_A, status: 'active', received_at: null },
-                    { index: 1, account_id: HOP_B, status: 'pending', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: null },
+                    { index: 1, type: 'account', account_id: HOP_B, status: 'pending', received_at: null },
                 ],
             },
         });
@@ -485,8 +485,8 @@ describe('performReportDeliveredAction', () => {
             current_holder: { holder_type: 'account', account_id: HOP_A },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_A, status: 'active', received_at: null },
-                    { index: 1, account_id: '507f1f77bcf86cd799439901', status: 'pending', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: null },
+                    { index: 1, type: 'account', account_id: '507f1f77bcf86cd799439901', status: 'pending', received_at: null },
                 ],
             },
         });
@@ -662,7 +662,7 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             const action = shipmentsService.resolveShipmentNextAction({
                 shipment: buildPartnerHeldShipment({
                     route_chain: {
-                        hops: [{ index: 0, account_id: HOP_B, status: 'pending', received_at: null }],
+                        hops: [{ index: 0, type: 'account', account_id: HOP_B, status: 'pending', received_at: null }],
                     },
                 }),
                 ...adminContext(ORIGIN_CUSTOMER),
@@ -698,7 +698,7 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             const shipment = buildPartnerHeldShipment({
                 current_account_id: ORIGIN_CUSTOMER,
                 route_chain: {
-                    hops: [{ index: 0, account_id: HOP_B, status: 'completed', received_at: null }],
+                    hops: [{ index: 0, type: 'account', account_id: HOP_B, status: 'completed', received_at: null }],
                 },
             });
             const action = shipmentsService.resolveShipmentNextAction({
@@ -721,8 +721,8 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             const shipment = buildPartnerHeldShipment({
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: HOP_A, status: 'cancelled', received_at: null },
-                        { index: 1, account_id: HOP_B, status: 'cancelled', received_at: null },
+                        { index: 0, type: 'account', account_id: HOP_A, status: 'cancelled', received_at: null },
+                        { index: 1, type: 'account', account_id: HOP_B, status: 'cancelled', received_at: null },
                     ],
                 },
             });
@@ -744,7 +744,7 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             const shipment = buildPartnerHeldShipment({
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: HOP_B, status: 'pending', received_at: null },
+                        { index: 0, type: 'account', account_id: HOP_B, status: 'pending', received_at: null },
                     ],
                 },
             });
@@ -904,7 +904,7 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             setupPartner({
                 current_account_id: ORIGIN_CUSTOMER,
                 route_chain: {
-                    hops: [{ index: 0, account_id: HOP_B, status: 'completed', received_at: null }],
+                    hops: [{ index: 0, type: 'account', account_id: HOP_B, status: 'completed', received_at: null }],
                 },
             });
             await expect(
@@ -925,8 +925,8 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             const { recordSpy } = setupPartner({
                 route_chain: {
                     hops: [
-                        { index: 0, account_id: HOP_A, status: 'cancelled', received_at: null },
-                        { index: 1, account_id: HOP_B, status: 'cancelled', received_at: null },
+                        { index: 0, type: 'account', account_id: HOP_A, status: 'cancelled', received_at: null },
+                        { index: 1, type: 'account', account_id: HOP_B, status: 'cancelled', received_at: null },
                     ],
                 },
             });
@@ -1064,8 +1064,8 @@ describe('resolveShipmentNextAction — Slice 3 current-controller report_delive
             current_holder: { holder_type: 'account', account_id: HOP_A },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ORIGIN_CUSTOMER, status: 'completed', received_at: new Date('2026-05-04T00:00:00Z') },
-                    { index: 1, account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                    { index: 0, type: 'account', account_id: ORIGIN_CUSTOMER, status: 'completed', received_at: new Date('2026-05-04T00:00:00Z') },
+                    { index: 1, type: 'account', account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
                 ],
             },
         });
@@ -1080,7 +1080,7 @@ describe('resolveShipmentNextAction — Slice 3 current-controller report_delive
         const shipment = buildCurrentControllerToAddressShipment({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_B, status: 'cancelled', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_B, status: 'cancelled', received_at: null },
                 ],
             },
         });
@@ -1108,7 +1108,7 @@ describe('resolveShipmentNextAction — Slice 3 current-controller report_delive
             current_account_id: HOP_A,
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_B, status: 'pending', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_B, status: 'pending', received_at: null },
                 ],
             },
         });
@@ -1142,8 +1142,8 @@ describe('resolveShipmentNextAction — Slice 3 current-controller report_delive
         const shipment = buildCurrentControllerToAddressShipment({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
-                    { index: 1, account_id: SLICE_3_HOP_C, status: 'pending', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                    { index: 1, type: 'account', account_id: SLICE_3_HOP_C, status: 'pending', received_at: null },
                 ],
             },
         });
@@ -1166,7 +1166,7 @@ describe('resolveShipmentNextAction — Slice 3 current-controller report_delive
         const shipment = buildCurrentControllerToAddressShipment({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_A, status: 'active', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: null },
                 ],
             },
         });
@@ -1320,8 +1320,8 @@ describe('performReportDeliveredAction — Slice 3 current-controller orchestrat
         setupCurrentController({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
-                    { index: 1, account_id: SLICE_3_HOP_C, status: 'pending', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                    { index: 1, type: 'account', account_id: SLICE_3_HOP_C, status: 'pending', received_at: null },
                 ],
             },
         });
@@ -1370,7 +1370,7 @@ describe('performReportDeliveredAction — Slice 3 current-controller orchestrat
             },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_B, status: 'cancelled', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_B, status: 'cancelled', received_at: null },
                 ],
             },
         });
@@ -1388,8 +1388,8 @@ describe('performReportDeliveredAction — Slice 3 current-controller orchestrat
         setupCurrentController({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
-                    { index: 1, account_id: SLICE_3_HOP_C, status: 'pending', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                    { index: 1, type: 'account', account_id: SLICE_3_HOP_C, status: 'pending', received_at: null },
                 ],
             },
         });
@@ -1406,7 +1406,7 @@ describe('performReportDeliveredAction — Slice 3 current-controller orchestrat
         setupCurrentController({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_A, status: 'active', received_at: null },
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: null },
                 ],
             },
         });
@@ -1461,7 +1461,7 @@ describe('performReportDeliveredAction — Slice 3 current-controller orchestrat
         const { recordSpy } = setupCurrentController({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
                 ],
             },
         });

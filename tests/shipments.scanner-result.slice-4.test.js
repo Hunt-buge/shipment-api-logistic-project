@@ -326,7 +326,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — confirm_del
             current_status: 'ready_for_pickup',
             current_holder: { holder_type: 'account', account_id: ACCOUNT_A },
             route_chain: {
-                hops: [{ index: 0, account_id: ACCOUNT_A, status: 'active', received_at: new Date('2026-05-06T00:30:00Z') }],
+                hops: [{ index: 0, type: 'account', account_id: ACCOUNT_A, status: 'active', received_at: new Date('2026-05-06T00:30:00Z') }],
             },
         });
 
@@ -628,7 +628,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
             pickup_location_id: null,
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date('2026-05-06T00:30:00Z') },
             route_chain: {
-                hops: [{ index: 0, account_id: ACCOUNT_OTHER, status: 'pending', received_at: null }],
+                hops: [{ index: 0, type: 'account', account_id: ACCOUNT_OTHER, status: 'pending', received_at: null }],
             },
         }));
 
@@ -674,7 +674,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
             pickup_location_id: null,
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date() },
             route_chain: {
-                hops: [{ index: 0, account_id: ACCOUNT_OTHER, status: 'pending', received_at: null }],
+                hops: [{ index: 0, type: 'account', account_id: ACCOUNT_OTHER, status: 'pending', received_at: null }],
             },
         }));
 
@@ -718,7 +718,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
             current_holder: { holder_type: 'account', account_id: ACCOUNT_A, acquired_at: new Date() },
             route_chain: {
                 hops: [
-                    { index: 0, account_id: ACCOUNT_A, status: 'active', received_at: new Date('2026-05-06T01:00:00Z') },
+                    { index: 0, type: 'account', account_id: ACCOUNT_A, status: 'active', received_at: new Date('2026-05-06T01:00:00Z') },
                 ],
             },
         }));
@@ -1011,8 +1011,8 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — origin_last
         setupTrackingFetch(buildCrossAccountInTransitShipment({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: CARRIER_ACCOUNT, status: 'active', received_at: new Date() },
-                    { index: 1, account_id: ANOTHER_HOP, status: 'pending', received_at: null },
+                    { index: 0, type: 'account', account_id: CARRIER_ACCOUNT, status: 'active', received_at: new Date() },
+                    { index: 1, type: 'account', account_id: ANOTHER_HOP, status: 'pending', received_at: null },
                 ],
             },
         }));
@@ -1028,7 +1028,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — origin_last
         setupTrackingFetch(buildCrossAccountInTransitShipment({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: CARRIER_ACCOUNT, status: 'active', received_at: null },
+                    { index: 0, type: 'account', account_id: CARRIER_ACCOUNT, status: 'active', received_at: null },
                 ],
             },
         }));
@@ -1049,8 +1049,8 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — origin_last
         setupTrackingFetch(buildCrossAccountInTransitShipment({
             route_chain: {
                 hops: [
-                    { index: 0, account_id: CARRIER_ACCOUNT, status: 'completed', received_at: new Date('2026-05-04') },
-                    { index: 1, account_id: FOREIGN_HOP, status: 'active', received_at: null },
+                    { index: 0, type: 'account', account_id: CARRIER_ACCOUNT, status: 'completed', received_at: new Date('2026-05-04') },
+                    { index: 1, type: 'account', account_id: FOREIGN_HOP, status: 'active', received_at: null },
                 ],
             },
         }));
