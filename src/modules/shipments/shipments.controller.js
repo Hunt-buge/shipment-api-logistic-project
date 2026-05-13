@@ -48,7 +48,7 @@ function formatShipment(shipment) {
         to_city_name_ar: shipment.to_city_name_ar ?? null,
         delivery_type: shipment.delivery_type,
         handover_method: shipment.handover_method,
-        pickup_location_id: shipment.pickup_location_id,
+        collection_location_id: shipment.collection_location_id,
         area: shipment.area,
         address: shipment.address,
         package_type_id: shipment.package_type_id,
@@ -182,7 +182,7 @@ function mapCreateErrors(error) {
         shipment_current_holder_invalid: messageKeys.validation.shipmentCurrentHolderInvalid,
         shipment_package_type_not_found: messageKeys.validation.shipmentPackageTypeNotFound,
         shipment_package_type_inactive: messageKeys.validation.shipmentPackageTypeInactive,
-        shipment_pickup_location_required: messageKeys.validation.shipmentPickupLocationRequired,
+        shipment_collection_location_required: messageKeys.validation.shipmentCollectionLocationRequired,
         // delivery_type / handover_method service-level guards reuse the
         // existing validator-layer message keys. No new wire-facing keys
         // are introduced — the bare-string `validation.delivery_type_invalid`
@@ -190,11 +190,11 @@ function mapCreateErrors(error) {
         // shipmentHandoverMethodInvalid key is shared with the validator.
         shipment_delivery_type_required: 'validation.delivery_type_invalid',
         shipment_handover_method_required: messageKeys.validation.shipmentHandoverMethodInvalid,
-        shipment_pickup_location_not_found: messageKeys.validation.shipmentPickupLocationNotFound,
-        shipment_pickup_location_account_mismatch: messageKeys.validation.shipmentPickupLocationAccountMismatch,
-        shipment_pickup_location_inactive: messageKeys.validation.shipmentPickupLocationInactive,
-        shipment_pickup_location_city_mismatch: messageKeys.validation.shipmentPickupLocationCityMismatch,
-        shipment_pickup_location_local_partner_forbidden: messageKeys.validation.shipmentPickupLocationLocalPartnerForbidden,
+        shipment_collection_location_not_found: messageKeys.validation.shipmentCollectionLocationNotFound,
+        shipment_collection_location_account_mismatch: messageKeys.validation.shipmentCollectionLocationAccountMismatch,
+        shipment_collection_location_inactive: messageKeys.validation.shipmentCollectionLocationInactive,
+        shipment_collection_location_city_mismatch: messageKeys.validation.shipmentCollectionLocationCityMismatch,
+        shipment_collection_location_local_partner_forbidden: messageKeys.validation.shipmentCollectionLocationLocalPartnerForbidden,
         // Sender account/location operational error mappings were retired
         // in v3 Phase 1 along with the sender-as-operational-actor model.
         // Sender is now a person snapshot only; the validator rejects
@@ -817,7 +817,7 @@ function formatHandoverMethod(value, locale) {
 
 const DELIVERY_TYPE_KEYS = {
     to_address: { key: 'shipment.delivery_type.to_address', messageKey: messageKeys.shipmentView.deliveryTypeToAddress },
-    pickup_location: { key: 'shipment.delivery_type.pickup_location', messageKey: messageKeys.shipmentView.deliveryTypePickupLocation },
+    collection_location: { key: 'shipment.delivery_type.collection_location', messageKey: messageKeys.shipmentView.deliveryTypeCollectionLocation },
 };
 
 function formatDeliveryType(value, locale) {
@@ -1133,7 +1133,7 @@ function formatShipmentDetailView(result, account, locale, actorContext = {}) {
         context.reference_number = shipment.reference_number;
     }
     // Detail-only `routing` block. Includes raw routing IDs plus optional
-    // resolved refs (pickup_location, partner, per-hop account). Only
+    // resolved refs (collection_location, partner, per-hop account). Only
     // attached on the strict-standing detail view; the public tracking
     // view (formatShipmentView) and the list (listShipments) intentionally
     // do NOT receive this block.
@@ -1179,15 +1179,15 @@ function buildDetailRoutingSection(shipment, routingRefs) {
         : [];
 
     return {
-        pickup_location_id: shipment.pickup_location_id
-            ? String(shipment.pickup_location_id)
+        collection_location_id: shipment.collection_location_id
+            ? String(shipment.collection_location_id)
             : null,
-        pickup_location: refs.pickup_location
+        collection_location: refs.collection_location
             ? {
-                id: refs.pickup_location.id,
-                name: refs.pickup_location.name ?? null,
-                name_ar: refs.pickup_location.name_ar ?? null,
-                destination_id: refs.pickup_location.destination_id ?? null,
+                id: refs.collection_location.id,
+                name: refs.collection_location.name ?? null,
+                name_ar: refs.collection_location.name_ar ?? null,
+                destination_id: refs.collection_location.destination_id ?? null,
             }
             : null,
         // Partner ref resolved server-side from the typed partner hop on
@@ -1384,7 +1384,7 @@ async function listShipments(req, res) {
                 origin_account_id: shipment.origin_account_id || null,
                 current_account_id: shipment.current_account_id || null,
                 route_chain: formatRouteChain(shipment.route_chain),
-                pickup_location_id: shipment.pickup_location_id || null,
+                collection_location_id: shipment.collection_location_id || null,
                 status_reason_code: shipment.status_reason_code || null,
                 last_event_at: shipment.last_event_at || null,
                 // Display fields. Cities are returned as {id,name,name_ar}
@@ -2159,9 +2159,10 @@ async function performConfirmDeliveryAction(req, res) {
 // { event, shipment_projection } envelope as the other action endpoints.
 //
 // Status mapping for shipment_confirm_collection_location_invalid is
-// 400, mirroring the create-time pickup_location_account_mismatch /
-// pickup_location_inactive precedent — these are client-visible
-// shipment-state issues, not authorization failures.
+// 400, mirroring the create-time
+// shipment_collection_location_account_mismatch /
+// shipment_collection_location_inactive precedent — these are
+// client-visible shipment-state issues, not authorization failures.
 const SHIPMENT_CONFIRM_COLLECTION_ERROR_KEY_MAP = {
     shipment_confirm_collection_not_eligible: messageKeys.validation.shipmentConfirmCollectionNotEligible,
     shipment_confirm_collection_role_invalid: messageKeys.validation.shipmentConfirmCollectionRoleInvalid,
@@ -2220,8 +2221,9 @@ async function performConfirmCollectionAction(req, res) {
 // { event, shipment_projection } envelope as the other action endpoints.
 //
 // Status mapping for shipment_transfer_to_location_location_invalid is
-// 400, mirroring the create-time pickup_location_account_mismatch /
-// pickup_location_inactive precedent (and the Slice 2
+// 400, mirroring the create-time
+// shipment_collection_location_account_mismatch /
+// shipment_collection_location_inactive precedent (and the
 // confirm_collection_location_invalid choice).
 const SHIPMENT_TRANSFER_TO_LOCATION_ERROR_KEY_MAP = {
     shipment_transfer_to_location_not_eligible: messageKeys.validation.shipmentTransferToLocationNotEligible,

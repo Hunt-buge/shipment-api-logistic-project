@@ -127,7 +127,7 @@ const SHIPMENT_ID = '507f1f77bcf86cd799439100';
 const PACKAGE_ID = '507f1f77bcf86cd799439200';
 const FROM_CITY_ID = '507f1f77bcf86cd799439020';
 const TO_CITY_ID = '507f1f77bcf86cd799439021';
-const PICKUP_LOCATION_ID = '507f1f77bcf86cd799439601';
+const COLLECTION_LOCATION_ID = '507f1f77bcf86cd799439601';
 const PARTNER_ID = '507f1f77bcf86cd799439701';
 const HOP_ACCOUNT_A = '507f1f77bcf86cd799439801';
 const HOP_ACCOUNT_B = '507f1f77bcf86cd799439802';
@@ -153,11 +153,11 @@ function setupBaseMocks(shipmentOverrides = {}, { packages } = {}) {
         to_city_id: TO_CITY_ID,
         sender: { name: 'Sender', phone: '+963900000001' },
         recipient: { name: 'Recipient', phone: '+963900000002' },
-        delivery_type: 'pickup_location',
+        delivery_type: 'collection_location',
         is_cod: false,
         cod_amount: 0,
         route_chain: { hops: [] },
-        pickup_location_id: null,
+        collection_location_id: null,
         ...shipmentOverrides,
     };
     packageCountForCurrentTest = shipment.package_count;
@@ -236,15 +236,15 @@ describe('generateLabels — routing refs wiring', () => {
         const args = buildShipmentLabelTemplateData.mock.calls[0][0];
         expect(args).toHaveProperty('routingRefs');
         expect(args.routingRefs).toEqual(expect.objectContaining({
-            pickup_location: null,
+            collection_location: null,
             partner: null,
             route_chain_accounts: expect.any(Map),
         }));
     });
 
-    it('resolves pickup location and partner via the existing repositories/services', async () => {
+    it('resolves collection location and partner via the existing repositories/services', async () => {
         setupBaseMocks({
-            pickup_location_id: PICKUP_LOCATION_ID,
+            collection_location_id: COLLECTION_LOCATION_ID,
             // Typed partner hop on the route_chain is the only routing
             // truth for partner refs.
             route_chain: {
@@ -255,7 +255,7 @@ describe('generateLabels — routing refs wiring', () => {
         });
 
         locationsRepository.findById.mockResolvedValueOnce({
-            _id: PICKUP_LOCATION_ID,
+            _id: COLLECTION_LOCATION_ID,
             name: 'Damascus Branch',
             name_ar: 'فرع دمشق',
             destination_id: TO_CITY_ID,
@@ -268,17 +268,17 @@ describe('generateLabels — routing refs wiring', () => {
         await shipmentsService.generateLabels(SHIPMENT_ID, { regenerate: true, generated_by: GENERATED_BY });
 
         const refs = buildShipmentLabelTemplateData.mock.calls[0][0].routingRefs;
-        expect(refs.pickup_location).toEqual({
-            id: PICKUP_LOCATION_ID,
+        expect(refs.collection_location).toEqual({
+            id: COLLECTION_LOCATION_ID,
             name: 'Damascus Branch',
             name_ar: 'فرع دمشق',
             destination_id: TO_CITY_ID,
         });
         expect(refs.partner).toEqual({ id: PARTNER_ID, name: 'Damascus Express' });
         // The same loader is used by the detail view — locations repo
-        // called with the raw pickup_location_id; partners service
+        // called with the raw collection_location_id; partners service
         // called with the partner_id resolved from the typed partner hop.
-        expect(locationsRepository.findById).toHaveBeenCalledWith(PICKUP_LOCATION_ID);
+        expect(locationsRepository.findById).toHaveBeenCalledWith(COLLECTION_LOCATION_ID);
         expect(partnersService.getPartnerById).toHaveBeenCalledWith({ id: PARTNER_ID });
     });
 
@@ -316,7 +316,7 @@ describe('generateLabels — routing refs wiring', () => {
         setupBaseMocks(
             {
                 package_count: 3,
-                pickup_location_id: PICKUP_LOCATION_ID,
+                collection_location_id: COLLECTION_LOCATION_ID,
             },
             {
                 packages: [
@@ -327,7 +327,7 @@ describe('generateLabels — routing refs wiring', () => {
             }
         );
         locationsRepository.findById.mockResolvedValueOnce({
-            _id: PICKUP_LOCATION_ID,
+            _id: COLLECTION_LOCATION_ID,
             name: 'Damascus Branch',
             name_ar: null,
             destination_id: TO_CITY_ID,
@@ -353,7 +353,7 @@ describe('generateLabels — routing refs wiring', () => {
         await shipmentsService.generateLabels(SHIPMENT_ID, { regenerate: true, generated_by: GENERATED_BY });
 
         const refs = buildShipmentLabelTemplateData.mock.calls[0][0].routingRefs;
-        expect(refs.pickup_location).toBeNull();
+        expect(refs.collection_location).toBeNull();
         expect(refs.partner).toBeNull();
         expect(refs.route_chain_accounts).toBeInstanceOf(Map);
         expect(refs.route_chain_accounts.size).toBe(0);

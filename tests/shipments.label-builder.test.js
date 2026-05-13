@@ -35,7 +35,7 @@ describe('buildShipmentLabelHtml', () => {
                     address_details: 'Address Details',
                 },
                 route: { to_city_name: 'TO CITY', from_city_name: 'FROM CITY' },
-                delivery: { type: 'pickup_location', method_text: 'Pickup Location', cod_amount_text: '12 USD' },
+                delivery: { type: 'collection_location', method_text: 'Pickup Location', cod_amount_text: '12 USD' },
                 package_count_display: '1 / 2',
                 media: { qr_src: 'data:image/png;base64,abc', barcode_src: 'data:image/png;base64,def' },
                 blocks: DIRECT_BUILDER_LOGISTICS_BLOCKS,
@@ -76,7 +76,7 @@ describe('buildShipmentLabelHtml', () => {
                     address_details: 'Address Details',
                 },
                 route: { to_city_name: 'TO CITY', from_city_name: 'FROM CITY' },
-                delivery: { type: 'pickup_location', method_text: 'Pickup Location', cod_amount_text: '12 USD' },
+                delivery: { type: 'collection_location', method_text: 'Pickup Location', cod_amount_text: '12 USD' },
                 package_count_display: '1 / 2',
                 media: { qr_src: 'data:image/png;base64,abc', barcode_src: 'data:image/png;base64,def' },
                 blocks: DIRECT_BUILDER_LOGISTICS_BLOCKS,
@@ -175,7 +175,7 @@ describe('buildShipmentLabelHtml — optional-block integration', () => {
                 address_details: 'Address Details',
             },
             route: { to_city_name: 'TO CITY', from_city_name: 'FROM CITY' },
-            delivery: { type: 'pickup_location', method_text: 'Pickup Location', cod_amount_text: '12 USD' },
+            delivery: { type: 'collection_location', method_text: 'Pickup Location', cod_amount_text: '12 USD' },
             package_count_display: '1 / 2',
             media: { qr_src: 'data:image/png;base64,abc', barcode_src: 'data:image/png;base64,def' },
             // Direct-builder fixtures must declare every conditional
@@ -405,7 +405,7 @@ describe('buildShipmentLabelHtml Phase 2 — partner / hop rendered HTML', () =>
                 route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
             }),
             routingRefs: {
-                pickup_location: null,
+                collection_location: null,
                 partner: { id: PARTNER_ID, name: 'Should Not Win' },
                 route_chain_accounts: new Map([[HOP_ACCOUNT_A, { id: HOP_ACCOUNT_A, name: 'First Hop Logistics' }]]),
             },
@@ -424,7 +424,7 @@ describe('buildShipmentLabelHtml Phase 2 — partner / hop rendered HTML', () =>
         const { html } = await buildPhase2Html({
             shipment: buildPhase2Shipment({ partner_id: PARTNER_ID }),
             routingRefs: {
-                pickup_location: null,
+                collection_location: null,
                 partner: { id: PARTNER_ID, name: 'Local Partner Co' },
                 route_chain_accounts: new Map(),
             },
@@ -445,15 +445,15 @@ describe('buildShipmentLabelHtml Phase 2 — partner / hop rendered HTML', () =>
         expect(html).not.toContain('optional:partner');
     });
 
-    it('omits the partner line entirely for pickup-location-only paths with no partner shape', async () => {
+    it('omits the partner line entirely for collection-location-only paths with no partner shape', async () => {
         const PICKUP_LOCATION_ID = '507f1f77bcf86cd799439622';
         const { html } = await buildPhase2Html({
             shipment: buildPhase2Shipment({
-                pickup_location_id: PICKUP_LOCATION_ID,
-                delivery_type: 'pickup_location',
+                collection_location_id: PICKUP_LOCATION_ID,
+                delivery_type: 'collection_location',
             }),
             routingRefs: {
-                pickup_location: { id: PICKUP_LOCATION_ID, name: 'Branch', name_ar: null, destination_id: null },
+                collection_location: { id: PICKUP_LOCATION_ID, name: 'Branch', name_ar: null, destination_id: null },
                 partner: null,
                 route_chain_accounts: new Map(),
             },
@@ -574,7 +574,7 @@ describe('buildShipmentLabelHtml — rendered HTML never leaks planning vocabula
             }),
             shipmentPackage: { package_index: 2, package_tracking_id: '172217497848-02' },
             routingRefs: {
-                pickup_location: null,
+                collection_location: null,
                 partner: { id: '507f1f77bcf86cd799439777', name: 'Local Partner' },
                 route_chain_accounts: new Map([
                     ['507f1f77bcf86cd799439888', { id: '507f1f77bcf86cd799439888', name: 'First Hop Logistics' }],

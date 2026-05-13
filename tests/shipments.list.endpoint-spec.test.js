@@ -154,7 +154,7 @@ describe('GET /shipments — list contract for the production list view', () => 
                         hops: [{ index: 0, type: 'account', account_id: '507f1f77bcf86cd799439099', status: 'pending' }],
                     },
                     partner_id: null,
-                    pickup_location_id: '507f1f77bcf86cd799439024',
+                    collection_location_id: '507f1f77bcf86cd799439024',
                     status_reason_code: 'handover_confirmed',
                     last_event_at: new Date('2026-01-01T02:00:00.000Z'),
                     sender: { name: 'Layla Sender', phone: '+963900111222', company_name: 'Acme' },

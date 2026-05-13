@@ -221,18 +221,18 @@ function applyTransferred(prev, event, shipment) {
         ? prev.current_status
         : 'in_transit';
 
-    // V1 pickup_location auto-transition. ANY transferred event whose
+    // V1 collection_location auto-transition. ANY transferred event whose
     // `to_holder` is the final non-cancelled account hop of a
-    // pickup_location shipment moves status from `in_transit` to
+    // collection_location shipment moves status from `in_transit` to
     // `ready_for_pickup`. Both reported (transfer_to_account /
     // report_handover) and confirmed (receive_from_account) shapes fire
     // the rule:
     //
-    //   - A reports a transfer toward the final pickup-location account
+    //   - A reports a transfer toward the final collection-location account
     //     → status becomes `ready_for_pickup` immediately. Recipient
     //     collection is the user-facing completion path; the system
     //     must not show `in_transit` while the parcel is at (or being
-    //     handed over to) the final pickup location.
+    //     handed over to) the final collection location.
     //   - B then confirms receipt via `receive_from_account` →
     //     status remains `ready_for_pickup` (the rule fires again with
     //     the same final-hop predicate, so there's no downgrade).
@@ -243,7 +243,7 @@ function applyTransferred(prev, event, shipment) {
     if (
         !PRESERVE_ON_TRANSFERRED.has(prev.current_status)
         && shipment
-        && shipment.delivery_type === 'pickup_location'
+        && shipment.delivery_type === 'collection_location'
         && event
         && isAccountHolder(event.to_holder)
         && event.to_holder.account_id
@@ -254,10 +254,10 @@ function applyTransferred(prev, event, shipment) {
 
     // Recipient-collection close-out for the location-holder shape.
     // When a `transferred` event lands custody at the location-holder
-    // whose id matches the shipment's recipient `pickup_location_id`,
+    // whose id matches the shipment's recipient `collection_location_id`,
     // the parcel is physically at the recipient's collection point and
     // the next step is `confirm_collection`. This branch is bound to
-    // the recipient-collection field `pickup_location_id`, NOT to the
+    // the recipient-collection field `collection_location_id`, NOT to the
     // route-plan's internal location hops — an internal warehouse
     // hop on the route is just another in-transit stop and does not
     // trigger ready_for_pickup.
@@ -270,12 +270,12 @@ function applyTransferred(prev, event, shipment) {
     if (
         !PRESERVE_ON_TRANSFERRED.has(prev.current_status)
         && shipment
-        && shipment.delivery_type === 'pickup_location'
+        && shipment.delivery_type === 'collection_location'
         && event
         && isLocationHolder(event.to_holder)
         && event.to_holder.location_id
-        && shipment.pickup_location_id
-        && String(event.to_holder.location_id) === String(shipment.pickup_location_id)
+        && shipment.collection_location_id
+        && String(event.to_holder.location_id) === String(shipment.collection_location_id)
     ) {
         nextStatus = 'ready_for_pickup';
     }

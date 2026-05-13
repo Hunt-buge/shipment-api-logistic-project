@@ -68,7 +68,7 @@ describe('shipment assignment endpoints Phase 4', () => {
         to_city_id: '507f1f77bcf86cd799439021',
         delivery_type: 'to_address',
         handover_method: 'drop_off',
-        pickup_location_id: null,
+        collection_location_id: null,
         area: 'Mazzeh',
         address: 'Street 1',
         package_type_id: '507f1f77bcf86cd799439022',

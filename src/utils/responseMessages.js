@@ -35,7 +35,7 @@ const arMessages = {
     'shipment.handover_method.drop_off': 'تسليم في الموقع',
 
     'shipment.delivery_type.to_address': 'إلى العنوان',
-    'shipment.delivery_type.pickup_location': 'موقع الاستلام',
+    'shipment.delivery_type.collection_location': 'موقع الاستلام',
 
     // Driver self-pickup descriptor labels emitted by both detail
     // `next_action` and the scanner action envelope. Backend-owned
@@ -62,6 +62,15 @@ const arMessages = {
     // entry per key (Translation Ownership Law 2).
     'validation.shipment_confirm_delivery_run_required': 'يجب بدء جولة التوصيل لتأكيد التسليم',
     'validation.shipment_confirm_delivery_run_expired': 'انتهت صلاحية جولة التوصيل؛ ابدأ جولة جديدة قبل تأكيد التسليم',
+
+    // Recipient collection-location validation — backend-owned copy.
+    // Clients render verbatim (Translation Ownership Law 2).
+    'validation.shipment_collection_location_required': 'الحقل collection_location_id مطلوب لشحنات الاستلام من الموقع',
+    'validation.shipment_collection_location_not_found': 'لم يتم العثور على موقع الاستلام',
+    'validation.shipment_collection_location_account_mismatch': 'موقع الاستلام لا يخص حساب التوجيه المختار',
+    'validation.shipment_collection_location_inactive': 'موقع الاستلام غير مفعّل',
+    'validation.shipment_collection_location_city_mismatch': 'يجب أن تطابق مدينة موقع الاستلام مدينة الوجهة',
+    'validation.shipment_collection_location_local_partner_forbidden': 'لا يمكن استخدام collection_location_id مع شريك خارجي دون مسار خدمة مُجمَّع',
 
     // Service-route setup and availability — backend-owned validation
     // copy. Clients render verbatim (Translation Ownership Law 2).
@@ -262,7 +271,7 @@ function mapReadableMessage(key, locale) {
         'validation.shipment_start_delivery_run_no_eligible_shipments': 'No eligible shipments are currently held by you in this account',
         'validation.shipment_confirm_collection_not_eligible': 'Confirming collection is not the current available action for this shipment',
         'validation.shipment_confirm_collection_role_invalid': 'This account role cannot confirm collection',
-        'validation.shipment_confirm_collection_location_invalid': 'Pickup location must belong to the active account and be active',
+        'validation.shipment_confirm_collection_location_invalid': 'Collection location must belong to the active account and be active',
         'validation.shipment_transfer_to_location_not_eligible': 'Transferring to a location is not the current available action for this shipment',
         'validation.shipment_transfer_to_location_role_invalid': 'This account role cannot record a location transfer',
         'validation.shipment_transfer_to_location_location_invalid': 'Selected location must belong to the active account and be active',
@@ -272,12 +281,12 @@ function mapReadableMessage(key, locale) {
         'validation.shipment_pickup_driver_invalid': 'Selected driver must belong to the controlling account, have the driver role, and be active',
         'validation.shipment_holder_account_mismatch': 'Active account does not control the shipment holder',
         'validation.shipment_driver_holder_mismatch': 'Shipment is currently held by a different driver',
-        'validation.shipment_pickup_location_required': 'pickup_location_id is required for pickup_location deliveries',
-        'validation.shipment_pickup_location_not_found': 'Pickup location was not found',
-        'validation.shipment_pickup_location_account_mismatch': 'Pickup location does not belong to the selected routing account',
-        'validation.shipment_pickup_location_inactive': 'Pickup location is inactive',
-        'validation.shipment_pickup_location_city_mismatch': 'Pickup location city must match to_city_id',
-        'validation.shipment_pickup_location_local_partner_forbidden': 'pickup_location_id cannot be used with a local/off-platform partner; the local partner is the pickup party',
+        'validation.shipment_collection_location_required': 'collection_location_id is required for collection_location deliveries',
+        'validation.shipment_collection_location_not_found': 'Collection location was not found',
+        'validation.shipment_collection_location_account_mismatch': 'Collection location does not belong to the selected routing account',
+        'validation.shipment_collection_location_inactive': 'Collection location is inactive',
+        'validation.shipment_collection_location_city_mismatch': 'Collection location city must match to_city_id',
+        'validation.shipment_collection_location_local_partner_forbidden': 'collection_location_id cannot be combined with off-platform partner routing without a compiled service-route plan',
         'validation.member_default_location_id_invalid': 'default_location_id must be a valid location ID',
         'validation.member_default_location_id_forbidden': 'default_ship_from_city_id is not accepted; send default_location_id instead',
         'validation.member_default_location_required': 'Default location is required for this logistics account member',
@@ -410,7 +419,7 @@ function mapReadableMessage(key, locale) {
         'shipment.handover_method.request_pickup': 'Request pickup',
         'shipment.handover_method.drop_off': 'Drop off',
         'shipment.delivery_type.to_address': 'To address',
-        'shipment.delivery_type.pickup_location': 'Pickup location',
+        'shipment.delivery_type.collection_location': 'Collection location',
 
         // Driver self-pickup descriptor labels emitted by both detail
         // `next_action` and the scanner action envelope. Backend-owned

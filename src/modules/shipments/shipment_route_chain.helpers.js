@@ -706,7 +706,7 @@ function hasAcceptedCustodyHistory(shipment, accountId) {
 // not pending downstream work.
 //
 // Used by:
-//   - projection's pickup_location auto-transition to ready_for_pickup
+//   - projection's collection_location auto-transition to ready_for_pickup
 //   - dispatch_to_driver defensive guard for collection shipments
 function isFinalAccountReceiverByRouteChain(shipment, accountId) {
     const target = toIdString(accountId);
@@ -754,7 +754,7 @@ function isFinalAccountReceiverByRouteChain(shipment, accountId) {
 }
 
 // True when the shipment is in the "ready for collection" data shape
-// for a pickup_location delivery: delivery_type is pickup_location AND
+// for a collection_location delivery: delivery_type is collection_location AND
 // the active account is the final route_chain receiver (matched as an
 // active hop, which covers BOTH the post-A-reported-handover state
 // — active + received_at: null — AND the post-B-confirmed-receipt state
@@ -767,9 +767,9 @@ function isFinalAccountReceiverByRouteChain(shipment, accountId) {
 // by this guard — those rely on the status check (`current_status ===
 // 'in_transit'`) and the `getExpectedRouteReceiverAccountId !== null`
 // clause in the dispatch eligibility predicate.
-function isPickupLocationCollectionState(shipment, accountId) {
+function isCollectionLocationState(shipment, accountId) {
     if (!shipment) return false;
-    if (shipment.delivery_type !== 'pickup_location') return false;
+    if (shipment.delivery_type !== 'collection_location') return false;
     if (!isFinalAccountReceiverByRouteChain(shipment, accountId)) return false;
     const target = toIdString(accountId);
     if (!target) return false;
@@ -808,7 +808,7 @@ module.exports = {
     hasAnyActiveHop,
     hasActiveUnresolvedHop,
     isFinalAccountReceiverByRouteChain,
-    isPickupLocationCollectionState,
+    isCollectionLocationState,
     // exported for tests / service-side defensive use
     findHopForAccount,
     getRouteChainHops,

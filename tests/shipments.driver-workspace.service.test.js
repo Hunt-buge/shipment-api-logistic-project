@@ -105,7 +105,7 @@ function buildHeldShipment(overrides = {}) {
         current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
         route_chain: { hops: [] },
         partner_id: null,
-        pickup_location_id: null,
+        collection_location_id: null,
         sender: { name: 'Sender', phone: '0900000001' },
         recipient: { name: 'Recipient', phone: '0900000002' },
         from_city_id: null,
@@ -367,12 +367,12 @@ describe('getDriverWorkspace — task descriptors', () => {
         });
     });
 
-    it('drop_off task — pickup_location delivery type is classified as drop_off', async () => {
+    it('drop_off task — collection_location delivery type is classified as drop_off', async () => {
         deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
         shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
             buildHeldShipment({
                 _id: '507f1f77bcf86cd799439111',
-                delivery_type: 'pickup_location',
+                delivery_type: 'collection_location',
                 current_status: 'in_transit',
             }),
         ]);
@@ -455,12 +455,12 @@ describe('getDriverWorkspace — task descriptors', () => {
         expect(shipment.display.drop_off_target).toBeNull();
     });
 
-    it('drop_off task — pickup_location_id set is classified as drop_off', async () => {
+    it('drop_off task — collection_location_id set is classified as drop_off', async () => {
         deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
         shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
             buildHeldShipment({
                 _id: '507f1f77bcf86cd799439111',
-                pickup_location_id: PICKUP_LOCATION_ID,
+                collection_location_id: PICKUP_LOCATION_ID,
                 current_status: 'in_transit',
             }),
         ]);
@@ -633,7 +633,7 @@ describe('getDriverWorkspace — display fields', () => {
         });
     });
 
-    it('display.drop_off_target — type=pickup_location when pickup_location_id is set', async () => {
+    it('display.drop_off_target — type=collection_location when collection_location_id is set', async () => {
         locationsRepository.findById.mockResolvedValueOnce({
             _id: PICKUP_LOCATION_ID,
             name: 'Downtown Hub',
@@ -642,8 +642,8 @@ describe('getDriverWorkspace — display fields', () => {
         deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
         shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
             buildHeldShipment({
-                pickup_location_id: PICKUP_LOCATION_ID,
-                delivery_type: 'pickup_location',
+                collection_location_id: PICKUP_LOCATION_ID,
+                delivery_type: 'collection_location',
                 current_status: 'in_transit',
             }),
         ]);
@@ -651,7 +651,7 @@ describe('getDriverWorkspace — display fields', () => {
         const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
         const [shipment] = result.buckets.on_route;
         expect(shipment.display.drop_off_target).toEqual({
-            type: 'pickup_location',
+            type: 'collection_location',
             id: PICKUP_LOCATION_ID,
             label: 'Downtown Hub',
         });
@@ -695,15 +695,15 @@ describe('getDriverWorkspace — display fields', () => {
         });
     });
 
-    it('display.drop_off_target — pickup_location target is preserved with label=null when location lookup returns null', async () => {
+    it('display.drop_off_target — collection_location target is preserved with label=null when location lookup returns null', async () => {
         // Same contract as the partner case above: degrade label, keep
         // the target shape so the driver still sees a drop_off action.
         locationsRepository.findById.mockResolvedValueOnce(null);
         deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
         shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
             buildHeldShipment({
-                pickup_location_id: PICKUP_LOCATION_ID,
-                delivery_type: 'pickup_location',
+                collection_location_id: PICKUP_LOCATION_ID,
+                delivery_type: 'collection_location',
                 current_status: 'in_transit',
             }),
         ]);
@@ -711,7 +711,7 @@ describe('getDriverWorkspace — display fields', () => {
         const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
         const [shipment] = result.buckets.on_route;
         expect(shipment.display.drop_off_target).toEqual({
-            type: 'pickup_location',
+            type: 'collection_location',
             id: PICKUP_LOCATION_ID,
             label: null,
         });
@@ -781,7 +781,7 @@ describe('getDriverWorkspace — completed bucket', () => {
             current_holder: { holder_type: 'recipient' },
             route_chain: { hops: [] },
             partner_id: null,
-            pickup_location_id: null,
+            collection_location_id: null,
             sender: { name: 'Sender', phone: '0900000001' },
             recipient: { name: 'Recipient', phone: '0900000002' },
             from_city_id: null,

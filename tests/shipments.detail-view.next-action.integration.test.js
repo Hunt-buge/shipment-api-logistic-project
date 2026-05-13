@@ -168,7 +168,7 @@ function buildHandoverShipment() {
             ],
         },
         partner_id: null,
-        pickup_location_id: null,
+        collection_location_id: null,
         last_event_at: new Date('2026-05-04T01:00:00Z'),
         created_at: new Date('2026-05-04T00:00:00Z'),
         updated_at: new Date('2026-05-04T01:00:00Z'),
@@ -240,7 +240,7 @@ describe('GET /shipments/:id/view — post-pickup logistics A with B pending hop
                 hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null }],
             },
             partner_id: null,
-            pickup_location_id: null,
+            collection_location_id: null,
             last_event_at: new Date('2026-05-04T01:00:00Z'),
             created_at: new Date('2026-05-04T00:00:00Z'),
             updated_at: new Date('2026-05-04T01:00:00Z'),
@@ -313,7 +313,7 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
                 ],
             },
             partner_id: null,
-            pickup_location_id: null,
+            collection_location_id: null,
             last_event_at: new Date('2026-05-04T01:00:00Z'),
             created_at: new Date('2026-05-04T00:00:00Z'),
             updated_at: new Date('2026-05-04T01:00:00Z'),
@@ -452,11 +452,11 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
         });
     });
 
-    it('post-handoff pickup_location partner shipment surfaces Report Collected (label-only override)', async () => {
+    it('post-handoff collection_location partner shipment surfaces Report Collected (label-only override)', async () => {
         setAccountAAdminContext();
         shipmentsRepository.findById.mockResolvedValue({
             ...buildPartnerHandoffShipment(),
-            delivery_type: 'pickup_location',
+            delivery_type: 'collection_location',
             current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date('2026-05-04T02:00:00Z') },
             route_chain: {
                 hops: [
@@ -551,7 +551,7 @@ describe('GET /shipments/:id/view — Slice 6B downstream account-hop driver han
                 hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null }],
             },
             partner_id: null,
-            pickup_location_id: null,
+            collection_location_id: null,
             last_event_at: new Date('2026-05-04T01:00:00Z'),
             created_at: new Date('2026-05-04T00:00:00Z'),
             updated_at: new Date('2026-05-04T01:00:00Z'),
@@ -669,7 +669,7 @@ describe('GET /shipments/:id/view — partner holder display_name', () => {
             current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date('2026-05-04T02:00:00Z') },
             route_chain: { hops: [] },
             partner_id: PARTNER_ID,
-            pickup_location_id: null,
+            collection_location_id: null,
             last_event_at: new Date('2026-05-04T02:00:00Z'),
             created_at: new Date('2026-05-04T00:00:00Z'),
             updated_at: new Date('2026-05-04T02:00:00Z'),
@@ -772,7 +772,7 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
                 ],
             },
             partner_id: null,
-            pickup_location_id: null,
+            collection_location_id: null,
             last_event_at: new Date('2026-05-04T01:00:00Z'),
             created_at: new Date('2026-05-04T00:00:00Z'),
             updated_at: new Date('2026-05-04T01:00:00Z'),
@@ -792,7 +792,7 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
 
     it('B admin (received_at set) sees Report Delivered — Slice 3 admin/ops vocabulary covers in_transit current controller', async () => {
         // The shipment has no predetermined target location
-        // (`pickup_location_id: null`) and no pending downstream hop.
+        // (`collection_location_id: null`) and no pending downstream hop.
         // Slice 3 introduces a current-controller `report_delivered`
         // path covering exactly this shape (current controller B,
         // in_transit, to_address, account-held, B's hop with
@@ -820,7 +820,7 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         // Slice 1 corrected: the driver branch of dispatch_to_driver
         // returns a pickup-for-route descriptor whose label is derived
         // from shipment plan fields. For `delivery_type: 'to_address'`
-        // with no `pickup_location_id`, the label is
+        // with no `collection_location_id`, the label is
         // `Pick Up For Delivery`.
         setBDriverContext();
         shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment());
@@ -839,14 +839,14 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         });
     });
 
-    it('B driver sees Pick Up For Dropoff when shipment has a pickup_location_id', async () => {
+    it('B driver sees Pick Up For Dropoff when shipment has a collection_location_id', async () => {
         // Driver's cascade does NOT shadow dispatch with
         // transfer_to_location (which requires the driver to already
         // be the current_holder), so the dropoff label is reachable.
         const PICKUP_LOCATION_ID = '507f1f77bcf86cd799439901';
         setBDriverContext();
         shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment({
-            pickup_location_id: PICKUP_LOCATION_ID,
+            collection_location_id: PICKUP_LOCATION_ID,
         }));
 
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
@@ -1003,10 +1003,10 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
     });
 });
 
-// V1 pickup_location auto-collection — final-hop received state surfaces
+// V1 collection_location auto-collection — final-hop received state surfaces
 // status `ready_for_pickup` with the user-facing label "Ready for
 // Collection" and no next_action (recipient collection is deferred).
-describe('GET /shipments/:id/view — pickup_location ready_for_pickup (Ready for Collection)', () => {
+describe('GET /shipments/:id/view — collection_location ready_for_pickup (Ready for Collection)', () => {
     const app = buildApp();
 
     function setBAdminContext() {
@@ -1026,7 +1026,7 @@ describe('GET /shipments/:id/view — pickup_location ready_for_pickup (Ready fo
             recipient: { name: 'Recipient', phone: '+963900333444' },
             from_city_id: '507f1f77bcf86cd799439020',
             to_city_id: '507f1f77bcf86cd799439021',
-            delivery_type: 'pickup_location',
+            delivery_type: 'collection_location',
             handover_method: null,
             is_cod: false,
             cod_amount: 0,
@@ -1041,7 +1041,7 @@ describe('GET /shipments/:id/view — pickup_location ready_for_pickup (Ready fo
                 ],
             },
             partner_id: null,
-            pickup_location_id: '507f1f77bcf86cd799439040',
+            collection_location_id: '507f1f77bcf86cd799439040',
             last_event_at: new Date('2026-05-04T01:00:00Z'),
             created_at: new Date('2026-05-04T00:00:00Z'),
             updated_at: new Date('2026-05-04T01:00:00Z'),
@@ -1086,12 +1086,12 @@ describe('GET /shipments/:id/view — pickup_location ready_for_pickup (Ready fo
     });
 });
 
-// V1 corrected pickup_location final-handover cascade. After A reports a
-// transfer to the final pickup-location account, projection moves status
+// V1 corrected collection_location final-handover cascade. After A reports a
+// transfer to the final collection-location account, projection moves status
 // to ready_for_pickup and B (the final account) still sees Confirm
 // Receipt. Pins the end-to-end shape that the original review-correction
 // flagged: status MUST NOT remain in_transit after A's reported handover.
-describe('GET /shipments/:id/view — pickup_location B sees Confirm Receipt while status = ready_for_pickup', () => {
+describe('GET /shipments/:id/view — collection_location B sees Confirm Receipt while status = ready_for_pickup', () => {
     const app = buildApp();
 
     function setBAdminContext() {
@@ -1103,8 +1103,8 @@ describe('GET /shipments/:id/view — pickup_location B sees Confirm Receipt whi
     }
 
     function buildPickupLocationPostReportedHandoverShipment() {
-        // Post-A-reported-handover state for a pickup_location shipment:
-        //   - delivery_type: pickup_location
+        // Post-A-reported-handover state for a collection_location shipment:
+        //   - delivery_type: collection_location
         //   - current_status: ready_for_pickup (set by projection on A's
         //     reported transfer to final B)
         //   - current_account_id: B (projection moved it)
@@ -1118,7 +1118,7 @@ describe('GET /shipments/:id/view — pickup_location B sees Confirm Receipt whi
             recipient: { name: 'Recipient', phone: '+963900333444' },
             from_city_id: '507f1f77bcf86cd799439020',
             to_city_id: '507f1f77bcf86cd799439021',
-            delivery_type: 'pickup_location',
+            delivery_type: 'collection_location',
             handover_method: null,
             is_cod: false,
             cod_amount: 0,
@@ -1133,7 +1133,7 @@ describe('GET /shipments/:id/view — pickup_location B sees Confirm Receipt whi
                 ],
             },
             partner_id: null,
-            pickup_location_id: '507f1f77bcf86cd799439040',
+            collection_location_id: '507f1f77bcf86cd799439040',
             last_event_at: new Date('2026-05-04T01:00:00Z'),
             created_at: new Date('2026-05-04T00:00:00Z'),
             updated_at: new Date('2026-05-04T01:00:00Z'),
@@ -1211,7 +1211,7 @@ describe('GET /shipments/:id/view — recipient/sender holder display_name resol
                 ],
             },
             partner_id: null,
-            pickup_location_id: null,
+            collection_location_id: null,
             last_event_at: new Date('2026-05-04T02:00:00Z'),
             created_at: new Date('2026-05-04T00:00:00Z'),
             updated_at: new Date('2026-05-04T02:00:00Z'),
@@ -1299,7 +1299,7 @@ describe('GET /shipments/:id/view — recipient/sender holder display_name resol
 // detail view for the to_address own-network out_for_delivery shape. The
 // resolver gates: admin/ops always; current driver when
 // current_holder.user_id === auth user; same-account non-holder driver
-// returns null; unrelated account returns null. Pickup_location must NOT
+// returns null; unrelated account returns null. Collection_location must NOT
 // surface confirm_delivery.
 describe('GET /shipments/:id/view — confirm_delivery (own-network to_address)', () => {
     const app = buildApp();
@@ -1358,7 +1358,7 @@ describe('GET /shipments/:id/view — confirm_delivery (own-network to_address)'
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date('2026-05-04T01:00:00Z') },
             route_chain: { hops: [] },
             partner_id: null,
-            pickup_location_id: null,
+            collection_location_id: null,
             last_event_at: new Date('2026-05-04T01:00:00Z'),
             created_at: new Date('2026-05-04T00:00:00Z'),
             updated_at: new Date('2026-05-04T01:00:00Z'),
@@ -1457,10 +1457,10 @@ describe('GET /shipments/:id/view — confirm_delivery (own-network to_address)'
         expect(response.status).toBe(404);
     });
 
-    it('pickup_location out_for_delivery does NOT surface confirm_delivery', async () => {
+    it('collection_location out_for_delivery does NOT surface confirm_delivery', async () => {
         setAccountAAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkOutForDeliveryShipment({
-            delivery_type: 'pickup_location',
+            delivery_type: 'collection_location',
         }));
 
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
@@ -1602,10 +1602,10 @@ describe('GET /shipments/:id/view — confirm_delivery (own-network to_address)'
 });
 
 // Slice 2 own-network terminal action — confirm_collection surfaces in
-// the detail view for the pickup_location own-network ready_for_pickup
+// the detail view for the collection_location own-network ready_for_pickup
 // shape. Admin/ops only; drivers receive null in this slice.
 // Confirm_delivery never surfaces for this branch.
-describe('GET /shipments/:id/view — confirm_collection (own-network pickup_location)', () => {
+describe('GET /shipments/:id/view — confirm_collection (own-network collection_location)', () => {
     const app = buildApp();
     const PICKUP_LOCATION_ID = '507f1f77bcf86cd799439040';
 
@@ -1650,7 +1650,7 @@ describe('GET /shipments/:id/view — confirm_collection (own-network pickup_loc
             recipient: { name: 'Recipient', phone: '+963900333444' },
             from_city_id: '507f1f77bcf86cd799439020',
             to_city_id: '507f1f77bcf86cd799439021',
-            delivery_type: 'pickup_location',
+            delivery_type: 'collection_location',
             handover_method: null,
             is_cod: false,
             cod_amount: 0,
@@ -1665,7 +1665,7 @@ describe('GET /shipments/:id/view — confirm_collection (own-network pickup_loc
                 ],
             },
             partner_id: null,
-            pickup_location_id: PICKUP_LOCATION_ID,
+            collection_location_id: PICKUP_LOCATION_ID,
             last_event_at: new Date('2026-05-05T01:00:00Z'),
             created_at: new Date('2026-05-05T00:00:00Z'),
             updated_at: new Date('2026-05-05T01:00:00Z'),
@@ -1739,7 +1739,7 @@ describe('GET /shipments/:id/view — confirm_collection (own-network pickup_loc
     it('to_address out_for_delivery NEVER surfaces confirm_collection — admin/ops see Report Delivered post-Slice-3, drivers see Confirm Delivery', async () => {
         // The original test intent is to prove `confirm_collection`
         // does not fire for `to_address` shipments (branch separation
-        // between the to_address and pickup_location terminals). That
+        // between the to_address and collection_location terminals). That
         // intent is preserved below. Slice 3 changes the surfaced key
         // for admin/ops from `confirm_delivery` to `report_delivered`
         // (Slice 3 admin/ops vocabulary).
@@ -1749,7 +1749,7 @@ describe('GET /shipments/:id/view — confirm_collection (own-network pickup_loc
             current_status: 'out_for_delivery',
             current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439055', acquired_at: new Date() },
             route_chain: { hops: [] },
-            pickup_location_id: null,
+            collection_location_id: null,
         }));
 
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
@@ -1759,7 +1759,7 @@ describe('GET /shipments/:id/view — confirm_collection (own-network pickup_loc
         expect(response.body.data.next_action?.key).not.toBe('confirm_collection');
     });
 
-    it('pickup_location ready_for_pickup never surfaces confirm_delivery (branch separation)', async () => {
+    it('collection_location ready_for_pickup never surfaces confirm_delivery (branch separation)', async () => {
         setAccountAAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkReadyForPickupShipment());
 
@@ -1770,7 +1770,7 @@ describe('GET /shipments/:id/view — confirm_collection (own-network pickup_loc
     });
 
     // Post-transfer_to_location end state: parcel sits at the
-    // shipment's pickup_location, current_holder is the location, and
+    // shipment's collection_location, current_holder is the location, and
     // the projection has moved to ready_for_pickup. Admin/ops should
     // see confirm_collection; the action must NOT loop back to
     // transfer_to_location, and must NOT degrade to dispatch_to_driver.
@@ -1893,10 +1893,10 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
             to_city_id: '507f1f77bcf86cd799439021',
             // The shipment's route_chain carries a typed `location` hop
             // as the next pending step — that hop is the plan the
-            // action executes. `pickup_location_id` is set to the same
+            // action executes. `collection_location_id` is set to the same
             // location id so the recipient-collection branch of
             // projection fires on transfer.
-            delivery_type: 'pickup_location',
+            delivery_type: 'collection_location',
             handover_method: null,
             is_cod: false,
             cod_amount: 0,
@@ -1911,7 +1911,7 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
                 ],
             },
             partner_id: null,
-            pickup_location_id: PICKUP_LOCATION_ID,
+            collection_location_id: PICKUP_LOCATION_ID,
             last_event_at: new Date('2026-05-06T01:00:00Z'),
             created_at: new Date('2026-05-06T00:00:00Z'),
             updated_at: new Date('2026-05-06T01:00:00Z'),
@@ -2005,7 +2005,7 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
     it('typed partner-hop shipment receives transfer_to_partner, not transfer_to_location', async () => {
         // A typed partner hop is the route's next pending step;
         // transfer_to_partner is the correct next action regardless of
-        // any `pickup_location_id` on the record. The eligibility
+        // any `collection_location_id` on the record. The eligibility
         // cascade defers transfer_to_location to transfer_to_partner.
         setAccountAAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkInTransitShipment({
@@ -2063,7 +2063,7 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
         setAccountAAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkInTransitShipment({
             delivery_type: 'to_address',
-            pickup_location_id: null,
+            collection_location_id: null,
             route_chain: { hops: [] },
         }));
 

@@ -457,16 +457,16 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
         });
     });
 
-    // V1 pickup_location auto-transition. A confirmed transferred event
-    // landing on the final non-cancelled account hop of a pickup_location
+    // V1 collection_location auto-transition. A confirmed transferred event
+    // landing on the final non-cancelled account hop of a collection_location
     // shipment moves status from in_transit to ready_for_pickup. Both
     // Path A (active+null receiver hop pre-receive) and Path B (first
     // pending receiver hop pre-receive) hit the same projection rule.
-    describe('pickup_location final-hop receive auto-transition (Ready for Collection)', () => {
+    describe('collection_location final-hop receive auto-transition (Ready for Collection)', () => {
         function buildPickupLocationShipment(overrides = {}) {
             return {
                 ...buildShipment(),
-                delivery_type: 'pickup_location',
+                delivery_type: 'collection_location',
                 ...overrides,
             };
         }
@@ -594,7 +594,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
 
         it('to_address final-hop confirmed receive does NOT auto-transition (status stays in_transit)', () => {
             // Same shape as Path A, but delivery_type is to_address —
-            // the auto-transition is gated on pickup_location.
+            // the auto-transition is gated on collection_location.
             const shipment = {
                 ...buildShipment(),
                 delivery_type: 'to_address',
@@ -634,12 +634,12 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             expect(projection.current_status).toBe('in_transit');
         });
 
-        it('A reports a transfer to the final pickup_location account (reported transferred event) → status becomes ready_for_pickup', () => {
+        it('A reports a transfer to the final collection_location account (reported transferred event) → status becomes ready_for_pickup', () => {
             // The corrected V1 product rule: A's reported handover to
-            // the final pickup_location account advances status to
+            // the final collection_location account advances status to
             // ready_for_pickup immediately. The system must NOT show
             // in_transit while the parcel is at (or being handed over
-            // to) the final pickup-location account. B's confirmed
+            // to) the final collection-location account. B's confirmed
             // receipt later preserves ready_for_pickup.
             const shipment = buildPickupLocationShipment({
                 current_account_id: ORIGIN_ACCOUNT_ID,
@@ -673,7 +673,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
         it('B confirms receipt after A reported final handover → status remains ready_for_pickup (no downgrade)', () => {
             // Sequence: A reports transfer (status → ready_for_pickup),
             // then B confirms receipt (self-transfer, confirmed). The
-            // pickup_location rule fires again with the same final-hop
+            // collection_location rule fires again with the same final-hop
             // predicate, so ready_for_pickup is preserved.
             const shipment = buildPickupLocationShipment({
                 current_account_id: ORIGIN_ACCOUNT_ID,
@@ -713,22 +713,22 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
         });
     });
 
-    // Pickup-location collection close-out for the location-holder shape.
+    // Collection-location collection close-out for the location-holder shape.
     // After `transfer_to_location` records a transferred event whose
-    // `to_holder` is the shipment's predetermined `pickup_location_id`,
+    // `to_holder` is the shipment's predetermined `collection_location_id`,
     // status moves to `ready_for_pickup` so admin/ops surface
     // `confirm_collection`. Mirrors the account-holder branch above.
-    describe('pickup_location transfer-to-location close-out (Ready for Collection on location holder)', () => {
+    describe('collection_location transfer-to-location close-out (Ready for Collection on location holder)', () => {
         function buildPickupLocationShipment(overrides = {}) {
             return {
                 ...buildShipment(),
-                delivery_type: 'pickup_location',
-                pickup_location_id: LOCATION_ID,
+                delivery_type: 'collection_location',
+                collection_location_id: LOCATION_ID,
                 ...overrides,
             };
         }
 
-        it('pickup_location transferred to matching pickup_location_id location holder → ready_for_pickup', () => {
+        it('collection_location transferred to matching collection_location_id location holder → ready_for_pickup', () => {
             const shipment = buildPickupLocationShipment({
                 current_account_id: HANDOFF_ACCOUNT_ID,
                 current_status: 'in_transit',
@@ -758,7 +758,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             expect(projection.current_account_id).toBe(HANDOFF_ACCOUNT_ID);
         });
 
-        it('pickup_location with confirmed transferred event to matching location → ready_for_pickup', () => {
+        it('collection_location with confirmed transferred event to matching location → ready_for_pickup', () => {
             const shipment = buildPickupLocationShipment({
                 current_account_id: HANDOFF_ACCOUNT_ID,
                 current_status: 'in_transit',
@@ -783,12 +783,12 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             expect(projection.current_holder).toMatchObject(LOCATION_HOLDER);
         });
 
-        it('pickup_location transferred to a NON-matching location id stays in_transit', () => {
+        it('collection_location transferred to a NON-matching location id stays in_transit', () => {
             const otherLocationId = '507f1f77bcf86cd799439099';
             const shipment = buildPickupLocationShipment({
                 current_account_id: HANDOFF_ACCOUNT_ID,
                 current_status: 'in_transit',
-                pickup_location_id: LOCATION_ID,
+                collection_location_id: LOCATION_ID,
                 route_chain: { hops: [] },
             });
             const events = [
@@ -814,7 +814,7 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
             const shipment = {
                 ...buildShipment(),
                 delivery_type: 'to_address',
-                pickup_location_id: LOCATION_ID,
+                collection_location_id: LOCATION_ID,
                 current_account_id: HANDOFF_ACCOUNT_ID,
                 current_status: 'in_transit',
                 route_chain: { hops: [] },
@@ -875,17 +875,17 @@ describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
         });
 
         // Slice 2 own-network terminal action: confirm_collection records
-        // a `delivered` event from a pickup_location shipment in
+        // a `delivered` event from a collection_location shipment in
         // ready_for_pickup. Even when current_account_id has moved to
-        // the receiver/final-pickup-location account, the delivered
+        // the receiver/final-collection-location account, the delivered
         // event must preserve that current_account_id and move
         // current_holder to the recipient. Pins the projection contract
-        // Slice 2 depends on for the pickup-location collection path.
-        it('own-network pickup-location delivered from ready_for_pickup preserves current_account_id and sets current_holder to recipient', () => {
+        // that the confirm_collection terminal path depends on.
+        it('own-network collection-location delivered from ready_for_pickup preserves current_account_id and sets current_holder to recipient', () => {
             const PICKUP_ACCOUNT_ID = HANDOFF_ACCOUNT_ID;
             const PICKUP_ACCOUNT_HOLDER = { holder_type: 'account', account_id: PICKUP_ACCOUNT_ID };
             const shipment = buildShipment({
-                delivery_type: 'pickup_location',
+                delivery_type: 'collection_location',
                 origin_account_id: ORIGIN_ACCOUNT_ID,
                 current_account_id: PICKUP_ACCOUNT_ID,
                 current_status: 'ready_for_pickup',

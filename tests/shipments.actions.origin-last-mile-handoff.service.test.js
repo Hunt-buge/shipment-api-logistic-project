@@ -350,8 +350,8 @@ describe('performOriginLastMileHandoffAction', () => {
         ).rejects.toThrow('shipment_origin_last_mile_handoff_not_eligible');
     });
 
-    it('rejects pickup-location delivery_type', async () => {
-        setup({ delivery_type: 'pickup_location' });
+    it('rejects collection-location delivery_type', async () => {
+        setup({ delivery_type: 'collection_location' });
         await expect(
             shipmentsService.performOriginLastMileHandoffAction(
                 SHIPMENT_ID,

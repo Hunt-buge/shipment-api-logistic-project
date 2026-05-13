@@ -1,7 +1,7 @@
-// pickup_location_id validation at create time. Direct route_chain and
-// partner_id are no longer accepted on create; routing comes from a
-// service_route_id compiled into typed account hops. The pickup
-// location must:
+// collection_location_id validation at create time. Direct route_chain
+// and partner_id are no longer accepted on create; routing comes from a
+// service_route_id compiled into typed account hops. The recipient
+// collection location must:
 //   - exist + be active;
 //   - have a destination matching to_city_id;
 //   - belong to a routing-eligible account (any compiled account hop,
@@ -92,7 +92,7 @@ const HOP_ACCOUNT_B = '507f1f77bcf86cd799439101';
 const ROUTE_OWNER_LOCATION = '507f1f77bcf86cd799439011';
 const FROM_CITY_ID = '507f1f77bcf86cd799439301';
 const TO_CITY_ID = '507f1f77bcf86cd799439302';
-const PICKUP_LOCATION_ID = '507f1f77bcf86cd799439500';
+const COLLECTION_LOCATION_ID = '507f1f77bcf86cd799439500';
 const PACKAGE_TYPE_ID = '507f1f77bcf86cd799439401';
 const CREATED_BY_USER_ID = '507f1f77bcf86cd799439501';
 const SERVICE_ROUTE_ID = '507f1f77bcf86cd799439700';
@@ -159,7 +159,7 @@ function basePayload(overrides = {}) {
         recipient: { name: 'Recipient', phone: '+963900000002' },
         from_city_id: FROM_CITY_ID,
         to_city_id: TO_CITY_ID,
-        delivery_type: 'pickup_location',
+        delivery_type: 'collection_location',
         area: 'Mezzeh',
         package_type_id: PACKAGE_TYPE_ID,
         package_count: 1,
@@ -182,8 +182,8 @@ beforeEach(() => {
     setupBaseMocks();
 });
 
-describe('validateCreatePickupLocation — typed-account compile contract', () => {
-    it('rejects a nonexistent pickup_location_id', async () => {
+describe('validateCreateCollectionLocation — typed-account compile contract', () => {
+    it('rejects a nonexistent collection_location_id', async () => {
         locationsRepository.findById.mockImplementation(async (id) => {
             if (String(id) === ROUTE_OWNER_LOCATION) {
                 return { _id: ROUTE_OWNER_LOCATION, account_id: ACTIVE_LOGISTICS_ID, destination_id: FROM_CITY_ID, is_active: true };
@@ -192,97 +192,97 @@ describe('validateCreatePickupLocation — typed-account compile contract', () =
         });
         setupOwnServiceRouteToB();
         await expect(shipmentsService.createShipment(
-            basePayload({ service_route_id: SERVICE_ROUTE_ID, pickup_location_id: PICKUP_LOCATION_ID }),
+            basePayload({ service_route_id: SERVICE_ROUTE_ID, collection_location_id: COLLECTION_LOCATION_ID }),
             logisticsContext()
-        )).rejects.toThrow('shipment_pickup_location_not_found');
+        )).rejects.toThrow('shipment_collection_location_not_found');
     });
 
-    it('rejects an inactive pickup location', async () => {
+    it('rejects an inactive collection location', async () => {
         locationsRepository.findById.mockImplementation(async (id) => {
             if (String(id) === ROUTE_OWNER_LOCATION) {
                 return { _id: ROUTE_OWNER_LOCATION, account_id: ACTIVE_LOGISTICS_ID, destination_id: FROM_CITY_ID, is_active: true };
             }
-            if (String(id) === PICKUP_LOCATION_ID) {
-                return { _id: PICKUP_LOCATION_ID, account_id: HOP_ACCOUNT_B, destination_id: TO_CITY_ID, is_active: false };
+            if (String(id) === COLLECTION_LOCATION_ID) {
+                return { _id: COLLECTION_LOCATION_ID, account_id: HOP_ACCOUNT_B, destination_id: TO_CITY_ID, is_active: false };
             }
             return null;
         });
         setupOwnServiceRouteToB();
         await expect(shipmentsService.createShipment(
-            basePayload({ service_route_id: SERVICE_ROUTE_ID, pickup_location_id: PICKUP_LOCATION_ID }),
+            basePayload({ service_route_id: SERVICE_ROUTE_ID, collection_location_id: COLLECTION_LOCATION_ID }),
             logisticsContext()
-        )).rejects.toThrow('shipment_pickup_location_inactive');
+        )).rejects.toThrow('shipment_collection_location_inactive');
     });
 
-    it('rejects a pickup location whose destination does not match to_city_id', async () => {
+    it('rejects a collection location whose destination does not match to_city_id', async () => {
         locationsRepository.findById.mockImplementation(async (id) => {
             if (String(id) === ROUTE_OWNER_LOCATION) {
                 return { _id: ROUTE_OWNER_LOCATION, account_id: ACTIVE_LOGISTICS_ID, destination_id: FROM_CITY_ID, is_active: true };
             }
-            if (String(id) === PICKUP_LOCATION_ID) {
-                return { _id: PICKUP_LOCATION_ID, account_id: HOP_ACCOUNT_B, destination_id: '507f1f77bcf86cd7994399ff', is_active: true };
+            if (String(id) === COLLECTION_LOCATION_ID) {
+                return { _id: COLLECTION_LOCATION_ID, account_id: HOP_ACCOUNT_B, destination_id: '507f1f77bcf86cd7994399ff', is_active: true };
             }
             return null;
         });
         setupOwnServiceRouteToB();
         await expect(shipmentsService.createShipment(
-            basePayload({ service_route_id: SERVICE_ROUTE_ID, pickup_location_id: PICKUP_LOCATION_ID }),
+            basePayload({ service_route_id: SERVICE_ROUTE_ID, collection_location_id: COLLECTION_LOCATION_ID }),
             logisticsContext()
-        )).rejects.toThrow('shipment_pickup_location_city_mismatch');
+        )).rejects.toThrow('shipment_collection_location_city_mismatch');
     });
 
-    it('accepts a pickup location owned by a compiled account hop', async () => {
+    it('accepts a collection location owned by a compiled account hop', async () => {
         locationsRepository.findById.mockImplementation(async (id) => {
             if (String(id) === ROUTE_OWNER_LOCATION) {
                 return { _id: ROUTE_OWNER_LOCATION, account_id: ACTIVE_LOGISTICS_ID, destination_id: FROM_CITY_ID, is_active: true };
             }
-            if (String(id) === PICKUP_LOCATION_ID) {
-                return { _id: PICKUP_LOCATION_ID, account_id: HOP_ACCOUNT_B, destination_id: TO_CITY_ID, is_active: true };
+            if (String(id) === COLLECTION_LOCATION_ID) {
+                return { _id: COLLECTION_LOCATION_ID, account_id: HOP_ACCOUNT_B, destination_id: TO_CITY_ID, is_active: true };
             }
             return null;
         });
         setupOwnServiceRouteToB();
         await shipmentsService.createShipment(
-            basePayload({ service_route_id: SERVICE_ROUTE_ID, pickup_location_id: PICKUP_LOCATION_ID }),
+            basePayload({ service_route_id: SERVICE_ROUTE_ID, collection_location_id: COLLECTION_LOCATION_ID }),
             logisticsContext()
         );
         const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
-        expect(persisted.pickup_location_id).toBe(PICKUP_LOCATION_ID);
+        expect(persisted.collection_location_id).toBe(COLLECTION_LOCATION_ID);
         expect(persisted.route_chain.hops[0]).toEqual(
             expect.objectContaining({ type: 'account', account_id: HOP_ACCOUNT_B })
         );
     });
 
-    it('logistics self-handling (no service_route_id) accepts a pickup location owned by the origin account', async () => {
+    it('logistics self-handling (no service_route_id) accepts a collection location owned by the origin account', async () => {
         locationsRepository.findById.mockImplementation(async (id) => {
-            if (String(id) === PICKUP_LOCATION_ID) {
-                return { _id: PICKUP_LOCATION_ID, account_id: ACTIVE_LOGISTICS_ID, destination_id: TO_CITY_ID, is_active: true };
+            if (String(id) === COLLECTION_LOCATION_ID) {
+                return { _id: COLLECTION_LOCATION_ID, account_id: ACTIVE_LOGISTICS_ID, destination_id: TO_CITY_ID, is_active: true };
             }
             return null;
         });
         await shipmentsService.createShipment(
-            basePayload({ pickup_location_id: PICKUP_LOCATION_ID }),
+            basePayload({ collection_location_id: COLLECTION_LOCATION_ID }),
             logisticsContext()
         );
         const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
-        expect(persisted.pickup_location_id).toBe(PICKUP_LOCATION_ID);
+        expect(persisted.collection_location_id).toBe(COLLECTION_LOCATION_ID);
         expect(persisted.route_chain.hops).toEqual([]);
     });
 
-    it('rejects a pickup location whose account is neither a route hop nor the origin', async () => {
+    it('rejects a collection location whose account is neither a route hop nor the origin', async () => {
         locationsRepository.findById.mockImplementation(async (id) => {
             if (String(id) === ROUTE_OWNER_LOCATION) {
                 return { _id: ROUTE_OWNER_LOCATION, account_id: ACTIVE_LOGISTICS_ID, destination_id: FROM_CITY_ID, is_active: true };
             }
-            if (String(id) === PICKUP_LOCATION_ID) {
-                return { _id: PICKUP_LOCATION_ID, account_id: '507f1f77bcf86cd7994399aa', destination_id: TO_CITY_ID, is_active: true };
+            if (String(id) === COLLECTION_LOCATION_ID) {
+                return { _id: COLLECTION_LOCATION_ID, account_id: '507f1f77bcf86cd7994399aa', destination_id: TO_CITY_ID, is_active: true };
             }
             return null;
         });
         setupOwnServiceRouteToB();
         await expect(shipmentsService.createShipment(
-            basePayload({ service_route_id: SERVICE_ROUTE_ID, pickup_location_id: PICKUP_LOCATION_ID }),
+            basePayload({ service_route_id: SERVICE_ROUTE_ID, collection_location_id: COLLECTION_LOCATION_ID }),
             logisticsContext()
-        )).rejects.toThrow('shipment_pickup_location_account_mismatch');
+        )).rejects.toThrow('shipment_collection_location_account_mismatch');
     });
 });

@@ -145,7 +145,7 @@ function buildOutForDeliveryShipment() {
         current_account_id: ACCOUNT_A,
         route_chain: { hops: [] },
         partner_id: null,
-        pickup_location_id: null,
+        collection_location_id: null,
         last_event_at: new Date('2026-05-09T01:00:00Z'),
         created_at: new Date('2026-05-09T00:00:00Z'),
         updated_at: new Date('2026-05-09T01:00:00Z'),
@@ -204,7 +204,7 @@ function primeReadPaths(fixture) {
         packages: [],
         holder_display_name: 'Driver Name',
         routing_refs: {
-            pickup_location: null,
+            collection_location: null,
             partner: null,
             route_chain_accounts: new Map(),
         },
@@ -506,11 +506,11 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
             expect(detailResponse.body.data.next_action?.key).not.toBe('confirm_delivery');
         });
 
-        it('non-eligible delivery_type (pickup_location) does NOT receive a disabled confirm_delivery descriptor', async () => {
+        it('non-eligible delivery_type (collection_location) does NOT receive a disabled confirm_delivery descriptor', async () => {
             setDriverContext();
             const fixture = {
                 ...buildOutForDeliveryShipment(),
-                delivery_type: 'pickup_location',
+                delivery_type: 'collection_location',
             };
             primeReadPaths(fixture);
             setNoDeliveryRun();
@@ -611,7 +611,7 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
     // (role / shape / holder / role-membership) BEFORE reading the
     // delivery-run repository. Only the OFD-eligible shape and the
     // driver-held pre-run shape consult the repo; every unrelated
-    // in_transit shape (partner handoff, pickup-location dropoff,
+    // in_transit shape (partner handoff, collection-location dropoff,
     // pending downstream account hop, wrong holder, wrong account)
     // must continue to skip the read entirely.
     describe('run-gate skips the delivery-run repo for unrelated shapes', () => {
@@ -651,7 +651,7 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
         });
 
         it('detail-view of a planned-location-dropoff in_transit shipment does not call the delivery-run repo', async () => {
-            // `pickup_location_id` set means the driver is en-route to
+            // `collection_location_id` set means the driver is en-route to
             // an own-location dropoff; Start Run also skips this shape
             // as PENDING_LOCATION_DROPOFF and visibility must not emit
             // a disabled confirm_delivery.
@@ -659,7 +659,7 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
             const fixture = {
                 ...buildOutForDeliveryShipment(),
                 current_status: 'in_transit',
-                pickup_location_id: '507f1f77bcf86cd799439d03',
+                collection_location_id: '507f1f77bcf86cd799439d03',
             };
             primeReadPaths(fixture);
             rejectIfRunRepoCalled();
@@ -937,10 +937,10 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
             expect(JSON.stringify(detailResponse.body)).not.toMatch(/"key":"confirm_delivery"/);
         });
 
-        it('pickup-location delivery does NOT receive a confirm_delivery descriptor', async () => {
+        it('collection-location delivery does NOT receive a confirm_delivery descriptor', async () => {
             setDriverContext();
             primeReadPaths(buildDriverHeldInTransitShipment({
-                pickup_location_id: '507f1f77bcf86cd799439d03',
+                collection_location_id: '507f1f77bcf86cd799439d03',
             }));
             setNoDeliveryRun();
 
@@ -1037,7 +1037,7 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
     //   - downstream account-hop (current_holder = driver, expected
     //     receiver hop) → both Scan and Track expose
     //     `transfer_to_account` with label `Confirm Handover`;
-    //   - pickup-location drop-off remains the positive control with
+    //   - collection-location drop-off remains the positive control with
     //     `transfer_to_location` / `Drop at Location`.
     // Logistics-driver variants are added because the active-run /
     // active-driver-role lookups are account-type-agnostic.
@@ -1052,7 +1052,7 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
                 ...buildOutForDeliveryShipment(),
                 current_status: 'in_transit',
                 delivery_type: 'to_address',
-                pickup_location_id: null,
+                collection_location_id: null,
                 partner_id: null,
                 // Typed `partner` hop is the route's next pending step
                 // — the plan transfer_to_partner executes.
@@ -1074,7 +1074,7 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
                 ...buildOutForDeliveryShipment(),
                 current_status: 'in_transit',
                 delivery_type: 'to_address',
-                pickup_location_id: null,
+                collection_location_id: null,
                 partner_id: null,
                 route_chain: {
                     hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null }],
@@ -1092,7 +1092,7 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
                 ...buildOutForDeliveryShipment(),
                 current_status: 'in_transit',
                 delivery_type: 'to_address',
-                pickup_location_id: PICKUP_LOCATION_ID,
+                collection_location_id: PICKUP_LOCATION_ID,
                 partner_id: null,
                 // Typed `location` hop is the route's next pending step
                 // — the plan transfer_to_location executes.
@@ -1186,7 +1186,7 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
             expect(detailNextAction.screen).toBeUndefined();
         });
 
-        it('pickup-location dropoff (positive control): Scan and Track still expose the same transfer_to_location descriptor', async () => {
+        it('collection-location dropoff (positive control): Scan and Track still expose the same transfer_to_location descriptor', async () => {
             setDriverContext();
             primeReadPaths(buildLocationDropoffShipment());
 

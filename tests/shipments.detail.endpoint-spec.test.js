@@ -86,7 +86,7 @@ function buildShipment(overrides = {}) {
         to_city_id: '507f1f77bcf86cd799439021',
         delivery_type: 'to_address',
         handover_method: 'drop_off',
-        pickup_location_id: '507f1f77bcf86cd799439024',
+        collection_location_id: '507f1f77bcf86cd799439024',
         area: 'Mazzeh',
         address: 'Street 1',
         package_type_id: '507f1f77bcf86cd799439022',
@@ -172,7 +172,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             route_chain: { hops: [] },
             origin_account_id: '507f1f77bcf86cd799439012',
             current_account_id: '507f1f77bcf86cd799439088',
-            pickup_location_id: '507f1f77bcf86cd799439024',
+            collection_location_id: '507f1f77bcf86cd799439024',
             status_reason_code: 'handover_confirmed',
             from_city_id: '507f1f77bcf86cd799439020',
             to_city_id: '507f1f77bcf86cd799439021',
@@ -736,21 +736,21 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             expect(JSON.stringify(response.body)).not.toMatch(/"delivery_type"\s*:\s*"to_address"/);
         });
 
-        it('Context View delivery_type localizes pickup_location key', async () => {
+        it('Context View delivery_type localizes collection_location key', async () => {
             // Confirms the second known schema value also resolves to a
             // DisplayValue and that the raw schema string never leaks.
-            setupShipment({ delivery_type: 'pickup_location' });
+            setupShipment({ delivery_type: 'collection_location' });
             mockActiveAccountId = INVOLVED_ACCOUNT_ID;
 
             const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
 
             expect(response.status).toBe(200);
             expect(response.body.data.context.delivery_type).toEqual({
-                key: 'shipment.delivery_type.pickup_location',
-                label: 'Pickup location',
+                key: 'shipment.delivery_type.collection_location',
+                label: 'Collection location',
             });
             expect(JSON.stringify(response.body)).not.toMatch(
-                /"delivery_type"\s*:\s*"pickup_location"/
+                /"delivery_type"\s*:\s*"collection_location"/
             );
         });
 

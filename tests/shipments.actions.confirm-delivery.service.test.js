@@ -224,10 +224,10 @@ describe('resolveShipmentNextAction — confirm_delivery cascade', () => {
         expect(action?.key).not.toBe('confirm_delivery');
     });
 
-    it('does not surface confirm_delivery for delivery_type=pickup_location (uses ready_for_pickup + future collection action)', () => {
+    it('does not surface confirm_delivery for delivery_type=collection_location (collection lifecycle uses ready_for_pickup + confirm_collection)', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkOutForDeliveryShipment({
-                delivery_type: 'pickup_location',
+                delivery_type: 'collection_location',
             }),
             ...adminContext(ACCOUNT_A),
         });
@@ -237,7 +237,7 @@ describe('resolveShipmentNextAction — confirm_delivery cascade', () => {
     it('does not surface confirm_delivery for ready_for_pickup status (collection path is separate)', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkOutForDeliveryShipment({
-                delivery_type: 'pickup_location',
+                delivery_type: 'collection_location',
                 current_status: 'ready_for_pickup',
                 current_holder: { holder_type: 'account', account_id: ACCOUNT_A },
             }),
@@ -490,8 +490,8 @@ describe('performConfirmDeliveryAction', () => {
         ).rejects.toThrow('shipment_confirm_delivery_not_eligible');
     });
 
-    it('rejects when delivery_type is not to_address (pickup_location is not eligible — collection action is a separate slice)', async () => {
-        setup({ delivery_type: 'pickup_location' });
+    it('rejects when delivery_type is not to_address (collection_location is handled by confirm_collection, not confirm_delivery)', async () => {
+        setup({ delivery_type: 'collection_location' });
         await expect(
             shipmentsService.performConfirmDeliveryAction(
                 SHIPMENT_ID,

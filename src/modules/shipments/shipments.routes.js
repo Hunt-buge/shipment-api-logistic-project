@@ -237,14 +237,14 @@ router.post(
  *       and the matching typed `partner` route hop is active). The
  *       current Shanoo controlling account reports the off-platform
  *       partner outcome (delivered to recipient, or collected at the
- *       partner's pickup_location). Eligible only when: status is
+ *       partner's collection_location). Eligible only when: status is
  *       `in_transit`, the active account is the current controlling
  *       account, and the current holder's `partner_id` matches an
  *       `active` partner hop on `route_chain.hops[]`. Records a
  *       `delivered` event with `from_holder = { holder_type: 'partner',
  *       partner_id }`. Does NOT mutate `route_chain` and does NOT move
  *       `current_account_id`. The action label (`Report Delivered` for
- *       to_address, `Report Collected` for pickup_location) is purely
+ *       to_address, `Report Collected` for collection_location) is purely
  *       a per-label override — the recorded event_type stays `delivered`.
  *
  *       Empty body required for both branches; clients cannot supply
@@ -353,7 +353,7 @@ router.post(
  *         authority (no-reliance rule). Detail views render this
  *         branch with a pickup label derived from shipment plan
  *         fields: `Pick Up For Delivery` for `delivery_type:
- *         'to_address'` shipments without a `pickup_location_id`,
+ *         'to_address'` shipments without a `collection_location_id`,
  *         otherwise `Pick Up For Dropoff`.
  *
  *       Re-dispatch is rejected when the shipment is already held by a
@@ -522,8 +522,8 @@ router.post(
  *       - `delivery_type === 'to_address'`;
  *       - no pending downstream account hop;
  *       - no partner-handoff shape;
- *       - no planned location-dropoff (`pickup_location_id` unset);
- *       - not in pickup-location collection state.
+ *       - no planned location-dropoff (`collection_location_id` unset);
+ *       - not in collection-location collection state.
  *
  *       Ineligible held shipments are returned in the `results` array
  *       with `status: 'skipped'` and a typed `reason`. One skipped
@@ -568,7 +568,7 @@ router.post(
  *       Records a `transferred` event whose `to_holder` is
  *       `{ holder_type: 'location', location_id }`. The receiving
  *       location is **derived server-side** from
- *       `shipment.pickup_location_id` — clients never select a
+ *       `shipment.collection_location_id` — clients never select a
  *       location at action time. Changing the planned location is a
  *       separate reroute / edit-location workflow.
  *
@@ -581,7 +581,7 @@ router.post(
  *       - Shipment exists and active account has standing.
  *       - Active account === current_account_id.
  *       - `current_status === 'in_transit'`.
- *       - Shipment carries a predetermined `pickup_location_id`
+ *       - Shipment carries a predetermined `collection_location_id`
  *         (shipments without one are NOT eligible — the action
  *         requires a planned target).
  *       - `current_holder.holder_type` is NOT already `'location'`
@@ -604,13 +604,13 @@ router.post(
  *       unchanged):
  *       - Driver actor → reported.
  *       - Admin/ops with `activeMembership.default_location_id ===
- *         <derived pickup_location_id>` → confirmed.
+ *         <derived collection_location_id>` → confirmed.
  *       - Admin/ops with no/different default location → reported.
  *
  *       Projection rules:
- *       - For `delivery_type === 'pickup_location'` shipments where
+ *       - For `delivery_type === 'collection_location'` shipments where
  *         the to_holder location matches the predetermined
- *         `pickup_location_id`, projection moves `current_status` to
+ *         `collection_location_id`, projection moves `current_status` to
  *         `'ready_for_pickup'` so admin/ops surface
  *         `confirm_collection` next.
  *       - `current_holder` is set to
@@ -698,7 +698,7 @@ router.post(
  * @swagger
  * /shipments/{id}/actions/confirm-collection:
  *   post:
- *     summary: Slice 2 own-network terminal action — current controller closes its own pickup-location shipment from ready_for_pickup → delivered
+ *     summary: Own-network terminal action — current controller closes its own collection-location shipment from ready_for_pickup → delivered
  *     description: |
  *       Records a `delivered` event whose `to_holder` is `{ holder_type:
  *       'recipient' }`. Confirmation derivation produces `'reported'`
@@ -710,7 +710,7 @@ router.post(
  *       - Shipment exists and active account has standing.
  *       - Active account === current_account_id.
  *       - `current_status === 'ready_for_pickup'`.
- *       - `delivery_type === 'pickup_location'`.
+ *       - `delivery_type === 'collection_location'`.
  *       - No pending downstream account hop.
  *
  *       Authority:
@@ -720,7 +720,7 @@ router.post(
  *         orchestrator re-checks for defense in depth.
  *
  *       Defense-in-depth location ownership:
- *       - When `pickup_location_id` is set, the location must belong to
+ *       - When `collection_location_id` is set, the location must belong to
  *         the active account and be active.
  *       - When `current_holder` is a location holder, the holder
  *         location must also belong to the active account.

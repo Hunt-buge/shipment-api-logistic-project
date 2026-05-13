@@ -726,7 +726,7 @@ function advanceReportHandover(routeChain) {
 // Idempotent: if a location hop matching `locationId` is already
 // active, no-op.
 //
-// Top-level `pickup_location_id` is intentionally NOT consulted — the
+// Top-level `collection_location_id` is intentionally NOT consulted — the
 // route's next location target lives in the typed location hop.
 function advanceTransferToLocation(routeChain, { locationId } = {}) {
     const target = toIdString(locationId);

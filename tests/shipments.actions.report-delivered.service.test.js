@@ -190,17 +190,17 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
         expect(action?.key).toBe('report_handover');
     });
 
-    // V1 pickup_location no-reliance escape hatch. After A reports a
-    // transfer toward the final pickup_location account B, projection
+    // V1 collection_location no-reliance escape hatch. After A reports a
+    // transfer toward the final collection_location account B, projection
     // moves status to `ready_for_pickup` (see projection's
     // applyTransferred). A must STILL be able to use the report_delivered
     // escape hatch from that state — A's ability to report final delivery
     // (e.g., the recipient collected) must not depend on B confirming
     // receipt first. This is the cross-account no-reliance invariant.
-    describe('pickup_location escape hatch — A retains report_delivered under ready_for_pickup', () => {
-        it('A admin DOES see report_delivered after projection advances pickup_location status to ready_for_pickup', () => {
+    describe('collection_location escape hatch — A retains report_delivered under ready_for_pickup', () => {
+        it('A admin DOES see report_delivered after projection advances collection_location status to ready_for_pickup', () => {
             const shipment = buildShipment({
-                delivery_type: 'pickup_location',
+                delivery_type: 'collection_location',
                 current_status: 'ready_for_pickup', // projection-advanced state
                 current_account_id: HOP_A,
                 current_holder: { holder_type: 'account', account_id: HOP_A },
@@ -232,10 +232,10 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
             expect(action?.key).toBe('report_delivered');
         });
 
-        it('multi-hop pickup_location with downstream pending hop still surfaces report_handover (non-final state — premature report_delivered blocked)', () => {
+        it('multi-hop collection_location with downstream pending hop still surfaces report_handover (non-final state — premature report_delivered blocked)', () => {
             const HOP_C = '507f1f77bcf86cd799439901';
             const shipment = buildShipment({
-                delivery_type: 'pickup_location',
+                delivery_type: 'collection_location',
                 current_status: 'in_transit',
                 current_account_id: HOP_A,
                 current_holder: { holder_type: 'account', account_id: HOP_A },
@@ -250,20 +250,20 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
                 shipment,
                 ...adminContext(ORIGIN_CUSTOMER),
             });
-            // pickup_location does not change report_handover semantics —
+            // collection_location does not change report_handover semantics —
             // mid-route advancement still uses it. The "no pending hop"
             // clause keeps non-final states from surfacing report_delivered.
             expect(action?.key).toBe('report_handover');
             expect(action?.key).not.toBe('report_delivered');
         });
 
-        it('A after pickup with pending B downstream still sees transfer_to_account (NOT report_delivered) for pickup_location', () => {
+        it('A after pickup with pending B downstream still sees transfer_to_account (NOT report_delivered) for collection_location', () => {
             // Pre-handover state: A is still current, B is the only
             // pending hop. The route still has a pending receiver, so
             // report_delivered is naturally blocked by the "no pending
             // hop" clause; A's surface is the outbound handoff.
             const shipment = buildShipment({
-                delivery_type: 'pickup_location',
+                delivery_type: 'collection_location',
                 current_status: 'in_transit',
                 current_account_id: ORIGIN_CUSTOMER,
                 current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439055' },
@@ -279,10 +279,10 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
             expect(action?.key).not.toBe('report_delivered');
         });
 
-        it('unrelated account does NOT see report_delivered for pickup_location ready_for_pickup state (no standing → cascade returns null)', () => {
+        it('unrelated account does NOT see report_delivered for collection_location ready_for_pickup state (no standing → cascade returns null)', () => {
             const UNRELATED = '507f1f77bcf86cd799439abc';
             const shipment = buildShipment({
-                delivery_type: 'pickup_location',
+                delivery_type: 'collection_location',
                 current_status: 'ready_for_pickup',
                 current_account_id: HOP_A,
                 current_holder: { holder_type: 'account', account_id: HOP_A },
@@ -299,9 +299,9 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
             expect(action).toBeNull();
         });
 
-        it('orchestrator accepts report_delivered for pickup_location ready_for_pickup and records a delivered event', async () => {
+        it('orchestrator accepts report_delivered for collection_location ready_for_pickup and records a delivered event', async () => {
             const shipment = buildShipment({
-                delivery_type: 'pickup_location',
+                delivery_type: 'collection_location',
                 current_status: 'ready_for_pickup',
                 current_account_id: HOP_A,
                 current_holder: { holder_type: 'account', account_id: HOP_A },
@@ -524,7 +524,7 @@ describe('performReportDeliveredAction', () => {
 // Resolver and orchestrator must surface and accept `report_delivered`
 // for a partner-held shipment after `transfer_to_partner`. The label
 // varies by `delivery_type` (`Report Delivered` for to_address,
-// `Report Collected` for pickup_location) but the key, endpoint, and
+// `Report Collected` for collection_location) but the key, endpoint, and
 // recorded event_type remain identical across the two branches. This
 // suite pins the partner branch explicitly so a future cascade refactor
 // cannot collapse the two predicates by accident. See
@@ -590,9 +590,9 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             expect(action?.label).toBe('Report Delivered');
         });
 
-        it('pickup_location partner-held + admin sees report_delivered with label "Report Collected"', () => {
+        it('collection_location partner-held + admin sees report_delivered with label "Report Collected"', () => {
             const action = shipmentsService.resolveShipmentNextAction({
-                shipment: buildPartnerHeldShipment({ delivery_type: 'pickup_location' }),
+                shipment: buildPartnerHeldShipment({ delivery_type: 'collection_location' }),
                 ...adminContext(ORIGIN_CUSTOMER),
             });
             expect(action).toEqual({
@@ -607,13 +607,13 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
         });
 
         // Optional coverage from the review: operations actor on the
-        // pickup_location partner-held shape gets the same role-aware
+        // collection_location partner-held shape gets the same role-aware
         // treatment as admin and the same `Report Collected` label
         // override. Pins symmetry between admin and operations on the
         // collection branch.
-        it('pickup_location partner-held + operations sees report_delivered with label "Report Collected"', () => {
+        it('collection_location partner-held + operations sees report_delivered with label "Report Collected"', () => {
             const action = shipmentsService.resolveShipmentNextAction({
-                shipment: buildPartnerHeldShipment({ delivery_type: 'pickup_location' }),
+                shipment: buildPartnerHeldShipment({ delivery_type: 'collection_location' }),
                 account: { _id: ORIGIN_CUSTOMER, account_type: 'logistics' },
                 user: { user_id: ADMIN_USER },
                 userRoles: [],
@@ -983,7 +983,7 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
 // or `getExpectedRouteReceiverAccountId === null`.
 const SLICE_3_DRIVER_USER_ID = '507f1f77bcf86cd799439055';
 const SLICE_3_LOCATION_ID = '507f1f77bcf86cd799439901';
-const SLICE_3_PICKUP_LOCATION_ID = '507f1f77bcf86cd799439902';
+const COLLECTION_LOCATION_ID = '507f1f77bcf86cd799439902';
 const SLICE_3_PARTNER_ID = '507f1f77bcf86cd799439701';
 const SLICE_3_HOP_C = '507f1f77bcf86cd799439803';
 
@@ -1011,7 +1011,7 @@ function buildCurrentControllerToAddressShipment(overrides = {}) {
         current_holder: { holder_type: 'account', account_id: HOP_A },
         route_chain: { hops: [] },
         partner_id: null,
-        pickup_location_id: null,
+        collection_location_id: null,
         ...overrides,
     };
 }
@@ -1141,10 +1141,10 @@ describe('resolveShipmentNextAction — Slice 3 current-controller report_delive
         expect(action?.key).not.toBe('report_delivered');
     });
 
-    it('pickup-location delivery_type does NOT surface the new path (collection uses confirm_collection)', () => {
+    it('collection-location delivery_type does NOT surface the new path (collection uses confirm_collection)', () => {
         const shipment = buildCurrentControllerToAddressShipment({
-            delivery_type: 'pickup_location',
-            pickup_location_id: SLICE_3_PICKUP_LOCATION_ID,
+            delivery_type: 'collection_location',
+            collection_location_id: COLLECTION_LOCATION_ID,
         });
         const action = shipmentsService.resolveShipmentNextAction({
             shipment,
@@ -1370,10 +1370,10 @@ describe('performReportDeliveredAction — Slice 3 current-controller orchestrat
         ).rejects.toThrow('shipment_report_delivered_not_eligible');
     });
 
-    it('rejects pickup-location delivery_type', async () => {
+    it('rejects collection-location delivery_type', async () => {
         setupCurrentController({
-            delivery_type: 'pickup_location',
-            pickup_location_id: SLICE_3_PICKUP_LOCATION_ID,
+            delivery_type: 'collection_location',
+            collection_location_id: COLLECTION_LOCATION_ID,
         });
         await expect(
             shipmentsService.performReportDeliveredAction(

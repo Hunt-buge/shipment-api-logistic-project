@@ -61,7 +61,7 @@ const locationsRepository = require('../src/modules/locations/locations.reposito
 const partnersService = require('../src/modules/partners/partners.service');
 
 const SHIPMENT_ID = '507f1f77bcf86cd799439030';
-const PICKUP_LOCATION_ID = '507f1f77bcf86cd799439601';
+const COLLECTION_LOCATION_ID = '507f1f77bcf86cd799439601';
 const PARTNER_ID = '507f1f77bcf86cd799439701';
 const HOP_ACCOUNT_A = '507f1f77bcf86cd799439801';
 const HOP_ACCOUNT_B = '507f1f77bcf86cd799439802';
@@ -72,7 +72,7 @@ function shipmentDoc(overrides = {}) {
         tracking_id: '123456789012',
         from_city_id: '507f1f77bcf86cd799439020',
         to_city_id: '507f1f77bcf86cd799439021',
-        delivery_type: 'pickup_location',
+        delivery_type: 'collection_location',
         package_count: 1,
         is_cod: false,
         cod_amount: 0,
@@ -80,7 +80,7 @@ function shipmentDoc(overrides = {}) {
         origin_account_id: HOP_ACCOUNT_A,
         current_account_id: HOP_ACCOUNT_A,
         route_chain: { hops: [] },
-        pickup_location_id: null,
+        collection_location_id: null,
         current_holder: { holder_type: 'account', account_id: HOP_ACCOUNT_A },
         ...overrides,
     };
@@ -99,9 +99,9 @@ beforeEach(() => {
 });
 
 describe('getShipmentViewById — routing_refs resolver', () => {
-    it('loads pickup location, partner, and route_chain account names without mutating the shipment', async () => {
+    it('loads collection location, partner, and route_chain account names without mutating the shipment', async () => {
         const persistedShipment = shipmentDoc({
-            pickup_location_id: PICKUP_LOCATION_ID,
+            collection_location_id: COLLECTION_LOCATION_ID,
             // Typed partner hop on the route_chain is the only routing
             // truth for the partner ref.
             route_chain: {
@@ -115,7 +115,7 @@ describe('getShipmentViewById — routing_refs resolver', () => {
         shipmentsRepository.findById.mockResolvedValue(persistedShipment);
 
         locationsRepository.findById.mockResolvedValueOnce({
-            _id: PICKUP_LOCATION_ID,
+            _id: COLLECTION_LOCATION_ID,
             name: 'Damascus Branch',
             name_ar: 'فرع دمشق',
             destination_id: '507f1f77bcf86cd799439021',
@@ -132,8 +132,8 @@ describe('getShipmentViewById — routing_refs resolver', () => {
 
         const result = await shipmentsService.getShipmentViewById(SHIPMENT_ID);
 
-        expect(result.routing_refs.pickup_location).toEqual({
-            id: PICKUP_LOCATION_ID,
+        expect(result.routing_refs.collection_location).toEqual({
+            id: COLLECTION_LOCATION_ID,
             name: 'Damascus Branch',
             name_ar: 'فرع دمشق',
             destination_id: '507f1f77bcf86cd799439021',
@@ -161,7 +161,7 @@ describe('getShipmentViewById — routing_refs resolver', () => {
 
     it('returns null resolved refs when the side-document lookups fail or return missing', async () => {
         shipmentsRepository.findById.mockResolvedValue(shipmentDoc({
-            pickup_location_id: PICKUP_LOCATION_ID,
+            collection_location_id: COLLECTION_LOCATION_ID,
             route_chain: {
                 hops: [
                     { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' },
@@ -170,13 +170,13 @@ describe('getShipmentViewById — routing_refs resolver', () => {
             },
         }));
 
-        // locationsRepository.findById default mock returns null → pickup_location null.
+        // locationsRepository.findById default mock returns null → collection_location null.
         // partnersService.getPartnerById default mock throws partner_not_found → partner null.
         // accountsRepository.findById default mock returns null → hop name null.
 
         const result = await shipmentsService.getShipmentViewById(SHIPMENT_ID);
 
-        expect(result.routing_refs.pickup_location).toBeNull();
+        expect(result.routing_refs.collection_location).toBeNull();
         expect(result.routing_refs.partner).toBeNull();
         expect(result.routing_refs.route_chain_accounts.get(HOP_ACCOUNT_A)).toBeNull();
     });
@@ -187,7 +187,7 @@ describe('getShipmentViewById — routing_refs resolver', () => {
         const result = await shipmentsService.getShipmentViewById(SHIPMENT_ID);
 
         expect(result.routing_refs).toEqual(expect.objectContaining({
-            pickup_location: null,
+            collection_location: null,
             partner: null,
         }));
         expect(result.routing_refs.route_chain_accounts).toBeInstanceOf(Map);

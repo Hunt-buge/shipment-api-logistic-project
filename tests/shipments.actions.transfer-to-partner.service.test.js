@@ -646,9 +646,9 @@ describe('resolveShipmentNextAction — post-partner-handoff outcome cascade', (
         expect(action?.label).toBe('Report Delivered');
     });
 
-    it('admin sees label "Report Collected" for pickup_location partner-held shipments', () => {
+    it('admin sees label "Report Collected" for collection_location partner-held shipments', () => {
         const action = shipmentsService.resolveShipmentNextAction({
-            shipment: buildPostHandoverShipment({ delivery_type: 'pickup_location' }),
+            shipment: buildPostHandoverShipment({ delivery_type: 'collection_location' }),
             ...adminContext(ACCOUNT_A),
         });
         expect(action?.key).toBe('report_delivered');

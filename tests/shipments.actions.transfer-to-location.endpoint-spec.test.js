@@ -100,7 +100,7 @@ beforeEach(() => {
 
 describe('POST /shipments/:id/actions/transfer-to-location', () => {
     function mockSuccess(confirmation = 'reported') {
-        // transfer_to_location closes out a pickup_location shipment to
+        // transfer_to_location closes out a collection_location shipment to
         // its predetermined collection point — projection moves to
         // `ready_for_pickup` so admin/ops surface confirm_collection
         // next.

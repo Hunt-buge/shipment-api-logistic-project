@@ -77,7 +77,7 @@ function formatHandoverMethodForLabel(handoverMethod) {
 // `routingRefs` is the same shape returned by
 // `loadShipmentRoutingRefs(shipment)` in shipments.service.js:
 //   {
-//     pickup_location: { id, name, name_ar, destination_id } | null,
+//     collection_location: { id, name, name_ar, destination_id } | null,
 //     partner: { id, name } | null,
 //     route_chain_accounts: Map<account_id_string, { id, name } | null>,
 //   }
@@ -94,15 +94,15 @@ function buildLabelRoutingBlock(shipment, routingRefs) {
         : [];
 
     return {
-        pickup_location_id: shipment.pickup_location_id
-            ? String(shipment.pickup_location_id)
+        collection_location_id: shipment.collection_location_id
+            ? String(shipment.collection_location_id)
             : null,
-        pickup_location: refs.pickup_location
+        collection_location: refs.collection_location
             ? {
-                id: refs.pickup_location.id,
-                name: refs.pickup_location.name ?? null,
-                name_ar: refs.pickup_location.name_ar ?? null,
-                destination_id: refs.pickup_location.destination_id ?? null,
+                id: refs.collection_location.id,
+                name: refs.collection_location.name ?? null,
+                name_ar: refs.collection_location.name_ar ?? null,
+                destination_id: refs.collection_location.destination_id ?? null,
             }
             : null,
         // Partner ref resolved server-side from the typed partner hop on
@@ -157,7 +157,7 @@ function resolveOriginVariant(originAccount) {
 // Priority: first `route_chain.hops[]` account name when route_chain
 // exists and the first hop account can be resolved; otherwise the
 // server-resolved partner name from the typed partner hop. For private
-// fleet / pickup-location-only paths with no route hops, returns ''.
+// fleet / collection-location-only paths with no route hops, returns ''.
 // Callers should gate the `partner` optional block on
 // `Boolean(partnerLineText)`.
 function resolvePartnerLineText(shipment, routingRefs) {
@@ -256,7 +256,7 @@ function buildShipmentLabelTemplateData({ shipment, shipmentPackage, resolvedNam
         },
         delivery: {
             type: shipment.delivery_type,
-            method_text: shipment.delivery_type === 'pickup_location' ? 'استلام بالفرع' : 'توصيل',
+            method_text: shipment.delivery_type === 'collection_location' ? 'استلام بالفرع' : 'توصيل',
             cod_amount_text: codAmountText,
         },
         // Semantic data blocks consumed by the HTML token map and the

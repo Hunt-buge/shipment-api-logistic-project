@@ -7,7 +7,7 @@
 //   - transfer_to_location: in_transit own-network shipment whose
 //     current driver is the authenticated user. Mobile submits an
 //     empty body — the action endpoint server-derives the receiving
-//     location from `shipment.pickup_location_id`, so the scanner
+//     location from `shipment.collection_location_id`, so the scanner
 //     does NOT gate on the actor's membership default_location_id.
 //
 // Pickup (status='created') is covered by shipments.scanner-result.pickup.test.js.
@@ -163,10 +163,10 @@ function buildInTransitShipment(overrides = {}) {
         // transfer_to_location executes the shipment's predetermined
         // target. The route_chain carries a typed `location` hop as the
         // next pending step (the plan the action executes);
-        // `pickup_location_id` is set to the same location id so the
+        // `collection_location_id` is set to the same location id so the
         // recipient-collection projection branch also fires on transfer.
-        delivery_type: 'pickup_location',
-        pickup_location_id: '507f1f77bcf86cd799439040',
+        delivery_type: 'collection_location',
+        collection_location_id: '507f1f77bcf86cd799439040',
         handover_method: 'drop_off',
         is_cod: false,
         cod_amount: 0,
@@ -313,9 +313,9 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — confirm_del
         expect(response.body.data.action).toBeUndefined();
     });
 
-    it('falls back to shipment_view for delivery_type=pickup_location even when out_for_delivery (collection branch is admin/ops only)', async () => {
+    it('falls back to shipment_view for delivery_type=collection_location even when out_for_delivery (collection branch is admin/ops only)', async () => {
         setDriverContext();
-        setupTrackingFetch(buildOutForDeliveryShipment({ delivery_type: 'pickup_location' }));
+        setupTrackingFetch(buildOutForDeliveryShipment({ delivery_type: 'collection_location' }));
 
         const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
 
@@ -328,7 +328,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — confirm_del
         setDriverContext();
         setupTrackingFetch({
             ...buildOutForDeliveryShipment(),
-            delivery_type: 'pickup_location',
+            delivery_type: 'collection_location',
             current_status: 'ready_for_pickup',
             current_holder: { holder_type: 'account', account_id: ACCOUNT_A },
             route_chain: {
@@ -538,7 +538,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
         setDriverContext();
         setupTrackingFetch(buildInTransitShipment({
             partner_id: null,
-            pickup_location_id: null,
+            collection_location_id: null,
             delivery_type: 'to_address',
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date('2026-05-06T00:30:00Z') },
             route_chain: {
@@ -590,7 +590,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
         setupTrackingFetch({
             ...buildInTransitShipment(),
             delivery_type: 'to_address',
-            pickup_location_id: null,
+            collection_location_id: null,
             current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date() },
             partner_id: PARTNER_ID,
         });
@@ -603,10 +603,10 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
         expect(JSON.stringify(response.body)).not.toMatch(/report_delivered/);
     });
 
-    it('partner-held post-handoff pickup_location shipment still returns shipment_view (scanner does NOT surface report_collected)', async () => {
+    it('partner-held post-handoff collection_location shipment still returns shipment_view (scanner does NOT surface report_collected)', async () => {
         setDriverContext();
         setupTrackingFetch(buildInTransitShipment({
-            delivery_type: 'pickup_location',
+            delivery_type: 'collection_location',
             current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date() },
             partner_id: PARTNER_ID,
         }));
@@ -623,7 +623,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
     // Slice 6B (Scan / Track Action Parity) — downstream account-hop
     // scanner parity. A current-holder driver on the current
     // controlling account with a downstream pending hop now sees
-    // `transfer_to_account`. The previous fixture's `pickup_location_id`
+    // `transfer_to_account`. The previous fixture's `collection_location_id`
     // is dropped so `transfer_to_location` doesn't shadow the new
     // descriptor; predicate disjointness is enforced by
     // `isTransferToLocationEligible`'s exclusion of expected-receiver
@@ -632,7 +632,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
         setDriverContext();
         setupTrackingFetch(buildInTransitShipment({
             delivery_type: 'to_address',
-            pickup_location_id: null,
+            collection_location_id: null,
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date('2026-05-06T00:30:00Z') },
             route_chain: {
                 hops: [{ index: 0, type: 'account', account_id: ACCOUNT_OTHER, status: 'pending', received_at: null }],
@@ -662,7 +662,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
         setDriverContext({ userId: OTHER_DRIVER_USER_ID });
         setupTrackingFetch(buildInTransitShipment({
             partner_id: PARTNER_ID,
-            pickup_location_id: null,
+            collection_location_id: null,
             delivery_type: 'to_address',
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date() },
             route_chain: { hops: [] },
@@ -678,7 +678,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
         setDriverContext({ userId: OTHER_DRIVER_USER_ID });
         setupTrackingFetch(buildInTransitShipment({
             delivery_type: 'to_address',
-            pickup_location_id: null,
+            collection_location_id: null,
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date() },
             route_chain: {
                 hops: [{ index: 0, type: 'account', account_id: ACCOUNT_OTHER, status: 'pending', received_at: null }],
@@ -706,7 +706,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
         };
         setupTrackingFetch(buildInTransitShipment({
             partner_id: PARTNER_ID,
-            pickup_location_id: null,
+            collection_location_id: null,
             delivery_type: 'to_address',
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date() },
             route_chain: { hops: [] },
@@ -718,10 +718,10 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
         expect(response.body.data.action).toBeUndefined();
     });
 
-    it('falls back to shipment_view for a pickup-location collection shape (in_transit + final-hop received_at set)', async () => {
+    it('falls back to shipment_view for a collection-location collection shape (in_transit + final-hop received_at set)', async () => {
         setDriverContext();
         setupTrackingFetch(buildInTransitShipment({
-            delivery_type: 'pickup_location',
+            delivery_type: 'collection_location',
             current_holder: { holder_type: 'account', account_id: ACCOUNT_A, acquired_at: new Date() },
             route_chain: {
                 hops: [
@@ -850,11 +850,11 @@ const PARTNER_ID_HANDOFF = '507f1f77bcf86cd799439750';
 
 function buildCrossAccountInTransitShipment(overrides = {}) {
     // Origin reclaim's predicate requires `delivery_type === 'to_address'`,
-    // so override the in_transit fixture which is wired for pickup_location.
+    // so override the in_transit fixture which is wired for collection_location.
     return {
         ...buildInTransitShipment(),
         delivery_type: 'to_address',
-        pickup_location_id: null,
+        collection_location_id: null,
         origin_account_id: ORIGIN_ACCOUNT,
         current_account_id: CARRIER_ACCOUNT,
         current_holder: {
@@ -964,7 +964,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — origin_last
 
     it('preserves transfer_to_location priority for current-holder in_transit driver (Slice 5 ranks below)', async () => {
         // Same-account in_transit, holder = scanning driver, shipment
-        // has a pickup_location_id. transfer_to_location wins.
+        // has a collection_location_id. transfer_to_location wins.
         setDriverContext({ accountId: ACCOUNT_A, userId: DRIVER_USER_ID });
         setupTrackingFetch(buildInTransitShipment());
 
@@ -1000,10 +1000,10 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — origin_last
         expect(response.body.data.action).toBeUndefined();
     });
 
-    it('falls back to shipment_view for pickup-location delivery type (rejected by Slice 5 predicate)', async () => {
+    it('falls back to shipment_view for collection-location delivery type (origin-last-mile-handoff predicate rejects it)', async () => {
         setDriverContext({ accountId: ORIGIN_ACCOUNT, userId: ORIGIN_DRIVER_USER_ID });
         setupTrackingFetch(buildCrossAccountInTransitShipment({
-            delivery_type: 'pickup_location',
+            delivery_type: 'collection_location',
         }));
 
         const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);

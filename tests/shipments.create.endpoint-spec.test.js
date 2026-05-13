@@ -96,7 +96,7 @@ function buildShipmentResponseFixture(overrides = {}) {
         to_city_id: '507f1f77bcf86cd799439021',
         delivery_type: 'to_address',
         handover_method: null,
-        pickup_location_id: null,
+        collection_location_id: null,
         package_type_id: '507f1f77bcf86cd799439022',
         package_count: 1,
         is_cod: false,
@@ -162,6 +162,20 @@ describe('POST /shipments — forbidden top-level routing inputs', () => {
         expect(firstErrorMessageKey(response.body)).toBe('validation.shipment_forbidden_field');
         expect(shipmentsService.createShipment).not.toHaveBeenCalled();
     });
+
+    it('rejects the retired top-level pickup_location_id field with shipment_forbidden_field', async () => {
+        // The recipient-collection field is `collection_location_id`. A
+        // stale client payload that still sends `pickup_location_id` must
+        // surface a hard reject rather than silently dropping the value.
+        const response = await request(app)
+            .post('/shipments')
+            .send(buildPayload({
+                pickup_location_id: '507f1f77bcf86cd799439301',
+            }));
+        expect(response.status).toBe(400);
+        expect(firstErrorMessageKey(response.body)).toBe('validation.shipment_forbidden_field');
+        expect(shipmentsService.createShipment).not.toHaveBeenCalled();
+    });
 });
 
 describe('POST /shipments — customer + private (routing optional)', () => {
@@ -174,6 +188,29 @@ describe('POST /shipments — customer + private (routing optional)', () => {
         expect(data.route_chain).toEqual({ hops: [] });
         // Top-level partner_id is retired from the response shape.
         expect(Object.prototype.hasOwnProperty.call(data, 'partner_id')).toBe(false);
+    });
+
+    it('accepts a private create that supplies collection_location_id and passes it through to the service', async () => {
+        const COLLECTION_LOCATION_ID = '507f1f77bcf86cd799439402';
+        setupCreateMock({
+            delivery_type: 'collection_location',
+            collection_location_id: COLLECTION_LOCATION_ID,
+        });
+        const response = await request(app).post('/shipments').send(buildPayload({
+            delivery_type: 'collection_location',
+            collection_location_id: COLLECTION_LOCATION_ID,
+        }));
+        expect(response.status).toBe(201);
+        expect(shipmentsService.createShipment).toHaveBeenCalledTimes(1);
+        const passedPayload = shipmentsService.createShipment.mock.calls[0][0];
+        expect(passedPayload.collection_location_id).toBe(COLLECTION_LOCATION_ID);
+        expect(passedPayload.delivery_type).toBe('collection_location');
+        // Old top-level field is not forwarded.
+        expect(Object.prototype.hasOwnProperty.call(passedPayload, 'pickup_location_id')).toBe(false);
+        const data = response.body.data;
+        expect(data.collection_location_id).toBe(COLLECTION_LOCATION_ID);
+        expect(data.delivery_type).toBe('collection_location');
+        expect(Object.prototype.hasOwnProperty.call(data, 'pickup_location_id')).toBe(false);
     });
 });
 

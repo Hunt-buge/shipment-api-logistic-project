@@ -4,7 +4,7 @@
 // See docs/architecture/own-network-terminal-actions-plan.md and the
 // Slice 2 prompt at docs/architecture/slice-2-own-network-collection-prompt.md.
 // This action is the normal in-network terminal step for a logistics
-// account closing its own pickup_location shipment after the parcel
+// account closing its own collection_location shipment after the parcel
 // reaches `ready_for_pickup` — it is NOT an alias / wrapper / reuse of
 // confirm_delivery / report_delivered / report_handover, and the
 // operator-only POST /shipments/:id/events surface is not widened.
@@ -37,7 +37,7 @@ const SHIPMENT_ID = '507f1f77bcf86cd799439030';
 const ACCOUNT_A = '507f1f77bcf86cd799439500';
 const ACCOUNT_OTHER = '507f1f77bcf86cd799439999';
 const ORIGIN_ACCOUNT = '507f1f77bcf86cd799439400';
-const PICKUP_LOCATION_ID = '507f1f77bcf86cd799439040';
+const COLLECTION_LOCATION_ID = '507f1f77bcf86cd799439040';
 const ADMIN_USER_ID = '507f1f77bcf86cd799439011';
 const DRIVER_USER_ID = '507f1f77bcf86cd799439055';
 
@@ -76,16 +76,16 @@ function driverContext(accountId, userId = DRIVER_USER_ID) {
     };
 }
 
-// Pickup_location own-network shipment in ready_for_pickup. By the time
+// Collection_location own-network shipment in ready_for_pickup. By the time
 // projection reaches this state, A is the controller and the (only) hop
-// has already been activated — see the projection's pickup_location
+// has already been activated — see the projection's collection_location
 // auto-transition rule. The current_holder for the V1 happy path is
 // the account holder.
 function buildOwnNetworkReadyForPickupShipment(overrides = {}) {
     return {
         _id: SHIPMENT_ID,
         current_status: 'ready_for_pickup',
-        delivery_type: 'pickup_location',
+        delivery_type: 'collection_location',
         origin_account_id: ORIGIN_ACCOUNT,
         current_account_id: ACCOUNT_A,
         current_holder: { holder_type: 'account', account_id: ACCOUNT_A, acquired_at: new Date('2026-05-05T01:00:00Z') },
@@ -95,13 +95,13 @@ function buildOwnNetworkReadyForPickupShipment(overrides = {}) {
             ],
         },
         partner_id: null,
-        pickup_location_id: PICKUP_LOCATION_ID,
+        collection_location_id: COLLECTION_LOCATION_ID,
         ...overrides,
     };
 }
 
 function buildOwnedActiveLocation() {
-    return { _id: PICKUP_LOCATION_ID, account_id: ACCOUNT_A, is_active: true };
+    return { _id: COLLECTION_LOCATION_ID, account_id: ACCOUNT_A, is_active: true };
 }
 
 beforeEach(() => {
@@ -112,7 +112,7 @@ beforeEach(() => {
 // Resolver — labels and eligibility shapes
 // =====================================================================
 describe('resolveShipmentNextAction — confirm_collection cascade', () => {
-    it('A admin sees Confirm Collection for own-network pickup_location ready_for_pickup', () => {
+    it('A admin sees Confirm Collection for own-network collection_location ready_for_pickup', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkReadyForPickupShipment(),
             ...adminContext(ACCOUNT_A),
@@ -166,7 +166,7 @@ describe('resolveShipmentNextAction — confirm_collection cascade', () => {
                 current_status: 'in_transit',
                 current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
                 route_chain: { hops: [] },
-                pickup_location_id: null,
+                collection_location_id: null,
                 delivery_type: 'to_address',
             }),
             ...adminContext(ACCOUNT_A),
@@ -178,7 +178,7 @@ describe('resolveShipmentNextAction — confirm_collection cascade', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkReadyForPickupShipment({
                 delivery_type: 'to_address',
-                pickup_location_id: null,
+                collection_location_id: null,
             }),
             ...adminContext(ACCOUNT_A),
         });
@@ -199,7 +199,7 @@ describe('resolveShipmentNextAction — confirm_collection cascade', () => {
                 current_status: 'out_for_delivery',
                 current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
                 route_chain: { hops: [] },
-                pickup_location_id: null,
+                collection_location_id: null,
             }),
             ...adminContext(ACCOUNT_A),
         });
@@ -207,7 +207,7 @@ describe('resolveShipmentNextAction — confirm_collection cascade', () => {
         expect(action?.key).toBe('report_delivered');
     });
 
-    it('does not surface confirm_delivery for pickup_location ready_for_pickup (branch-separation regression)', () => {
+    it('does not surface confirm_delivery for collection_location ready_for_pickup (branch-separation regression)', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkReadyForPickupShipment(),
             ...adminContext(ACCOUNT_A),
@@ -262,7 +262,7 @@ describe('performConfirmCollectionAction', () => {
     function setup(shipmentOverrides = {}, recordImpl) {
         const shipment = buildOwnNetworkReadyForPickupShipment(shipmentOverrides);
         shipmentsRepository.findById.mockResolvedValue(shipment);
-        // Default location lookup: the shipment's pickup location is
+        // Default location lookup: the shipment's collection location is
         // owned + active. Tests that flex location ownership override
         // this mock locally.
         locationsRepository.findById.mockResolvedValue(buildOwnedActiveLocation());
@@ -445,16 +445,16 @@ describe('performConfirmCollectionAction', () => {
         await expect(
             shipmentsService.performConfirmCollectionAction(
                 SHIPMENT_ID,
-                { location_id: PICKUP_LOCATION_ID },
+                { location_id: COLLECTION_LOCATION_ID },
                 adminContext(ACCOUNT_A)
             )
         ).rejects.toThrow('shipment_action_field_not_allowed');
     });
 
-    it('rejects when delivery_type is not pickup_location', async () => {
+    it('rejects when delivery_type is not collection_location', async () => {
         setup({
             delivery_type: 'to_address',
-            pickup_location_id: null,
+            collection_location_id: null,
         });
         await expect(
             shipmentsService.performConfirmCollectionAction(
@@ -524,10 +524,10 @@ describe('performConfirmCollectionAction', () => {
     });
 
     // Defense-in-depth: even when the predicate passes, the orchestrator
-    // re-validates pickup_location_id ownership server-side. Mirrors the
-    // create-time validateCreatePickupLocation pattern.
+    // re-validates collection_location_id ownership server-side. Mirrors the
+    // create-time validateCreateCollectionLocation pattern.
     describe('location ownership defense-in-depth', () => {
-        it('rejects when pickup_location_id resolves to a missing location', async () => {
+        it('rejects when collection_location_id resolves to a missing location', async () => {
             setup();
             locationsRepository.findById.mockResolvedValueOnce(null);
             await expect(
@@ -539,10 +539,10 @@ describe('performConfirmCollectionAction', () => {
             ).rejects.toThrow('shipment_confirm_collection_location_invalid');
         });
 
-        it('rejects when pickup_location is inactive', async () => {
+        it('rejects when collection_location is inactive', async () => {
             setup();
             locationsRepository.findById.mockResolvedValueOnce({
-                _id: PICKUP_LOCATION_ID,
+                _id: COLLECTION_LOCATION_ID,
                 account_id: ACCOUNT_A,
                 is_active: false,
             });
@@ -555,10 +555,10 @@ describe('performConfirmCollectionAction', () => {
             ).rejects.toThrow('shipment_confirm_collection_location_invalid');
         });
 
-        it('rejects when pickup_location belongs to a different account', async () => {
+        it('rejects when collection_location belongs to a different account', async () => {
             setup();
             locationsRepository.findById.mockResolvedValueOnce({
-                _id: PICKUP_LOCATION_ID,
+                _id: COLLECTION_LOCATION_ID,
                 account_id: ACCOUNT_OTHER,
                 is_active: true,
             });
@@ -571,8 +571,8 @@ describe('performConfirmCollectionAction', () => {
             ).rejects.toThrow('shipment_confirm_collection_location_invalid');
         });
 
-        it('skips the pickup_location_id check when the shipment carries no pickup_location_id', async () => {
-            const { recordSpy } = setup({ pickup_location_id: null });
+        it('skips the collection_location_id check when the shipment carries no collection_location_id', async () => {
+            const { recordSpy } = setup({ collection_location_id: null });
             await shipmentsService.performConfirmCollectionAction(
                 SHIPMENT_ID,
                 {},
@@ -585,7 +585,7 @@ describe('performConfirmCollectionAction', () => {
         it('rejects when current_holder is a location holder owned by a different account', async () => {
             const HOLDER_LOCATION_ID = '507f1f77bcf86cd799439041';
             setup({
-                pickup_location_id: null,
+                collection_location_id: null,
                 current_holder: { holder_type: 'location', location_id: HOLDER_LOCATION_ID, acquired_at: new Date() },
             });
             locationsRepository.findById.mockResolvedValueOnce({
@@ -605,7 +605,7 @@ describe('performConfirmCollectionAction', () => {
         it('accepts when current_holder is a location holder owned by the active account', async () => {
             const HOLDER_LOCATION_ID = '507f1f77bcf86cd799439041';
             const { recordSpy } = setup({
-                pickup_location_id: null,
+                collection_location_id: null,
                 current_holder: { holder_type: 'location', location_id: HOLDER_LOCATION_ID, acquired_at: new Date() },
             });
             locationsRepository.findById.mockResolvedValueOnce({

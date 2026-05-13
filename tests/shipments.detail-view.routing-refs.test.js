@@ -90,7 +90,7 @@ function buildShipment(overrides = {}) {
         to_city_id: '507f1f77bcf86cd799439021',
         from_city_name: 'Damascus',
         to_city_name: 'Aleppo',
-        delivery_type: 'pickup_location',
+        delivery_type: 'collection_location',
         handover_method: 'drop_off',
         is_cod: false,
         cod_amount: 0,
@@ -99,7 +99,7 @@ function buildShipment(overrides = {}) {
         origin_account_id: ACTIVE_ACCOUNT,
         current_account_id: ACTIVE_ACCOUNT,
         route_chain: { hops: [] },
-        pickup_location_id: null,
+        collection_location_id: null,
         last_event_at: new Date('2026-01-01T02:00:00Z'),
         current_holder: { holder_type: 'account', account_id: ACTIVE_ACCOUNT },
         ...overrides,
@@ -112,7 +112,7 @@ function setupViewById({ shipment = buildShipment(), routing_refs = null } = {})
         packages: [],
         holder_display_name: 'Damascus Warehouse',
         routing_refs: routing_refs ?? {
-            pickup_location: null,
+            collection_location: null,
             partner: null,
             route_chain_accounts: new Map(),
         },
@@ -136,12 +136,12 @@ beforeEach(() => {
 });
 
 describe('GET /shipments/:id/view — context.routing block', () => {
-    it('resolves routing.pickup_location while preserving raw pickup_location_id', async () => {
+    it('resolves routing.collection_location while preserving raw collection_location_id', async () => {
         setActiveAccountContext();
         setupViewById({
-            shipment: buildShipment({ pickup_location_id: PICKUP_LOCATION_ID }),
+            shipment: buildShipment({ collection_location_id: PICKUP_LOCATION_ID }),
             routing_refs: {
-                pickup_location: {
+                collection_location: {
                     id: PICKUP_LOCATION_ID,
                     name: 'Damascus Branch',
                     name_ar: 'فرع دمشق',
@@ -156,8 +156,8 @@ describe('GET /shipments/:id/view — context.routing block', () => {
 
         expect(response.status).toBe(200);
         const routing = response.body.data.context.routing;
-        expect(routing.pickup_location_id).toBe(PICKUP_LOCATION_ID);
-        expect(routing.pickup_location).toEqual({
+        expect(routing.collection_location_id).toBe(PICKUP_LOCATION_ID);
+        expect(routing.collection_location).toEqual({
             id: PICKUP_LOCATION_ID,
             name: 'Damascus Branch',
             name_ar: 'فرع دمشق',
@@ -176,7 +176,7 @@ describe('GET /shipments/:id/view — context.routing block', () => {
                 },
             }),
             routing_refs: {
-                pickup_location: null,
+                collection_location: null,
                 partner: { id: PARTNER_ID, name: 'Damascus Express' },
                 route_chain_accounts: new Map(),
             },
@@ -209,7 +209,7 @@ describe('GET /shipments/:id/view — context.routing block', () => {
                 },
             }),
             routing_refs: {
-                pickup_location: null,
+                collection_location: null,
                 partner: null,
                 route_chain_accounts: new Map([
                     [HOP_ACCOUNT_A, { id: HOP_ACCOUNT_A, name: 'Origin Logistics' }],
@@ -251,7 +251,7 @@ describe('GET /shipments/:id/view — context.routing block', () => {
                 },
             }),
             routing_refs: {
-                pickup_location: null,
+                collection_location: null,
                 partner: null,
                 route_chain_accounts: new Map([
                     [HOP_ACCOUNT_A, { id: HOP_ACCOUNT_A, name: 'Origin Logistics' }],
@@ -298,7 +298,7 @@ describe('GET /shipments/:id/view — context.routing block', () => {
                 },
             }),
             routing_refs: {
-                pickup_location: null,
+                collection_location: null,
                 partner: null,
                 route_chain_accounts: new Map([
                     [HOP_ACCOUNT_A, { id: HOP_ACCOUNT_A, name: 'Origin Logistics' }],
@@ -339,7 +339,7 @@ describe('GET /shipments/:id/view — context.routing block', () => {
         setActiveAccountContext();
         setupViewById({
             shipment: buildShipment({
-                pickup_location_id: PICKUP_LOCATION_ID,
+                collection_location_id: PICKUP_LOCATION_ID,
                 route_chain: {
                     hops: [
                         { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' },
@@ -348,7 +348,7 @@ describe('GET /shipments/:id/view — context.routing block', () => {
                 },
             }),
             routing_refs: {
-                pickup_location: null,
+                collection_location: null,
                 partner: null,
                 route_chain_accounts: new Map([[HOP_ACCOUNT_A, null]]),
             },
@@ -358,8 +358,8 @@ describe('GET /shipments/:id/view — context.routing block', () => {
 
         expect(response.status).toBe(200);
         const routing = response.body.data.context.routing;
-        expect(routing.pickup_location_id).toBe(PICKUP_LOCATION_ID);
-        expect(routing.pickup_location).toBeNull();
+        expect(routing.collection_location_id).toBe(PICKUP_LOCATION_ID);
+        expect(routing.collection_location).toBeNull();
         // Top-level partner_id is retired; partner_id stays on the typed hop.
         expect(Object.prototype.hasOwnProperty.call(routing, 'partner_id')).toBe(false);
         expect(routing.partner).toBeNull();
@@ -386,8 +386,8 @@ describe('GET /shipments/:id/view — context.routing block', () => {
         expect(response.status).toBe(200);
         const routing = response.body.data.context.routing;
         expect(routing).toEqual({
-            pickup_location_id: null,
-            pickup_location: null,
+            collection_location_id: null,
+            collection_location: null,
             partner: null,
             route_chain: { hops: [] },
         });
@@ -398,7 +398,7 @@ describe('GET /shipments/:id/view — context.routing block', () => {
         setActiveAccountContext();
         setupViewById({
             shipment: buildShipment({
-                pickup_location_id: PICKUP_LOCATION_ID,
+                collection_location_id: PICKUP_LOCATION_ID,
                 route_chain: {
                     hops: [
                         { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' },
@@ -407,7 +407,7 @@ describe('GET /shipments/:id/view — context.routing block', () => {
                 },
             }),
             routing_refs: {
-                pickup_location: { id: PICKUP_LOCATION_ID, name: 'Branch', name_ar: null, destination_id: null },
+                collection_location: { id: PICKUP_LOCATION_ID, name: 'Branch', name_ar: null, destination_id: null },
                 partner: { id: PARTNER_ID, name: 'Local Partner' },
                 route_chain_accounts: new Map([[HOP_ACCOUNT_A, { id: HOP_ACCOUNT_A, name: 'Logistics' }]]),
             },
@@ -433,10 +433,10 @@ describe('GET /shipments/:id/view — visibility', () => {
                 current_account_id: '507f1f77bcf86cd799439999',
                 route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
                 partner_id: PARTNER_ID,
-                pickup_location_id: PICKUP_LOCATION_ID,
+                collection_location_id: PICKUP_LOCATION_ID,
             }),
             routing_refs: {
-                pickup_location: { id: PICKUP_LOCATION_ID, name: 'Branch', name_ar: null, destination_id: null },
+                collection_location: { id: PICKUP_LOCATION_ID, name: 'Branch', name_ar: null, destination_id: null },
                 partner: { id: PARTNER_ID, name: 'Local Partner' },
                 route_chain_accounts: new Map([[HOP_ACCOUNT_A, { id: HOP_ACCOUNT_A, name: 'Logistics' }]]),
             },
@@ -484,7 +484,7 @@ describe('regression — list and create surfaces stay lean', () => {
                         { index: 1, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
                     ],
                 },
-                pickup_location_id: PICKUP_LOCATION_ID,
+                collection_location_id: PICKUP_LOCATION_ID,
                 current_holder: { holder_type: 'account', account_id: ACTIVE_ACCOUNT },
                 created_at: new Date().toISOString(),
             }],
@@ -497,13 +497,13 @@ describe('regression — list and create surfaces stay lean', () => {
         expect(response.status).toBe(200);
         const row = response.body.data[0];
         expect(row.routing).toBeUndefined();
-        expect(row.pickup_location).toBeUndefined();
+        expect(row.collection_location).toBeUndefined();
         expect(row.routing_partner).toBeUndefined();
         expect(row.pickup_party).toBeUndefined();
         // Top-level partner_id is retired from the list response.
         expect(Object.prototype.hasOwnProperty.call(row, 'partner_id')).toBe(false);
         // Recipient-collection field stays.
-        expect(row.pickup_location_id).toBe(PICKUP_LOCATION_ID);
+        expect(row.collection_location_id).toBe(PICKUP_LOCATION_ID);
         // Typed partner hop carries the partner_id inside route_chain.
         expect(row.route_chain.hops).toEqual([
             { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' },
@@ -520,9 +520,9 @@ describe('regression — list and create surfaces stay lean', () => {
                 recipient: { name: 'R', phone: '+963900333444' },
                 from_city_id: '507f1f77bcf86cd799439020',
                 to_city_id: '507f1f77bcf86cd799439021',
-                delivery_type: 'pickup_location',
+                delivery_type: 'collection_location',
                 handover_method: 'drop_off',
-                pickup_location_id: PICKUP_LOCATION_ID,
+                collection_location_id: PICKUP_LOCATION_ID,
                 package_type_id: '507f1f77bcf86cd799439022',
                 package_count: 1,
                 is_cod: false,
@@ -555,13 +555,13 @@ describe('regression — list and create surfaces stay lean', () => {
         expect(res.statusCode).toBe(201);
         const data = res.body.data;
         expect(data.routing).toBeUndefined();
-        expect(data.pickup_location).toBeUndefined();
+        expect(data.collection_location).toBeUndefined();
         expect(data.routing_partner).toBeUndefined();
         expect(data.pickup_party).toBeUndefined();
         // Top-level partner_id is retired from the create response.
         expect(Object.prototype.hasOwnProperty.call(data, 'partner_id')).toBe(false);
         // Recipient-collection field stays on the create response.
-        expect(data.pickup_location_id).toBe(PICKUP_LOCATION_ID);
+        expect(data.collection_location_id).toBe(PICKUP_LOCATION_ID);
         // Typed partner hop carries the partner_id inside route_chain.
         expect(data.route_chain.hops).toEqual([
             { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' },
@@ -575,7 +575,7 @@ describe('regression — tracking and next_action surface contracts', () => {
         setActiveAccountContext();
         setupByTrackingId({
             shipment: buildShipment({
-                pickup_location_id: PICKUP_LOCATION_ID,
+                collection_location_id: PICKUP_LOCATION_ID,
                 partner_id: PARTNER_ID,
                 route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
             }),

@@ -83,15 +83,15 @@ function driverContext(accountId, userId = DRIVER_USER_ID, controllingAccountId 
 // Own-network in_transit shipment with the parcel currently held by a
 // driver (the typical post-pickup state). The shipment carries a typed
 // `location` hop as the route's next pending step — that hop is the
-// plan the action executes. `pickup_location_id` is set to the same
+// plan the action executes. `collection_location_id` is set to the same
 // location id so the recipient-collection branch of projection also
-// fires on transfer (the `delivery_type === 'pickup_location'` shape).
+// fires on transfer (the `delivery_type === 'collection_location'` shape).
 function buildOwnNetworkInTransitShipment(overrides = {}) {
     return {
         _id: SHIPMENT_ID,
         current_status: 'in_transit',
-        delivery_type: 'pickup_location',
-        pickup_location_id: LOCATION_ID,
+        delivery_type: 'collection_location',
+        collection_location_id: LOCATION_ID,
         origin_account_id: ACCOUNT_A,
         current_account_id: ACCOUNT_A,
         current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date('2026-05-06T01:00:00Z') },
@@ -162,7 +162,7 @@ describe('resolveShipmentNextAction — transfer_to_location cascade', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkInTransitShipment({
                 delivery_type: 'to_address',
-                pickup_location_id: null,
+                collection_location_id: null,
                 route_chain: { hops: [] },
             }),
             ...adminContext(ACCOUNT_A),
@@ -216,7 +216,7 @@ describe('resolveShipmentNextAction — transfer_to_location cascade', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkInTransitShipment({
                 partner_id: null,
-                pickup_location_id: null,
+                collection_location_id: null,
                 delivery_type: 'to_address',
                 route_chain: {
                     hops: [
@@ -309,16 +309,16 @@ describe('performTransferToLocationAction', () => {
                 // Capture the override on the shape used by tests; it
                 // determines the recorded confirmation_state.
                 const recordedConfirmation = opts.confirmationStateOverride || 'reported';
-                // Mirror the projection rule for pickup-location
+                // Mirror the projection rule for collection-location
                 // transfer-to-location: when the to_holder is the
-                // shipment's predetermined pickup_location, status moves
+                // shipment's predetermined collection_location, status moves
                 // to ready_for_pickup. Otherwise keep in_transit.
                 const isPickupLocationCloseOut =
-                    shipment.delivery_type === 'pickup_location'
+                    shipment.delivery_type === 'collection_location'
                     && payload?.to_holder?.holder_type === 'location'
                     && payload?.to_holder?.location_id
-                    && shipment.pickup_location_id
-                    && String(payload.to_holder.location_id) === String(shipment.pickup_location_id);
+                    && shipment.collection_location_id
+                    && String(payload.to_holder.location_id) === String(shipment.collection_location_id);
                 return {
                     event: { _id: 'evt_tl', event_type: 'transferred', confirmation_state: recordedConfirmation },
                     projection: {
@@ -429,7 +429,7 @@ describe('performTransferToLocationAction', () => {
             // confirmation stays at 'reported'.
             const { recordSpy } = setup(
                 {
-                    pickup_location_id: OTHER_LOCATION_ID,
+                    collection_location_id: OTHER_LOCATION_ID,
                     route_chain: {
                         hops: [
                             { index: 0, type: 'location', account_id: ACCOUNT_A, location_id: OTHER_LOCATION_ID, status: 'pending' },
@@ -489,7 +489,7 @@ describe('performTransferToLocationAction', () => {
         it('operations with default_location_id pointing at a DIFFERENT location than the shipment plan records reported', async () => {
             const { recordSpy } = setup(
                 {
-                    pickup_location_id: OTHER_LOCATION_ID,
+                    collection_location_id: OTHER_LOCATION_ID,
                     route_chain: {
                         hops: [
                             { index: 0, type: 'location', account_id: ACCOUNT_A, location_id: OTHER_LOCATION_ID, status: 'pending' },
@@ -509,9 +509,9 @@ describe('performTransferToLocationAction', () => {
         });
     });
 
-    it('projection moves to ready_for_pickup for a pickup_location shipment transferred to its predetermined pickup_location_id', async () => {
-        // Default fixture is delivery_type='pickup_location' with
-        // pickup_location_id === LOCATION_ID. transfer_to_location
+    it('projection moves to ready_for_pickup for a collection_location shipment transferred to its predetermined collection_location_id', async () => {
+        // Default fixture is delivery_type='collection_location' with
+        // collection_location_id === LOCATION_ID. transfer_to_location
         // executes that plan, so the projection close-out fires.
         setup();
         const result = await shipmentsService.performTransferToLocationAction(
@@ -777,13 +777,13 @@ describe('performTransferToLocationAction', () => {
     });
 
     describe('predetermined target derivation', () => {
-        it('derives to_holder.location_id from the typed location hop on route_chain (not from pickup_location_id or any client input)', async () => {
+        it('derives to_holder.location_id from the typed location hop on route_chain (not from collection_location_id or any client input)', async () => {
             // The route_chain's typed location hop names the route's
             // next location target. The recipient-collection
-            // pickup_location_id is intentionally a DIFFERENT id here
+            // collection_location_id is intentionally a DIFFERENT id here
             // so the test proves derivation is route-plan driven.
             const { recordSpy } = setup({
-                pickup_location_id: LOCATION_ID,
+                collection_location_id: LOCATION_ID,
                 route_chain: {
                     hops: [
                         { index: 0, type: 'location', account_id: ACCOUNT_A, location_id: OTHER_LOCATION_ID, status: 'pending' },
@@ -808,7 +808,7 @@ describe('performTransferToLocationAction', () => {
 
         it('rejects with not_eligible when route_chain has no pending location hop', async () => {
             setup({
-                pickup_location_id: null,
+                collection_location_id: null,
                 delivery_type: 'to_address',
                 route_chain: { hops: [] },
             });
@@ -922,7 +922,7 @@ describe('performTransferToLocationAction', () => {
 
 // Direct coverage for the two exclusion guards in
 // `isTransferToLocationEligible`: post-partner-handoff (current_holder
-// is a partner holder) and pickup-location collection state. Both
+// is a partner holder) and collection-location collection state. Both
 // resolver and orchestrator must reject these shapes — the resolver
 // returns null, the orchestrator throws shipment_transfer_to_location_not_eligible.
 describe('exclusion guards', () => {
@@ -961,15 +961,15 @@ describe('exclusion guards', () => {
         });
     });
 
-    describe('pickup-location collection state (isPickupLocationCollectionState true)', () => {
-        // Final-hop active received_at set on a pickup_location shipment
+    describe('collection-location collection state (isCollectionLocationState true)', () => {
+        // Final-hop active received_at set on a collection_location shipment
         // — the canonical collection shape from the route-chain helper.
         // Status may still read in_transit (stale pre-projection) or
         // ready_for_pickup (post-projection); the predicate guards
         // against both.
         function buildPickupLocationCollectionShipment(overrides = {}) {
             return buildOwnNetworkInTransitShipment({
-                delivery_type: 'pickup_location',
+                delivery_type: 'collection_location',
                 current_status: 'in_transit',
                 current_holder: { holder_type: 'account', account_id: ACCOUNT_A, acquired_at: new Date() },
                 route_chain: {
@@ -977,7 +977,7 @@ describe('exclusion guards', () => {
                         { index: 0, type: 'account', account_id: ACCOUNT_A, status: 'active', received_at: new Date('2026-05-06T01:00:00Z') },
                     ],
                 },
-                pickup_location_id: LOCATION_ID,
+                collection_location_id: LOCATION_ID,
                 ...overrides,
             });
         }

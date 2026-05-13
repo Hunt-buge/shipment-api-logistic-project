@@ -23,7 +23,7 @@ function isMongoIdString(value) {
 // confirmation_method, override_reason, to_holder_type, proof_ref) were
 // removed in v3 Phase 1; v3 event commands will introduce their own payload
 // validators in a later phase.
-const DELIVERY_TYPES = ['pickup_location', 'to_address'];
+const DELIVERY_TYPES = ['collection_location', 'to_address'];
 const HANDOVER_METHODS = ['request_pickup', 'drop_off'];
 const FULFILLMENT_TYPES = ['network', 'private'];
 const ASSIGNMENT_TYPES = ['pickup', 'linehaul', 'delivery', 'return'];
@@ -57,6 +57,11 @@ const FORBIDDEN_CREATE_FIELDS = [
     // client supply of `route_chain` or top-level `partner_id` is rejected.
     'route_chain',
     'partner_id',
+    // Recipient collection target is `collection_location_id`. The old
+    // top-level field name is retired and explicitly rejected so a
+    // stale client payload surfaces as `shipment_forbidden_field`
+    // rather than being silently routed past the new validator.
+    'pickup_location_id',
 ];
 const LEGACY_CREATE_FIELDS = ['logistics_account_id', 'branch_location_id', 'status'];
 const ASSIGNMENT_FIELDS = ['driver_user_id', 'assignment_type'];
@@ -244,13 +249,10 @@ const createShipmentValidation = [
             return true;
         }),
 
-    // pickup_location_id is a concrete optional location/branch reference.
-    // The route layer only checks shape — no longer required just because
-    // delivery_type === 'pickup_location'. Real-account location rules
-    // (zero/one/multiple locations in destination city) live in the
-    // service layer. Local/off-platform partner pickup is allowed with
-    // pickup_location_id = null.
-    body('pickup_location_id')
+    // collection_location_id is a concrete optional location reference
+    // for recipient collection. The route layer only checks shape —
+    // ownership and city-match rules live in the service layer.
+    body('collection_location_id')
         .optional({ nullable: true })
         .isMongoId()
         .withMessage(messageKeys.validation.locationIdInvalid),

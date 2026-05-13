@@ -12,7 +12,7 @@ const {
     ROUTE_HOP_TYPE_PARTNER,
 } = require('../service_routes/service_routes.constants');
 
-const DELIVERY_TYPES = ['pickup_location', 'to_address'];
+const DELIVERY_TYPES = ['collection_location', 'to_address'];
 const HANDOVER_METHODS = ['request_pickup', 'drop_off'];
 const FULFILLMENT_TYPES = ['network', 'private'];
 const ASSIGNMENT_TYPES = ['pickup', 'linehaul', 'delivery', 'return'];
@@ -360,7 +360,7 @@ const shipmentsSchema = new mongoose.Schema(
             enum: [...HANDOVER_METHODS, null],
             default: null,
         },
-        pickup_location_id: {
+        collection_location_id: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'locations',
             default: null,

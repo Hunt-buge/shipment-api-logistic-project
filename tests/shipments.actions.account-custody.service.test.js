@@ -853,7 +853,7 @@ describe('isReceiveFromAccountEligible — explicit status allow-set', () => {
     // Future-status guard: returning / delivery_failed / awaiting_pickup
     // must NOT pass receive eligibility — the V1 Path A allow-set is
     // explicit ({ in_transit, delivered, ready_for_pickup }; the last
-    // covers the pickup_location post-A-reported-handover state where
+    // covers the collection_location post-A-reported-handover state where
     // B still needs Confirm Receipt). It was deliberately narrowed away
     // from a "not created/returned/cancelled" disallow-list.
     it.each(['returning', 'delivery_failed', 'awaiting_pickup'])(
@@ -867,12 +867,12 @@ describe('isReceiveFromAccountEligible — explicit status allow-set', () => {
         }
     );
 
-    // ready_for_pickup is now a Path A status (pickup_location post-A-
+    // ready_for_pickup is now a Path A status (collection_location post-A-
     // reported-handover state). B's active hop with received_at: null
     // remains the receive shape; B's Confirm Receipt is still required
     // to record accepted custody even though status has already
     // advanced.
-    it('ready_for_pickup status DOES pass Path A receive eligibility (pickup_location B post-A-reported-handover)', () => {
+    it('ready_for_pickup status DOES pass Path A receive eligibility (collection_location B post-A-reported-handover)', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: shipmentReadyForReceive('ready_for_pickup'),
             ...adminContext(HOP_A),
@@ -1352,8 +1352,8 @@ describe('performReceiveFromAccountAction — from_holder defensive override', (
 });
 
 // =====================================================================
-// V1 pickup_location final-handover cascade. After A reports a transfer
-// toward the final pickup_location account B, projection auto-advances
+// V1 collection_location final-handover cascade. After A reports a transfer
+// toward the final collection_location account B, projection auto-advances
 // status to ready_for_pickup. The cascade must:
 //   - preserve A's report_delivered no-reliance escape hatch (A can
 //     report final delivery / recipient collection even if B has not
@@ -1364,13 +1364,13 @@ describe('performReceiveFromAccountAction — from_holder defensive override', (
 //     still pending, report_handover when downstream pending hop
 //     exists)
 // =====================================================================
-describe('resolveShipmentNextAction — pickup_location final-handover cascade', () => {
+describe('resolveShipmentNextAction — collection_location final-handover cascade', () => {
     function buildPickupLocationFinalHandoverShipment(overrides = {}) {
         // Post-A-reported-handover state: projection has advanced status
         // to ready_for_pickup. B (HOP_A in this fixture) is the final
         // account hop, active, received_at: null.
         return buildShipment({
-            delivery_type: 'pickup_location',
+            delivery_type: 'collection_location',
             current_status: 'ready_for_pickup',
             current_account_id: HOP_A,
             current_holder: { holder_type: 'account', account_id: HOP_A },
@@ -1389,7 +1389,7 @@ describe('resolveShipmentNextAction — pickup_location final-handover cascade',
         expect(action?.key).toBe('report_delivered');
     });
 
-    it('final pickup_location account B admin still sees receive_from_account (Confirm Receipt) under Path A — receipt confirmation remains required', () => {
+    it('final collection_location account B admin still sees receive_from_account (Confirm Receipt) under Path A — receipt confirmation remains required', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildPickupLocationFinalHandoverShipment(),
             ...adminContext(HOP_A),
@@ -1400,9 +1400,9 @@ describe('resolveShipmentNextAction — pickup_location final-handover cascade',
         }));
     });
 
-    it('final pickup_location account B can also accept via Path B (no prior reported transfer) using receive_from_account', () => {
+    it('final collection_location account B can also accept via Path B (no prior reported transfer) using receive_from_account', () => {
         const shipment = buildShipment({
-            delivery_type: 'pickup_location',
+            delivery_type: 'collection_location',
             current_status: 'in_transit',
             current_account_id: ORIGIN_CUSTOMER,
             current_holder: { holder_type: 'account', account_id: ORIGIN_CUSTOMER },
@@ -1419,7 +1419,7 @@ describe('resolveShipmentNextAction — pickup_location final-handover cascade',
 
     it('A admin with pending B downstream still sees transfer_to_account (cascade unchanged — premature report_delivered blocked by "no pending hop" clause)', () => {
         const shipment = buildShipment({
-            delivery_type: 'pickup_location',
+            delivery_type: 'collection_location',
             current_status: 'in_transit',
             current_account_id: ORIGIN_CUSTOMER,
             current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439055' },
@@ -1435,10 +1435,10 @@ describe('resolveShipmentNextAction — pickup_location final-handover cascade',
         expect(action?.key).not.toBe('report_delivered');
     });
 
-    it('non-final pickup_location multi-hop state (downstream pending hop exists) routes to report_handover, not report_delivered', () => {
+    it('non-final collection_location multi-hop state (downstream pending hop exists) routes to report_handover, not report_delivered', () => {
         const HOP_C = '507f1f77bcf86cd799439901';
         const shipment = buildShipment({
-            delivery_type: 'pickup_location',
+            delivery_type: 'collection_location',
             current_status: 'in_transit',
             current_account_id: HOP_A,
             current_holder: { holder_type: 'account', account_id: HOP_A },
@@ -1457,7 +1457,7 @@ describe('resolveShipmentNextAction — pickup_location final-handover cascade',
         expect(action?.key).not.toBe('report_delivered');
     });
 
-    it('dispatch_to_driver remains BLOCKED for pickup_location ready_for_pickup state (collection flow, not last-mile delivery)', () => {
+    it('dispatch_to_driver remains BLOCKED for collection_location ready_for_pickup state (collection flow, not last-mile delivery)', () => {
         // Active driver-role context for HOP_A; without the dispatch
         // guard, an admin/driver on HOP_A could otherwise reach the
         // dispatch surface.
@@ -1468,7 +1468,7 @@ describe('resolveShipmentNextAction — pickup_location final-handover cascade',
         expect(action?.key).not.toBe('dispatch_to_driver');
     });
 
-    it('unrelated account does NOT see report_delivered for pickup_location ready_for_pickup state', () => {
+    it('unrelated account does NOT see report_delivered for collection_location ready_for_pickup state', () => {
         const UNRELATED = '507f1f77bcf86cd799439abc';
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildPickupLocationFinalHandoverShipment(),
@@ -1479,14 +1479,14 @@ describe('resolveShipmentNextAction — pickup_location final-handover cascade',
     });
 });
 
-// V1 corrected pickup_location contract — after A's reported handover,
+// V1 corrected collection_location contract — after A's reported handover,
 // projection moves status to ready_for_pickup. The cascade must still
 // surface receive_from_account for B (custody confirmation is still
 // required), and the orchestrator must accept the receive submit.
-describe('pickup_location B receives under status = ready_for_pickup', () => {
+describe('collection_location B receives under status = ready_for_pickup', () => {
     function buildPostReportedHandoverShipment(overrides = {}) {
         return buildShipment({
-            delivery_type: 'pickup_location',
+            delivery_type: 'collection_location',
             current_status: 'ready_for_pickup', // already advanced by A's reported handover
             current_account_id: HOP_A,
             current_holder: { holder_type: 'account', account_id: HOP_A, acquired_at: new Date('2026-05-04T01:00:00Z') },
@@ -1524,7 +1524,7 @@ describe('pickup_location B receives under status = ready_for_pickup', () => {
                 return {
                     event: { _id: 'evt_b', event_type: 'transferred', confirmation_state: 'confirmed' },
                     projection: {
-                        // Projection re-runs the pickup_location final-hop
+                        // Projection re-runs the collection_location final-hop
                         // rule and preserves ready_for_pickup (the rule
                         // fires regardless of confirmation_state).
                         current_status: 'ready_for_pickup',

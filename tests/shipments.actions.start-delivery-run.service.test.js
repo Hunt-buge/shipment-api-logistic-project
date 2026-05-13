@@ -96,7 +96,7 @@ function buildEligibleShipment(overrides = {}) {
         current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
         route_chain: { hops: [] },
         partner_id: null,
-        pickup_location_id: null,
+        collection_location_id: null,
         ...overrides,
     };
 }
@@ -183,8 +183,8 @@ describe('isStartDeliveryRunShipmentEligible', () => {
         expect(predicate(shipment, ACCOUNT_A, DRIVER_USER_ID)).toBe(REASONS.NOT_HELD_BY_ACTOR);
     });
 
-    it('skips when delivery_type is pickup_location', () => {
-        const shipment = buildEligibleShipment({ delivery_type: 'pickup_location' });
+    it('skips when delivery_type is collection_location', () => {
+        const shipment = buildEligibleShipment({ delivery_type: 'collection_location' });
         expect(predicate(shipment, ACCOUNT_A, DRIVER_USER_ID)).toBe(REASONS.NOT_TO_ADDRESS);
     });
 
@@ -206,8 +206,8 @@ describe('isStartDeliveryRunShipmentEligible', () => {
         expect(predicate(shipment, ACCOUNT_A, DRIVER_USER_ID)).toBe(REASONS.PENDING_PARTNER_HANDOFF);
     });
 
-    it('skips when pickup_location_id is set (planned location dropoff)', () => {
-        const shipment = buildEligibleShipment({ pickup_location_id: PICKUP_LOCATION_ID });
+    it('skips when collection_location_id is set (planned location dropoff)', () => {
+        const shipment = buildEligibleShipment({ collection_location_id: PICKUP_LOCATION_ID });
         expect(predicate(shipment, ACCOUNT_A, DRIVER_USER_ID)).toBe(REASONS.PENDING_LOCATION_DROPOFF);
     });
 });
@@ -328,22 +328,22 @@ describe('performStartDeliveryRunAction', () => {
         });
         const locationDropoff = buildEligibleShipment({
             _id: '507f1f77bcf86cd799439113',
-            pickup_location_id: PICKUP_LOCATION_ID,
+            collection_location_id: PICKUP_LOCATION_ID,
         });
         const pendingHop = buildEligibleShipment({
             _id: '507f1f77bcf86cd799439114',
             route_chain: { hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null }] },
         });
-        const pickupLocation = buildEligibleShipment({
+        const collectionLocation = buildEligibleShipment({
             _id: '507f1f77bcf86cd799439115',
-            delivery_type: 'pickup_location',
+            delivery_type: 'collection_location',
         });
         shipmentsRepository.listShipmentsHeldByDriver.mockResolvedValue([
             eligible,
             partnerShape,
             locationDropoff,
             pendingHop,
-            pickupLocation,
+            collectionLocation,
         ]);
         const recordSpy = setupRecordSpy();
 

@@ -111,9 +111,9 @@ beforeEach(() => {
 // Resolver — labels and eligibility shapes
 // =====================================================================
 describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
-    it('B admin in in_transit own-network shape sees dispatch_to_driver when shipment has no predetermined pickup_location_id', () => {
+    it('B admin in in_transit own-network shape sees dispatch_to_driver when shipment has no predetermined collection_location_id', () => {
         // transfer_to_location only surfaces when the shipment carries a
-        // predetermined target location (`pickup_location_id`). Without
+        // predetermined target location (`collection_location_id`). Without
         // one, the cascade falls through to last-mile dispatch.
         const shipment = {
             _id: SHIPMENT_ID,
@@ -193,7 +193,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         expect(action).toBeNull();
     });
 
-    it('B operations under the same eligibility (no pickup_location_id) also falls through to dispatch_to_driver', () => {
+    it('B operations under the same eligibility (no collection_location_id) also falls through to dispatch_to_driver', () => {
         const shipment = {
             _id: SHIPMENT_ID,
             current_status: 'in_transit',
@@ -215,7 +215,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         expect(action?.key).not.toBe('transfer_to_location');
     });
 
-    it('B driver sees Pick Up For Delivery for to_address shipment with no pickup_location_id', () => {
+    it('B driver sees Pick Up For Delivery for to_address shipment with no collection_location_id', () => {
         // Slice 1 corrected: drivers see a pickup-for-route descriptor
         // labelled `Pick Up For Delivery` for the final-mile to_address
         // shape. The legacy `Start Delivery` label must NOT appear.
@@ -232,7 +232,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             },
             partner_id: null,
             delivery_type: 'to_address',
-            pickup_location_id: null,
+            collection_location_id: null,
         };
         const action = shipmentsService.resolveShipmentNextAction({
             shipment,
@@ -250,7 +250,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         expect(action.label).not.toBe('Start Delivery');
     });
 
-    it('B driver sees Pick Up For Dropoff when shipment has a pickup_location_id (planned location dropoff)', () => {
+    it('B driver sees Pick Up For Dropoff when shipment has a collection_location_id (planned location dropoff)', () => {
         // Driver-side cascade does NOT shadow with transfer_to_location
         // (which requires the driver to already be the current_holder).
         // The dispatch driver branch surfaces with the dropoff label so
@@ -269,7 +269,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             },
             partner_id: null,
             delivery_type: 'to_address',
-            pickup_location_id: PICKUP_LOCATION_ID,
+            collection_location_id: PICKUP_LOCATION_ID,
         };
         const action = shipmentsService.resolveShipmentNextAction({
             shipment,
@@ -286,9 +286,9 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         });
     });
 
-    it('B driver sees Pick Up For Dropoff when delivery_type is pickup_location (no route_chain hops — pickup-location collection guard does not fire)', () => {
-        // pickup_location delivery_type is the carry-to-pickup-location
-        // shape. The pickup-location collection guard only fires when
+    it('B driver sees Pick Up For Dropoff when delivery_type is collection_location (no route_chain hops — collection-location collection guard does not fire)', () => {
+        // collection_location delivery_type is the carry-to-collection-location
+        // shape. The collection-location collection guard only fires when
         // route_chain hops exist AND the account is the final receiver;
         // a customer-style no-hops shipment dispatches normally and the
         // driver sees the Pick Up For Dropoff descriptor.
@@ -300,8 +300,8 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
             route_chain: { hops: [] },
             partner_id: null,
-            delivery_type: 'pickup_location',
-            pickup_location_id: null,
+            delivery_type: 'collection_location',
+            collection_location_id: null,
         };
         const action = shipmentsService.resolveShipmentNextAction({
             shipment,
@@ -435,7 +435,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             },
             partner_id: null,
             delivery_type: 'to_address',
-            pickup_location_id: null,
+            collection_location_id: null,
         };
         const action = shipmentsService.resolveShipmentNextAction({
             shipment,
@@ -495,7 +495,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             },
             partner_id: null,
             delivery_type: 'to_address',
-            pickup_location_id: null,
+            collection_location_id: null,
         };
         const action = shipmentsService.resolveShipmentNextAction({
             shipment,
@@ -988,7 +988,7 @@ describe('performDispatchToDriverAction — active-run dispatch fanout', () => {
             current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
             route_chain: { hops: [] },
             partner_id: null,
-            pickup_location_id: null,
+            collection_location_id: null,
             ...overrides,
         };
     }
@@ -1005,7 +1005,7 @@ describe('performDispatchToDriverAction — active-run dispatch fanout', () => {
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
             route_chain: { hops: [] },
             partner_id: null,
-            pickup_location_id: null,
+            collection_location_id: null,
             ...overrides,
         };
     }
@@ -1171,19 +1171,19 @@ describe('performDispatchToDriverAction — active-run dispatch fanout', () => {
         expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
     });
 
-    it('driver self-pickup with a live run skips the fanout when the post-dispatch shape is NOT eligible (e.g. pickup_location dropoff)', async () => {
-        // `delivery_type === 'pickup_location'` makes the shipment
+    it('driver self-pickup with a live run skips the fanout when the post-dispatch shape is NOT eligible (e.g. collection_location dropoff)', async () => {
+        // `delivery_type === 'collection_location'` makes the shipment
         // ineligible for `isStartDeliveryRunShipmentEligible` (last-
         // mile run is to_address only). Fanout must be skipped.
         const PICKUP_LOCATION_ID = '507f1f77bcf86cd799439901';
         shipmentsRepository.findById
             .mockResolvedValueOnce(buildPreDispatchShipment({
-                delivery_type: 'pickup_location',
-                pickup_location_id: PICKUP_LOCATION_ID,
+                delivery_type: 'collection_location',
+                collection_location_id: PICKUP_LOCATION_ID,
             }))
             .mockResolvedValueOnce(buildPostDispatchShipment({
-                delivery_type: 'pickup_location',
-                pickup_location_id: PICKUP_LOCATION_ID,
+                delivery_type: 'collection_location',
+                collection_location_id: PICKUP_LOCATION_ID,
             }));
         deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveRun());
 
@@ -1225,13 +1225,13 @@ describe('performDispatchToDriverAction — active-run dispatch fanout', () => {
     });
 });
 
-// V1 pickup_location auto-collection — dispatch_to_driver is for last-
+// V1 collection_location auto-collection — dispatch_to_driver is for last-
 // mile delivery to an address, NOT for recipient pickup collection. The
 // shipment auto-transitions to ready_for_pickup on final-hop receipt
 // (see projection rule). The dispatch resolver/orchestrator must
 // therefore NOT surface for the collection shape, and must block
 // defensively even if a stale current_status still reads in_transit.
-describe('dispatch_to_driver — pickup_location collection state', () => {
+describe('dispatch_to_driver — collection_location collection state', () => {
     function buildBFinalReceivedShipment(overrides = {}) {
         return {
             _id: SHIPMENT_ID,
@@ -1245,12 +1245,12 @@ describe('dispatch_to_driver — pickup_location collection state', () => {
                 ],
             },
             partner_id: null,
-            delivery_type: 'pickup_location',
+            delivery_type: 'collection_location',
             ...overrides,
         };
     }
 
-    it('admin does NOT see dispatch_to_driver for the pickup_location final-hop received shape (returns null next_action)', () => {
+    it('admin does NOT see dispatch_to_driver for the collection_location final-hop received shape (returns null next_action)', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildBFinalReceivedShipment(),
             ...adminContext(ACCOUNT_B),
@@ -1258,7 +1258,7 @@ describe('dispatch_to_driver — pickup_location collection state', () => {
         expect(action).toBeNull();
     });
 
-    it('driver does NOT see dispatch_to_driver for the pickup_location final-hop received shape (returns null next_action)', () => {
+    it('driver does NOT see dispatch_to_driver for the collection_location final-hop received shape (returns null next_action)', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildBFinalReceivedShipment(),
             ...driverContext(ACCOUNT_B, DRIVER_USER_ID),
@@ -1266,7 +1266,7 @@ describe('dispatch_to_driver — pickup_location collection state', () => {
         expect(action).toBeNull();
     });
 
-    it('admin orchestrator rejects dispatch with shipment_dispatch_to_driver_not_eligible for the pickup_location final-hop received shape', async () => {
+    it('admin orchestrator rejects dispatch with shipment_dispatch_to_driver_not_eligible for the collection_location final-hop received shape', async () => {
         shipmentsRepository.findById.mockResolvedValue(buildBFinalReceivedShipment());
         await expect(
             shipmentsService.performDispatchToDriverAction(
@@ -1277,8 +1277,8 @@ describe('dispatch_to_driver — pickup_location collection state', () => {
         ).rejects.toThrow('shipment_dispatch_to_driver_not_eligible');
     });
 
-    it('driver orchestrator rejects dispatch with shipment_dispatch_to_driver_not_eligible for the pickup_location final-hop received shape', async () => {
-        // The role gate accepts drivers; the pickup-location collection
+    it('driver orchestrator rejects dispatch with shipment_dispatch_to_driver_not_eligible for the collection_location final-hop received shape', async () => {
+        // The role gate accepts drivers; the collection-location collection
         // guard inside `isDispatchToDriverEligibleCommon` blocks the
         // action for both admin/ops and driver actors.
         shipmentsRepository.findById.mockResolvedValue(buildBFinalReceivedShipment());
@@ -1291,17 +1291,17 @@ describe('dispatch_to_driver — pickup_location collection state', () => {
         ).rejects.toThrow('shipment_dispatch_to_driver_not_eligible');
     });
 
-    it('to_address final-hop received shape (same route_chain) does NOT trigger pickup-location collection scope guards', () => {
+    it('to_address final-hop received shape (same route_chain) does NOT trigger collection-location collection scope guards', () => {
         // The test's intent is to prove the dispatch_to_driver scope
-        // guard is gated on delivery_type (pickup_location is the
+        // guard is gated on delivery_type (collection_location is the
         // excluded shape). For a to_address shipment without a
-        // predetermined pickup_location_id, transfer_to_location is not
-        // eligible, and the pickup-location-collection branch
+        // predetermined collection_location_id, transfer_to_location is not
+        // eligible, and the collection-location-collection branch
         // (`confirm_collection`) does not fire either.
         //
         // Slice 3 update: this fixture (current controller, in_transit,
         // to_address, account-held, B's hop with received_at set, no
-        // pickup_location_id) ALSO matches the new current-controller
+        // collection_location_id) ALSO matches the new current-controller
         // `report_delivered` predicate. Cascade ranks
         // `report_delivered` (4) above `dispatch_to_driver` (8), so the
         // surfaced action is `report_delivered` post-Slice-3. The
@@ -1316,7 +1316,7 @@ describe('dispatch_to_driver — pickup_location collection state', () => {
         expect(action?.key).not.toBe('transfer_to_location');
     });
 
-    it('pickup_location with status already projected as ready_for_pickup never surfaces dispatch_to_driver', () => {
+    it('collection_location with status already projected as ready_for_pickup never surfaces dispatch_to_driver', () => {
         // Pre-Slice-2 this returned null; Slice 2 now correctly surfaces
         // confirm_collection for own-network admin/ops on this exact
         // shape. Dispatch_to_driver remains correctly excluded — the

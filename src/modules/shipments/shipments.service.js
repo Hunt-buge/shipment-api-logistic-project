@@ -41,7 +41,7 @@ const {
     findReportHandoverDownstreamTarget,
     hasAnyActiveHop,
     hasActiveUnresolvedHop,
-    isPickupLocationCollectionState,
+    isCollectionLocationState,
 } = require('./shipment_route_chain.helpers');
 const serviceRoutesRepository = require('../service_routes/service_routes.repository');
 const partnersRepository = require('../partners/partners.repository');
@@ -68,7 +68,7 @@ const MAX_CREATE_RETRIES = 5;
 // route validator and rely on Mongoose to catch invalid enum values.
 // Kept inline (not imported from the model) so the service-layer
 // contract is self-evident at the throw site.
-const CREATE_DELIVERY_TYPES = ['pickup_location', 'to_address'];
+const CREATE_DELIVERY_TYPES = ['collection_location', 'to_address'];
 const CREATE_HANDOVER_METHODS = ['request_pickup', 'drop_off'];
 const LOCK_TTL_MS = Number(process.env.SHIPMENT_LABEL_LOCK_TTL_MS || 60000);
 const LOCK_EXTEND_INTERVAL_MS = Number(process.env.SHIPMENT_LABEL_LOCK_EXTEND_INTERVAL_MS || 25000);
@@ -524,8 +524,8 @@ async function validateCreateRouting(context, payload) {
         await compileShipmentCreateServiceRoute(context);
     }
 
-    if (payload && payload.pickup_location_id) {
-        await validateCreatePickupLocation(context, payload);
+    if (payload && payload.collection_location_id) {
+        await validateCreateCollectionLocation(context, payload);
     }
 }
 
@@ -696,9 +696,10 @@ async function compileShipmentCreateServiceRoute(context) {
     context.route_chain_hops = compiled;
 }
 
-// pickup_location_id business validation (see shipment-routing-plan.md
-// "Pickup Location Rules"). Runs only when the create payload supplied a
-// pickup_location_id; absence is allowed and validated by other rules.
+// collection_location_id business validation (see shipment-routing-plan.md
+// recipient-collection rules). Runs only when the create payload supplied
+// a collection_location_id; absence is allowed and validated by other
+// rules.
 //
 // Rules:
 //   1. The location must exist.
@@ -715,27 +716,27 @@ async function compileShipmentCreateServiceRoute(context) {
 //      a customer account never operates as the logistics handler, so
 //      "no usable routing" must reject rather than silently fall back to
 //      the customer origin.
-async function validateCreatePickupLocation(context, payload) {
-    const location = await locationsRepository.findById(payload.pickup_location_id);
+async function validateCreateCollectionLocation(context, payload) {
+    const location = await locationsRepository.findById(payload.collection_location_id);
     if (!location) {
-        throw new Error('shipment_pickup_location_not_found');
+        throw new Error('shipment_collection_location_not_found');
     }
 
     if (location.is_active !== true) {
-        throw new Error('shipment_pickup_location_inactive');
+        throw new Error('shipment_collection_location_inactive');
     }
 
     const locationCityId = location.destination_id ? String(location.destination_id) : null;
     const toCityId = payload.to_city_id ? String(payload.to_city_id) : null;
     if (!locationCityId || !toCityId || locationCityId !== toCityId) {
-        throw new Error('shipment_pickup_location_city_mismatch');
+        throw new Error('shipment_collection_location_city_mismatch');
     }
 
-    // The pickup location must belong to a routing-eligible account:
+    // The collection location must belong to a routing-eligible account:
     // any non-cancelled `account`-typed hop's account, or — for
     // logistics self-handling (no service route compiled) — the origin
     // account itself. Typed `location` and `partner` hops do NOT grant
-    // pickup-location ownership here (they describe routing targets,
+    // collection-location ownership here (they describe routing targets,
     // not pickup-collection authority). Customer-origin contexts with
     // no account hops fall through and reject — a customer account
     // never operates as the logistics handler.
@@ -754,7 +755,7 @@ async function validateCreatePickupLocation(context, payload) {
 
     const locationAccountId = location.account_id ? String(location.account_id) : null;
     if (!locationAccountId || !allowedAccountIds.has(locationAccountId)) {
-        throw new Error('shipment_pickup_location_account_mismatch');
+        throw new Error('shipment_collection_location_account_mismatch');
     }
 }
 
@@ -994,9 +995,9 @@ async function createShipment(payload, { created_by, account, membership }) {
         }
     }
 
-    // Pickup location is concrete-and-optional (see
+    // Collection location is concrete-and-optional (see
     // docs/architecture/shipment-routing-plan.md). Recipient-collection
-    // shipments persist `pickup_location_id` as the collection target;
+    // shipments persist `collection_location_id` as the collection target;
     // typed `account`, `location`, and `partner` route hops describe the
     // routing plan independently of the pickup-collection field.
     await validateCity(context.from_city_id, 'shipment_from_city');
@@ -1127,11 +1128,11 @@ async function createShipment(payload, { created_by, account, membership }) {
                                 && context.fulfillment_type !== 'private'
                                 ? effectivePayload.handover_method
                                 : null,
-                            // pickup_location_id is a concrete optional
+                            // collection_location_id is a concrete optional
                             // location reference. Persist whatever the
                             // payload supplied (validator already enforces
                             // shape); local-partner pickup persists null.
-                            pickup_location_id: effectivePayload.pickup_location_id || null,
+                            collection_location_id: effectivePayload.collection_location_id || null,
                             area: effectivePayload.area,
                             address: effectivePayload.address,
                             package_type_id: effectivePayload.package_type_id,
@@ -1945,7 +1946,7 @@ async function getShipmentViewById(id, options = {}) {
 // Returned shape (all fields are plain values; nothing is attached to the
 // shipment document):
 //   {
-//     pickup_location: { id, name, name_ar, destination_id } | null,
+//     collection_location: { id, name, name_ar, destination_id } | null,
 //     partner: { id, name } | null,
 //     route_chain_accounts: Map<account_id_string, { id, name } | null>,
 //   }
@@ -1956,7 +1957,7 @@ async function getShipmentViewById(id, options = {}) {
 async function loadShipmentRoutingRefs(shipment) {
     if (!shipment) {
         return {
-            pickup_location: null,
+            collection_location: null,
             partner: null,
             route_chain_accounts: new Map(),
         };
@@ -1967,20 +1968,20 @@ async function loadShipmentRoutingRefs(shipment) {
     // typed `partner` hop on `route_chain.hops[]`.
     const partnerIdForDisplay = resolvePartnerIdForDisplay(shipment);
 
-    const [pickupLocationDoc, partnerDoc, routeChainAccounts] = await Promise.all([
-        loadDetailPickupLocationDoc(shipment.pickup_location_id),
+    const [collectionLocationDoc, partnerDoc, routeChainAccounts] = await Promise.all([
+        loadDetailCollectionLocationDoc(shipment.collection_location_id),
         loadDetailPartnerDoc(partnerIdForDisplay),
         loadDetailRouteChainAccounts(shipment.route_chain),
     ]);
 
     return {
-        pickup_location: pickupLocationDoc
+        collection_location: collectionLocationDoc
             ? {
-                id: String(pickupLocationDoc._id),
-                name: pickupLocationDoc.name ?? null,
-                name_ar: pickupLocationDoc.name_ar ?? null,
-                destination_id: pickupLocationDoc.destination_id
-                    ? String(pickupLocationDoc.destination_id)
+                id: String(collectionLocationDoc._id),
+                name: collectionLocationDoc.name ?? null,
+                name_ar: collectionLocationDoc.name_ar ?? null,
+                destination_id: collectionLocationDoc.destination_id
+                    ? String(collectionLocationDoc.destination_id)
                     : null,
             }
             : null,
@@ -1994,10 +1995,10 @@ async function loadShipmentRoutingRefs(shipment) {
     };
 }
 
-async function loadDetailPickupLocationDoc(pickupLocationId) {
-    if (!pickupLocationId) return null;
+async function loadDetailCollectionLocationDoc(collectionLocationId) {
+    if (!collectionLocationId) return null;
     try {
-        return await locationsRepository.findById(pickupLocationId);
+        return await locationsRepository.findById(collectionLocationId);
     } catch (_) {
         return null;
     }
@@ -2490,7 +2491,7 @@ function resolveScannerAction(result, context = {}) {
     //                          OR take_over_delivery (different driver
     //                          in the same controlling account)
     // confirm_collection is intentionally NOT exposed via scanner —
-    // pickup-location collection is the admin/operations detail-view
+    // collection-location collection is the admin/operations detail-view
     // workflow.
     const status = shipment.current_status;
     if (status === 'created') {
@@ -2597,7 +2598,7 @@ function resolveScannerPickupAction(result, context) {
 //     disabled and carries the gate-supplied `disabled_reason`.
 //   - Driver-held pre-run shape — `current_status === 'in_transit'`,
 //     driver-held, current controller, to_address, no typed partner
-//     hop on the route, no pickup_location_id, no pending downstream
+//     hop on the route, no collection_location_id, no pending downstream
 //     account hop (`isStartDeliveryRunShipmentEligible(...) === null`).
 //     The descriptor is always disabled and carries the
 //     start-delivery-run dictionary copy so Scan and Track render the
@@ -2812,7 +2813,7 @@ function resolveScannerTransferToAccountAction(result, context) {
 //   - current holder is not already a driver (re-dispatch blocked);
 //   - no pending downstream account hop;
 //   - not a partner-handoff shape;
-//   - not in pickup-location collection state;
+//   - not in collection-location collection state;
 //   - authenticated user has an active driver role on the controlling
 //     account.
 // The driver no-reliance rule applies — the active hop's `received_at`
@@ -2942,7 +2943,7 @@ function _resolveShipmentNextAction({
     //                                   controller, partner-held, empty
     //                                   route_chain — label flips to
     //                                   `Report Collected` for
-    //                                   `pickup_location`).
+    //                                   `collection_location`).
     //                              Cascade rank 4 is intentional: the
     //                              Slice 3 branch ranks ABOVE
     //                              `dispatch_to_driver` (8) and
@@ -2992,7 +2993,7 @@ function _resolveShipmentNextAction({
     //                              is status-disjoint with dispatch so the
     //                              two never collide)
     //  10. confirm_collection     (current controller closes its own
-    //                              pickup-location own-network shipment
+    //                              collection-location own-network shipment
     //                              from ready_for_pickup → delivered;
     //                              predicate is status-disjoint AND
     //                              delivery_type-disjoint with
@@ -3011,7 +3012,7 @@ function _resolveShipmentNextAction({
     // above `transfer_to_account` / `transfer_to_partner` /
     // `transfer_to_location` / `dispatch_to_driver` / `confirm_delivery`
     // / `confirm_collection` so admin/ops surface `Report Delivered`
-    // (or `Report Collected` for the partner pickup-location label) for
+    // (or `Report Collected` for the partner collection-location label) for
     // eligible current-controller shapes instead of driver-facing close
     // actions or outbound handoff. The Slice 3 branch's
     // `getExpectedRouteReceiverAccountId === null`,
@@ -3170,15 +3171,15 @@ function resolvePickupNextAction({ shipment, account, user, userRoles, role, shi
 //                           Receipt; the post-receive event is an
 //                           audit-safe receipt confirmation that
 //                           preserves `delivered`.
-//     - 'ready_for_pickup': a pickup_location final handover (reported
+//     - 'ready_for_pickup': a collection_location final handover (reported
 //                           transfer_to_account or report_handover that
-//                           landed on the final pickup-location account)
+//                           landed on the final collection-location account)
 //                           has already advanced status to
 //                           `ready_for_pickup`. The receiving account
 //                           MUST still see Confirm Receipt to record the
 //                           accepted-custody marker (received_at). The
 //                           transferred event from the receive action
-//                           re-projects through the pickup_location
+//                           re-projects through the collection_location
 //                           rule, preserving `ready_for_pickup`; B's
 //                           hop receives `received_at` via the existing
 //                           afterProjectionWrite hook.
@@ -3273,12 +3274,12 @@ function resolveReceiveFromAccountNextAction({ shipment, account, role, shipment
 // naturally ineligible.
 // Status allow-set for report_delivered. Two members:
 //   - 'in_transit'        : the to_address happy path (and pre-auto-
-//                           transition pickup_location states); the
+//                           transition collection_location states); the
 //                           original V1 escape-hatch surface.
-//   - 'ready_for_pickup'  : the pickup_location post-A-reported-handover
+//   - 'ready_for_pickup'  : the collection_location post-A-reported-handover
 //                           state. Projection auto-advances status to
 //                           ready_for_pickup as soon as a transferred
-//                           event lands on the final pickup_location
+//                           event lands on the final collection_location
 //                           account hop. Without this status in the
 //                           allow-set, A (origin / prior accepted
 //                           custodian) would lose the no-reliance escape
@@ -3298,7 +3299,7 @@ function isReportDeliveredEligible(shipment, accountId) {
     if (!hasAcceptedCustodyHistory(shipment, accountId)) return false;
     // Final-only: no pending downstream hop may remain. If the route still
     // has a pending receiver, the correct escape hatch is report_handover.
-    // This clause also keeps non-final pickup_location multi-hop states
+    // This clause also keeps non-final collection_location multi-hop states
     // from surfacing report_delivered prematurely — the rule defers to
     // report_handover until the route reaches its final account hop.
     if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
@@ -3371,7 +3372,7 @@ function isRegularPartnerOutcomeReportEligible(shipment, accountId) {
 //     defers route-chain cleanup/supersede; the predicate rejects the
 //     pending-hop shape with the existing
 //     `shipment_report_delivered_not_eligible` error key.
-//   - `delivery_type === 'to_address'` — pickup-location collection is
+//   - `delivery_type === 'to_address'` — collection-location collection is
 //     `confirm_collection`'s territory; never `report_delivered` for
 //     the current controller.
 //   - `current_holder.holder_type !== 'partner'` — Path B owns that.
@@ -3429,7 +3430,7 @@ function resolveReportDeliveredNextAction({ shipment, account, role, shipmentId 
     //     after a stuck account-route handoff. Label `Report Delivered`.
     //   - Path B: regular partner outcome report — current controller
     //     reports the off-platform partner outcome. Label is
-    //     `Report Collected` for `pickup_location`, `Report Delivered`
+    //     `Report Collected` for `collection_location`, `Report Delivered`
     //     for `to_address`. Same key, same endpoint.
     //   - Slice 3 path: current-controller delivery close-out for
     //     to_address shipments in `in_transit` or `out_for_delivery`.
@@ -3447,7 +3448,7 @@ function resolveReportDeliveredNextAction({ shipment, account, role, shipmentId 
     }
 
     if (isRegularPartnerOutcomeReportEligible(shipment, account._id)) {
-        const label = shipment.delivery_type === 'pickup_location'
+        const label = shipment.delivery_type === 'collection_location'
             ? 'Report Collected'
             : 'Report Delivered';
         return {
@@ -3714,15 +3715,15 @@ function isDispatchToDriverEligibleCommon(shipment, accountId) {
     // hop and the driver is the current holder. When that shape holds,
     // dispatch defers.
     if (isTransferToPartnerEligible(shipment, accountId)) return false;
-    // Defensive guard: pickup_location shipments transition to
+    // Defensive guard: collection_location shipments transition to
     // ready_for_pickup automatically when the final account hop confirms
     // receipt (see projection's applyTransferred). Even if a stale
     // current_status still reads 'in_transit' (test fixture or
     // pre-projection state), the route_chain shape "final hop with
     // received_at set" must NOT surface dispatch — recipient collection
     // is the next step, and dispatch_to_driver is for last-mile delivery
-    // to an address, not a pickup location.
-    if (isPickupLocationCollectionState(shipment, accountId)) return false;
+    // to an address, not a collection location.
+    if (isCollectionLocationState(shipment, accountId)) return false;
     return true;
 }
 
@@ -3754,16 +3755,16 @@ function isDispatchToDriverEligibleDriver(shipment, accountId, userRoles, userId
 // instead of admin/ops `Dispatch to Driver`. The label is derived from
 // durable shipment plan fields so it is stable for the duration the
 // action is offered:
-//   - `delivery_type === 'to_address'` AND no `pickup_location_id`
+//   - `delivery_type === 'to_address'` AND no `collection_location_id`
 //     → driver_pickup_for_delivery (final-mile shape; the next driver
 //       step is Start Delivery Run, which moves the shipment to
 //       out_for_delivery).
-//   - otherwise (any `pickup_location_id` set, or
-//     `delivery_type === 'pickup_location'`) → driver_pickup_for_dropoff
+//   - otherwise (any `collection_location_id` set, or
+//     `delivery_type === 'collection_location'`) → driver_pickup_for_dropoff
 //     (driver carries to a planned location/handoff target next).
 // The dispatch eligibility predicate already filters out partner /
 // pending-account-hop shapes, so the only "next step is dropoff" signal
-// that remains is `pickup_location_id`. The helper returns a
+// that remains is `collection_location_id`. The helper returns a
 // backend-owned message key; callers resolve it through
 // `mapReadableMessage(key, locale)` so the wire label is localized via
 // the shared dictionary (Translation Ownership Law 2).
@@ -3771,7 +3772,7 @@ function resolveDriverPickupLabelKey(shipment) {
     if (
         shipment
         && shipment.delivery_type === 'to_address'
-        && !shipment.pickup_location_id
+        && !shipment.collection_location_id
     ) {
         return messageKeys.shipmentAction.driverPickupForDelivery;
     }
@@ -3851,7 +3852,7 @@ function resolveDispatchToDriverNextAction({
 //   - current_holder is NOT a partner (post-partner-handoff: parcel is
 //     out of our network)
 //   - transfer_to_partner is not eligible (partner handoff wins)
-//   - not in pickup-location collection state (final-hop active received
+//   - not in collection-location collection state (final-hop active received
 //     shape — parcel is awaiting recipient collection)
 function isTransferToLocationEligible(shipment, accountId) {
     if (!shipment || !accountId) return false;
@@ -3875,11 +3876,11 @@ function isTransferToLocationEligible(shipment, accountId) {
     // invariant for any earlier pending account/partner hop.
     if (!getExpectedLocationReceiver(shipment)) return false;
     if (isTransferToPartnerEligible(shipment, accountId)) return false;
-    // Pickup_location collection shape: a final-hop pickup-location
+    // Collection_location collection shape: a final-hop collection-location
     // shipment is heading toward recipient collection, not toward
     // another own-location. Mirrors dispatch_to_driver's defensive
     // guard.
-    if (isPickupLocationCollectionState(shipment, accountId)) return false;
+    if (isCollectionLocationState(shipment, accountId)) return false;
     return true;
 }
 
@@ -3934,7 +3935,7 @@ function resolveTransferToLocationNextAction({ shipment, account, user, userRole
 //
 // Predicate is current-control based, not accepted-custody-history based:
 //   - status === 'out_for_delivery'
-//   - delivery_type === 'to_address' (pickup_location uses ready_for_pickup
+//   - delivery_type === 'to_address' (collection_location uses ready_for_pickup
 //     and a future collection action; never confirm_delivery)
 //   - active account === current_account_id (current controller)
 //   - no pending downstream account hop (defense in depth — by the time
@@ -4056,16 +4057,16 @@ function resolveConfirmDeliveryNextAction({
 }
 
 // Slice 2 own-network terminal action: confirm_collection for
-// pickup_location shipments already in ready_for_pickup. Symmetric with
+// collection_location shipments already in ready_for_pickup. Symmetric with
 // Slice 1's confirm_delivery but covers the recipient-collection branch
 // instead of the to-address last-mile branch. The two predicates are
 // status-disjoint (out_for_delivery vs ready_for_pickup) AND
-// delivery_type-disjoint (to_address vs pickup_location), so the
+// delivery_type-disjoint (to_address vs collection_location), so the
 // cascade never has to choose between them.
 //
 // Predicate is current-control based, not accepted-custody-history based:
 //   - status === 'ready_for_pickup'
-//   - delivery_type === 'pickup_location'
+//   - delivery_type === 'collection_location'
 //   - active account === current_account_id (current controller)
 //   - no pending downstream account hop (defense in depth — the
 //     ready_for_pickup auto-transition only fires when projection lands
@@ -4074,14 +4075,14 @@ function resolveConfirmDeliveryNextAction({
 //     prevents a misaligned route_chain from ever surfacing the
 //     terminal action prematurely)
 //
-// Note: location ownership (pickup_location_id and current_holder
+// Note: location ownership (collection_location_id and current_holder
 // location holder, where applicable) is enforced at the orchestrator,
 // not at the sync resolver, because it requires a server-side lookup
 // against the locations repository.
 function isConfirmCollectionEligible(shipment, accountId) {
     if (!shipment || !accountId) return false;
     if (shipment.current_status !== 'ready_for_pickup') return false;
-    if (shipment.delivery_type !== 'pickup_location') return false;
+    if (shipment.delivery_type !== 'collection_location') return false;
     if (!isCurrentControllingAccount(shipment, accountId)) return false;
     if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
     return true;
@@ -5295,7 +5296,7 @@ async function performTakeOverDeliveryAction(shipmentId, payload, context = {}) 
 //     detail-view surface; mirrors Slice 4's scanner-only pattern);
 //   - it does NOT mutate route_chain for shapes the audit defers
 //     (pending downstream hop, active+received_at-null hop,
-//     pickup-location). Those are rejected with the existing
+//     collection-location). Those are rejected with the existing
 //     `_not_eligible` key — cancel-with-reason / supersede /
 //     revoke-standing design is deferred per the Slice 5 audit.
 //
@@ -5547,14 +5548,14 @@ async function performOriginLastMileHandoffAction(shipmentId, payload, context =
 //   - shipment is `in_transit`;
 //   - active account is `current_account_id` (no cross-account batch);
 //   - shipment current_holder is the authenticated driver;
-//   - shipment is `delivery_type === 'to_address'` (pickup_location
+//   - shipment is `delivery_type === 'to_address'` (collection_location
 //     uses `transfer_to_location` then `confirm_collection`, not the
 //     last-mile run);
 //   - no pending downstream account hop / partner-handoff / planned
 //     location-dropoff (those would normally surface a different
 //     action; the run must NOT silently override them — skip with an
 //     explicit reason instead);
-//   - no pickup-location collection state.
+//   - no collection-location collection state.
 //
 // Slice 2 does NOT mutate `route_chain`, does NOT close/cancel/
 // supersede route hops, and does NOT block the whole run because one
@@ -5566,7 +5567,7 @@ const START_DELIVERY_RUN_SKIP_REASONS = Object.freeze({
     PENDING_ACCOUNT_HANDOFF: 'pending_account_handoff',
     PENDING_PARTNER_HANDOFF: 'pending_partner_handoff',
     PENDING_LOCATION_DROPOFF: 'pending_location_dropoff',
-    PICKUP_LOCATION_COLLECTION: 'pickup_location_collection',
+    COLLECTION_LOCATION_STATE: 'collection_location_state',
 });
 
 // True when the route_chain carries a non-cancelled `partner` hop —
@@ -5636,11 +5637,11 @@ function isStartDeliveryRunShipmentEligible(shipment, accountId, driverUserId) {
         return START_DELIVERY_RUN_SKIP_REASONS.NOT_TO_ADDRESS;
     }
 
-    // Pickup-location collection state shadows any in_transit dispatch
+    // Collection-location collection state shadows any in_transit dispatch
     // surface — defense-in-depth even though delivery_type !==
-    // 'pickup_location' usually rules this out.
-    if (isPickupLocationCollectionState(shipment, accountId)) {
-        return START_DELIVERY_RUN_SKIP_REASONS.PICKUP_LOCATION_COLLECTION;
+    // 'collection_location' usually rules this out.
+    if (isCollectionLocationState(shipment, accountId)) {
+        return START_DELIVERY_RUN_SKIP_REASONS.COLLECTION_LOCATION_STATE;
     }
 
     // Pending downstream account hop means `transfer_to_account` /
@@ -5660,9 +5661,9 @@ function isStartDeliveryRunShipmentEligible(shipment, accountId, driverUserId) {
     }
 
     // Planned own-location dropoff is owned by `transfer_to_location`.
-    // A shipment with a predetermined `pickup_location_id` is expected
+    // A shipment with a predetermined `collection_location_id` is expected
     // to land at that location before any recipient-facing step.
-    if (shipment.pickup_location_id) {
+    if (shipment.collection_location_id) {
         return START_DELIVERY_RUN_SKIP_REASONS.PENDING_LOCATION_DROPOFF;
     }
 
@@ -5779,7 +5780,7 @@ function isLiveDeliveryRun(run, now) {
 //   - Driver-held pre-run shape —
 //     `isStartDeliveryRunShipmentEligible(...) === null`
 //     (in_transit, driver-held, current-controller, to_address, no
-//     partner, no pickup_location, no pending downstream account
+//     partner, no collection_location, no pending downstream account
 //     hop). The descriptor is always disabled with the start-delivery-run
 //     reason; the gate is still consulted so the visibility surfaces
 //     share one repo-read site.
@@ -5797,7 +5798,7 @@ function isLiveDeliveryRun(run, now) {
 //         the active account.
 //     Unrelated scanner/detail flows (pickup, transfer-to-location,
 //     take-over-delivery, origin-last-mile-handoff, admin/ops detail,
-//     partner shipments, pickup-location delivery, pending downstream
+//     partner shipments, collection-location delivery, pending downstream
 //     hops, terminal states) never depend on a delivery-run read.
 //   - `{ live: true, missing: false, expired: false, run_id }` when a
 //     live (non-expired, non-ended) run exists.
@@ -6085,12 +6086,12 @@ async function performStartDeliveryRunAction(payload, context = {}) {
 // permission grant):
 //   - `task.type`:
 //     - `deliver` for `delivery_type === 'to_address'` with no typed
-//       partner hop on the route, no pickup_location_id, and no
+//       partner hop on the route, no collection_location_id, and no
 //       pending downstream account hop (the recipient-delivery shape
 //       Start Run fans out to `out_for_delivery`);
 //     - `drop_off` for any other lifecycle-recognised handoff shape
 //       (partner pre-handoff, planned location dropoff, pending
-//       account hop, pickup_location delivery type);
+//       account hop, collection_location delivery type);
 //     - `unknown` only when the shipment shape cannot be classified
 //       confidently — never invent lifecycle permission.
 //   - `task.enabled`:
@@ -6115,7 +6116,7 @@ function classifyDriverWorkspaceTask(shipment) {
     if (
         shipment.delivery_type === 'to_address'
         && !hasNonCancelledPartnerHop(shipment)
-        && !shipment.pickup_location_id
+        && !shipment.collection_location_id
         && expectedReceiver === null
     ) {
         return { type: 'deliver' };
@@ -6221,14 +6222,14 @@ function buildDropOffTargetDisplay(shipment, refs, locale) {
         };
     }
 
-    if (shipment.pickup_location_id) {
-        const pl = refs.pickup_location;
+    if (shipment.collection_location_id) {
+        const pl = refs.collection_location;
         const label = pl
             ? (locale === 'ar' ? (pl.name_ar || pl.name) : (pl.name || pl.name_ar))
             : null;
         return {
-            type: 'pickup_location',
-            id: String(shipment.pickup_location_id),
+            type: 'collection_location',
+            id: String(shipment.collection_location_id),
             label: label ?? null,
         };
     }
@@ -6246,7 +6247,7 @@ async function formatDriverWorkspaceShipment(shipment, hasActiveRun, refs, local
         current_account_id: shipment.current_account_id ? String(shipment.current_account_id) : null,
         origin_account_id: shipment.origin_account_id ? String(shipment.origin_account_id) : null,
         delivery_type: shipment.delivery_type || null,
-        pickup_location_id: shipment.pickup_location_id ? String(shipment.pickup_location_id) : null,
+        collection_location_id: shipment.collection_location_id ? String(shipment.collection_location_id) : null,
         sender: shipment.sender || null,
         recipient: shipment.recipient || null,
         from_city_id: normalizeCityIdField(shipment.from_city_id),
@@ -6413,7 +6414,7 @@ function formatDriverWorkspaceCompletedShipment({ shipment, refs, locale, comple
         current_account_id: shipment.current_account_id ? String(shipment.current_account_id) : null,
         origin_account_id: shipment.origin_account_id ? String(shipment.origin_account_id) : null,
         delivery_type: shipment.delivery_type || null,
-        pickup_location_id: shipment.pickup_location_id ? String(shipment.pickup_location_id) : null,
+        collection_location_id: shipment.collection_location_id ? String(shipment.collection_location_id) : null,
         sender: shipment.sender || null,
         recipient: shipment.recipient || null,
         from_city_id: normalizeCityIdField(shipment.from_city_id),
@@ -6557,10 +6558,10 @@ async function performConfirmDeliveryAction(shipmentId, payload, context = {}) {
 //     the orchestrator re-checks for defense-in-depth.
 //
 // Defense-in-depth location ownership: when the shipment carries a
-// pickup_location_id, the location must belong to the active account
+// collection_location_id, the location must belong to the active account
 // and be active. When current_holder is a location holder, the holder
 // location must also belong to the active account. Mirrors the create-
-// time validateCreatePickupLocation pattern. Client cannot supply a
+// time validateCreateCollectionLocation pattern. Client cannot supply a
 // location id — there is no body field for it.
 async function performConfirmCollectionAction(shipmentId, payload, context = {}) {
     if (!shipmentId) {
@@ -6601,22 +6602,22 @@ async function performConfirmCollectionAction(shipmentId, payload, context = {})
 
     const activeAccountId = String(account._id);
 
-    // Defense-in-depth: pickup_location_id must belong to the active
+    // Defense-in-depth: collection_location_id must belong to the active
     // account and be active. The create-time path enforces this, so a
     // production shipment in ready_for_pickup with a stale or cross-
-    // account pickup_location_id is not expected — but the explicit
+    // account collection_location_id is not expected — but the explicit
     // check makes the contract auditable and protects against test
     // fixtures or future create-flow regressions.
-    if (shipment.pickup_location_id) {
-        const pickupLocation = await locationsRepository.findById(shipment.pickup_location_id);
-        if (!pickupLocation) {
+    if (shipment.collection_location_id) {
+        const collectionLocation = await locationsRepository.findById(shipment.collection_location_id);
+        if (!collectionLocation) {
             throw new Error('shipment_confirm_collection_location_invalid');
         }
-        if (pickupLocation.is_active !== true) {
+        if (collectionLocation.is_active !== true) {
             throw new Error('shipment_confirm_collection_location_invalid');
         }
-        const pickupLocationAccountId = pickupLocation.account_id ? String(pickupLocation.account_id) : null;
-        if (!pickupLocationAccountId || pickupLocationAccountId !== activeAccountId) {
+        const collectionLocationAccountId = collectionLocation.account_id ? String(collectionLocation.account_id) : null;
+        if (!collectionLocationAccountId || collectionLocationAccountId !== activeAccountId) {
             throw new Error('shipment_confirm_collection_location_invalid');
         }
     }
@@ -6627,7 +6628,7 @@ async function performConfirmCollectionAction(shipmentId, payload, context = {})
     // current_holder as an account holder (the final receiver), so this
     // branch is rarely hit; it covers any future projection refinement
     // that moves current_holder to a location once the parcel is in the
-    // pickup-location facility.
+    // collection-location facility.
     if (shipment.current_holder?.holder_type === 'location' && shipment.current_holder.location_id) {
         const holderLocation = await locationsRepository.findById(shipment.current_holder.location_id);
         if (!holderLocation) {
@@ -6689,7 +6690,7 @@ async function performConfirmCollectionAction(shipmentId, payload, context = {})
 //     rules module's `getExpectedLocationReceiver`).
 //   - The eligibility guard already required a typed location hop to
 //     be first-pending overall (no skipping past earlier hops).
-//   - The shipment-level `pickup_location_id` is the recipient-
+//   - The shipment-level `collection_location_id` is the recipient-
 //     collection field; it is NOT used for routing.
 //
 // Confirmation rule (action-local — does not change the global

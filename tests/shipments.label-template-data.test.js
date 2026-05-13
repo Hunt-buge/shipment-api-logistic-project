@@ -11,7 +11,7 @@ function buildShipment(overrides = {}) {
         recipient: { name: 'Recipient Name', phone: '0932222222' },
         area: 'Area Name',
         address: 'Address Details',
-        delivery_type: 'pickup_location',
+        delivery_type: 'collection_location',
         is_cod: false,
         cod_amount: 0,
         ...overrides,
@@ -33,7 +33,7 @@ function buildTemplateData(overrides = {}, { routingRefs } = {}) {
     });
 }
 
-const PICKUP_LOCATION_ID = '507f1f77bcf86cd799439601';
+const COLLECTION_LOCATION_ID = '507f1f77bcf86cd799439601';
 const PARTNER_ID = '507f1f77bcf86cd799439701';
 const HOP_ACCOUNT_A = '507f1f77bcf86cd799439801';
 const HOP_ACCOUNT_B = '507f1f77bcf86cd799439802';
@@ -280,8 +280,8 @@ describe('buildShipmentLabelTemplateData routing block', () => {
         const templateData = buildTemplateData();
 
         expect(templateData.routing).toEqual({
-            pickup_location_id: null,
-            pickup_location: null,
+            collection_location_id: null,
+            collection_location: null,
             partner: null,
             route_chain: { hops: [] },
         });
@@ -289,13 +289,13 @@ describe('buildShipmentLabelTemplateData routing block', () => {
         expect(Object.prototype.hasOwnProperty.call(templateData.routing, 'partner_id')).toBe(false);
     });
 
-    it('preserves raw pickup_location_id alongside the resolved pickup_location ref', () => {
+    it('preserves raw collection_location_id alongside the resolved collection_location ref', () => {
         const templateData = buildTemplateData(
-            { pickup_location_id: PICKUP_LOCATION_ID },
+            { collection_location_id: COLLECTION_LOCATION_ID },
             {
                 routingRefs: {
-                    pickup_location: {
-                        id: PICKUP_LOCATION_ID,
+                    collection_location: {
+                        id: COLLECTION_LOCATION_ID,
                         name: 'Damascus Branch',
                         name_ar: 'فرع دمشق',
                         destination_id: '507f1f77bcf86cd799439021',
@@ -306,9 +306,9 @@ describe('buildShipmentLabelTemplateData routing block', () => {
             }
         );
 
-        expect(templateData.routing.pickup_location_id).toBe(PICKUP_LOCATION_ID);
-        expect(templateData.routing.pickup_location).toEqual({
-            id: PICKUP_LOCATION_ID,
+        expect(templateData.routing.collection_location_id).toBe(COLLECTION_LOCATION_ID);
+        expect(templateData.routing.collection_location).toEqual({
+            id: COLLECTION_LOCATION_ID,
             name: 'Damascus Branch',
             name_ar: 'فرع دمشق',
             destination_id: '507f1f77bcf86cd799439021',
@@ -326,7 +326,7 @@ describe('buildShipmentLabelTemplateData routing block', () => {
             },
             {
                 routingRefs: {
-                    pickup_location: null,
+                    collection_location: null,
                     partner: { id: PARTNER_ID, name: 'Damascus Express' },
                     route_chain_accounts: new Map(),
                 },
@@ -359,7 +359,7 @@ describe('buildShipmentLabelTemplateData routing block', () => {
             },
             {
                 routingRefs: {
-                    pickup_location: null,
+                    collection_location: null,
                     partner: null,
                     route_chain_accounts: new Map([
                         [HOP_ACCOUNT_A, { id: HOP_ACCOUNT_A, name: 'Origin Logistics' }],
@@ -394,7 +394,7 @@ describe('buildShipmentLabelTemplateData routing block', () => {
             },
             {
                 routingRefs: {
-                    pickup_location: null,
+                    collection_location: null,
                     partner: null,
                     route_chain_accounts: new Map([[HOP_ACCOUNT_A, null]]),
                 },
@@ -409,20 +409,20 @@ describe('buildShipmentLabelTemplateData routing block', () => {
     it('keeps raw IDs visible when resolved refs are null but the shipment still carries routing fields', () => {
         const templateData = buildTemplateData(
             {
-                pickup_location_id: PICKUP_LOCATION_ID,
+                collection_location_id: COLLECTION_LOCATION_ID,
                 route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
             },
             {
                 routingRefs: {
-                    pickup_location: null,
+                    collection_location: null,
                     partner: null,
                     route_chain_accounts: new Map([[HOP_ACCOUNT_A, null]]),
                 },
             }
         );
 
-        expect(templateData.routing.pickup_location_id).toBe(PICKUP_LOCATION_ID);
-        expect(templateData.routing.pickup_location).toBeNull();
+        expect(templateData.routing.collection_location_id).toBe(COLLECTION_LOCATION_ID);
+        expect(templateData.routing.collection_location).toBeNull();
         // Top-level partner_id is retired from the label routing block.
         expect(Object.prototype.hasOwnProperty.call(templateData.routing, 'partner_id')).toBe(false);
         expect(templateData.routing.partner).toBeNull();
@@ -437,12 +437,12 @@ describe('buildShipmentLabelTemplateData routing block', () => {
     it('does not introduce forbidden display constructs in template data', () => {
         const templateData = buildTemplateData(
             {
-                pickup_location_id: PICKUP_LOCATION_ID,
+                collection_location_id: COLLECTION_LOCATION_ID,
                 route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
             },
             {
                 routingRefs: {
-                    pickup_location: { id: PICKUP_LOCATION_ID, name: 'Branch', name_ar: null, destination_id: null },
+                    collection_location: { id: COLLECTION_LOCATION_ID, name: 'Branch', name_ar: null, destination_id: null },
                     partner: null,
                     route_chain_accounts: new Map([[HOP_ACCOUNT_A, { id: HOP_ACCOUNT_A, name: 'Logistics' }]]),
                 },
@@ -469,12 +469,12 @@ describe('buildShipmentLabelTemplateData routing block', () => {
         const withRouting = buildTemplateData(
             {
                 handover_method: 'drop_off',
-                pickup_location_id: PICKUP_LOCATION_ID,
+                collection_location_id: COLLECTION_LOCATION_ID,
                 route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
             },
             {
                 routingRefs: {
-                    pickup_location: { id: PICKUP_LOCATION_ID, name: 'Branch', name_ar: null, destination_id: null },
+                    collection_location: { id: COLLECTION_LOCATION_ID, name: 'Branch', name_ar: null, destination_id: null },
                     partner: null,
                     route_chain_accounts: new Map([[HOP_ACCOUNT_A, { id: HOP_ACCOUNT_A, name: 'Logistics' }]]),
                 },
@@ -489,7 +489,7 @@ describe('buildShipmentLabelTemplateData routing block', () => {
 
         expect(withRoutingHtml).not.toContain('{{routing');
         expect(withRoutingHtml).not.toContain('{{partner_line_text}}');
-        expect(withRoutingHtml).not.toContain(PICKUP_LOCATION_ID);
+        expect(withRoutingHtml).not.toContain(COLLECTION_LOCATION_ID);
         expect(withRoutingHtml).not.toContain(PARTNER_ID);
         expect(withRoutingHtml).not.toContain(HOP_ACCOUNT_A);
     });
@@ -596,7 +596,7 @@ describe('buildShipmentLabelTemplateData Phase 2 — partner / hop line', () => 
             },
             {
                 routingRefs: {
-                    pickup_location: null,
+                    collection_location: null,
                     partner: null,
                     route_chain_accounts: new Map([
                         [HOP_ACCOUNT_A, { id: HOP_ACCOUNT_A, name: 'First Hop Logistics' }],
@@ -619,7 +619,7 @@ describe('buildShipmentLabelTemplateData Phase 2 — partner / hop line', () => 
             { partner_id: PARTNER_ID },
             {
                 routingRefs: {
-                    pickup_location: null,
+                    collection_location: null,
                     partner: { id: PARTNER_ID, name: 'Local Partner Co' },
                     route_chain_accounts: new Map(),
                 },
@@ -630,19 +630,19 @@ describe('buildShipmentLabelTemplateData Phase 2 — partner / hop line', () => 
         expect(templateData.blocks.partner.visible).toBe(true);
     });
 
-    it('renders no partner line for private fleet / pickup-location-only paths', () => {
+    it('renders no partner line for private fleet / collection-location-only paths', () => {
         // Private fleet: no partner_id, no route_chain.
         const privateFleet = buildTemplateData();
         expect(privateFleet.partner.line_text).toBe('');
         expect(privateFleet.blocks.partner.visible).toBe(false);
 
-        // Pickup-location only: pickup_location_id set, but no partner /
+        // Collection-location only: collection_location_id set, but no partner /
         // route_chain. Partner block stays hidden.
         const pickupOnly = buildTemplateData(
-            { pickup_location_id: PICKUP_LOCATION_ID },
+            { collection_location_id: COLLECTION_LOCATION_ID },
             {
                 routingRefs: {
-                    pickup_location: { id: PICKUP_LOCATION_ID, name: 'Branch', name_ar: null, destination_id: null },
+                    collection_location: { id: COLLECTION_LOCATION_ID, name: 'Branch', name_ar: null, destination_id: null },
                     partner: null,
                     route_chain_accounts: new Map(),
                 },
@@ -665,7 +665,7 @@ describe('buildShipmentLabelTemplateData Phase 2 — partner / hop line', () => 
             },
             {
                 routingRefs: {
-                    pickup_location: null,
+                    collection_location: null,
                     partner: null,
                     route_chain_accounts: new Map([[HOP_ACCOUNT_A, null]]),
                 },

@@ -654,7 +654,7 @@ describe('performPickupAction — Slice 6A active-run fanout', () => {
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },
             route_chain: { hops: [] },
             partner_id: null,
-            pickup_location_id: null,
+            collection_location_id: null,
             ...overrides,
         };
     }
@@ -855,16 +855,16 @@ describe('performPickupAction — Slice 6A active-run fanout', () => {
             { route_chain: { hops: [{ index: 0, type: 'partner', partner_id: '507f1f77bcf86cd799439701', status: 'pending' }] } },
         ],
         [
-            'pickup_location_id (planned own-location dropoff)',
-            { pickup_location_id: '507f1f77bcf86cd799439901' },
+            'collection_location_id (planned own-location dropoff)',
+            { collection_location_id: '507f1f77bcf86cd799439901' },
         ],
         [
             'pending downstream account hop (route still owns the step)',
             { route_chain: { hops: [{ index: 0, type: 'account', account_id: OTHER_ACCOUNT, status: 'pending' }] } },
         ],
         [
-            'delivery_type: pickup_location (collection shape, not to-address)',
-            { delivery_type: 'pickup_location' },
+            'delivery_type: collection_location (collection shape, not to-address)',
+            { delivery_type: 'collection_location' },
         ],
     ])('driver pickup with live run does NOT fan out for ineligible shape: %s', async (_label, overrides) => {
         shipmentsRepository.findById

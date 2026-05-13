@@ -236,7 +236,7 @@ describe('POST /shipments/:id/actions/confirm-collection', () => {
         );
     });
 
-    it('maps shipment_confirm_collection_location_invalid to 400 (mirrors create-time pickup_location precedent)', async () => {
+    it('maps shipment_confirm_collection_location_invalid to 400 (mirrors create-time collection_location precedent)', async () => {
         setAdminContext();
         shipmentsService.performConfirmCollectionAction.mockRejectedValueOnce(
             new Error('shipment_confirm_collection_location_invalid')

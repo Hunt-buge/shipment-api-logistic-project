@@ -140,7 +140,7 @@ function buildAccountHeldShipment(overrides = {}) {
             ],
         },
         partner_id: null,
-        pickup_location_id: null,
+        collection_location_id: null,
         ...overrides,
     };
 }
@@ -218,11 +218,11 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — dispatch_to
         expect(response.body.data.action.label).toBe('Pick Up For Delivery');
     });
 
-    it('returns Pick Up For Dropoff when the shipment has a pickup_location_id (delivery_type still to_address)', async () => {
+    it('returns Pick Up For Dropoff when the shipment has a collection_location_id (delivery_type still to_address)', async () => {
         // Driver pickup label is derived from durable shipment plan
-        // fields: `to_address` + no `pickup_location_id` → final-mile
-        // `Pick Up For Delivery`; anything else (any `pickup_location_id`
-        // set, or `delivery_type === 'pickup_location'`) →
+        // fields: `to_address` + no `collection_location_id` → final-mile
+        // `Pick Up For Delivery`; anything else (any `collection_location_id`
+        // set, or `delivery_type === 'collection_location'`) →
         // `Pick Up For Dropoff`. The driver is not yet the current
         // holder, so the scanner does not surface
         // `transfer_to_location` (that requires the actor to already
@@ -230,7 +230,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — dispatch_to
         setActiveDriverContext();
         setupTrackingFetch({
             delivery_type: 'to_address',
-            pickup_location_id: PICKUP_LOCATION_ID,
+            collection_location_id: PICKUP_LOCATION_ID,
         });
 
         const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
