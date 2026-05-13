@@ -386,8 +386,8 @@ async function resolveCreateShipmentContext(payload, { account, membership }) {
         }
 
         // Logistics creator: route_chain may be empty (logistics handles it
-        // itself) or carry account-backed hops. partner_id is optional
-        // local-partner traceability. No hidden operator default.
+        // itself) or carry typed account / location / partner hops. No
+        // hidden operator default.
         //
         // current_account_id defaults to the origin (the creating
         // logistics account) so the V1 next_action cascade can surface
@@ -413,7 +413,6 @@ async function resolveCreateShipmentContext(payload, { account, membership }) {
             fulfillment_type: derivedFulfillmentType,
             service_route_id: serviceRouteId,
             route_chain_hops: [],
-            partner_id: null,
             _is_logistics_context: true,
             _member_default_location_id: memberDefaultLocationId,
         };
@@ -478,7 +477,6 @@ async function resolveCreateShipmentContext(payload, { account, membership }) {
             fulfillment_type: 'private',
             service_route_id: null,
             route_chain_hops: [],
-            partner_id: null,
             _is_logistics_context: false,
             _customer_origin_sender: customerOrigin.sender,
         };
@@ -498,7 +496,6 @@ async function resolveCreateShipmentContext(payload, { account, membership }) {
         fulfillment_type: payload.fulfillment_type,
         service_route_id: serviceRouteId,
         route_chain_hops: [],
-        partner_id: null,
         _is_logistics_context: false,
         _customer_origin_sender: customerOrigin.sender,
     };
@@ -512,9 +509,9 @@ async function resolveCreateShipmentContext(payload, { account, membership }) {
 // list. Compile supports typed `account`, `location`, and `partner`
 // template hops; any other type or a partner hop whose target fails
 // the active/non-deleted/owned/not-linked checks is rejected with
-// `shipment_service_route_unsupported_template`. Top-level
-// `shipment.partner_id` is not new routing truth — partner targets
-// are persisted as typed `partner` route_chain hops.
+// `shipment_service_route_unsupported_template`. Partner targets are
+// persisted as typed `partner` route_chain hops; no top-level partner
+// field is written by create.
 async function validateCreateRouting(context, payload) {
     if (context._is_logistics_context) {
         const originAccount = await accountsService.getAccountById(context.origin_account_id);
@@ -708,16 +705,11 @@ async function compileShipmentCreateServiceRoute(context) {
 //   2. The location must be active.
 //   3. The location's destination/city must match payload.to_city_id.
 //      A missing/null location.destination_id rejects.
-//   4. Local/off-platform partner routing (partner_id only, no
-//      non-cancelled account-backed hops) MUST reject pickup_location_id —
-//      the local partner itself is the pickup party. Cancelled hops never
-//      grant route eligibility, so a partner_id with all-cancelled hops is
-//      treated as local-partner-only routing.
-//   5. The location must belong to a routing-eligible account:
-//        - If route_chain has non-cancelled hops: any of those hop
-//          account_ids may own the location.
-//        - Logistics-origin self-handling (no non-cancelled hops AND no
-//          partner_id, on a logistics-context create): the origin account
+//   4. The location must belong to a routing-eligible account:
+//        - If route_chain has non-cancelled account hops: any of those
+//          hop account_ids may own the location.
+//        - Logistics-origin self-handling (no non-cancelled account
+//          hops, on a logistics-context create): the origin account
 //          may own the location.
 //      Customer-origin self-handling is intentionally NOT permitted here:
 //      a customer account never operates as the logistics handler, so
@@ -740,13 +732,13 @@ async function validateCreatePickupLocation(context, payload) {
     }
 
     // The pickup location must belong to a routing-eligible account:
-    // any non-cancelled account-typed hop's account, or — for logistics
-    // self-handling (no service route compiled) — the origin account
-    // itself. Typed hops carry `account_id` for the `account` hop type;
-    // future location/partner hop types do NOT grant pickup-location
-    // ownership here. Customer-origin contexts with no hops fall through
-    // and reject — a customer account never operates as the logistics
-    // handler.
+    // any non-cancelled `account`-typed hop's account, or — for
+    // logistics self-handling (no service route compiled) — the origin
+    // account itself. Typed `location` and `partner` hops do NOT grant
+    // pickup-location ownership here (they describe routing targets,
+    // not pickup-collection authority). Customer-origin contexts with
+    // no account hops fall through and reject — a customer account
+    // never operates as the logistics handler.
     const hops = context.route_chain_hops || [];
     const accountBackedHopIds = hops
         .filter((hop) => hop
@@ -1002,12 +994,11 @@ async function createShipment(payload, { created_by, account, membership }) {
         }
     }
 
-    // Pickup location is concrete-and-optional in v3 (see
-    // docs/architecture/shipment-routing-plan.md). When `partner_id` is
-    // set the local partner is the pickup/delivery party and
-    // pickup_location_id stays null. When a real-account route_chain hop
-    // is selected, downstream service code may auto-resolve a single
-    // city-matched location; that behavior is not in Phase 2 scope.
+    // Pickup location is concrete-and-optional (see
+    // docs/architecture/shipment-routing-plan.md). Recipient-collection
+    // shipments persist `pickup_location_id` as the collection target;
+    // typed `account`, `location`, and `partner` route hops describe the
+    // routing plan independently of the pickup-collection field.
     await validateCity(context.from_city_id, 'shipment_from_city');
     await validateCity(effectivePayload.to_city_id, 'shipment_to_city');
     await validateCreateRouting(context, effectivePayload);
@@ -1152,12 +1143,11 @@ async function createShipment(payload, { created_by, account, membership }) {
                             fulfillment_type: context.fulfillment_type ?? effectivePayload.fulfillment_type,
                             origin_account_id: context.origin_account_id,
                             current_account_id: context.current_account_id,
-                            // Account-backed routing: persist the resolved
-                            // hop list. Local/off-platform routing:
-                            // persist the partner reference. partner_id
-                            // grants no standing.
+                            // Typed route plan: persist the compiled hop
+                            // list. Account / location / partner targets
+                            // are encoded inside the hops; no top-level
+                            // partner field is written.
                             route_chain: { hops: context.route_chain_hops || [] },
-                            partner_id: context.partner_id,
                             reference_number: effectivePayload.reference_number,
                             current_status: 'created',
                             current_holder: currentHolder,
@@ -1973,11 +1963,8 @@ async function loadShipmentRoutingRefs(shipment) {
     }
 
     // The detail-view's partner ref represents the partner the shipment
-    // is associated with for display. Typed-route shipments carry the
-    // partner as a route_chain `partner` hop; shipments persisted before
-    // typed routing carry it on top-level `partner_id`. Resolve typed
-    // hop first, fall back to top-level only when no typed partner hop
-    // exists.
+    // is associated with for display. It is resolved from the route's
+    // typed `partner` hop on `route_chain.hops[]`.
     const partnerIdForDisplay = resolvePartnerIdForDisplay(shipment);
 
     const [pickupLocationDoc, partnerDoc, routeChainAccounts] = await Promise.all([
@@ -2017,8 +2004,9 @@ async function loadDetailPickupLocationDoc(pickupLocationId) {
 }
 
 // Picks the partner id used for detail-view display. Typed `partner`
-// route_chain hops are the route truth; top-level `shipment.partner_id`
-// is used only when no typed partner hop is present on the chain.
+// route_chain hops are the only routing truth — the first non-cancelled
+// partner hop's `partner_id` is the partner associated with the
+// shipment.
 function resolvePartnerIdForDisplay(shipment) {
     if (!shipment) return null;
     const hops = (shipment.route_chain && Array.isArray(shipment.route_chain.hops))
@@ -2029,7 +2017,7 @@ function resolvePartnerIdForDisplay(shipment) {
         if (hop.status === 'cancelled') continue;
         if (hop.partner_id) return hop.partner_id;
     }
-    return shipment.partner_id || null;
+    return null;
 }
 
 async function loadDetailPartnerDoc(partnerId) {
@@ -2223,7 +2211,7 @@ function resolveReceiveAtLocationControllingAccount(shipment, account) {
 //   - non-expected pending hops (later in the route) don't get pickup
 //     until a prior hop completes.
 //   - cancelled hops grant nothing.
-//   - partner_id never grants standing or current-control.
+//   - partner hops never grant standing or current-control.
 function resolvePickupFromSenderControllingAccount(shipment, account) {
     const activeAccountId = account?._id ? String(account._id) : null;
     const holderAccountId = shipment.current_holder?.account_id
@@ -2608,12 +2596,12 @@ function resolveScannerPickupAction(result, context) {
 //     descriptor is enabled; with a missing/expired run it is
 //     disabled and carries the gate-supplied `disabled_reason`.
 //   - Driver-held pre-run shape — `current_status === 'in_transit'`,
-//     driver-held, current controller, to_address, no partner_id,
-//     no pickup_location_id, no pending downstream account hop
-//     (`isStartDeliveryRunShipmentEligible(...) === null`). The
-//     descriptor is always disabled and carries the start-delivery-run
-//     dictionary copy so Scan and Track render the same gated CTA
-//     the workspace already shows for this shape.
+//     driver-held, current controller, to_address, no typed partner
+//     hop on the route, no pickup_location_id, no pending downstream
+//     account hop (`isStartDeliveryRunShipmentEligible(...) === null`).
+//     The descriptor is always disabled and carries the
+//     start-delivery-run dictionary copy so Scan and Track render the
+//     same gated CTA the workspace already shows for this shape.
 //
 // Both shapes use the same `key`, `label`, `endpoint`, `method`,
 // and `requires` contract. `performConfirmDeliveryAction` still
@@ -4612,13 +4600,14 @@ async function performReceiveFromAccountAction(shipmentId, payload, context = {}
 // All three paths record a `delivered` event whose `to_holder` is the
 // recipient. Confirmation derives `'reported'` (existing rule for
 // `delivered` — admin/ops actor identity vs. recipient is irrelevant).
-// Projection sets `current_status = 'delivered'`; `current_account_id`,
-// `route_chain`, and `partner_id` are all untouched. Path A preserves
-// the receiver's outstanding receipt cleanup data; Path B preserves the
-// off-platform partner reference for audit; the Slice 3 path preserves
+// Projection sets `current_status = 'delivered'`; `current_account_id`
+// and `route_chain` are both untouched. Path A preserves the
+// receiver's outstanding receipt cleanup data; Path B preserves the
+// post-handoff typed-partner audit trail (the active partner hop on
+// the chain stays where it is); the current-controller path preserves
 // the current controller's audit trail without route-chain mutation
 // (pending downstream hops are rejected by the predicate; route
-// cleanup/supersede design is deferred to a later slice).
+// cleanup/supersede design is deferred).
 //
 // Mutual exclusion among the three predicates:
 //   - Path A vs Path B / Slice 3 path: A requires `!isCurrentControllingAccount`;
@@ -4803,9 +4792,8 @@ async function performReportHandoverAction(shipmentId, payload, context = {}) {
 // whose `to_holder` is the typed partner hop's partner. The target
 // partner is derived server-side from the route's next pending
 // `partner` hop via the route-plan rules module — clients never select
-// a partner at action time, and the action does not read top-level
-// `shipment.partner_id` as routing truth. Partner hops grant no Shanoo
-// account standing of their own; the eligibility predicate enforces
+// a partner at action time. Partner hops grant no Shanoo account
+// standing of their own; the eligibility predicate enforces
 // admin/operations OR driver-as-current-holder.
 //
 // Route_chain advancement:
@@ -4885,8 +4873,7 @@ async function performTransferToPartnerAction(shipmentId, payload, context = {})
     // Derive the target from the route_chain's next typed `partner`
     // hop. The eligibility predicate already enforced this exists;
     // re-deriving here keeps the contract local to readers of this
-    // function and surfaces drift as a hard reject rather than a
-    // silent fallback to top-level `shipment.partner_id`.
+    // function and surfaces drift as a hard reject.
     const targetPartnerId = getExpectedPartnerReceiverId(shipment);
     if (!targetPartnerId) {
         throw new Error('shipment_transfer_to_partner_not_eligible');
@@ -5586,9 +5573,8 @@ const START_DELIVERY_RUN_SKIP_REASONS = Object.freeze({
 // either pending (pre-handoff) or active (post-handoff, awaiting the
 // outcome report). Single source for "this shipment is partner-routed"
 // decisions in `isStartDeliveryRunShipmentEligible`,
-// `classifyDriverWorkspaceTask`, and `buildDropOffTargetDisplay`. Top-
-// level `shipment.partner_id` is NOT consulted — typed partner hops
-// are the only routing truth.
+// `classifyDriverWorkspaceTask`, and `buildDropOffTargetDisplay`. Typed
+// partner hops are the only routing truth.
 function hasNonCancelledPartnerHop(shipment) {
     const hops = (shipment && shipment.route_chain && Array.isArray(shipment.route_chain.hops))
         ? shipment.route_chain.hops
@@ -6098,10 +6084,10 @@ async function performStartDeliveryRunAction(payload, context = {}) {
 // Per-shipment task descriptor (workspace UX hint, not a lifecycle
 // permission grant):
 //   - `task.type`:
-//     - `deliver` for `delivery_type === 'to_address'` with no
-//       partner_id, no pickup_location_id, and no pending downstream
-//       account hop (the recipient-delivery shape Start Run fans out
-//       to `out_for_delivery`);
+//     - `deliver` for `delivery_type === 'to_address'` with no typed
+//       partner hop on the route, no pickup_location_id, and no
+//       pending downstream account hop (the recipient-delivery shape
+//       Start Run fans out to `out_for_delivery`);
 //     - `drop_off` for any other lifecycle-recognised handoff shape
 //       (partner pre-handoff, planned location dropoff, pending
 //       account hop, pickup_location delivery type);
@@ -6260,7 +6246,6 @@ async function formatDriverWorkspaceShipment(shipment, hasActiveRun, refs, local
         current_account_id: shipment.current_account_id ? String(shipment.current_account_id) : null,
         origin_account_id: shipment.origin_account_id ? String(shipment.origin_account_id) : null,
         delivery_type: shipment.delivery_type || null,
-        partner_id: shipment.partner_id ? String(shipment.partner_id) : null,
         pickup_location_id: shipment.pickup_location_id ? String(shipment.pickup_location_id) : null,
         sender: shipment.sender || null,
         recipient: shipment.recipient || null,
@@ -6428,7 +6413,6 @@ function formatDriverWorkspaceCompletedShipment({ shipment, refs, locale, comple
         current_account_id: shipment.current_account_id ? String(shipment.current_account_id) : null,
         origin_account_id: shipment.origin_account_id ? String(shipment.origin_account_id) : null,
         delivery_type: shipment.delivery_type || null,
-        partner_id: shipment.partner_id ? String(shipment.partner_id) : null,
         pickup_location_id: shipment.pickup_location_id ? String(shipment.pickup_location_id) : null,
         sender: shipment.sender || null,
         recipient: shipment.recipient || null,

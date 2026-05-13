@@ -28,8 +28,8 @@
 //   "Holder movement to driver, location, partner, sender, or
 //   recipient does not by itself change account responsibility."
 //
-// route_chain and partner_id are intentionally NOT in the projection —
-// they are explicit routing decisions, not derived from custody movement.
+// route_chain is intentionally NOT in the projection — typed route hops
+// are explicit routing decisions, not derived from custody movement.
 // Generic event projection must not infer or rewrite route planning. Same
 // for origin_account_id, sender/recipient snapshots, pricing, fulfillment,
 // and package fields. The repository persistence layer enforces that

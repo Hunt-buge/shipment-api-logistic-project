@@ -150,10 +150,10 @@ function buildListQuery(filters = {}) {
     }
 
     // Account-standing visibility $or. List standing comes from origin /
-    // current / non-cancelled route_chain hop only. `current_holder.account_id`
-    // is intentionally NOT a list visibility source (holding custody is
-    // not standing). `partner_id` is intentionally NOT a list visibility
-    // source (local/off-platform partners never grant standing).
+    // current / non-cancelled `account` route_chain hop only.
+    // `current_holder.account_id` is intentionally NOT a list visibility
+    // source (holding custody is not standing). Partner hops never
+    // grant standing.
     //
     // The hop clause uses $elemMatch so account_id and status apply to the
     // SAME hop element — a shipment is not visible to account X just
@@ -227,13 +227,13 @@ async function updateShipmentCustodyTransfer(id, { current_status, current_holde
     );
 }
 
-// V3 Phase 2B — projection persistence for the post-event recompute.
-// Updates ONLY the four projection fields. The $set object is built
-// from the explicit allowlist (PHASE_2B_PROJECTION_FIELDS) so the
-// caller cannot accidentally smuggle origin_account_id / route_chain /
-// partner_id / sender / recipient / pricing / package / fulfillment
-// fields through this method. Session-aware so the projection write
-// happens in the same transaction as the event append in
+// Projection persistence for the post-event recompute. Updates ONLY
+// the four projection fields. The $set object is built from an
+// explicit projection-field allowlist so the caller cannot
+// accidentally smuggle origin_account_id / route_chain / sender /
+// recipient / pricing / package / fulfillment fields through this
+// method. Session-aware so the projection write happens in the same
+// transaction as the event append in
 // shipments.service.recordShipmentEvent.
 async function updateShipmentProjection(
     id,

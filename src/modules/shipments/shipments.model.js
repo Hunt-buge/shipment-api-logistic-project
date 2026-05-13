@@ -408,14 +408,12 @@ const shipmentsSchema = new mongoose.Schema(
         //                        retains origin standing.
         //   current_account_id — account currently responsible for operating
         //                        the shipment.
-        //   route_chain        — bounded ordered chain of real Shanoo
-        //                        logistics accounts participating in
-        //                        account-backed routing. Non-cancelled hops
-        //                        carry route standing.
-        //   partner_id         — top-level local/off-platform partner
-        //                        reference. Local partners NEVER grant
-        //                        account standing or current-control and
-        //                        never receive Shanoo account responsibility.
+        //   route_chain        — bounded ordered chain of typed route
+        //                        hops. Each hop is one of `account`,
+        //                        `location`, or `partner`. Partner hops
+        //                        carry their `partner_id` inside the hop
+        //                        and never grant account standing or
+        //                        current-control.
         //
         // No retired account fields are allowed (owner_account_id,
         // operator_account_id, fulfillment_account_id, planned_account_id).
@@ -433,11 +431,6 @@ const shipmentsSchema = new mongoose.Schema(
         route_chain: {
             type: routeChainSchema,
             default: () => ({ hops: [] }),
-        },
-        partner_id: {
-            type: mongoose.Schema.Types.ObjectId,
-            ref: 'partners',
-            default: null,
         },
         reference_number: {
             type: String,
@@ -490,9 +483,6 @@ shipmentsSchema.index({ current_account_id: 1, created_at: -1 });
 // Route-chain visibility/scoping. Compound on (account_id, status) supports
 // "shipments visible to account X via a non-cancelled hop" queries.
 shipmentsSchema.index({ 'route_chain.hops.account_id': 1, 'route_chain.hops.status': 1 });
-// Local partner lookup. partner_id grants no standing but is searchable for
-// label/view rendering.
-shipmentsSchema.index({ partner_id: 1 });
 shipmentsSchema.index({ current_status: 1, created_at: -1 });
 shipmentsSchema.index({ from_city_id: 1, to_city_id: 1 });
 shipmentsSchema.index({ 'current_holder.account_id': 1 });

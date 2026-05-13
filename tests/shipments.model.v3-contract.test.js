@@ -19,10 +19,8 @@ describe('shipments.model — v3 contract', () => {
             expect(paths.planned_account_id).toBeUndefined();
         });
 
-        it('exposes top-level partner_id (local/off-platform routing)', () => {
-            expect(paths.partner_id).toBeTruthy();
-            expect(paths.partner_id.options.ref).toBe('partners');
-            expect(paths.partner_id.options.default).toBe(null);
+        it('does NOT expose top-level partner_id (typed partner hops are the only routing truth)', () => {
+            expect(paths.partner_id).toBeUndefined();
         });
 
         it('exposes route_chain with a hops subdoc array', () => {
@@ -97,12 +95,12 @@ describe('shipments.model — v3 contract', () => {
             expect(found).toBeTruthy();
         });
 
-        it('exposes a partner_id index for local-partner lookup', () => {
+        it('does NOT expose a top-level partner_id index (top-level routing field is retired)', () => {
             const indexes = ShipmentsModel.schema.indexes();
             const found = indexes.find(([fields]) =>
                 Object.keys(fields).length === 1 && fields.partner_id === 1
             );
-            expect(found).toBeTruthy();
+            expect(found).toBeUndefined();
         });
     });
 

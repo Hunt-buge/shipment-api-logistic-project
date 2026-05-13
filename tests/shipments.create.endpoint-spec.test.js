@@ -105,7 +105,6 @@ function buildShipmentResponseFixture(overrides = {}) {
         origin_account_id: '507f1f77bcf86cd799439012',
         current_account_id: null,
         route_chain: { hops: [] },
-        partner_id: null,
         current_status: 'created',
         current_holder: { holder_type: 'account', account_id: '507f1f77bcf86cd799439012' },
         active_assignment: null,
@@ -173,7 +172,8 @@ describe('POST /shipments — customer + private (routing optional)', () => {
         expect(shipmentsService.createShipment).toHaveBeenCalledTimes(1);
         const data = response.body.data;
         expect(data.route_chain).toEqual({ hops: [] });
-        expect(data.partner_id).toBeNull();
+        // Top-level partner_id is retired from the response shape.
+        expect(Object.prototype.hasOwnProperty.call(data, 'partner_id')).toBe(false);
     });
 });
 
@@ -260,7 +260,6 @@ describe('POST /shipments — logistics context', () => {
             fulfillment_type: 'network',
             handover_method: null,
             route_chain: { hops: [] },
-            partner_id: null,
         });
         const response = await request(app)
             .post('/shipments')
@@ -278,7 +277,6 @@ describe('POST /shipments — logistics context', () => {
             route_chain: {
                 hops: [{ index: 0, type: 'account', account_id: TARGET_ACCOUNT_B, status: 'pending' }],
             },
-            partner_id: null,
         });
         const response = await request(app)
             .post('/shipments')

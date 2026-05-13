@@ -99,9 +99,8 @@ function buildShipment(overrides = {}) {
         origin_account_id: '507f1f77bcf86cd799439012',
         current_account_id: '507f1f77bcf86cd799439088',
         // Default to an empty route_chain so each visibility test opts in
-        // explicitly via override. partner_id never grants standing.
+        // explicitly via override.
         route_chain: { hops: [] },
-        partner_id: null,
         reference_number: 'REF-1',
         current_status: 'in_transit',
         current_holder: {
@@ -168,10 +167,9 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                 driver_user_id: '507f1f77bcf86cd799439055',
                 assignment_type: 'delivery',
             },
-            // route_chain is part of the response shape; partner_id is too.
-            // planned_account_id never appears.
+            // route_chain is part of the response shape; top-level
+            // partner_id is retired; planned_account_id never appears.
             route_chain: { hops: [] },
-            partner_id: null,
             origin_account_id: '507f1f77bcf86cd799439012',
             current_account_id: '507f1f77bcf86cd799439088',
             pickup_location_id: '507f1f77bcf86cd799439024',

@@ -29,12 +29,13 @@ const FULFILLMENT_TYPES = ['network', 'private'];
 const ASSIGNMENT_TYPES = ['pickup', 'linehaul', 'delivery', 'return'];
 
 // Forbidden top-level create fields. Includes server-managed projection
-// fields and retired account/routing fields. Real account-backed routing
-// goes through `route_chain`; local/off-platform routing goes through
-// top-level `partner_id`. `planned_account_id` is the retired routing field
-// and is forbidden — clients must not send it.
-// Top-level `sender_contact_id` / `recipient_contact_id` are also forbidden —
-// contact_id now lives nested under sender/recipient.
+// fields and retired account/routing fields. Network routing is selected
+// via `service_route_id` and server-compiled into typed
+// `route_chain.hops[]`; direct client `route_chain` or top-level
+// `partner_id` payloads are rejected. `planned_account_id` is a retired
+// routing field and is forbidden. Top-level `sender_contact_id` /
+// `recipient_contact_id` are also forbidden — contact_id now lives
+// nested under sender/recipient.
 const FORBIDDEN_CREATE_FIELDS = [
     'current_status',
     'current_holder',

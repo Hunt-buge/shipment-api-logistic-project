@@ -1,10 +1,12 @@
-// Phase 2 focused response-shape tests.
+// Focused response-shape tests for the typed-route-chain contract.
 //
 // Verifies that:
 //   - `formatShipment` (used by create / detail / assignment responses)
-//     surfaces `route_chain` and `partner_id` and never emits
-//     `planned_account_id`.
-//   - The route_chain output never includes the backend product policy
+//     surfaces `route_chain` and never emits `planned_account_id`;
+//   - top-level `partner_id` is not emitted as a routing field;
+//   - the typed `partner` hop's `partner_id` remains inside
+//     `route_chain.hops[]`;
+//   - the route_chain output never includes the backend product policy
 //     constant (no `route_chain.max_hops`).
 //
 // We require the controller's exports indirectly through Node module
@@ -42,8 +44,8 @@ function buildResponse() {
     };
 }
 
-describe('formatShipment response shape — Phase 2 route_chain + partner_id', () => {
-    it('returns route_chain + partner_id and NEVER emits planned_account_id (create handler)', async () => {
+describe('formatShipment response shape — typed route_chain (top-level partner_id retired)', () => {
+    it('returns route_chain and NEVER emits top-level partner_id or planned_account_id (create handler)', async () => {
         shipmentsService.createShipment.mockResolvedValue({
             shipment: {
                 _id: 'shp_1',
@@ -68,7 +70,6 @@ describe('formatShipment response shape — Phase 2 route_chain + partner_id', (
                         { index: 1, type: 'account', account_id: 'acc_hop_b', status: 'pending' },
                     ],
                 },
-                partner_id: 'partner_1',
                 current_status: 'created',
                 created_by: 'user_1',
             },
@@ -82,14 +83,16 @@ describe('formatShipment response shape — Phase 2 route_chain + partner_id', (
         expect(res.statusCode).toBe(201);
         const data = res.body.data;
 
-        // Affirmative: route_chain + partner_id surfaced.
+        // Affirmative: route_chain surfaced.
         expect(data.route_chain).toEqual({
             hops: [
                 { index: 0, type: 'account', account_id: 'acc_hop_a', status: 'active' },
                 { index: 1, type: 'account', account_id: 'acc_hop_b', status: 'pending' },
             ],
         });
-        expect(data.partner_id).toBe('partner_1');
+
+        // Top-level partner_id is retired as a response field.
+        expect(Object.prototype.hasOwnProperty.call(data, 'partner_id')).toBe(false);
 
         // Negative: planned_account_id MUST NOT appear in any response.
         expect(Object.prototype.hasOwnProperty.call(data, 'planned_account_id')).toBe(false);
@@ -124,7 +127,6 @@ describe('formatShipment response shape — Phase 2 route_chain + partner_id', (
                         { index: 1, type: 'location', account_id: 'acc_loc_owner', location_id: 'loc_dest', status: 'pending' },
                     ],
                 },
-                partner_id: null,
                 current_status: 'created',
                 created_by: 'user_1',
             },
@@ -155,6 +157,8 @@ describe('formatShipment response shape — Phase 2 route_chain + partner_id', (
         expect(Object.prototype.hasOwnProperty.call(accountHop, 'location_id')).toBe(false);
         expect(Object.prototype.hasOwnProperty.call(accountHop, 'partner_id')).toBe(false);
         expect(Object.prototype.hasOwnProperty.call(locationHop, 'partner_id')).toBe(false);
+        // Top-level partner_id is retired from the response shape.
+        expect(Object.prototype.hasOwnProperty.call(data, 'partner_id')).toBe(false);
     });
 
     it('preserves typed partner-hop ref (partner_id) and never carries account_id or location_id on a partner hop', async () => {
@@ -181,9 +185,8 @@ describe('formatShipment response shape — Phase 2 route_chain + partner_id', (
                         { index: 1, type: 'partner', partner_id: 'partner_dest', status: 'pending' },
                     ],
                 },
-                // Typed partner-hop shipments persist top-level partner_id
-                // as null — typed partner hops are the only routing truth.
-                partner_id: null,
+                // Typed partner-hop shipments — typed partner hops are the
+                // only routing truth.
                 current_status: 'created',
                 created_by: 'user_1',
             },
@@ -201,14 +204,15 @@ describe('formatShipment response shape — Phase 2 route_chain + partner_id', (
                 { index: 1, type: 'partner', partner_id: 'partner_dest', status: 'pending' },
             ],
         });
-        // Top-level partner_id stays null; the partner_id is on the typed hop.
-        expect(data.partner_id).toBeNull();
+        // Top-level partner_id is retired from the response shape; the
+        // partner_id is on the typed hop only.
+        expect(Object.prototype.hasOwnProperty.call(data, 'partner_id')).toBe(false);
         const partnerHop = data.route_chain.hops[1];
         expect(Object.prototype.hasOwnProperty.call(partnerHop, 'account_id')).toBe(false);
         expect(Object.prototype.hasOwnProperty.call(partnerHop, 'location_id')).toBe(false);
     });
 
-    it('emits an empty hops array when no account-backed routing exists, with partner_id null', async () => {
+    it('emits an empty hops array when no route is compiled and does NOT expose top-level partner_id', async () => {
         shipmentsService.createShipment.mockResolvedValue({
             shipment: {
                 _id: 'shp_2',
@@ -228,7 +232,6 @@ describe('formatShipment response shape — Phase 2 route_chain + partner_id', (
                 origin_account_id: 'acc_origin',
                 current_account_id: null,
                 route_chain: { hops: [] },
-                partner_id: null,
                 current_status: 'created',
                 created_by: 'user_1',
             },
@@ -241,18 +244,18 @@ describe('formatShipment response shape — Phase 2 route_chain + partner_id', (
 
         const data = res.body.data;
         expect(data.route_chain).toEqual({ hops: [] });
-        expect(data.partner_id).toBeNull();
+        expect(Object.prototype.hasOwnProperty.call(data, 'partner_id')).toBe(false);
         expect(Object.prototype.hasOwnProperty.call(data, 'planned_account_id')).toBe(false);
     });
 });
 
-describe('detail (per-shipment GET) response shape — Phase 2 route_chain + partner_id', () => {
+describe('detail (per-shipment GET) response shape — typed route_chain (top-level partner_id retired)', () => {
     // GET /shipments/:id goes through `formatShipment`, which is the
     // canonical raw shipment response shape. The product Shipment Detail
     // page (`getShipmentDetailView`) is a separate curated user-facing
     // view and intentionally does NOT echo internal routing fields; it
-    // is unaffected by the Phase 2 routing surface and not asserted here.
-    it('GET /shipments/:id emits route_chain + partner_id, excludes planned_account_id, and never exposes route_chain.max_hops', async () => {
+    // is unaffected by this surface and not asserted here.
+    it('GET /shipments/:id emits route_chain and NEVER emits top-level partner_id or planned_account_id', async () => {
         shipmentsService.getShipmentById.mockResolvedValue({
             shipment: {
                 _id: 'shp_detail',
@@ -274,7 +277,6 @@ describe('detail (per-shipment GET) response shape — Phase 2 route_chain + par
                 route_chain: {
                     hops: [{ index: 0, type: 'account', account_id: 'acc_hop_a', status: 'pending' }],
                 },
-                partner_id: 'partner_detail',
                 current_status: 'created',
                 current_holder: { holder_type: 'account', account_id: 'acc_origin' },
                 created_by: 'user_1',
@@ -289,11 +291,13 @@ describe('detail (per-shipment GET) response shape — Phase 2 route_chain + par
         expect(res.statusCode).toBe(200);
         const data = res.body.data;
 
-        // Detail-style response must surface route_chain and partner_id.
+        // Detail-style response must surface route_chain.
         expect(data.route_chain).toEqual({
             hops: [{ index: 0, type: 'account', account_id: 'acc_hop_a', status: 'pending' }],
         });
-        expect(data.partner_id).toBe('partner_detail');
+
+        // Top-level partner_id is retired from the response shape.
+        expect(Object.prototype.hasOwnProperty.call(data, 'partner_id')).toBe(false);
 
         // planned_account_id MUST NOT appear anywhere in the response.
         const serialized = JSON.stringify(data);
@@ -308,11 +312,10 @@ describe('detail (per-shipment GET) response shape — Phase 2 route_chain + par
 describe('controller error mapping — planned-account branch is gone', () => {
     it('does not retain a shipment_planned_account_context_mismatch handler in generateLabels', () => {
         // The controller previously had a special 403 mapping for
-        // `shipment_planned_account_context_mismatch`. Phase 2 review
-        // removes that branch entirely (no source code throws this any
-        // more). Read the controller source to assert the branch is
-        // gone — this is a structural contract check, not a behavior
-        // round-trip.
+        // `shipment_planned_account_context_mismatch`; no source code
+        // throws this any more. Read the controller source to assert
+        // the branch is gone — this is a structural contract check,
+        // not a behavior round-trip.
         const fs = require('fs');
         const path = require('path');
         const source = fs.readFileSync(
@@ -324,8 +327,8 @@ describe('controller error mapping — planned-account branch is gone', () => {
     });
 });
 
-describe('list response shape — Phase 2 route_chain + partner_id', () => {
-    it('emits route_chain + partner_id per row and NEVER emits planned_account_id', async () => {
+describe('list response shape — typed route_chain (top-level partner_id retired)', () => {
+    it('emits route_chain per row and NEVER emits top-level partner_id or planned_account_id', async () => {
         shipmentsService.listShipments.mockResolvedValue({
             items: [{
                 _id: 'shp_3',
@@ -342,7 +345,6 @@ describe('list response shape — Phase 2 route_chain + partner_id', () => {
                 route_chain: {
                     hops: [{ index: 0, type: 'account', account_id: 'acc_hop_a', status: 'active' }],
                 },
-                partner_id: null,
                 current_holder: { holder_type: 'account', account_id: 'acc_hop_a' },
                 created_at: new Date().toISOString(),
             }],
@@ -357,7 +359,7 @@ describe('list response shape — Phase 2 route_chain + partner_id', () => {
         expect(row.route_chain).toEqual({
             hops: [{ index: 0, type: 'account', account_id: 'acc_hop_a', status: 'active' }],
         });
-        expect(row.partner_id).toBeNull();
+        expect(Object.prototype.hasOwnProperty.call(row, 'partner_id')).toBe(false);
         expect(Object.prototype.hasOwnProperty.call(row, 'planned_account_id')).toBe(false);
     });
 });

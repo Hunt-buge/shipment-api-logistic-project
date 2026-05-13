@@ -80,7 +80,6 @@ function shipmentDoc(overrides = {}) {
         origin_account_id: HOP_ACCOUNT_A,
         current_account_id: HOP_ACCOUNT_A,
         route_chain: { hops: [] },
-        partner_id: null,
         pickup_location_id: null,
         current_holder: { holder_type: 'account', account_id: HOP_ACCOUNT_A },
         ...overrides,
@@ -103,11 +102,13 @@ describe('getShipmentViewById — routing_refs resolver', () => {
     it('loads pickup location, partner, and route_chain account names without mutating the shipment', async () => {
         const persistedShipment = shipmentDoc({
             pickup_location_id: PICKUP_LOCATION_ID,
-            partner_id: PARTNER_ID,
+            // Typed partner hop on the route_chain is the only routing
+            // truth for the partner ref.
             route_chain: {
                 hops: [
                     { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'completed' },
                     { index: 1, type: 'account', account_id: HOP_ACCOUNT_B, status: 'pending' },
+                    { index: 2, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
                 ],
             },
         });
@@ -161,8 +162,12 @@ describe('getShipmentViewById — routing_refs resolver', () => {
     it('returns null resolved refs when the side-document lookups fail or return missing', async () => {
         shipmentsRepository.findById.mockResolvedValue(shipmentDoc({
             pickup_location_id: PICKUP_LOCATION_ID,
-            partner_id: PARTNER_ID,
-            route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' },
+                    { index: 1, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                ],
+            },
         }));
 
         // locationsRepository.findById default mock returns null → pickup_location null.

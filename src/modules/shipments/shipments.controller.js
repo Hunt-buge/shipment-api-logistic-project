@@ -60,10 +60,10 @@ function formatShipment(shipment) {
         fulfillment_type: shipment.fulfillment_type || null,
         origin_account_id: shipment.origin_account_id || null,
         current_account_id: shipment.current_account_id || null,
-        // Account-backed routing chain. Local/off-platform partner is
-        // returned separately as `partner_id` and grants no standing.
+        // Typed route plan. Account / location / partner targets are
+        // carried inside their respective hop types; partner hops emit
+        // `partner_id` in the hop and grant no account standing.
         route_chain: formatRouteChain(shipment.route_chain),
-        partner_id: shipment.partner_id ? String(shipment.partner_id) : null,
         reference_number: shipment.reference_number,
         current_status: shipment.current_status || null,
         current_holder: shipment.current_holder || null,
@@ -120,8 +120,8 @@ function mapCreateErrors(error) {
         shipment_routing_partner_not_found: messageKeys.validation.shipmentRoutingPartnerNotFound,
         shipment_routing_partner_inactive: messageKeys.validation.shipmentRoutingPartnerInactive,
         shipment_partner_route_chain_conflict: messageKeys.validation.shipmentPartnerRouteChainConflict,
-        // Customer + network requires service_route_id; the older
-        // "supply a route_chain OR partner_id" contract was removed.
+        // Customer + network requires service_route_id; create paths
+        // never accept direct client-supplied route_chain or partner_id.
         shipment_routing_required: messageKeys.validation.shipmentRoutingRequired,
         // Service-route compile vocabulary used by `validateCreateRouting`.
         shipment_service_route_required: messageKeys.validation.shipmentServiceRouteRequired,
@@ -464,8 +464,8 @@ async function getShipmentByTrackingId(req, res) {
 // gated, strict standing-only access.
 //
 // Standing means the active account is the origin, the current responsible
-// account, or a non-cancelled route_chain hop account. partner_id never
-// grants standing.
+// account, or a non-cancelled `account` route_chain hop. Partner hops
+// never grant standing.
 //
 // Non-standing requests are rejected with 404 (same response as a missing
 // shipment) so this endpoint does not become an existence/progress oracle:
@@ -724,8 +724,9 @@ function isShipmentContextVisibleToActiveAccount(shipment, account) {
         return false;
     }
 
-    // Account standing (origin / current / non-cancelled route_chain hop)
-    // grants full context visibility. partner_id never grants visibility.
+    // Account standing (origin / current / non-cancelled `account`
+    // route_chain hop) grants full context visibility. Partner hops
+    // never grant visibility.
     if (hasShipmentStanding(shipment, account._id)) {
         return true;
     }
@@ -1085,9 +1086,9 @@ function buildContextSection(shipment, packages, locale, holderDisplayName) {
 }
 
 // Strict standing-only visibility for the product Shipment Detail page.
-// A shipment is in "context" only when the active account is a Phase 2
-// standing source: origin, current, or a non-cancelled route_chain hop.
-// Custody (current_holder.account_id), partner_id, and the
+// A shipment is in "context" only when the active account is a standing
+// source: origin, current, or a non-cancelled `account` route_chain hop.
+// Custody (current_holder.account_id), partner hops, and the
 // network+request_pickup broad-read exception used by the public tracking
 // endpoint do NOT apply here.
 function isShipmentDetailContextVisible(shipment, account) {
@@ -1189,7 +1190,9 @@ function buildDetailRoutingSection(shipment, routingRefs) {
                 destination_id: refs.pickup_location.destination_id ?? null,
             }
             : null,
-        partner_id: shipment.partner_id ? String(shipment.partner_id) : null,
+        // Partner ref resolved server-side from the typed partner hop on
+        // `route_chain.hops[]`. The hop itself carries the raw partner_id
+        // and is emitted under `route_chain.hops[]` below.
         partner: refs.partner
             ? {
                 id: refs.partner.id,
@@ -1381,7 +1384,6 @@ async function listShipments(req, res) {
                 origin_account_id: shipment.origin_account_id || null,
                 current_account_id: shipment.current_account_id || null,
                 route_chain: formatRouteChain(shipment.route_chain),
-                partner_id: shipment.partner_id ? String(shipment.partner_id) : null,
                 pickup_location_id: shipment.pickup_location_id || null,
                 status_reason_code: shipment.status_reason_code || null,
                 last_event_at: shipment.last_event_at || null,

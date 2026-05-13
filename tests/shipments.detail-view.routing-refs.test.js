@@ -99,7 +99,6 @@ function buildShipment(overrides = {}) {
         origin_account_id: ACTIVE_ACCOUNT,
         current_account_id: ACTIVE_ACCOUNT,
         route_chain: { hops: [] },
-        partner_id: null,
         pickup_location_id: null,
         last_event_at: new Date('2026-01-01T02:00:00Z'),
         current_holder: { holder_type: 'account', account_id: ACTIVE_ACCOUNT },
@@ -166,10 +165,16 @@ describe('GET /shipments/:id/view — context.routing block', () => {
         });
     });
 
-    it('resolves routing.partner while preserving raw partner_id', async () => {
+    it('resolves routing.partner from the typed partner hop and does NOT expose top-level partner_id', async () => {
         setActiveAccountContext();
         setupViewById({
-            shipment: buildShipment({ partner_id: PARTNER_ID }),
+            shipment: buildShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                    ],
+                },
+            }),
             routing_refs: {
                 pickup_location: null,
                 partner: { id: PARTNER_ID, name: 'Damascus Express' },
@@ -181,8 +186,15 @@ describe('GET /shipments/:id/view — context.routing block', () => {
 
         expect(response.status).toBe(200);
         const routing = response.body.data.context.routing;
-        expect(routing.partner_id).toBe(PARTNER_ID);
+        expect(Object.prototype.hasOwnProperty.call(routing, 'partner_id')).toBe(false);
         expect(routing.partner).toEqual({ id: PARTNER_ID, name: 'Damascus Express' });
+        // Typed partner hop on the route_chain carries the raw partner_id.
+        expect(routing.route_chain.hops[0]).toEqual({
+            index: 0,
+            type: 'partner',
+            partner_id: PARTNER_ID,
+            status: 'pending',
+        });
     });
 
     it('resolves each route_chain hop account while preserving raw account_id and status', async () => {
@@ -273,12 +285,11 @@ describe('GET /shipments/:id/view — context.routing block', () => {
         expect(Object.prototype.hasOwnProperty.call(locationHop, 'account')).toBe(false);
     });
 
-    it('preserves typed partner-hop ref (partner_id) without account_id or location_id, while top-level partner_id stays null', async () => {
+    it('preserves typed partner-hop ref (partner_id) without account_id or location_id, while top-level partner_id is not exposed', async () => {
         const TYPED_PARTNER_ID = '507f1f77bcf86cd799439071';
         setActiveAccountContext();
         setupViewById({
             shipment: buildShipment({
-                partner_id: null,
                 route_chain: {
                     hops: [
                         { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'completed' },
@@ -299,10 +310,10 @@ describe('GET /shipments/:id/view — context.routing block', () => {
 
         expect(response.status).toBe(200);
         const routing = response.body.data.context.routing;
-        // Top-level partner_id is null — typed partner hops are the only
-        // routing truth; the formatter must still expose partner_id on
-        // the typed hop.
-        expect(routing.partner_id).toBeNull();
+        // Top-level partner_id is retired from the routing block; typed
+        // partner hops are the only routing truth and carry partner_id
+        // on the hop itself.
+        expect(Object.prototype.hasOwnProperty.call(routing, 'partner_id')).toBe(false);
         const hops = routing.route_chain.hops;
         expect(hops).toEqual([
             {
@@ -329,8 +340,12 @@ describe('GET /shipments/:id/view — context.routing block', () => {
         setupViewById({
             shipment: buildShipment({
                 pickup_location_id: PICKUP_LOCATION_ID,
-                partner_id: PARTNER_ID,
-                route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' },
+                        { index: 1, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                    ],
+                },
             }),
             routing_refs: {
                 pickup_location: null,
@@ -345,12 +360,19 @@ describe('GET /shipments/:id/view — context.routing block', () => {
         const routing = response.body.data.context.routing;
         expect(routing.pickup_location_id).toBe(PICKUP_LOCATION_ID);
         expect(routing.pickup_location).toBeNull();
-        expect(routing.partner_id).toBe(PARTNER_ID);
+        // Top-level partner_id is retired; partner_id stays on the typed hop.
+        expect(Object.prototype.hasOwnProperty.call(routing, 'partner_id')).toBe(false);
         expect(routing.partner).toBeNull();
         expect(routing.route_chain.hops[0]).toEqual({
             index: 0,
             type: 'account', account_id: HOP_ACCOUNT_A,
             account: null,
+            status: 'pending',
+        });
+        expect(routing.route_chain.hops[1]).toEqual({
+            index: 1,
+            type: 'partner',
+            partner_id: PARTNER_ID,
             status: 'pending',
         });
     });
@@ -366,10 +388,10 @@ describe('GET /shipments/:id/view — context.routing block', () => {
         expect(routing).toEqual({
             pickup_location_id: null,
             pickup_location: null,
-            partner_id: null,
             partner: null,
             route_chain: { hops: [] },
         });
+        expect(Object.prototype.hasOwnProperty.call(routing, 'partner_id')).toBe(false);
     });
 
     it('does not emit forbidden display constructs (routing_partner / pickup_party / pickup_party_text)', async () => {
@@ -377,8 +399,12 @@ describe('GET /shipments/:id/view — context.routing block', () => {
         setupViewById({
             shipment: buildShipment({
                 pickup_location_id: PICKUP_LOCATION_ID,
-                partner_id: PARTNER_ID,
-                route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' },
+                        { index: 1, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                    ],
+                },
             }),
             routing_refs: {
                 pickup_location: { id: PICKUP_LOCATION_ID, name: 'Branch', name_ar: null, destination_id: null },
@@ -452,8 +478,12 @@ describe('regression — list and create surfaces stay lean', () => {
                 fulfillment_type: 'network',
                 origin_account_id: ACTIVE_ACCOUNT,
                 current_account_id: ACTIVE_ACCOUNT,
-                route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
-                partner_id: PARTNER_ID,
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' },
+                        { index: 1, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                    ],
+                },
                 pickup_location_id: PICKUP_LOCATION_ID,
                 current_holder: { holder_type: 'account', account_id: ACTIVE_ACCOUNT },
                 created_at: new Date().toISOString(),
@@ -470,11 +500,14 @@ describe('regression — list and create surfaces stay lean', () => {
         expect(row.pickup_location).toBeUndefined();
         expect(row.routing_partner).toBeUndefined();
         expect(row.pickup_party).toBeUndefined();
-        // Raw IDs stay where they were before this slice.
-        expect(row.partner_id).toBe(PARTNER_ID);
+        // Top-level partner_id is retired from the list response.
+        expect(Object.prototype.hasOwnProperty.call(row, 'partner_id')).toBe(false);
+        // Recipient-collection field stays.
         expect(row.pickup_location_id).toBe(PICKUP_LOCATION_ID);
+        // Typed partner hop carries the partner_id inside route_chain.
         expect(row.route_chain.hops).toEqual([
             { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' },
+            { index: 1, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
         ]);
     });
 
@@ -497,8 +530,12 @@ describe('regression — list and create surfaces stay lean', () => {
                 fulfillment_type: 'network',
                 origin_account_id: ACTIVE_ACCOUNT,
                 current_account_id: ACTIVE_ACCOUNT,
-                route_chain: { hops: [{ index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' }] },
-                partner_id: PARTNER_ID,
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' },
+                        { index: 1, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                    ],
+                },
                 current_status: 'created',
                 created_by: '507f1f77bcf86cd799439011',
             },
@@ -521,11 +558,14 @@ describe('regression — list and create surfaces stay lean', () => {
         expect(data.pickup_location).toBeUndefined();
         expect(data.routing_partner).toBeUndefined();
         expect(data.pickup_party).toBeUndefined();
-        // Raw routing IDs preserved on the existing create response.
-        expect(data.partner_id).toBe(PARTNER_ID);
+        // Top-level partner_id is retired from the create response.
+        expect(Object.prototype.hasOwnProperty.call(data, 'partner_id')).toBe(false);
+        // Recipient-collection field stays on the create response.
         expect(data.pickup_location_id).toBe(PICKUP_LOCATION_ID);
+        // Typed partner hop carries the partner_id inside route_chain.
         expect(data.route_chain.hops).toEqual([
             { index: 0, type: 'account', account_id: HOP_ACCOUNT_A, status: 'pending' },
+            { index: 1, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
         ]);
     });
 });

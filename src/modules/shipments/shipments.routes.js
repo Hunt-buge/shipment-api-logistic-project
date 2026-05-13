@@ -231,21 +231,21 @@ router.post(
  *       `receive_from_account` action remains eligible after a
  *       successful report_delivered.
  *
- *       Path B — regular partner outcome report. For a regular/off-
- *       platform partner shipment after `transfer_to_partner` has handed
- *       physical custody to the partner (`current_holder.holder_type ===
- *       'partner'`). The current Shanoo controlling account reports the
- *       off-platform partner outcome (delivered to recipient, or
- *       collected at the partner's pickup_location). Eligible only when:
- *       `partner_id` is present, `route_chain.hops` is empty, status is
+ *       Path B — typed partner-hop outcome report. For an off-platform
+ *       partner shipment after `transfer_to_partner` has handed physical
+ *       custody to the partner (`current_holder.holder_type === 'partner'`
+ *       and the matching typed `partner` route hop is active). The
+ *       current Shanoo controlling account reports the off-platform
+ *       partner outcome (delivered to recipient, or collected at the
+ *       partner's pickup_location). Eligible only when: status is
  *       `in_transit`, the active account is the current controlling
- *       account, and the current holder is the matching partner.
- *       Records a `delivered` event with `from_holder = { holder_type:
- *       'partner', partner_id }`. Does NOT mutate `route_chain`, does
- *       NOT move `current_account_id`, and does NOT change `partner_id`.
- *       The action label (`Report Delivered` for to_address,
- *       `Report Collected` for pickup_location) is purely a per-label
- *       override — the recorded event_type stays `delivered`.
+ *       account, and the current holder's `partner_id` matches an
+ *       `active` partner hop on `route_chain.hops[]`. Records a
+ *       `delivered` event with `from_holder = { holder_type: 'partner',
+ *       partner_id }`. Does NOT mutate `route_chain` and does NOT move
+ *       `current_account_id`. The action label (`Report Delivered` for
+ *       to_address, `Report Collected` for pickup_location) is purely
+ *       a per-label override — the recorded event_type stays `delivered`.
  *
  *       Empty body required for both branches; clients cannot supply
  *       any field. Admin/operations only — driver report flow is deferred.
@@ -299,18 +299,21 @@ router.post(
  * @swagger
  * /shipments/{id}/actions/transfer-to-partner:
  *   post:
- *     summary: V1 regular partner handoff — current controller hands off to a regular/off-platform partner
+ *     summary: Off-platform partner handoff — current controller hands off to the next typed partner hop
  *     description: |
- *       For shipments routed via a regular/off-platform `partner_id` (no
- *       account-backed route_chain hops) once the shipment is in transit
- *       and the current_holder is a driver. Records a `transferred`
- *       event with `to_holder = { holder_type: 'partner', partner_id }`.
- *       Does NOT mutate `route_chain`. Does NOT move
- *       `current_account_id` (partner holders never carry account
- *       authority — applyAccountResponsibility is a no-op for the
- *       partner to_holder). Status stays `in_transit`. Empty body
- *       required. Admin/operations may submit; the current driver may
- *       also submit when `current_holder.user_id === req.user.user_id`.
+ *       For shipments whose route_chain's next pending hop is a typed
+ *       `partner` hop, once the shipment is in transit and the
+ *       current_holder is a driver. Records a `transferred` event with
+ *       `to_holder = { holder_type: 'partner', partner_id }` where
+ *       `partner_id` is derived server-side from the typed partner
+ *       hop. Advances the route_chain (pending partner hop → active;
+ *       active sender hop → completed) inside the same transaction as
+ *       the event/projection write. Does NOT move `current_account_id`
+ *       (partner holders never carry account authority —
+ *       applyAccountResponsibility is a no-op for the partner
+ *       to_holder). Status stays `in_transit`. Empty body required.
+ *       Admin/operations may submit; the current driver may also
+ *       submit when `current_holder.user_id === req.user.user_id`.
  *     tags: [Shipments]
  *     security:
  *       - bearerAuth: []

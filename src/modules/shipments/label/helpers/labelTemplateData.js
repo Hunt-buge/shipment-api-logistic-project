@@ -105,28 +105,39 @@ function buildLabelRoutingBlock(shipment, routingRefs) {
                 destination_id: refs.pickup_location.destination_id ?? null,
             }
             : null,
-        partner_id: shipment.partner_id ? String(shipment.partner_id) : null,
+        // Partner ref resolved server-side from the typed partner hop on
+        // `route_chain.hops[]`. The hop itself carries the raw partner_id
+        // and is emitted under `route_chain.hops[]` below.
         partner: refs.partner
             ? { id: refs.partner.id, name: refs.partner.name ?? null }
             : null,
         route_chain: {
-            hops: hops.map((hop) => {
-                const accountId = hop && hop.account_id ? String(hop.account_id) : null;
-                const resolved = accountId && accounts.has(accountId)
-                    ? accounts.get(accountId)
-                    : null;
-                return {
-                    index: hop.index,
-                    type: hop.type,
-                    account_id: accountId,
-                    account: resolved
-                        ? { id: resolved.id, name: resolved.name ?? null }
-                        : null,
-                    status: hop.status,
-                };
-            }),
+            hops: hops.map((hop) => buildLabelRouteChainHop(hop, accounts)),
         },
     };
+}
+
+// Per-type label hop emitter. Matches the public/detail formatter
+// contract: account hops carry account_id (+ optional resolved account
+// sub-block); location hops carry account_id + location_id; partner
+// hops carry partner_id only.
+function buildLabelRouteChainHop(hop, accounts) {
+    const out = { index: hop.index, type: hop.type };
+    if (hop.type === 'account') {
+        const accountId = hop && hop.account_id ? String(hop.account_id) : null;
+        const resolved = accountId && accounts.has(accountId)
+            ? accounts.get(accountId)
+            : null;
+        out.account_id = accountId;
+        out.account = resolved ? { id: resolved.id, name: resolved.name ?? null } : null;
+    } else if (hop.type === 'location') {
+        out.account_id = hop.account_id ? String(hop.account_id) : null;
+        out.location_id = hop.location_id ? String(hop.location_id) : null;
+    } else if (hop.type === 'partner') {
+        out.partner_id = hop.partner_id ? String(hop.partner_id) : null;
+    }
+    out.status = hop.status;
+    return out;
 }
 
 // Origin-variant decision for the sender block.
@@ -144,10 +155,11 @@ function resolveOriginVariant(originAccount) {
 
 // Partner/hop line text for the partner line block.
 // Priority: first `route_chain.hops[]` account name when route_chain
-// exists and the first hop account can be resolved; otherwise local
-// `partner_id` resolved partner name. For private fleet / pickup-
-// location-only paths with no partner shape, returns ''. Callers should
-// gate the `partner` optional block on `Boolean(partnerLineText)`.
+// exists and the first hop account can be resolved; otherwise the
+// server-resolved partner name from the typed partner hop. For private
+// fleet / pickup-location-only paths with no route hops, returns ''.
+// Callers should gate the `partner` optional block on
+// `Boolean(partnerLineText)`.
 function resolvePartnerLineText(shipment, routingRefs) {
     if (!routingRefs) {
         return '';

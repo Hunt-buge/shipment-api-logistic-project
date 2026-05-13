@@ -288,7 +288,7 @@ describe('createShipment — customer-network service-route compile', () => {
             { index: 0, type: 'account', account_id: ROUTE_OWNER_A_ID, status: 'pending' },
             { index: 1, type: 'account', account_id: TARGET_ACCOUNT_B_ID, status: 'pending' },
         ]);
-        expect(persisted.partner_id).toBeNull();
+        expect(Object.prototype.hasOwnProperty.call(persisted, 'partner_id')).toBe(false);
     });
 
     it("rejects when the service route's origin city does not match the customer origin", async () => {
@@ -397,10 +397,10 @@ describe('createShipment — customer-network service-route compile', () => {
                 status: 'pending',
             },
         ]);
-        expect(persisted.partner_id).toBeNull();
+        expect(Object.prototype.hasOwnProperty.call(persisted, 'partner_id')).toBe(false);
     });
 
-    it('compiles a customer service route owned by A → partner P into [account A, partner P] (top-level partner_id stays null)', async () => {
+    it('compiles a customer service route owned by A → partner P into [account A, partner P] (top-level partner_id is not written)', async () => {
         const TARGET_PARTNER_ID = '507f1f77bcf86cd799439044';
         serviceRoutesRepository.findById.mockResolvedValue({
             _id: SERVICE_ROUTE_ID,
@@ -443,7 +443,7 @@ describe('createShipment — customer-network service-route compile', () => {
         ]);
         // Service-route-created shipments never write top-level partner_id;
         // the partner target lives only on the typed route hop.
-        expect(persisted.partner_id).toBeNull();
+        expect(Object.prototype.hasOwnProperty.call(persisted, 'partner_id')).toBe(false);
     });
 
     it('rejects a service route whose partner template hop references a linked partner', async () => {
@@ -662,7 +662,7 @@ describe('createShipment — logistics-network service-route compile', () => {
         expect(persisted.route_chain.hops).toEqual([
             { index: 0, type: 'account', account_id: TARGET_ACCOUNT_B_ID, status: 'pending' },
         ]);
-        expect(persisted.partner_id).toBeNull();
+        expect(Object.prototype.hasOwnProperty.call(persisted, 'partner_id')).toBe(false);
     });
 
     it('rejects logistics consumption of a cross-account service route', async () => {
@@ -812,10 +812,10 @@ describe('createShipment — logistics-network service-route compile', () => {
                 status: 'pending',
             },
         ]);
-        expect(persisted.partner_id).toBeNull();
+        expect(Object.prototype.hasOwnProperty.call(persisted, 'partner_id')).toBe(false);
     });
 
-    it('compiles a logistics service route owned by self → partner P into [partner P] (no owner duplication, top-level partner_id stays null)', async () => {
+    it('compiles a logistics service route owned by self → partner P into [partner P] (no owner duplication, top-level partner_id is not written)', async () => {
         const TARGET_PARTNER_ID = '507f1f77bcf86cd799439055';
         serviceRoutesRepository.findById.mockResolvedValue({
             _id: SERVICE_ROUTE_ID,
@@ -855,7 +855,7 @@ describe('createShipment — logistics-network service-route compile', () => {
         expect(persisted.route_chain.hops).toEqual([
             { index: 0, type: 'partner', partner_id: TARGET_PARTNER_ID, status: 'pending' },
         ]);
-        expect(persisted.partner_id).toBeNull();
+        expect(Object.prototype.hasOwnProperty.call(persisted, 'partner_id')).toBe(false);
     });
 
     it('logistics self-handling without service_route_id still persists empty hops', async () => {
@@ -869,6 +869,6 @@ describe('createShipment — logistics-network service-route compile', () => {
         );
         const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
         expect(persisted.route_chain.hops).toEqual([]);
-        expect(persisted.partner_id).toBeNull();
+        expect(Object.prototype.hasOwnProperty.call(persisted, 'partner_id')).toBe(false);
     });
 });

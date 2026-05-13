@@ -157,7 +157,6 @@ function setupBaseMocks(shipmentOverrides = {}, { packages } = {}) {
         is_cod: false,
         cod_amount: 0,
         route_chain: { hops: [] },
-        partner_id: null,
         pickup_location_id: null,
         ...shipmentOverrides,
     };
@@ -246,7 +245,13 @@ describe('generateLabels — routing refs wiring', () => {
     it('resolves pickup location and partner via the existing repositories/services', async () => {
         setupBaseMocks({
             pickup_location_id: PICKUP_LOCATION_ID,
-            partner_id: PARTNER_ID,
+            // Typed partner hop on the route_chain is the only routing
+            // truth for partner refs.
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                ],
+            },
         });
 
         locationsRepository.findById.mockResolvedValueOnce({
@@ -270,9 +275,9 @@ describe('generateLabels — routing refs wiring', () => {
             destination_id: TO_CITY_ID,
         });
         expect(refs.partner).toEqual({ id: PARTNER_ID, name: 'Damascus Express' });
-        // The exact same loader is used by the detail view — the locations
-        // repo was called with the raw pickup_location_id, partners service
-        // was called with the raw partner_id.
+        // The same loader is used by the detail view — locations repo
+        // called with the raw pickup_location_id; partners service
+        // called with the partner_id resolved from the typed partner hop.
         expect(locationsRepository.findById).toHaveBeenCalledWith(PICKUP_LOCATION_ID);
         expect(partnersService.getPartnerById).toHaveBeenCalledWith({ id: PARTNER_ID });
     });

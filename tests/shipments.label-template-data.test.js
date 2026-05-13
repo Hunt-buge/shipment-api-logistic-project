@@ -282,10 +282,11 @@ describe('buildShipmentLabelTemplateData routing block', () => {
         expect(templateData.routing).toEqual({
             pickup_location_id: null,
             pickup_location: null,
-            partner_id: null,
             partner: null,
             route_chain: { hops: [] },
         });
+        // Top-level partner_id is retired from the label routing block.
+        expect(Object.prototype.hasOwnProperty.call(templateData.routing, 'partner_id')).toBe(false);
     });
 
     it('preserves raw pickup_location_id alongside the resolved pickup_location ref', () => {
@@ -314,9 +315,15 @@ describe('buildShipmentLabelTemplateData routing block', () => {
         });
     });
 
-    it('preserves raw partner_id alongside the resolved partner ref', () => {
+    it('emits the typed partner hop with raw partner_id and the resolved partner ref', () => {
         const templateData = buildTemplateData(
-            { partner_id: PARTNER_ID },
+            {
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                    ],
+                },
+            },
             {
                 routingRefs: {
                     pickup_location: null,
@@ -326,10 +333,17 @@ describe('buildShipmentLabelTemplateData routing block', () => {
             }
         );
 
-        expect(templateData.routing.partner_id).toBe(PARTNER_ID);
+        // Top-level partner_id is retired; partner_id stays on the typed hop.
+        expect(Object.prototype.hasOwnProperty.call(templateData.routing, 'partner_id')).toBe(false);
         expect(templateData.routing.partner).toEqual({
             id: PARTNER_ID,
             name: 'Damascus Express',
+        });
+        expect(templateData.routing.route_chain.hops[0]).toEqual({
+            index: 0,
+            type: 'partner',
+            partner_id: PARTNER_ID,
+            status: 'pending',
         });
     });
 
@@ -409,7 +423,8 @@ describe('buildShipmentLabelTemplateData routing block', () => {
 
         expect(templateData.routing.pickup_location_id).toBe(PICKUP_LOCATION_ID);
         expect(templateData.routing.pickup_location).toBeNull();
-        expect(templateData.routing.partner_id).toBeNull();
+        // Top-level partner_id is retired from the label routing block.
+        expect(Object.prototype.hasOwnProperty.call(templateData.routing, 'partner_id')).toBe(false);
         expect(templateData.routing.partner).toBeNull();
         expect(templateData.routing.route_chain.hops[0]).toEqual({
             index: 0,
