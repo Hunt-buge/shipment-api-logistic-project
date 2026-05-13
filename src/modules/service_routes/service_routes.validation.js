@@ -1,6 +1,6 @@
 const { body, param, query } = require('express-validator');
 const { messageKeys } = require('../../config/messageKeys');
-const { TEMPLATE_HOP_TYPES } = require('./service_routes.constants');
+const { ROUTE_HOP_TYPES } = require('./service_routes.constants');
 
 const ALLOWED_UPDATE_FIELDS = new Set(['hops', 'is_active']);
 
@@ -20,7 +20,7 @@ function validateHopShape(hop, position) {
     ) {
         throw new Error(messageKeys.validation.serviceRouteTemplateHopIndexInvalid);
     }
-    if (!TEMPLATE_HOP_TYPES.includes(hop.type)) {
+    if (!ROUTE_HOP_TYPES.includes(hop.type)) {
         throw new Error(messageKeys.validation.serviceRouteTemplateHopTypeInvalid);
     }
     if (hop.account_id !== undefined && hop.account_id !== null && !isMongoIdLike(hop.account_id)) {

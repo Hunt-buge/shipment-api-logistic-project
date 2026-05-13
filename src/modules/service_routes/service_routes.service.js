@@ -5,10 +5,10 @@ const accountsRepository = require('../accounts/accounts.repository');
 const partnersRepository = require('../partners/partners.repository');
 const userRolesRepository = require('../user_roles/user_roles.repository');
 const {
-    HOP_TYPE_ACCOUNT,
-    HOP_TYPE_LOCATION,
-    HOP_TYPE_PARTNER,
-    TEMPLATE_HOP_TYPES,
+    ROUTE_HOP_TYPE_ACCOUNT,
+    ROUTE_HOP_TYPE_LOCATION,
+    ROUTE_HOP_TYPE_PARTNER,
+    ROUTE_HOP_TYPES,
 } = require('./service_routes.constants');
 const {
     SHIPMENT_ROUTE_CHAIN_MAX_HOPS,
@@ -136,7 +136,7 @@ async function validateRouteTemplate({ owner_account_id, hops }) {
     const ownerId = String(owner_account_id);
 
     for (const hop of hops) {
-        if (!TEMPLATE_HOP_TYPES.includes(hop.type)) {
+        if (!ROUTE_HOP_TYPES.includes(hop.type)) {
             throw new Error('service_route_template_hop_type_invalid');
         }
 
@@ -152,7 +152,7 @@ async function validateRouteTemplate({ owner_account_id, hops }) {
             }
         }
 
-        if (hop.type === HOP_TYPE_ACCOUNT) {
+        if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
             if (!hop.account_id) {
                 throw new Error('service_route_template_hop_account_id_required');
             }
@@ -172,7 +172,7 @@ async function validateRouteTemplate({ owner_account_id, hops }) {
             continue;
         }
 
-        if (hop.type === HOP_TYPE_LOCATION) {
+        if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
             if (!hop.account_id) {
                 throw new Error('service_route_template_hop_account_id_required');
             }
@@ -200,7 +200,7 @@ async function validateRouteTemplate({ owner_account_id, hops }) {
             continue;
         }
 
-        if (hop.type === HOP_TYPE_PARTNER) {
+        if (hop.type === ROUTE_HOP_TYPE_PARTNER) {
             if (!hop.partner_id) {
                 throw new Error('service_route_template_hop_partner_id_required');
             }
@@ -231,12 +231,12 @@ function normalizeTemplateHops(hops) {
             index: hop.index,
             type: hop.type,
         };
-        if (hop.type === HOP_TYPE_ACCOUNT) {
+        if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
             normalized.account_id = hop.account_id;
-        } else if (hop.type === HOP_TYPE_LOCATION) {
+        } else if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
             normalized.account_id = hop.account_id;
             normalized.location_id = hop.location_id;
-        } else if (hop.type === HOP_TYPE_PARTNER) {
+        } else if (hop.type === ROUTE_HOP_TYPE_PARTNER) {
             normalized.partner_id = hop.partner_id;
         }
         return normalized;
@@ -391,7 +391,7 @@ async function hydrateAvailabilityOption(route) {
 
     const hydratedHops = [];
     for (const hop of route.hops || []) {
-        if (hop.type === HOP_TYPE_ACCOUNT) {
+        if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
             const acct = await accountsRepository.findById(hop.account_id);
             if (!isLogisticsAccount(acct)) return null;
             hydratedHops.push({
@@ -401,7 +401,7 @@ async function hydrateAvailabilityOption(route) {
             });
             continue;
         }
-        if (hop.type === HOP_TYPE_LOCATION) {
+        if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
             const loc = await locationsRepository.findById(hop.location_id);
             if (!loc || loc.is_active !== true) return null;
             if (String(loc.account_id) !== String(hop.account_id)) return null;
@@ -415,7 +415,7 @@ async function hydrateAvailabilityOption(route) {
             });
             continue;
         }
-        if (hop.type === HOP_TYPE_PARTNER) {
+        if (hop.type === ROUTE_HOP_TYPE_PARTNER) {
             const partner = await partnersRepository.findById(hop.partner_id);
             if (!partner) return null;
             if (partner.is_active !== true || partner.is_deleted === true) return null;

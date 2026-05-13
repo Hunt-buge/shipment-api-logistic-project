@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { TEMPLATE_HOP_TYPES } = require('./service_routes.constants');
+const { ROUTE_HOP_TYPES } = require('./service_routes.constants');
 
 // Template hop subdocument. Stored fields are deliberately permissive at
 // the schema layer: ObjectId references default to null and the type
@@ -17,7 +17,7 @@ const templateHopSchema = new mongoose.Schema(
         type: {
             type: String,
             required: true,
-            enum: TEMPLATE_HOP_TYPES,
+            enum: ROUTE_HOP_TYPES,
         },
         account_id: {
             type: mongoose.Schema.Types.ObjectId,

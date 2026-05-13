@@ -1,31 +1,36 @@
-// Service-route template hop types. A service route is the setup-side
-// definition of an ordered route plan from an origin location to a
-// destination city. Each template hop carries its target identity by
-// `type`:
+// Shared route-hop type vocabulary.
 //
-//   - `account`  → handoff to another logistics account; the account
-//                  id is the target identity.
-//   - `location` → drop into another location owned by an account
+// One enum is the source of truth for both:
+//   - service-route templates (setup-side, no runtime status); and
+//   - persisted shipment route-plan hops (runtime, with status +
+//     optional received_at).
+//
+// Template hops and persisted hops differ by shape and by whether they
+// carry `status` / `received_at`, NOT by their type vocabulary. Both
+// kinds of hop use the same three type strings:
+//
+//   - `account`  → handoff to a logistics account; account_id is the
+//                  target identity.
+//   - `location` → drop into an account-owned location
 //                  (account_id + location_id, both required).
 //   - `partner`  → handoff to an off-platform partner of the owning
-//                  account; the partner id is the target identity.
+//                  account; partner_id is the target identity.
 //
-// Template hops are pure plan; they carry no runtime status or holder
-// state. Runtime status lives on persisted shipment hops compiled from
-// this template by the create flow (out of scope for this module).
-const HOP_TYPE_ACCOUNT = 'account';
-const HOP_TYPE_LOCATION = 'location';
-const HOP_TYPE_PARTNER = 'partner';
+// Importers in the shipments module re-use these constants so we never
+// duplicate the enum vocabulary.
+const ROUTE_HOP_TYPE_ACCOUNT = 'account';
+const ROUTE_HOP_TYPE_LOCATION = 'location';
+const ROUTE_HOP_TYPE_PARTNER = 'partner';
 
-const TEMPLATE_HOP_TYPES = [
-    HOP_TYPE_ACCOUNT,
-    HOP_TYPE_LOCATION,
-    HOP_TYPE_PARTNER,
+const ROUTE_HOP_TYPES = [
+    ROUTE_HOP_TYPE_ACCOUNT,
+    ROUTE_HOP_TYPE_LOCATION,
+    ROUTE_HOP_TYPE_PARTNER,
 ];
 
 module.exports = {
-    HOP_TYPE_ACCOUNT,
-    HOP_TYPE_LOCATION,
-    HOP_TYPE_PARTNER,
-    TEMPLATE_HOP_TYPES,
+    ROUTE_HOP_TYPE_ACCOUNT,
+    ROUTE_HOP_TYPE_LOCATION,
+    ROUTE_HOP_TYPE_PARTNER,
+    ROUTE_HOP_TYPES,
 };
