@@ -20,8 +20,10 @@ These laws apply to all runtime code changes across API, portal, and mobile.
 5. Do not move authority into a lower layer because it is convenient. Eligibility, lifecycle policy, permissions, and ownership decisions must stay in their owning service, resolver, policy, or canonical data-preparation layer.
 6. Prefer boring, intention-revealing names that describe what the code does now.
 7. If requirements are ambiguous and affect API shape, persisted state, lifecycle semantics, permissions, translation ownership, or user-visible copy, stop and report the decision needed.
+8. Helpers that centralize an invariant must enforce that invariant directly. Do not search for a convenient matching record while bypassing the canonical ordering, priority, ownership, or singleton rule the helper exists to protect. For ordered plans, queues, route hops, lifecycle steps, or precedence lists, the next item is the canonical next item; later matching items must not be activated, selected, or mutated by skipping earlier unresolved items.
+9. Do not duplicate contract vocabulary, enum strings, validation constants, helper names, or shape definitions for the same concept across modules. If two layers share a concept, define the vocabulary once in the owning module and import it. A second local alias is allowed only when it represents a genuinely different concept, and the difference must be obvious from the name and contract.
 
-Reviewers must treat these as findings-worthy. Passing tests is not enough when the responsibility boundary is wrong.
+Reviewers must treat these as findings-worthy. Passing tests is not enough when the responsibility boundary is wrong, and tests that bless invariant bypasses are themselves findings.
 
 ## 2. Translation Ownership Laws
 
@@ -85,6 +87,8 @@ Reject these unless the task is explicitly a historical-doc cleanup or test-only
 - Renderer-owned product block lists, business-policy constants, or visibility defaults.
 - Adapters that silently accept old and new fields instead of requiring the caller to send the current contract.
 - Runtime comments explaining that something is a phase, slice, temporary bridge, or legacy behavior.
+- Helpers that use "first matching" logic when the contract says "next", "first", "active singleton", "owner", "priority", or "canonical source". This includes tests that assert a later matching record may be selected while an earlier unresolved record remains.
+- Duplicate enums/constants for the same contract, such as one module defining `HOP_TYPE_*` and another defining `ROUTE_HOP_TYPE_*` with the same values and meaning instead of importing the shared source of truth.
 
 ## 6. Required Proof In Builder And Review Reports
 

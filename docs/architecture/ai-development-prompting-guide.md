@@ -164,6 +164,14 @@ adds or changes runtime logic. At minimum, require agents to fail:
   decisions instead of making the caller provide explicit data;
 - responsibility drift where a low-level helper starts knowing business
   concepts that belong in a service, policy, template-data, or resolver layer;
+- invariant drift where a helper searches for a convenient matching record
+  instead of enforcing the canonical next/first/active/owner/priority rule it
+  exists to protect;
+- tests that bless invariant bypasses, such as activating a later matching item
+  while an earlier unresolved ordered item remains;
+- duplicate contract vocabulary, enum strings, constants, helper names, or shape
+  definitions for the same concept instead of importing the owning source of
+  truth;
 - vague names that describe implementation history instead of current runtime
   behavior.
 
@@ -511,6 +519,13 @@ Check specifically:
   decisions;
 - whether helper names describe current runtime behavior instead of
   implementation history;
+- whether helpers enforce canonical invariants directly, especially ordered
+  next-step, first-match-by-contract, active-singleton, owner, and priority
+  rules;
+- whether any passing test blesses bypassing an invariant rather than proving
+  the invariant;
+- whether shared vocabulary/constants/enums have exactly one owning definition
+  instead of duplicate local aliases for the same contract;
 - each Project Law above, with file references for any violation
 - whether docs-to-update requirements were followed
 - whether assumptions were labeled instead of hidden
