@@ -250,6 +250,42 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         expect(action.label).not.toBe('Start Delivery');
     });
 
+    it('B driver sees Pick Up For Dropoff when a pending typed `location` route hop is the next route step (route not exhausted)', () => {
+        // The next pending non-cancelled hop is a typed `location` —
+        // `transfer_to_location` owns that step. The route is not
+        // exhausted, so the dispatch label must reflect a dropoff
+        // step, not a final-mile delivery.
+        const NEXT_LOCATION = '507f1f77bcf86cd799439abc';
+        const shipment = {
+            _id: SHIPMENT_ID,
+            current_status: 'in_transit',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_B,
+            current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'location', account_id: ACCOUNT_B, location_id: NEXT_LOCATION, status: 'pending' },
+                ],
+            },
+            partner_id: null,
+            delivery_type: 'to_address',
+            collection_location_id: null,
+        };
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...driverContext(ACCOUNT_B, DRIVER_USER_ID),
+        });
+        expect(action).toEqual({
+            key: 'dispatch_to_driver',
+            label: 'Pick Up For Dropoff',
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
+            method: 'POST',
+            requires: [],
+            enabled: true,
+            disabled_reason: null,
+        });
+    });
+
     it('B driver sees Pick Up For Dropoff when shipment has a collection_location_id (planned location dropoff)', () => {
         // Driver-side cascade does NOT shadow with transfer_to_location
         // (which requires the driver to already be the current_holder).
@@ -419,11 +455,14 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         expect(action?.key).toBe('receive_from_account');
     });
 
-    it('B driver with B active hop received_at=null still sees Pick Up For Delivery (no-reliance rule)', () => {
+    it('B driver with B active hop received_at=null still sees dispatch_to_driver, labeled Pick Up For Dropoff (no-reliance rule)', () => {
         // Drivers do NOT depend on admin/operations confirming receipt
         // first. The active driver role on the controlling account is
         // the driver's authority — `received_at` is only an admin/ops
-        // precondition, not a driver one.
+        // precondition, not a driver one. The descriptor stays
+        // available; the label reflects the route state. An active
+        // unresolved hop means the route is not exhausted, so the
+        // pickup descriptor renders as `Pick Up For Dropoff`.
         const shipment = {
             _id: SHIPMENT_ID,
             current_status: 'in_transit',
@@ -443,7 +482,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         });
         expect(action).toEqual({
             key: 'dispatch_to_driver',
-            label: 'Pick Up For Delivery',
+            label: 'Pick Up For Dropoff',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
             method: 'POST',
             requires: [],
@@ -1222,6 +1261,75 @@ describe('performDispatchToDriverAction — active-run dispatch fanout', () => {
         expect(recordSpy).toHaveBeenCalledTimes(1);
         expect(recordSpy.mock.calls[0][1].event_type).toBe('transferred');
         expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
+    });
+
+    it('driver self-pickup with a live run skips the fanout when a pending typed `location` route hop exists (route not exhausted)', async () => {
+        // The shipment's next route step is a typed `location` hop —
+        // `transfer_to_location` owns that step. The route is not
+        // exhausted, so `isStartDeliveryRunShipmentEligible` must skip
+        // and the orchestrator must NOT record `out_for_delivery`.
+        const NEXT_LOCATION = '507f1f77bcf86cd799439abc';
+        shipmentsRepository.findById
+            .mockResolvedValueOnce(buildPreDispatchShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'location', account_id: ACCOUNT_B, location_id: NEXT_LOCATION, status: 'pending' },
+                    ],
+                },
+            }))
+            .mockResolvedValueOnce(buildPostDispatchShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'location', account_id: ACCOUNT_B, location_id: NEXT_LOCATION, status: 'pending' },
+                    ],
+                },
+            }));
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveRun());
+
+        await shipmentsService.performDispatchToDriverAction(
+            SHIPMENT_ID,
+            {},
+            driverContext(ACCOUNT_B, DRIVER_USER_ID),
+        );
+
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+        expect(recordSpy.mock.calls[0][1].event_type).toBe('transferred');
+        expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
+    });
+
+    it('regression: driver self-pickup with a live run still fans out to out_for_delivery when the route is exhausted (final-mile to_address)', async () => {
+        // The shipment carries a resolved (active + received_at set)
+        // single account hop, so the route IS exhausted. The
+        // post-dispatch shape is final-mile delivery, so the fanout
+        // must fire and `out_for_delivery` follows `transferred`.
+        shipmentsRepository.findById
+            .mockResolvedValueOnce(buildPreDispatchShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: new Date('2026-05-04') },
+                    ],
+                },
+            }))
+            .mockResolvedValueOnce(buildPostDispatchShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: new Date('2026-05-04') },
+                    ],
+                },
+            }));
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveRun());
+
+        await shipmentsService.performDispatchToDriverAction(
+            SHIPMENT_ID,
+            {},
+            driverContext(ACCOUNT_B, DRIVER_USER_ID),
+        );
+
+        expect(recordSpy).toHaveBeenCalledTimes(2);
+        expect(recordSpy.mock.calls.map(([, p]) => p.event_type)).toEqual([
+            'transferred',
+            'out_for_delivery',
+        ]);
     });
 });
 

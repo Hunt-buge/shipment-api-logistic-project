@@ -55,6 +55,7 @@ const {
     validatePersistedRoutePlanHops,
     getExpectedLocationReceiver,
     getExpectedPartnerReceiverId,
+    isRouteExhausted,
     advanceTransferToLocation,
     advanceTransferToPartner,
 } = require('./route_plan/shipment_route_plan.rules');
@@ -3754,25 +3755,27 @@ function isDispatchToDriverEligibleDriver(shipment, accountId, userRoles, userId
 // Driver-facing label helper. Drivers see a pickup-for-route descriptor
 // instead of admin/ops `Dispatch to Driver`. The label is derived from
 // durable shipment plan fields so it is stable for the duration the
-// action is offered:
-//   - `delivery_type === 'to_address'` AND no `collection_location_id`
-//     → driver_pickup_for_delivery (final-mile shape; the next driver
-//       step is Start Delivery Run, which moves the shipment to
-//       out_for_delivery).
-//   - otherwise (any `collection_location_id` set, or
-//     `delivery_type === 'collection_location'`) → driver_pickup_for_dropoff
-//     (driver carries to a planned location/handoff target next).
-// The dispatch eligibility predicate already filters out partner /
-// pending-account-hop shapes, so the only "next step is dropoff" signal
-// that remains is `collection_location_id`. The helper returns a
-// backend-owned message key; callers resolve it through
-// `mapReadableMessage(key, locale)` so the wire label is localized via
-// the shared dictionary (Translation Ownership Law 2).
+// action is offered. The rule is route exhaustion vs final-mile
+// delivery:
+//   - final-mile delivery (`driver_pickup_for_delivery`): the shipment's
+//     `delivery_type === 'to_address'`, no `collection_location_id`, AND
+//     the route plan is exhausted per the route-plan rules module
+//     (`isRouteExhausted`). The next driver step is Start Delivery Run,
+//     which moves the shipment to `out_for_delivery`.
+//   - dropoff/handoff (`driver_pickup_for_dropoff`): every other shape —
+//     a pending typed account/location/partner hop on the route plan, a
+//     planned `collection_location_id`, or `delivery_type === 'collection_location'`.
+//     The driver carries the shipment to the next route-plan step, not
+//     to the recipient.
+// The helper returns a backend-owned message key; callers resolve it
+// through `mapReadableMessage(key, locale)` so the wire label is
+// localized via the shared dictionary (Translation Ownership Law 2).
 function resolveDriverPickupLabelKey(shipment) {
     if (
         shipment
         && shipment.delivery_type === 'to_address'
         && !shipment.collection_location_id
+        && isRouteExhausted(shipment) === true
     ) {
         return messageKeys.shipmentAction.driverPickupForDelivery;
     }
@@ -5646,7 +5649,7 @@ function isStartDeliveryRunShipmentEligible(shipment, accountId, driverUserId) {
 
     // Pending downstream account hop means `transfer_to_account` /
     // `report_handover` / `receive_from_account` should still own the
-    // route step. Slice 2 must not override that with a fake
+    // route step. We must not override that with a fake
     // out_for_delivery.
     if (getExpectedRouteReceiverAccountId(shipment) !== null) {
         return START_DELIVERY_RUN_SKIP_REASONS.PENDING_ACCOUNT_HANDOFF;
@@ -5660,10 +5663,24 @@ function isStartDeliveryRunShipmentEligible(shipment, accountId, driverUserId) {
         return START_DELIVERY_RUN_SKIP_REASONS.PENDING_PARTNER_HANDOFF;
     }
 
-    // Planned own-location dropoff is owned by `transfer_to_location`.
-    // A shipment with a predetermined `collection_location_id` is expected
-    // to land at that location before any recipient-facing step.
-    if (shipment.collection_location_id) {
+    // Planned dropoff/handoff stop is owned by `transfer_to_location`.
+    // Either:
+    //   - the first pending non-cancelled route hop is a typed
+    //     `location` hop (`getExpectedLocationReceiver` returns non-null),
+    //   - or `collection_location_id` is set (driver carries the
+    //     shipment to a planned own-location collection point).
+    if (
+        getExpectedLocationReceiver(shipment) !== null
+        || shipment.collection_location_id
+    ) {
+        return START_DELIVERY_RUN_SKIP_REASONS.PENDING_LOCATION_DROPOFF;
+    }
+
+    // Defense-in-depth: any other reason the route remains non-exhausted
+    // (e.g. an active-unresolved hop) must skip rather than fan out to
+    // `out_for_delivery`. The route-plan rules module is the canonical
+    // authority on exhaustion; if it disagrees, we trust it.
+    if (isRouteExhausted(shipment) !== true) {
         return START_DELIVERY_RUN_SKIP_REASONS.PENDING_LOCATION_DROPOFF;
     }
 

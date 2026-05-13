@@ -863,6 +863,10 @@ describe('performPickupAction — Slice 6A active-run fanout', () => {
             { route_chain: { hops: [{ index: 0, type: 'account', account_id: OTHER_ACCOUNT, status: 'pending' }] } },
         ],
         [
+            'pending typed location hop (transfer_to_location still owns the step)',
+            { route_chain: { hops: [{ index: 0, type: 'location', account_id: ACTIVE_ACCOUNT, location_id: '507f1f77bcf86cd799439abc', status: 'pending' }] } },
+        ],
+        [
             'delivery_type: collection_location (collection shape, not to-address)',
             { delivery_type: 'collection_location' },
         ],
