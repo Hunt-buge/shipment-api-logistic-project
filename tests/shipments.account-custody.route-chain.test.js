@@ -26,7 +26,7 @@ const {
     hasActiveUnresolvedHop,
 } = require('../src/modules/shipments/shipment_route_chain.helpers');
 
-const { projectShipment } = require('../src/modules/shipments/shipment_events.projection');
+const { projectShipment } = require('../src/modules/shipments/events/shipments.events.projection');
 
 const ORIGIN_CUSTOMER = '507f1f77bcf86cd799439500';
 const HOP_A = '507f1f77bcf86cd799439801';

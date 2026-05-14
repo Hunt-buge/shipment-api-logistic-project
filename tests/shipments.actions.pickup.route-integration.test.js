@@ -58,7 +58,7 @@ jest.mock('../src/modules/user_roles/user_roles.repository', () => ({
     findUserRoleById: jest.fn(),
 }));
 
-jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+jest.mock('../src/modules/shipments/events/shipments.events.repository', () => ({
     getNextSequenceNo: jest.fn(),
     createShipmentEvent: jest.fn(),
     findByShipmentId: jest.fn(),

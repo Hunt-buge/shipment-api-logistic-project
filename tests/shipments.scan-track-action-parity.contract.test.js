@@ -72,7 +72,7 @@ jest.mock('../src/modules/shipments/shipments.repository', () => ({
 // from the events repository to populate `buckets.completed`. The
 // service no longer silently skips when the helper is missing, so
 // every workspace-touching test must stub it explicitly.
-jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+jest.mock('../src/modules/shipments/events/shipments.events.repository', () => ({
     findRecentDriverCompletedShipmentIds: jest.fn(() => []),
 }));
 

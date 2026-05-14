@@ -1,6 +1,6 @@
 // Mock mongoose with the minimum surface needed for the generate-labels
 // service path (isValidObjectId / startSession) PLUS the schema surface that
-// shipment_events.model.js + shipments.model.js need to load when
+// shipments.events.model.js + shipments.model.js need to load when
 // shipments.service.js requires them transitively. The fake `Schema` is a
 // no-op constructor that only needs to support the chained-method calls
 // used at module load time (`.path(...).validate(...)`, `.index(...)`,

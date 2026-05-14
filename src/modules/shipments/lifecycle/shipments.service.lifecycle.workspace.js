@@ -28,7 +28,7 @@
 // (Translation Ownership Law 2).
 
 const shipmentsRepository = require('../shipments.repository');
-const shipmentEventsRepository = require('../shipment_events.repository');
+const shipmentEventsRepository = require('../events/shipments.events.repository');
 const deliveryRunsRepository = require('../../delivery_runs/delivery_runs.repository');
 const shipmentsReadService = require('../shipments.service.read');
 const { mapReadableMessage } = require('../../../utils/responseMessages');

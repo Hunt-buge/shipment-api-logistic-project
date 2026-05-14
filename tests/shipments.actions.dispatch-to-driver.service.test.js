@@ -25,7 +25,7 @@ jest.mock('../src/modules/shipments/shipments.repository', () => ({
 jest.mock('../src/modules/shipment_packages/shipment_packages.repository', () => ({
     findByShipmentId: jest.fn(),
 }));
-jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+jest.mock('../src/modules/shipments/events/shipments.events.repository', () => ({
     getNextSequenceNo: jest.fn(),
     createShipmentEvent: jest.fn(),
     findByShipmentId: jest.fn(),
@@ -46,7 +46,7 @@ jest.mock('../src/modules/delivery_runs/delivery_runs.repository', () => ({
 
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
-const shipmentEventsRepository = require('../src/modules/shipments/shipment_events.repository');
+const shipmentEventsRepository = require('../src/modules/shipments/events/shipments.events.repository');
 const userRolesRepository = require('../src/modules/user_roles/user_roles.repository');
 const deliveryRunsRepository = require('../src/modules/delivery_runs/delivery_runs.repository');
 

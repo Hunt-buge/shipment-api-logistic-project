@@ -15,7 +15,7 @@ jest.mock('../src/modules/shipments/shipments.repository', () => ({
 jest.mock('../src/modules/shipment_packages/shipment_packages.repository', () => ({
     findByShipmentId: jest.fn(),
 }));
-jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+jest.mock('../src/modules/shipments/events/shipments.events.repository', () => ({
     getNextSequenceNo: jest.fn(),
     createShipmentEvent: jest.fn(),
     findByShipmentId: jest.fn(),

@@ -1,4 +1,4 @@
-jest.mock('../src/modules/shipments/shipment_events.model', () => {
+jest.mock('../src/modules/shipments/events/shipments.events.model', () => {
     // Single shared chain stubs reset between tests so we can assert the
     // exact `.session()` argument the repository passes through.
     const findOneChain = {
@@ -36,10 +36,10 @@ jest.mock('../src/modules/shipments/shipment_events.model', () => {
     };
 });
 
-const ShipmentEventsModel = require('../src/modules/shipments/shipment_events.model');
-const shipmentEventsRepository = require('../src/modules/shipments/shipment_events.repository');
+const ShipmentEventsModel = require('../src/modules/shipments/events/shipments.events.model');
+const shipmentEventsRepository = require('../src/modules/shipments/events/shipments.events.repository');
 
-describe('shipment_events.repository — v3 contract', () => {
+describe('shipments.events.repository — v3 contract', () => {
     beforeEach(() => {
         jest.clearAllMocks();
     });

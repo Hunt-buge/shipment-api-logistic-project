@@ -29,7 +29,7 @@ jest.mock('../src/modules/shipments/shipments.repository', () => ({
     findByTrackingId: jest.fn(),
 }));
 
-jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+jest.mock('../src/modules/shipments/events/shipments.events.repository', () => ({
     createShipmentEvent: jest.fn(),
     getNextSequenceNo: jest.fn(),
     findByShipmentId: jest.fn(),
@@ -45,7 +45,7 @@ jest.mock('../src/modules/locations/locations.repository', () => ({
 
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
-const shipmentEventsRepository = require('../src/modules/shipments/shipment_events.repository');
+const shipmentEventsRepository = require('../src/modules/shipments/events/shipments.events.repository');
 const locationsRepository = require('../src/modules/locations/locations.repository');
 
 const SHIPMENT_ID = '507f1f77bcf86cd799439030';

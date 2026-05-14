@@ -24,7 +24,7 @@ jest.mock('../src/modules/shipments/shipments.repository', () => ({
     listDriverWorkspaceShipments: jest.fn(),
     listShipmentsByIds: jest.fn(),
 }));
-jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+jest.mock('../src/modules/shipments/events/shipments.events.repository', () => ({
     findRecentDriverCompletedShipmentIds: jest.fn(),
 }));
 jest.mock('../src/modules/delivery_runs/delivery_runs.repository', () => ({
@@ -44,7 +44,7 @@ jest.mock('../src/modules/accounts/accounts.repository', () => ({
 
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
-const shipmentEventsRepository = require('../src/modules/shipments/shipment_events.repository');
+const shipmentEventsRepository = require('../src/modules/shipments/events/shipments.events.repository');
 const deliveryRunsRepository = require('../src/modules/delivery_runs/delivery_runs.repository');
 const locationsRepository = require('../src/modules/locations/locations.repository');
 const partnersService = require('../src/modules/partners/partners.service');

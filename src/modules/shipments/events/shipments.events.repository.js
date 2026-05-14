@@ -1,4 +1,4 @@
-const ShipmentEventsModel = require('./shipment_events.model');
+const ShipmentEventsModel = require('./shipments.events.model');
 
 async function createShipmentEvent(data, options = {}) {
     const [shipmentEvent] = await ShipmentEventsModel.create([data], { session: options.session });

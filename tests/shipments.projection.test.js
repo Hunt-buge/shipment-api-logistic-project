@@ -6,7 +6,7 @@
 // non-account holders, no rewriting of route_chain or partner_id,
 // etc.).
 
-const { projectShipment } = require('../src/modules/shipments/shipment_events.projection');
+const { projectShipment } = require('../src/modules/shipments/events/shipments.events.projection');
 
 const SHIPMENT_ID = '507f1f77bcf86cd799439030';
 const ORIGIN_ACCOUNT_ID = '507f1f77bcf86cd799439001';
@@ -61,7 +61,7 @@ function buildEvent({ sequence_no, event_type, to_holder, from_holder = null, cr
     };
 }
 
-describe('shipment_events.projection.projectShipment — V3 Phase 2B', () => {
+describe('shipments.events.projection.projectShipment — V3 Phase 2B', () => {
     describe('input contract', () => {
         it('throws when shipment is missing', () => {
             expect(() => projectShipment({ shipment: null, events: [] }))

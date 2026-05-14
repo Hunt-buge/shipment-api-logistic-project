@@ -42,7 +42,7 @@ jest.mock('../src/modules/shipment_labels/shipment_labels.repository', () => ({
     findByShipmentIdAndVersion: jest.fn(),
 }));
 
-jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+jest.mock('../src/modules/shipments/events/shipments.events.repository', () => ({
     createShipmentEvent: jest.fn(),
 }));
 

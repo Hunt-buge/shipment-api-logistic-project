@@ -11,7 +11,7 @@ jest.mock('../src/modules/user_roles/user_roles.repository', () => ({
     findUserRole: jest.fn(),
 }));
 
-jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+jest.mock('../src/modules/shipments/events/shipments.events.repository', () => ({
     createShipmentEvent: jest.fn(),
 }));
 
@@ -19,7 +19,7 @@ const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
 const shipmentPackagesRepository = require('../src/modules/shipment_packages/shipment_packages.repository');
 const userRolesRepository = require('../src/modules/user_roles/user_roles.repository');
-const shipmentEventsRepository = require('../src/modules/shipments/shipment_events.repository');
+const shipmentEventsRepository = require('../src/modules/shipments/events/shipments.events.repository');
 
 describe('shipments.service assignment Phase 4', () => {
     const shipmentId = '507f1f77bcf86cd799439030';

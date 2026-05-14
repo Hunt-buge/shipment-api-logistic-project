@@ -1,4 +1,4 @@
-const ShipmentEventsModel = require('../src/modules/shipments/shipment_events.model');
+const ShipmentEventsModel = require('../src/modules/shipments/events/shipments.events.model');
 const {
     SHIPMENT_EVENT_TYPES,
     CONFIRMATION_STATES,

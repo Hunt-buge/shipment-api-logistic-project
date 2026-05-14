@@ -21,10 +21,10 @@
 
 const mongoose = require('mongoose');
 const shipmentsRepository = require('../shipments.repository');
-const shipmentEventsRepository = require('../shipment_events.repository');
+const shipmentEventsRepository = require('../events/shipments.events.repository');
 const locationsRepository = require('../../locations/locations.repository');
 const shipmentsCreateService = require('../shipments.service.create');
-const { projectShipment } = require('../shipment_events.projection');
+const { projectShipment } = require('../events/shipments.events.projection');
 const {
     hasShipmentStanding: hasShipmentStandingHelper,
 } = require('../shipment_route_chain.helpers');

@@ -5,7 +5,7 @@ jest.mock('../src/modules/shipments/shipments.repository', () => ({
     createShipment: jest.fn(),
 }));
 
-jest.mock('../src/modules/shipments/shipment_events.repository', () => ({
+jest.mock('../src/modules/shipments/events/shipments.events.repository', () => ({
     createShipmentEvent: jest.fn(),
 }));
 
@@ -59,7 +59,7 @@ jest.mock('../src/modules/users/users.repository', () => ({
 
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
-const shipmentEventsRepository = require('../src/modules/shipments/shipment_events.repository');
+const shipmentEventsRepository = require('../src/modules/shipments/events/shipments.events.repository');
 const shipmentPackagesRepository = require('../src/modules/shipment_packages/shipment_packages.repository');
 const accountsService = require('../src/modules/accounts/accounts.service');
 const destinationsRepository = require('../src/modules/destinations/destinations.repository');
