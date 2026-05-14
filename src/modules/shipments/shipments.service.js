@@ -2983,10 +2983,22 @@ function _resolveShipmentNextAction({
     //                              identical at the cascade level)
     //   8. dispatch_to_driver     (current controller hands custody to a
     //                              driver while preserving `in_transit`
-    //                              — predicate excludes the partner-
-    //                              handoff, pending-account-hop, and
-    //                              already-driver-held shapes so the
-    //                              upstream branches always own those.
+    //                              — predicate is gated by
+    //                              `isDispatchPickupHolderState` (only
+    //                              `account` or `location` current
+    //                              holders are pickup origins), which
+    //                              naturally excludes the partner-handed
+    //                              and already-driver-held shapes so
+    //                              the upstream cascade owns those. A
+    //                              pending downstream account hop is
+    //                              NOT a dispatch blocker — admin sees
+    //                              `transfer_to_account` first because
+    //                              its higher rank wins, while drivers
+    //                              (who never surface
+    //                              `transfer_to_account` from an
+    //                              account-held holder shape) correctly
+    //                              fall through to dispatch and pick
+    //                              the parcel up for the dropoff leg.
     //                              Admin/ops see this action labelled
     //                              `Dispatch to Driver`; drivers see a
     //                              pickup-for-route descriptor labelled
@@ -3680,6 +3692,41 @@ function resolveTransferToPartnerNextAction({ shipment, account, user, userRoles
     return null;
 }
 
+// Service-level action fact: does the current physical holder allow a
+// driver to pick the parcel up via `dispatch_to_driver`? Account and
+// own-location holders are pickup-origin states — the next physical
+// step is a driver carrying the parcel onward. Every other holder type
+// is owned by a different action:
+//   - `driver`     : already with a driver. Re-dispatch is
+//                    `take_over_delivery`; transfer_to_account /
+//                    transfer_to_partner / transfer_to_location own the
+//                    driver's outbound handoffs.
+//   - `partner`    : post-`transfer_to_partner`. Partner outcome
+//                    reporting (`report_delivered` Path B / the regular
+//                    partner outcome predicate) owns this state.
+//   - `recipient`  : final delivered custody. No pickup.
+//   - `sender`     : pre-pickup. `pickup` (the sender-side action)
+//                    owns this state, not `dispatch_to_driver`.
+//   - missing      : no holder shape — no pickup origin to read.
+//
+// This predicate is intentionally domain-narrow (action eligibility);
+// route position is owned by `route_plan/shipment_route_plan.rules.js`
+// (`hasDownstreamPendingHop`, `isRouteExhausted`). The two compose at
+// the driver-facing label layer (`isDriverPickupForDeliveryShape`) and
+// the fanout gate (`isStartDeliveryRunShipmentEligible`); they do NOT
+// compose at dispatch eligibility — a downstream route step does not
+// block pickup from the current holder, it changes only what comes
+// after pickup (dropoff handoff vs final-mile delivery, fanout vs no
+// fanout).
+function isDispatchPickupHolderState(shipment) {
+    const holder = shipment && shipment.current_holder;
+    if (!holder) return false;
+    const holderType = holder.holder_type;
+    if (holderType === 'account') return true;
+    if (holderType === 'location') return true;
+    return false;
+}
+
 // Predicate: dispatch_to_driver eligibility. The current controlling
 // account hands custody to a driver while preserving `in_transit`. The
 // dispatched driver becomes the new `current_holder`; status, account
@@ -3688,49 +3735,38 @@ function resolveTransferToPartnerNextAction({ shipment, account, user, userRoles
 // Common preconditions:
 //   - current_status === 'in_transit'
 //   - the active account is the current controlling account
-//   - current_holder is NOT already a driver (driver-to-driver custody
-//     movement is `take_over_delivery`, not dispatch — the cascade and
-//     the orchestrator must not let admin/ops re-dispatch a driver-held
-//     shipment to a different driver)
-//   - current_holder is NOT a partner (post-transfer_to_partner state
-//     means the shipment is with the off-platform partner; dispatch is
-//     deferred)
-//   - the route_chain has no pending account hop downstream that
-//     transfer_to_account / report_handover should own first — those
-//     handoffs MUST surface ahead of dispatch
-//   - the shipment has no active partner-handoff surface — partner
-//     handoff is gated by `current_holder = driver` AND empty hops, and
-//     in that shape transfer_to_partner is the correct next step. The
-//     dispatch eligibility predicate excludes that exact shape so the
-//     two never compete for the same actor.
+//   - `isDispatchPickupHolderState(shipment) === true` — current holder
+//     is `account` or `location`. The non-pickup holder shapes (driver,
+//     partner, recipient, sender, missing) are owned by other actions;
+//     see the predicate body for the action mapping.
+//   - the shipment is not in the collection_location final-hop received
+//     shape — recipient collection (`confirm_collection`) is the next
+//     step there; dispatch_to_driver is for last-mile delivery to an
+//     address.
+//
+// Downstream route truth is intentionally NOT a precondition here.
+// Route position is owned by `route_plan/shipment_route_plan.rules.js`;
+// dispatch is owned by this service layer. A pending downstream hop
+// (account, location, or partner) means the driver's pickup is a
+// dropoff/handoff (label flips to `Pick Up For Dropoff` via
+// `isDriverPickupForDeliveryShape`) and the post-dispatch active-run
+// fanout is skipped (`isStartDeliveryRunShipmentEligible` enforces
+// that); it does not prevent the driver from picking up.
 //
 // Admin/operations dispatch additionally requires accepted custody
-// (see isDispatchToDriverEligibleAdmin). Drivers may also use this
-// action to pick up custody for themselves under the no-reliance rule
-// (see isDispatchToDriverEligibleDriver) — a driver who belongs to the
-// current controlling account does NOT need admin/operations to confirm
-// receipt first.
+// (see isDispatchToDriverEligibleAdmin) — when there is a downstream
+// pending account hop and admin already confirmed receipt, the
+// cascade ranks `transfer_to_account` (5) above `dispatch_to_driver`
+// (8) so admin still surfaces the account handoff first. Drivers may
+// also use this action to pick up custody for themselves under the
+// no-reliance rule (see isDispatchToDriverEligibleDriver) — a driver
+// who belongs to the current controlling account does NOT need
+// admin/operations to confirm receipt first.
 function isDispatchToDriverEligibleCommon(shipment, accountId) {
     if (!shipment || !accountId) return false;
     if (shipment.current_status !== 'in_transit') return false;
     if (!isCurrentControllingAccount(shipment, accountId)) return false;
-    if (shipment.current_holder && shipment.current_holder.holder_type === 'partner') {
-        return false;
-    }
-    // Re-dispatch block: a shipment already held by a driver is in
-    // `in_transit` driver custody. Moving it to a different driver is
-    // `take_over_delivery`, not dispatch.
-    if (shipment.current_holder && shipment.current_holder.holder_type === 'driver') {
-        return false;
-    }
-    // Don't shadow account-handoff actions. A pending downstream account
-    // hop means transfer_to_account (or report_*) owns the next step.
-    if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
-    // Don't shadow off-platform-partner handoff. `transfer_to_partner`
-    // is eligible when the route's next pending hop is a typed `partner`
-    // hop and the driver is the current holder. When that shape holds,
-    // dispatch defers.
-    if (isTransferToPartnerEligible(shipment, accountId)) return false;
+    if (!isDispatchPickupHolderState(shipment)) return false;
     // Defensive guard: collection_location shipments transition to
     // ready_for_pickup automatically when the final account hop confirms
     // receipt (see projection's applyTransferred). Even if a stale

@@ -609,6 +609,214 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         });
         expect(action?.key).not.toBe('dispatch_to_driver');
     });
+
+    // Route-position truth lives in the route-plan rule layer
+    // (`hasDownstreamPendingHop`); dispatch eligibility lives in the
+    // service layer (`isDispatchPickupHolderState`). A downstream
+    // pending account hop affects the driver's pickup LABEL and the
+    // post-dispatch fanout, but it does NOT block dispatch from the
+    // current account/location holder.
+    it('B driver with B account-held + downstream pending account hop sees Pick Up For Dropoff (route position is dropoff, not blocker)', () => {
+        const NEXT_ACCOUNT = '507f1f77bcf86cd799439aaa';
+        const shipment = {
+            _id: SHIPMENT_ID,
+            current_status: 'in_transit',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_B,
+            current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                    { index: 1, type: 'account', account_id: NEXT_ACCOUNT, status: 'pending' },
+                ],
+            },
+            partner_id: null,
+            delivery_type: 'to_address',
+            collection_location_id: null,
+        };
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...driverContext(ACCOUNT_B, DRIVER_USER_ID),
+        });
+        expect(action?.key).toBe('dispatch_to_driver');
+        expect(action?.label).toBe(
+            mapReadableMessage(messageKeys.shipmentAction.driverPickupForDropoff),
+        );
+    });
+
+    it('B admin with B account-held + downstream pending account hop sees transfer_to_account (cascade rank 5 wins over dispatch rank 8)', () => {
+        const NEXT_ACCOUNT = '507f1f77bcf86cd799439aaa';
+        const shipment = {
+            _id: SHIPMENT_ID,
+            current_status: 'in_transit',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_B,
+            current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                    { index: 1, type: 'account', account_id: NEXT_ACCOUNT, status: 'pending' },
+                ],
+            },
+            partner_id: null,
+            delivery_type: 'to_address',
+            collection_location_id: null,
+        };
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...adminContext(ACCOUNT_B),
+        });
+        expect(action?.key).toBe('transfer_to_account');
+    });
+
+    it('B admin with B account-held + downstream pending account hop AND received_at=null still sees receive_from_account first (cascade rank 2 wins over dispatch)', () => {
+        // The admin receipt rule is unchanged: an active account hop
+        // with `received_at: null` surfaces `receive_from_account`
+        // ahead of every outbound action. The fix only enables
+        // dispatch eligibility for the driver path here — admin still
+        // sees the receipt audit step.
+        const NEXT_ACCOUNT = '507f1f77bcf86cd799439aaa';
+        const shipment = {
+            _id: SHIPMENT_ID,
+            current_status: 'in_transit',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_B,
+            current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: null },
+                    { index: 1, type: 'account', account_id: NEXT_ACCOUNT, status: 'pending' },
+                ],
+            },
+            partner_id: null,
+            delivery_type: 'to_address',
+            collection_location_id: null,
+        };
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...adminContext(ACCOUNT_B),
+        });
+        expect(action?.key).toBe('receive_from_account');
+    });
+
+    it('B driver with B account-held + downstream pending account hop AND received_at=null still sees Pick Up For Dropoff (no-reliance + dropoff route position)', () => {
+        const NEXT_ACCOUNT = '507f1f77bcf86cd799439aaa';
+        const shipment = {
+            _id: SHIPMENT_ID,
+            current_status: 'in_transit',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_B,
+            current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: null },
+                    { index: 1, type: 'account', account_id: NEXT_ACCOUNT, status: 'pending' },
+                ],
+            },
+            partner_id: null,
+            delivery_type: 'to_address',
+            collection_location_id: null,
+        };
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...driverContext(ACCOUNT_B, DRIVER_USER_ID),
+        });
+        expect(action?.key).toBe('dispatch_to_driver');
+        expect(action?.label).toBe(
+            mapReadableMessage(messageKeys.shipmentAction.driverPickupForDropoff),
+        );
+    });
+
+    it('B driver with B location-held shipment + downstream pending account hop sees Pick Up For Dropoff (location is a pickup-origin holder state)', () => {
+        const NEXT_ACCOUNT = '507f1f77bcf86cd799439aaa';
+        const LOCATION_ID = '507f1f77bcf86cd799439abc';
+        const shipment = {
+            _id: SHIPMENT_ID,
+            current_status: 'in_transit',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_B,
+            current_holder: { holder_type: 'location', account_id: ACCOUNT_B, location_id: LOCATION_ID },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'location', account_id: ACCOUNT_B, location_id: LOCATION_ID, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                    { index: 1, type: 'account', account_id: NEXT_ACCOUNT, status: 'pending' },
+                ],
+            },
+            partner_id: null,
+            delivery_type: 'to_address',
+            collection_location_id: null,
+        };
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...driverContext(ACCOUNT_B, DRIVER_USER_ID),
+        });
+        expect(action?.key).toBe('dispatch_to_driver');
+        expect(action?.label).toBe(
+            mapReadableMessage(messageKeys.shipmentAction.driverPickupForDropoff),
+        );
+    });
+
+    // Holder-state predicate negative cases. Each non-pickup-origin
+    // holder type must NOT surface dispatch, regardless of route
+    // position. The driver-held and partner-held cases already have
+    // dedicated tests above; the recipient/sender/missing cases are
+    // defensive but pinned here so any future drift surfaces.
+    it('recipient holder does NOT surface dispatch (no pickup origin)', () => {
+        const shipment = {
+            _id: SHIPMENT_ID,
+            current_status: 'in_transit',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_B,
+            current_holder: { holder_type: 'recipient' },
+            route_chain: { hops: [] },
+            partner_id: null,
+            delivery_type: 'to_address',
+            collection_location_id: null,
+        };
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...driverContext(ACCOUNT_B, DRIVER_USER_ID),
+        });
+        expect(action?.key).not.toBe('dispatch_to_driver');
+    });
+
+    it('sender holder does NOT surface dispatch (pre-pickup state is owned by the sender pickup action)', () => {
+        const shipment = {
+            _id: SHIPMENT_ID,
+            current_status: 'in_transit',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_B,
+            current_holder: { holder_type: 'sender' },
+            route_chain: { hops: [] },
+            partner_id: null,
+            delivery_type: 'to_address',
+            collection_location_id: null,
+        };
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...driverContext(ACCOUNT_B, DRIVER_USER_ID),
+        });
+        expect(action?.key).not.toBe('dispatch_to_driver');
+    });
+
+    it('missing current_holder does NOT surface dispatch (no pickup origin)', () => {
+        const shipment = {
+            _id: SHIPMENT_ID,
+            current_status: 'in_transit',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_B,
+            current_holder: null,
+            route_chain: { hops: [] },
+            partner_id: null,
+            delivery_type: 'to_address',
+            collection_location_id: null,
+        };
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...driverContext(ACCOUNT_B, DRIVER_USER_ID),
+        });
+        expect(action?.key).not.toBe('dispatch_to_driver');
+    });
 });
 
 // =====================================================================

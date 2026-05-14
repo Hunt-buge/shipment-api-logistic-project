@@ -1063,6 +1063,35 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         expect(response.status).toBe(200);
         expect(response.body.data.next_action?.key).toBe('transfer_to_account');
     });
+
+    it('B driver with B account-held + downstream pending account hop sees Pick Up For Dropoff (route position is dropoff; dispatch eligibility unblocked)', async () => {
+        // Route position is owned by the route-plan rule layer
+        // (`hasDownstreamPendingHop`); dispatch eligibility is owned
+        // by the service-layer holder-state predicate
+        // (`isDispatchPickupHolderState`). A pending downstream
+        // account hop does not block dispatch — B driver picks up
+        // the parcel for the dropoff leg, then a subsequent
+        // driver-held `transfer_to_account` completes the handoff.
+        const NEXT_ACCOUNT = '507f1f77bcf86cd799439aaa';
+        setBDriverContext();
+        shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment({
+            current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: new Date('2026-05-04T01:00:00Z') },
+                    { index: 1, type: 'account', account_id: NEXT_ACCOUNT, status: 'pending' },
+                ],
+            },
+        }));
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action?.key).toBe('dispatch_to_driver');
+        expect(response.body.data.next_action?.label).toBe(
+            mapReadableMessage(messageKeys.shipmentAction.driverPickupForDropoff),
+        );
+    });
 });
 
 // V1 collection_location auto-collection — final-hop received state surfaces

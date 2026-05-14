@@ -366,7 +366,15 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — dispatch_to
         expect(response.body.data.result_type).toBe('shipment_view');
     });
 
-    it('does NOT surface dispatch_to_driver when a pending downstream account hop exists', async () => {
+    it('surfaces dispatch_to_driver with Pick Up For Dropoff when an account-held shipment has a pending downstream account hop (route position is dropoff, not blocker)', async () => {
+        // Route position is owned by the route-plan rule layer
+        // (`hasDownstreamPendingHop`); dispatch eligibility is owned by
+        // the service layer (`isDispatchPickupHolderState`). A
+        // downstream pending account hop changes the driver's pickup
+        // label to `Pick Up For Dropoff` (the driver will hand off
+        // to the next account at the next stop) but it does NOT
+        // prevent the driver from picking up the parcel from the
+        // current account holder.
         setActiveDriverContext();
         setupTrackingFetch({
             route_chain: {
@@ -380,11 +388,11 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — dispatch_to
         const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
 
         expect(response.status).toBe(200);
-        // The cascade prefers the account handoff over dispatch; the
-        // scanner action for that shape is `transfer_to_account` only
-        // when the driver is the current holder, which is not the case
-        // here, so the fallback is shipment_view.
-        expect(response.body.data.result_type).toBe('shipment_view');
+        expect(response.body.data.result_type).toBe('action');
+        expect(response.body.data.action.key).toBe('dispatch_to_driver');
+        expect(response.body.data.action.label).toBe(
+            mapReadableMessage(messageKeys.shipmentAction.driverPickupForDropoff),
+        );
     });
 
     it('does NOT surface dispatch_to_driver when the shipment is partner-handed-off', async () => {
