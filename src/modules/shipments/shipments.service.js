@@ -56,6 +56,7 @@ const {
     getExpectedLocationReceiver,
     getExpectedPartnerReceiverId,
     isRouteExhausted,
+    hasDownstreamPendingHop,
     advanceTransferToLocation,
     advanceTransferToPartner,
 } = require('./route_plan/shipment_route_plan.rules');
@@ -3403,6 +3404,13 @@ function isCurrentControllerReportDeliveredEligible(shipment, accountId) {
     const holderType = shipment.current_holder && shipment.current_holder.holder_type;
     if (holderType === 'partner') return false;
     if (holderType === 'recipient') return false;
+    // An internal location holder is mid-transit, not a deliverable
+    // recipient state. After `transfer_to_location` the parcel is in a
+    // warehouse / hub and the next physical step is a driver picking
+    // it back up — `dispatch_to_driver`, not `report_delivered`. The
+    // collection-location recipient case is gated by `delivery_type` /
+    // `confirm_collection`, not this predicate.
+    if (holderType === 'location') return false;
     if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
     // Defer to `transfer_to_partner` for the typed-partner pre-handoff
     // shape (next pending hop is a `partner` hop and the driver is the
@@ -3759,31 +3767,55 @@ function isDispatchToDriverEligibleDriver(shipment, accountId, userRoles, userId
     return true;
 }
 
+// Canonical service composition: is the driver picking up a shipment
+// whose next physical step is recipient delivery?
+//
+// Composed from durable shipment plan fields plus the canonical
+// route-plan downstream-hop rule:
+//   - `delivery_type === 'to_address'`
+//   - no `collection_location_id`
+//   - no non-cancelled `partner` hop on the route_chain (partner handoff
+//     is always its own physical step, even when status is `active`)
+//   - no pending non-cancelled hop strictly downstream of the current
+//     route position (`hasDownstreamPendingHop`).
+//
+// Admin receipt confirmation (`received_at` on the current active
+// account hop) is intentionally NOT part of this predicate. The
+// audit-receipt slot is admin/ops-owned and gates admin-side actions
+// (`isDispatchToDriverEligibleAdmin`, `isReceiveFromAccountEligible`);
+// driver no-reliance lets the driver carry the parcel forward without
+// waiting for that audit step. The audit can be confirmed
+// asynchronously via `receive_from_account`.
+//
+// Single source of truth for "this driver pickup is final-mile
+// delivery" — `resolveDriverPickupLabelKey`,
+// `isStartDeliveryRunShipmentEligible`, and `classifyDriverWorkspaceTask`
+// all compose this predicate so the three surfaces agree.
+function isDriverPickupForDeliveryShape(shipment) {
+    if (!shipment) return false;
+    if (shipment.delivery_type !== 'to_address') return false;
+    if (shipment.collection_location_id) return false;
+    if (hasNonCancelledPartnerHop(shipment)) return false;
+    return !hasDownstreamPendingHop(shipment);
+}
+
 // Driver-facing label helper. Drivers see a pickup-for-route descriptor
 // instead of admin/ops `Dispatch to Driver`. The label is derived from
-// durable shipment plan fields so it is stable for the duration the
-// action is offered. The rule is route exhaustion vs final-mile
-// delivery:
-//   - final-mile delivery (`driver_pickup_for_delivery`): the shipment's
-//     `delivery_type === 'to_address'`, no `collection_location_id`, AND
-//     the route plan is exhausted per the route-plan rules module
-//     (`isRouteExhausted`). The next driver step is Start Delivery Run,
-//     which moves the shipment to `out_for_delivery`.
+// the canonical final-mile predicate (`isDriverPickupForDeliveryShape`)
+// so it is stable for the duration the action is offered:
+//   - final-mile delivery (`driver_pickup_for_delivery`): no downstream
+//     physical route step remains, `delivery_type === 'to_address'`,
+//     no `collection_location_id`, no partner hop. The next driver
+//     step is Start Delivery Run, which moves the shipment to
+//     `out_for_delivery`.
 //   - dropoff/handoff (`driver_pickup_for_dropoff`): every other shape —
-//     a pending typed account/location/partner hop on the route plan, a
+//     a downstream pending route hop, a non-cancelled partner hop, a
 //     planned `collection_location_id`, or `delivery_type === 'collection_location'`.
-//     The driver carries the shipment to the next route-plan step, not
-//     to the recipient.
 // The helper returns a backend-owned message key; callers resolve it
 // through `mapReadableMessage(key, locale)` so the wire label is
 // localized via the shared dictionary (Translation Ownership Law 2).
 function resolveDriverPickupLabelKey(shipment) {
-    if (
-        shipment
-        && shipment.delivery_type === 'to_address'
-        && !shipment.collection_location_id
-        && isRouteExhausted(shipment) === true
-    ) {
+    if (isDriverPickupForDeliveryShape(shipment)) {
         return messageKeys.shipmentAction.driverPickupForDelivery;
     }
     return messageKeys.shipmentAction.driverPickupForDropoff;
@@ -5686,11 +5718,15 @@ function isStartDeliveryRunShipmentEligible(shipment, accountId, driverUserId) {
         return START_DELIVERY_RUN_SKIP_REASONS.PENDING_LOCATION_DROPOFF;
     }
 
-    // Defense-in-depth: any other reason the route remains non-exhausted
-    // (e.g. an active-unresolved hop) must skip rather than fan out to
-    // `out_for_delivery`. The route-plan rules module is the canonical
-    // authority on exhaustion; if it disagrees, we trust it.
-    if (isRouteExhausted(shipment) !== true) {
+    // Defense-in-depth: any pending non-cancelled hop strictly
+    // downstream of the current route position must skip rather than
+    // fan out to `out_for_delivery`. The route-plan rules module's
+    // `hasDownstreamPendingHop` is the canonical authority on physical
+    // route position; admin receipt pending on the current active hop
+    // (`received_at: null`) is NOT a downstream physical step — driver
+    // no-reliance lets the driver carry the parcel forward without
+    // waiting for the admin audit.
+    if (hasDownstreamPendingHop(shipment) === true) {
         return START_DELIVERY_RUN_SKIP_REASONS.PENDING_LOCATION_DROPOFF;
     }
 
@@ -6139,13 +6175,11 @@ async function performStartDeliveryRunAction(payload, context = {}) {
 // `createRun`; MUST NOT add shipment-level run membership.
 function classifyDriverWorkspaceTask(shipment) {
     if (!shipment) return { type: 'unknown' };
-    const expectedReceiver = getExpectedRouteReceiverAccountId(shipment);
-    if (
-        shipment.delivery_type === 'to_address'
-        && !hasNonCancelledPartnerHop(shipment)
-        && !shipment.collection_location_id
-        && expectedReceiver === null
-    ) {
+    // Single source of truth: same canonical final-mile predicate the
+    // driver pickup label resolver and start-run eligibility predicate
+    // consume. Workspace must agree with scanner/detail; one rule, one
+    // place.
+    if (isDriverPickupForDeliveryShape(shipment)) {
         return { type: 'deliver' };
     }
     return { type: 'drop_off' };

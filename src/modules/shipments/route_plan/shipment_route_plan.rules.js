@@ -483,6 +483,42 @@ function isRouteExhausted(shipmentOrRouteChain) {
     return true;
 }
 
+// True when at least one pending non-cancelled hop sits strictly AFTER
+// the current route position. The "current route position" is the
+// active hop's stable index when one exists; with no active hop, every
+// pending non-cancelled hop is considered downstream.
+//
+// Distinct from `isRouteExhausted`:
+//   - `isRouteExhausted` also blocks on an active-unresolved hop (the
+//     audit shape where a custodian holds the leg but `received_at` is
+//     null). That gate exists so account/location/partner receipt
+//     confirmation is required before declaring the route done.
+//   - `hasDownstreamPendingHop` answers a different question: does the
+//     parcel still need to PHYSICALLY visit another route step? An
+//     account hop active at the current position with `received_at`
+//     null is an admin-side receipt audit pending, not a physical step
+//     the parcel still has to reach. Same for an active location hop
+//     after `transfer_to_location` — the parcel is already at the
+//     location; the audit-receipt slot for that location does not
+//     re-introduce a physical downstream step.
+//
+// Callers use `hasDownstreamPendingHop` when they need physical-route
+// position truth (driver pickup-for-delivery vs dropoff, active-run
+// fanout to `out_for_delivery`) and `isRouteExhausted` when they need
+// the audit-complete state (terminal close-out).
+function hasDownstreamPendingHop(shipmentOrRouteChain) {
+    const hops = getHops(shipmentOrRouteChain);
+    const active = getActiveHop(shipmentOrRouteChain);
+    const cursor = active ? stableIndex(active, hops.indexOf(active)) : -Infinity;
+    for (let i = 0; i < hops.length; i += 1) {
+        const hop = hops[i];
+        if (!isPendingNonCancelled(hop)) continue;
+        const idx = stableIndex(hop, i);
+        if (idx > cursor) return true;
+    }
+    return false;
+}
+
 // Three disjoint typed-receiver getters. Each returns non-null only
 // when the FIRST pending non-cancelled hop (by stable index) is of the
 // matching type. The next route step is determined by whichever hop is
@@ -829,6 +865,7 @@ module.exports = {
     getActiveHop,
     hasActiveUnresolvedHop,
     isRouteExhausted,
+    hasDownstreamPendingHop,
     getExpectedAccountReceiverId,
     getExpectedLocationReceiver,
     getExpectedPartnerReceiverId,

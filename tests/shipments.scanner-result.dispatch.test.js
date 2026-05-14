@@ -206,12 +206,12 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — dispatch_to
         expect(response.body.data.action.label).not.toBe('Pick Up For Delivery');
     });
 
-    it('still surfaces the dispatch action when the active hop `received_at` is null, labeled Pick Up For Dropoff (driver no-reliance rule)', async () => {
-        // Drivers do NOT depend on admin/operations confirming receipt
-        // first — the dispatch descriptor stays available. The label
-        // reflects the route state: an active unresolved hop means the
-        // route is not exhausted, so the pickup descriptor renders as
-        // `Pick Up For Dropoff`.
+    it('surfaces the dispatch action with Pick Up For Delivery when the active hop `received_at` is null and no downstream hop remains (no-reliance + final-mile rule)', async () => {
+        // Scanner parity for the canonical final-mile rule. With no
+        // downstream pending hop, driver pickup IS the recipient
+        // delivery step — admin receipt pending (`received_at: null`)
+        // on the current active account hop is an audit-only concern
+        // and does NOT downgrade the label to dropoff.
         setActiveDriverContext();
         setupTrackingFetch({
             route_chain: {
@@ -226,7 +226,9 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — dispatch_to
         expect(response.status).toBe(200);
         expect(response.body.data.result_type).toBe('action');
         expect(response.body.data.action.key).toBe('dispatch_to_driver');
-        expect(response.body.data.action.label).toBe('Pick Up For Dropoff');
+        expect(response.body.data.action.label).toBe(
+            mapReadableMessage(messageKeys.shipmentAction.driverPickupForDelivery),
+        );
     });
 
     it('returns Pick Up For Dropoff when the shipment has a collection_location_id (delivery_type still to_address)', async () => {

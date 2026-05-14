@@ -8,6 +8,7 @@ const {
     getActiveHop,
     hasActiveUnresolvedHop,
     isRouteExhausted,
+    hasDownstreamPendingHop,
     getExpectedAccountReceiverId,
     getExpectedLocationReceiver,
     getExpectedPartnerReceiverId,
@@ -458,6 +459,91 @@ describe('shipment_route_plan.rules — route state queries', () => {
 
     it('isRouteExhausted false: active-unresolved hop remains', () => {
         expect(isRouteExhausted({ hops: [activeAccount(0, A, null)] })).toBe(false);
+    });
+});
+
+describe('shipment_route_plan.rules — hasDownstreamPendingHop', () => {
+    it('false: empty chain', () => {
+        expect(hasDownstreamPendingHop({ hops: [] })).toBe(false);
+    });
+
+    it('false: only completed/cancelled hops', () => {
+        expect(
+            hasDownstreamPendingHop({ hops: [completedAccount(0, A), cancelledAccount(1, B)] })
+        ).toBe(false);
+    });
+
+    it('false: a single active account hop with received_at=null and no pending downstream', () => {
+        // Admin-receipt audit pending on the CURRENT active hop is
+        // NOT a downstream physical step. Driver no-reliance reads
+        // this predicate; admin receipt is gated separately.
+        expect(
+            hasDownstreamPendingHop({ hops: [activeAccount(0, A, null)] })
+        ).toBe(false);
+    });
+
+    it('false: a single active location hop after transfer_to_location (received_at=null, no downstream)', () => {
+        // Location hops never get `received_at` stamped. The parcel
+        // IS at the location; nothing physically downstream remains.
+        expect(
+            hasDownstreamPendingHop({
+                hops: [
+                    completedAccount(0, A),
+                    { index: 1, type: 'location', account_id: B, location_id: L, status: HOP_STATUS.ACTIVE, received_at: null },
+                ],
+            })
+        ).toBe(false);
+    });
+
+    it('true: pending account hop exists with no active hop', () => {
+        expect(hasDownstreamPendingHop({ hops: [pendingAccount(0, A)] })).toBe(true);
+    });
+
+    it('true: pending hop strictly downstream of the active hop', () => {
+        const chain = {
+            hops: [
+                activeAccount(0, A, new Date('2026-05-12T00:00:00Z')),
+                pendingAccount(1, B),
+            ],
+        };
+        expect(hasDownstreamPendingHop(chain)).toBe(true);
+    });
+
+    it('true: pending location hop downstream of an active+received_at=null account hop (no-reliance + downstream-hop)', () => {
+        // Even with admin receipt pending on the current active hop,
+        // the existence of ANY pending downstream hop blocks the
+        // final-mile rule.
+        const chain = {
+            hops: [
+                activeAccount(0, A, null),
+                pendingLocation(1, A, L),
+            ],
+        };
+        expect(hasDownstreamPendingHop(chain)).toBe(true);
+    });
+
+    it('false: cancelled hops at higher indexes do not count as downstream', () => {
+        const chain = {
+            hops: [
+                activeAccount(0, A, null),
+                cancelledAccount(1, B),
+            ],
+        };
+        expect(hasDownstreamPendingHop(chain)).toBe(false);
+    });
+
+    it('false: a pending hop at a stable index <= the active hop is not downstream (defense against malformed routes)', () => {
+        // The "current route position" is the active hop's stable
+        // index. A pending hop at a smaller index belongs to a route
+        // history step the parcel has already passed; it must not
+        // count as downstream.
+        const chain = {
+            hops: [
+                pendingAccount(0, A),
+                activeAccount(1, B, null),
+            ],
+        };
+        expect(hasDownstreamPendingHop(chain)).toBe(false);
     });
 });
 

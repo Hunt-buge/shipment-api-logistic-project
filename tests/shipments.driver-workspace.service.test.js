@@ -473,6 +473,56 @@ describe('getDriverWorkspace — task descriptors', () => {
         expect(shipment.task.type).toBe('drop_off');
     });
 
+    it('drop_off task — pending downstream typed `location` hop is classified as drop_off (canonical downstream-hop rule)', async () => {
+        // The classifier composes the canonical
+        // `isDriverPickupForDeliveryShape` predicate, which honors
+        // any downstream pending hop type. Without the canonical
+        // rule, the old classifier missed pending downstream
+        // location hops and mis-classified this as `deliver`.
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({
+                _id: '507f1f77bcf86cd799439111',
+                current_status: 'in_transit',
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: ACCOUNT_A, status: 'active', received_at: new Date('2026-05-09T00:00:00Z') },
+                        { index: 1, type: 'location', account_id: ACCOUNT_A, location_id: '507f1f77bcf86cd799439abc', status: 'pending' },
+                    ],
+                },
+            }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+        const [shipment] = result.buckets.on_route;
+        expect(shipment.task.type).toBe('drop_off');
+    });
+
+    it('deliver task — admin receipt pending on the current active hop (received_at=null) with no downstream hop classifies as deliver (no-reliance + final-mile)', async () => {
+        // Admin-side `receive_from_account` audit can be pending —
+        // that is NOT a physical-route step. The canonical
+        // predicate ignores `received_at` on the current active
+        // hop and looks only at downstream pending hops; this shape
+        // has none, so the driver's task is final-mile delivery.
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({
+                _id: '507f1f77bcf86cd799439111',
+                current_status: 'out_for_delivery',
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: ACCOUNT_A, status: 'active', received_at: null },
+                    ],
+                },
+            }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+        const [shipment] = result.buckets.on_route;
+        expect(shipment.task.type).toBe('deliver');
+        expect(shipment.task.enabled).toBe(true);
+    });
+
     // Linked / on-platform final-hop shape: route-chain hop on the
     // controlling account with no pending downstream hop, no
     // off-platform `partner_id`. This is the recipient-delivery

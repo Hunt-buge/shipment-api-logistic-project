@@ -1056,7 +1056,14 @@ describe('resolveShipmentNextAction — Slice 3 current-controller report_delive
         expect(action?.key).toBe('report_delivered');
     });
 
-    it('admin in current-controller in_transit to_address location-held shape sees Report Delivered', () => {
+    it('admin in current-controller in_transit to_address location-held shape does NOT see Report Delivered (parcel is mid-transit at a location)', () => {
+        // An internal location holder is a warehouse / hub stop, not
+        // a deliverable recipient state. The correct next action for
+        // admin is `dispatch_to_driver` (send a driver to pick the
+        // parcel back up and continue the route), not premature
+        // `report_delivered`. The collection-location recipient
+        // terminal state is gated by `delivery_type === 'collection_location'`
+        // + `confirm_collection`, not by this predicate.
         const shipment = buildCurrentControllerToAddressShipment({
             current_holder: { holder_type: 'location', location_id: SLICE_3_LOCATION_ID },
         });
@@ -1064,7 +1071,8 @@ describe('resolveShipmentNextAction — Slice 3 current-controller report_delive
             shipment,
             ...adminContext(HOP_A),
         });
-        expect(action?.key).toBe('report_delivered');
+        expect(action?.key).not.toBe('report_delivered');
+        expect(action?.key).toBe('dispatch_to_driver');
     });
 
     it('admin in current-controller out_for_delivery to_address shape sees Report Delivered (cascade ranks above confirm_delivery)', () => {

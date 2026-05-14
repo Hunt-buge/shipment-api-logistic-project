@@ -954,13 +954,12 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         expect(response.body.data.next_action?.label).toBe('استلام للتوصيل');
     });
 
-    it('B driver with active hop received_at=null still sees dispatch_to_driver, labeled Pick Up For Dropoff (no-reliance rule)', async () => {
-        // Drivers do NOT depend on admin/operations confirming receipt
-        // first. The pickup-for-route descriptor remains available
-        // regardless of the active hop's `received_at`. The label
-        // reflects the route state: an active unresolved hop means the
-        // route is not exhausted, so the pickup descriptor renders as
-        // `Pick Up For Dropoff`.
+    it('B driver with active hop received_at=null and no downstream hop sees Pick Up For Delivery (no-reliance + final-mile rule)', async () => {
+        // Detail-view parity for the canonical final-mile rule. With
+        // no downstream pending hop and `delivery_type: to_address`,
+        // driver pickup IS the recipient delivery step — admin
+        // receipt pending on the current active hop is an audit-only
+        // concern and does NOT downgrade the label to dropoff.
         setBDriverContext();
         shipmentsRepository.findById.mockResolvedValue(buildBReadyForDispatchShipment({
             route_chain: {
@@ -973,7 +972,7 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual({
             key: 'dispatch_to_driver',
-            label: 'Pick Up For Dropoff',
+            label: mapReadableMessage(messageKeys.shipmentAction.driverPickupForDelivery),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
             method: 'POST',
             requires: [],

@@ -458,14 +458,20 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         expect(action?.key).toBe('receive_from_account');
     });
 
-    it('B driver with B active hop received_at=null still sees dispatch_to_driver, labeled Pick Up For Dropoff (no-reliance rule)', () => {
-        // Drivers do NOT depend on admin/operations confirming receipt
-        // first. The active driver role on the controlling account is
-        // the driver's authority — `received_at` is only an admin/ops
-        // precondition, not a driver one. The descriptor stays
-        // available; the label reflects the route state. An active
-        // unresolved hop means the route is not exhausted, so the
-        // pickup descriptor renders as `Pick Up For Dropoff`.
+    it('B driver with B active hop received_at=null and no downstream hop sees Pick Up For Delivery (no-reliance + final-mile rule)', () => {
+        // Driver no-reliance: drivers do NOT wait for admin/ops to
+        // confirm receipt before carrying the parcel forward. The
+        // active driver role on the controlling account is the
+        // driver's authority. `received_at` is admin/ops-owned audit
+        // state — it is NOT a physical-route step.
+        //
+        // The pickup label is governed by the canonical final-mile
+        // predicate (`isDriverPickupForDeliveryShape`): when no
+        // downstream pending hop remains and the shipment is
+        // `to_address` without a `collection_location_id`, driver
+        // pickup IS the final-mile delivery step regardless of
+        // whether admin has stamped `received_at` on the current
+        // active account hop.
         const shipment = {
             _id: SHIPMENT_ID,
             current_status: 'in_transit',
@@ -485,13 +491,54 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         });
         expect(action).toEqual({
             key: 'dispatch_to_driver',
-            label: 'Pick Up For Dropoff',
+            label: mapReadableMessage(messageKeys.shipmentAction.driverPickupForDelivery),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
             method: 'POST',
             requires: [],
             enabled: true,
             disabled_reason: null,
         });
+    });
+
+    it('B driver with B active hop received_at=null AND a downstream pending hop still sees Pick Up For Dropoff (route not at final mile)', () => {
+        // Mirror of the no-reliance test above with one downstream
+        // pending hop. The driver still sees `dispatch_to_driver`
+        // (no-reliance survives) but the label correctly reflects
+        // that another physical route step remains.
+        const NEXT_LOCATION = '507f1f77bcf86cd799439abc';
+        const shipment = {
+            _id: SHIPMENT_ID,
+            current_status: 'in_transit',
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_B,
+            current_holder: { holder_type: 'account', account_id: ACCOUNT_B },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: null },
+                    { index: 1, type: 'location', account_id: ACCOUNT_B, location_id: NEXT_LOCATION, status: 'pending' },
+                ],
+            },
+            partner_id: null,
+            delivery_type: 'to_address',
+            collection_location_id: null,
+        };
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...driverContext(ACCOUNT_B, DRIVER_USER_ID),
+        });
+        // A downstream pending location hop produces
+        // `PENDING_LOCATION_DROPOFF`-style routing: pickup remains a
+        // dropoff/handoff step, NOT final-mile.
+        // The next action key may surface as `transfer_to_location`
+        // (route's expected location receiver is the downstream hop)
+        // because the cascade prefers the typed-hop action over
+        // dispatch when the driver is the current holder — but for
+        // the account-held shape here, the dispatch branch wins with
+        // the dropoff label.
+        expect(action?.key).toBe('dispatch_to_driver');
+        expect(action?.label).toBe(
+            mapReadableMessage(messageKeys.shipmentAction.driverPickupForDropoff),
+        );
     });
 
     it('admin does NOT see dispatch_to_driver when current_holder is already a driver (resolver-level re-dispatch block)', () => {
@@ -1333,6 +1380,81 @@ describe('performDispatchToDriverAction — active-run dispatch fanout', () => {
             'transferred',
             'out_for_delivery',
         ]);
+    });
+
+    it('driver self-pickup with a live run fans out to out_for_delivery even when the current active account hop still has received_at=null (no-reliance + final-mile)', async () => {
+        // The shipment's only route hop is B account active with
+        // `received_at: null`. The audit-receipt slot is pending,
+        // but there is no downstream physical hop, so the canonical
+        // `hasDownstreamPendingHop` predicate returns false and the
+        // post-dispatch shape is final-mile delivery. Active-run
+        // fanout fires; `out_for_delivery` follows `transferred`.
+        //
+        // The admin-side `received_at` audit is NOT stamped by this
+        // path (see the receipt-audit assertion below).
+        const preDispatch = buildPreDispatchShipment({
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: null },
+                ],
+            },
+        });
+        const postDispatch = buildPostDispatchShipment({
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: null },
+                ],
+            },
+        });
+        shipmentsRepository.findById
+            .mockResolvedValueOnce(preDispatch)
+            .mockResolvedValueOnce(postDispatch);
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveRun());
+
+        await shipmentsService.performDispatchToDriverAction(
+            SHIPMENT_ID,
+            {},
+            driverContext(ACCOUNT_B, DRIVER_USER_ID),
+        );
+
+        expect(recordSpy).toHaveBeenCalledTimes(2);
+        expect(recordSpy.mock.calls.map(([, p]) => p.event_type)).toEqual([
+            'transferred',
+            'out_for_delivery',
+        ]);
+        // Receipt audit is NOT faked: neither the pre-dispatch nor
+        // the post-dispatch route_chain has had its
+        // active-hop `received_at` stamped by the dispatch path.
+        expect(preDispatch.route_chain.hops[0].received_at).toBeNull();
+        expect(postDispatch.route_chain.hops[0].received_at).toBeNull();
+    });
+
+    it('driver self-pickup with a live run skips fanout when a pending downstream hop coexists with an active+received_at=null current hop', async () => {
+        // The no-reliance rule does NOT bypass downstream physical
+        // route steps. Pending hop strictly downstream means the
+        // canonical predicate returns true → fanout suppressed →
+        // only `transferred` is recorded.
+        const NEXT_LOCATION = '507f1f77bcf86cd799439abc';
+        const routeChain = {
+            hops: [
+                { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'active', received_at: null },
+                { index: 1, type: 'location', account_id: ACCOUNT_B, location_id: NEXT_LOCATION, status: 'pending' },
+            ],
+        };
+        shipmentsRepository.findById
+            .mockResolvedValueOnce(buildPreDispatchShipment({ route_chain: routeChain }))
+            .mockResolvedValueOnce(buildPostDispatchShipment({ route_chain: routeChain }));
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveRun());
+
+        await shipmentsService.performDispatchToDriverAction(
+            SHIPMENT_ID,
+            {},
+            driverContext(ACCOUNT_B, DRIVER_USER_ID),
+        );
+
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+        expect(recordSpy.mock.calls[0][1].event_type).toBe('transferred');
+        expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
     });
 });
 
