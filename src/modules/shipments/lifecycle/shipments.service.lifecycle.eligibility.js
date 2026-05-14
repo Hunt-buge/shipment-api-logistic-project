@@ -3,8 +3,8 @@
 // Every predicate here is pure: shipment + actor identity in, boolean
 // (or typed skip reason) out, no I/O. The next-action, scanner, and
 // submit surfaces compose these rules; they do not re-derive them.
-// Route-position truth lives in `route_plan/shipment_route_plan.rules`;
-// custody and standing helpers live in `shipment_route_chain.helpers`.
+// Route-position truth lives in `route_plan/shipments.route_plan.rules`;
+// custody and standing helpers live in `shipments.route_chain.custody`.
 // This module owns the actor/role gates and the action eligibility
 // predicates that compose them.
 
@@ -21,7 +21,7 @@ const {
     hasAnyActiveHop,
     hasActiveUnresolvedHop,
     isCollectionLocationState,
-} = require('../shipment_route_chain.helpers');
+} = require('../route_chain/shipments.route_chain.custody');
 const {
     ROUTE_HOP_TYPE_PARTNER,
 } = require('../../service_routes/service_routes.constants');
@@ -29,7 +29,7 @@ const {
     getExpectedLocationReceiver,
     getExpectedPartnerReceiverId,
     hasDownstreamPendingHop,
-} = require('../route_plan/shipment_route_plan.rules');
+} = require('../route_plan/shipments.route_plan.rules');
 
 // =====================================================================
 // Role / holder gates

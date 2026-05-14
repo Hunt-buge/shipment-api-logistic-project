@@ -24,7 +24,7 @@ const {
     hasAcceptedCustodyHistory,
     hasAnyActiveHop,
     hasActiveUnresolvedHop,
-} = require('../src/modules/shipments/shipment_route_chain.helpers');
+} = require('../src/modules/shipments/route_chain/shipments.route_chain.custody');
 
 const { projectShipment } = require('../src/modules/shipments/events/shipments.events.projection');
 
@@ -783,7 +783,7 @@ describe('hasAcceptedCustodyHistory', () => {
 
 describe('regression — V1 helpers do not export forbidden names', () => {
     it('does not expose transfer_to_hop / receive_from_hop / handover_to_account / dispatch_to_driver helpers', () => {
-        const helpers = require('../src/modules/shipments/shipment_route_chain.helpers');
+        const helpers = require('../src/modules/shipments/route_chain/shipments.route_chain.custody');
         const exposed = Object.keys(helpers).join(' ');
         expect(exposed).not.toMatch(/transfer_to_hop/);
         expect(exposed).not.toMatch(/receive_from_hop/);

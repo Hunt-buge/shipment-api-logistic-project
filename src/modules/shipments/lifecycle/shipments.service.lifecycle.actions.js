@@ -31,13 +31,13 @@ const {
     applyReceiveFromAccountAdvance,
     applyReportHandoverAdvance,
     applyOriginReclaimRouteChain,
-} = require('../shipment_route_chain.helpers');
+} = require('../route_chain/shipments.route_chain.custody');
 const {
     getExpectedLocationReceiver,
     getExpectedPartnerReceiverId,
     advanceTransferToLocation,
     advanceTransferToPartner,
-} = require('../route_plan/shipment_route_plan.rules');
+} = require('../route_plan/shipments.route_plan.rules');
 const {
     hasActiveDriverRoleInAccount,
     resolvePickupFromSenderControllingAccount,

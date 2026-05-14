@@ -46,8 +46,8 @@
 //     returns null — `transfer_to_account` does not skip past location
 //     or partner hops.
 
-const { SHIPMENT_ROUTE_CHAIN_HOP_STATUSES } = require('./lifecycle/shipments.lifecycle.constants');
-const { ROUTE_HOP_TYPE_ACCOUNT } = require('../service_routes/service_routes.constants');
+const { SHIPMENT_ROUTE_CHAIN_HOP_STATUSES } = require('../lifecycle/shipments.lifecycle.constants');
+const { ROUTE_HOP_TYPE_ACCOUNT } = require('../../service_routes/service_routes.constants');
 
 const HOP_STATUSES = Object.freeze({
     PENDING: 'pending',
@@ -69,7 +69,7 @@ const STANDING_HOP_STATUSES = Object.freeze(new Set([
 for (const status of Object.values(HOP_STATUSES)) {
     if (!SHIPMENT_ROUTE_CHAIN_HOP_STATUSES.includes(status)) {
         throw new Error(
-            `shipment_route_chain.helpers: HOP_STATUSES.${status} is not in canonical SHIPMENT_ROUTE_CHAIN_HOP_STATUSES`
+            `shipments.route_chain.custody: HOP_STATUSES.${status} is not in canonical SHIPMENT_ROUTE_CHAIN_HOP_STATUSES`
         );
     }
 }

@@ -2,7 +2,7 @@ const shipmentsService = require('./shipments.service');
 const { messageKeys } = require('../../config/messageKeys');
 const { mapReadableMessage } = require('../../utils/responseMessages');
 const { resolveLocale } = require('../../utils/locale');
-const { hasShipmentStanding } = require('./shipment_route_chain.helpers');
+const { hasShipmentStanding } = require('./route_chain/shipments.route_chain.custody');
 
 // Strip Mongoose-populated subdocs / ObjectIds back to plain values for
 // the response. Returned hops carry the per-type target identity:

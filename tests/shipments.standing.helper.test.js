@@ -5,7 +5,7 @@ const {
     hasRouteChainStanding,
     isExpectedRouteReceiver,
     getExpectedRouteReceiverAccountId,
-} = require('../src/modules/shipments/shipment_route_chain.helpers');
+} = require('../src/modules/shipments/route_chain/shipments.route_chain.custody');
 
 const ORIGIN_ID = '507f1f77bcf86cd799439001';
 const CURRENT_ID = '507f1f77bcf86cd799439002';
@@ -33,7 +33,7 @@ function buildShipment(overrides = {}) {
     };
 }
 
-describe('shipment_route_chain.helpers — hasShipmentStanding', () => {
+describe('shipments.route_chain.custody — hasShipmentStanding', () => {
     it('grants standing to origin_account_id', () => {
         expect(hasShipmentStanding(buildShipment(), ORIGIN_ID)).toBe(true);
     });
@@ -91,7 +91,7 @@ describe('shipment_route_chain.helpers — hasShipmentStanding', () => {
     });
 });
 
-describe('shipment_route_chain.helpers — hasRouteChainStanding (granular)', () => {
+describe('shipments.route_chain.custody — hasRouteChainStanding (granular)', () => {
     it('does NOT include origin/current — only route_chain membership', () => {
         expect(hasRouteChainStanding(buildShipment(), ORIGIN_ID)).toBe(false);
         expect(hasRouteChainStanding(buildShipment(), CURRENT_ID)).toBe(false);
@@ -105,7 +105,7 @@ describe('shipment_route_chain.helpers — hasRouteChainStanding (granular)', ()
     });
 });
 
-describe('shipment_route_chain.helpers — hasShipmentCurrentControl', () => {
+describe('shipments.route_chain.custody — hasShipmentCurrentControl', () => {
     it('grants current-control to current_account_id', () => {
         expect(hasShipmentCurrentControl(buildShipment(), CURRENT_ID)).toBe(true);
     });
@@ -152,7 +152,7 @@ describe('shipment_route_chain.helpers — hasShipmentCurrentControl', () => {
     });
 });
 
-describe('shipment_route_chain.helpers — expected route receiver', () => {
+describe('shipments.route_chain.custody — expected route receiver', () => {
     it('returns the lowest-index pending hop as the expected receiver', () => {
         expect(getExpectedRouteReceiverAccountId(buildShipment())).toBe(HOP_PENDING_ID);
     });
@@ -202,8 +202,8 @@ describe('shipment_route_chain.helpers — expected route receiver', () => {
 // ships in a later cut, account-route readers MUST NOT silently accept
 // those hops as account hops. The route-plan rules module is the
 // authority for typed-hop invariants; these tests pin the same gate
-// in the account-route surface that lives in `shipment_route_chain.helpers.js`.
-describe('shipment_route_chain.helpers — non-account hop guards', () => {
+// in the account-route surface that lives in `shipments.route_chain.custody.js`.
+describe('shipments.route_chain.custody — non-account hop guards', () => {
     const LOCATION_ID = '507f1f77bcf86cd7994390aa';
     const FUTURE_PARTNER_ID = '507f1f77bcf86cd7994390bb';
 

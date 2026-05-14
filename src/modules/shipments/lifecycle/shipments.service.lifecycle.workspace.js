@@ -35,7 +35,7 @@ const { mapReadableMessage } = require('../../../utils/responseMessages');
 const messageKeys = require('../../../config/messageKeys.shared.json');
 const {
     getExpectedRouteReceiverAccountId,
-} = require('../shipment_route_chain.helpers');
+} = require('../route_chain/shipments.route_chain.custody');
 const {
     hasActiveDriverRoleInAccount,
     isDriverPickupForDeliveryShape,

@@ -35,7 +35,7 @@
 // and package fields. The repository persistence layer enforces that
 // allowlist.
 
-const { isFinalAccountReceiverByRouteChain } = require('../shipment_route_chain.helpers');
+const { isFinalAccountReceiverByRouteChain } = require('../route_chain/shipments.route_chain.custody');
 
 const PHASE_2B_PROJECTION_FIELDS = Object.freeze([
     'current_status',

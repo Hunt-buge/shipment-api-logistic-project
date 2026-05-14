@@ -19,7 +19,7 @@ const {
     advanceTransferToLocation,
     advanceTransferToPartner,
     advanceOriginReclaim,
-} = require('../src/modules/shipments/route_plan/shipment_route_plan.rules');
+} = require('../src/modules/shipments/route_plan/shipments.route_plan.rules');
 
 const A = '507f1f77bcf86cd799400001';
 const B = '507f1f77bcf86cd799400002';
@@ -48,13 +48,13 @@ function cancelledAccount(index, account_id) {
     return { index, type: 'account', account_id, status: HOP_STATUS.CANCELLED };
 }
 
-describe('shipment_route_plan.rules — constants', () => {
+describe('shipments.route_plan.rules — constants', () => {
     it('exposes the three typed hop types', () => {
         expect(ROUTE_HOP_TYPES).toEqual(['account', 'location', 'partner']);
     });
 });
 
-describe('shipment_route_plan.rules — normalizeRoutePlanHops', () => {
+describe('shipments.route_plan.rules — normalizeRoutePlanHops', () => {
     it('returns a fresh array (does not mutate input)', () => {
         const input = [pendingAccount(0, A)];
         const result = normalizeRoutePlanHops(input);
@@ -118,7 +118,7 @@ describe('shipment_route_plan.rules — normalizeRoutePlanHops', () => {
     });
 });
 
-describe('shipment_route_plan.rules — validatePersistedRoutePlanHops', () => {
+describe('shipments.route_plan.rules — validatePersistedRoutePlanHops', () => {
     it('accepts a valid account-only chain', () => {
         const hops = [pendingAccount(0, A), pendingAccount(1, B)];
         expect(() => validatePersistedRoutePlanHops(hops)).not.toThrow();
@@ -232,7 +232,7 @@ describe('shipment_route_plan.rules — validatePersistedRoutePlanHops', () => {
     });
 });
 
-describe('shipment_route_plan.rules — compileServiceRouteTemplateHops', () => {
+describe('shipments.route_plan.rules — compileServiceRouteTemplateHops', () => {
     it('customer A → account B compiles to [account A, account B]', () => {
         const { hops } = compileServiceRouteTemplateHops({
             templateHops: [{ index: 0, type: 'account', account_id: B }],
@@ -412,7 +412,7 @@ describe('shipment_route_plan.rules — compileServiceRouteTemplateHops', () => 
     });
 });
 
-describe('shipment_route_plan.rules — route state queries', () => {
+describe('shipments.route_plan.rules — route state queries', () => {
     it('getFirstPendingHop returns the lowest-index pending non-cancelled hop', () => {
         const chain = {
             hops: [
@@ -462,7 +462,7 @@ describe('shipment_route_plan.rules — route state queries', () => {
     });
 });
 
-describe('shipment_route_plan.rules — hasDownstreamPendingHop', () => {
+describe('shipments.route_plan.rules — hasDownstreamPendingHop', () => {
     it('false: empty chain', () => {
         expect(hasDownstreamPendingHop({ hops: [] })).toBe(false);
     });
@@ -547,7 +547,7 @@ describe('shipment_route_plan.rules — hasDownstreamPendingHop', () => {
     });
 });
 
-describe('shipment_route_plan.rules — expected receiver getters', () => {
+describe('shipments.route_plan.rules — expected receiver getters', () => {
     it('getExpectedAccountReceiverId returns account_id when next pending hop is account', () => {
         const chain = { hops: [pendingAccount(0, A), pendingPartner(1, P)] };
         expect(getExpectedAccountReceiverId(chain)).toBe(A);
@@ -577,7 +577,7 @@ describe('shipment_route_plan.rules — expected receiver getters', () => {
     });
 });
 
-describe('shipment_route_plan.rules — hasAccountRouteStanding', () => {
+describe('shipments.route_plan.rules — hasAccountRouteStanding', () => {
     it('grants standing for non-cancelled account hops', () => {
         const chain = { hops: [pendingAccount(0, A), pendingAccount(1, B)] };
         expect(hasAccountRouteStanding(chain, A)).toBe(true);
@@ -611,7 +611,7 @@ describe('shipment_route_plan.rules — hasAccountRouteStanding', () => {
     });
 });
 
-describe('shipment_route_plan.rules — advanceTransferToAccount', () => {
+describe('shipments.route_plan.rules — advanceTransferToAccount', () => {
     it('activates the receiver and completes the sender on paired transfer', () => {
         const before = {
             hops: [activeAccount(0, A, new Date('2026-05-12T00:00:00Z')), pendingAccount(1, B)],
@@ -682,7 +682,7 @@ describe('shipment_route_plan.rules — advanceTransferToAccount', () => {
     });
 });
 
-describe('shipment_route_plan.rules — advanceReceiveFromAccount', () => {
+describe('shipments.route_plan.rules — advanceReceiveFromAccount', () => {
     it('Path A: stamps received_at on the active account hop', () => {
         const before = { hops: [activeAccount(0, A, null)] };
         const { hops } = advanceReceiveFromAccount(before, {
@@ -750,7 +750,7 @@ describe('shipment_route_plan.rules — advanceReceiveFromAccount', () => {
     });
 });
 
-describe('shipment_route_plan.rules — advanceReportHandover', () => {
+describe('shipments.route_plan.rules — advanceReportHandover', () => {
     it('account → location: completes account hop, activates next location hop', () => {
         const before = {
             hops: [activeAccount(0, A, null), pendingLocation(1, A, L)],
@@ -796,7 +796,7 @@ describe('shipment_route_plan.rules — advanceReportHandover', () => {
     });
 });
 
-describe('shipment_route_plan.rules — advanceTransferToLocation', () => {
+describe('shipments.route_plan.rules — advanceTransferToLocation', () => {
     it('activates the matching pending location hop and completes the active account hop', () => {
         const before = {
             hops: [
@@ -862,7 +862,7 @@ describe('shipment_route_plan.rules — advanceTransferToLocation', () => {
     });
 });
 
-describe('shipment_route_plan.rules — advanceTransferToPartner', () => {
+describe('shipments.route_plan.rules — advanceTransferToPartner', () => {
     it('activates the matching pending partner hop and completes the active hop', () => {
         const before = {
             hops: [
@@ -913,7 +913,7 @@ describe('shipment_route_plan.rules — advanceTransferToPartner', () => {
     });
 });
 
-describe('shipment_route_plan.rules — advanceOriginReclaim', () => {
+describe('shipments.route_plan.rules — advanceOriginReclaim', () => {
     it('completes an active+received_at account hop for the previous controller', () => {
         const before = {
             hops: [activeAccount(0, A, new Date('2026-05-12T00:00:00Z'))],

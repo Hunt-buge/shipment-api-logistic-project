@@ -11,7 +11,7 @@
 // intercept every write.
 //
 // Account standing comes ONLY from origin / current / non-cancelled
-// route_chain hop accounts (see `shipment_route_chain.helpers`). Sender,
+// route_chain hop accounts (see `shipments.route_chain.custody`). Sender,
 // recipient, contact identity, partner_id, and company-name metadata
 // never grant command authority.
 
@@ -27,7 +27,7 @@ const shipmentsCreateService = require('../shipments.service.create');
 const { projectShipment } = require('../events/shipments.events.projection');
 const {
     hasShipmentStanding: hasShipmentStandingHelper,
-} = require('../shipment_route_chain.helpers');
+} = require('../route_chain/shipments.route_chain.custody');
 
 // =====================================================================
 // Event-vocabulary allow-sets and limits

@@ -18,7 +18,7 @@ const {
 const {
     compileServiceRouteTemplateHops,
     validatePersistedRoutePlanHops,
-} = require('./route_plan/shipment_route_plan.rules');
+} = require('./route_plan/shipments.route_plan.rules');
 
 const MAX_TRACKING_RETRIES = 12;
 const MAX_CREATE_RETRIES = 5;

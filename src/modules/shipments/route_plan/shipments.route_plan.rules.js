@@ -3,7 +3,7 @@
 // This module is the single authority for typed shipment route hops:
 // shape validation, normalization, compile-from-service-route-template,
 // route-state queries, and typed advancement. It mirrors the semantics
-// today's `shipment_route_chain.helpers.js` enforces for account-only
+// today's `shipments.route_chain.custody.js` enforces for account-only
 // hops, extended to the typed `account | location | partner` contract.
 //
 // Hard rules for this module:
@@ -51,7 +51,7 @@ const STANDING_HOP_STATUSES = Object.freeze(new Set([
 for (const status of Object.values(HOP_STATUS)) {
     if (!HOP_STATUS_SET.has(status)) {
         throw new Error(
-            `shipment_route_plan.rules: HOP_STATUS.${status} is not in canonical SHIPMENT_ROUTE_CHAIN_HOP_STATUSES`
+            `shipments.route_plan.rules: HOP_STATUS.${status} is not in canonical SHIPMENT_ROUTE_CHAIN_HOP_STATUSES`
         );
     }
 }
