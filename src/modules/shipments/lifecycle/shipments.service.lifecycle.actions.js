@@ -456,7 +456,7 @@ async function performTransferToAccountAction(shipmentId, payload, context = {})
         throw new Error('shipment_event_no_standing');
     }
 
-    if (!isTransferToAccountEligible(shipment, account._id)) {
+    if (!isTransferToAccountEligible(shipment, account._id, { role })) {
         throw new Error('shipment_transfer_to_account_not_eligible');
     }
 

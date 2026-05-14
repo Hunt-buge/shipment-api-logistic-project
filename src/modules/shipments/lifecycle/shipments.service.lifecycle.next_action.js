@@ -309,7 +309,7 @@ function resolveReportDeliveredNextAction({ shipment, account, role, shipmentId,
 // holder. Same label (`Report Handover` / `Confirm Handover`) and same
 // key/endpoint as `transfer_to_partner` from the user's perspective.
 function resolveTransferToAccountNextAction({ shipment, account, user, userRoles, role, shipmentId, locale }) {
-    if (!isTransferToAccountEligible(shipment, account._id)) return null;
+    if (!isTransferToAccountEligible(shipment, account._id, { role })) return null;
 
     const endpoint = `/shipments/${shipmentId}/actions/transfer-to-account`;
 

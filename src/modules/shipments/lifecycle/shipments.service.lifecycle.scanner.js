@@ -214,7 +214,7 @@ function resolveScannerTransferToAccountAction(result, context) {
 
     if (activeMembership?.role !== 'driver') return null;
     if (!hasAccountStanding(shipment, account._id)) return null;
-    if (!isTransferToAccountEligible(shipment, account._id)) return null;
+    if (!isTransferToAccountEligible(shipment, account._id, { role: 'driver' })) return null;
     if (!isDriverSelfHolder(shipment, user, userRoles, account._id)) return null;
 
     const shipmentId = shipment._id ? String(shipment._id) : null;

@@ -313,10 +313,28 @@ function isReportHandoverEligible(shipment, accountId) {
 
 // Active account is the current controller in `in_transit` and the
 // route has a pending account hop downstream to receive the handoff.
-// Accounts that are themselves a route_chain hop must have stamped
-// their own `received_at` first; origin accounts that are not in the
-// route_chain bypass that check.
-function isTransferToAccountEligible(shipment, accountId) {
+//
+// Accounts that are themselves a route_chain hop must be mid-transit
+// on the CURRENT matching hop (duplicate-account revisits may carry
+// earlier completed hops for the same account, so first-match lookup
+// is not enough here).
+//
+// The active own-hop's `received_at` rule is actor-aware:
+//   - admin / operations: must be set before the route handoff is
+//     reported (the admin-side `receive_from_account` audit stamp must
+//     land first); when missing, the cascade surfaces
+//     `receive_from_account` ahead of this action.
+//   - driver: not required. A driver who has already taken physical
+//     custody via `dispatch_to_driver`'s no-reliance path can hand
+//     onward without waiting for an admin receipt stamp. Each caller
+//     (next-action resolver, scanner resolver, submit handler) still
+//     enforces driver-self holder identity and active driver role
+//     after this predicate, so a non-holder or no-role driver cannot
+//     transfer here.
+//
+// Origin accounts that are not themselves a route_chain hop bypass the
+// receipt check entirely.
+function isTransferToAccountEligible(shipment, accountId, { role } = {}) {
     if (!shipment || !accountId) return false;
     if (shipment.current_status !== 'in_transit') return false;
     if (!isCurrentControllingAccount(shipment, accountId)) return false;
@@ -327,14 +345,9 @@ function isTransferToAccountEligible(shipment, accountId) {
     const actorAccountId = String(accountId);
     const hasAnyActorHop = Boolean(findHopForAccount(shipment, actorAccountId));
     if (hasAnyActorHop) {
-        // The active account is a route_chain participant. It must be
-        // mid-transit on the CURRENT matching hop and have confirmed
-        // receipt before transferring outward. Duplicate-account revisit
-        // routes may have earlier completed hops for the same account, so
-        // first-match lookup is not enough here.
         const activeOwnHop = findActiveHopForAccount(shipment, actorAccountId);
         if (!activeOwnHop) return false;
-        if (!activeOwnHop.received_at) return false;
+        if (role !== 'driver' && !activeOwnHop.received_at) return false;
     }
 
     return true;
