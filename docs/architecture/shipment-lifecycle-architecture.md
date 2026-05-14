@@ -28,7 +28,7 @@ Current coverage:
 
 - This document covers the full canonical surface: vocabulary, data
   shape, authority model, event projection matrix, confirmation-state
-  derivation, routing modes, lifecycle flows, the pickup-location
+  derivation, routing modes, lifecycle flows, the collection-location
   subsystem, the API surface, the `next_action` cascade, the portal
   action-card contract, the scanner contract, reserved / deferred
   behavior, compatibility boundaries, and historical notes.
@@ -49,7 +49,7 @@ Rules for any future edit to this file:
   precise multi-line clauses unique inside a file. Re-check every
   line anchor before relying on it.
 - Compound anchors are fine: `function applyTransferred` (in
-  `shipment_events.projection.js`) plus an approximate line range as
+  `events/shipments.events.projection.js`) plus an approximate line range as
   a hint.
 - Do not introduce new lifecycle behavior in this document without a
   code or test change first.
@@ -61,15 +61,17 @@ Rules for any future edit to this file:
   `next_action`**. Do not introduce a multi-action matrix payload;
   the dedicated cascade section documents the single-emission cascade.
 - Do not collapse the **account-backed network partner** route flow
-  (`route_chain` hops) and the **regular/off-platform partner** flow
-  (`partner_id`). They share lifecycle vocabulary but are governed by
-  separate predicates and produce different events; conflating them
-  has produced bugs in the past.
+  (typed `account` hops on `route_chain.hops[]`) and the
+  **regular/off-platform partner** flow (typed `partner` hop on
+  `route_chain.hops[]`, custody held via `current_holder.partner_id`
+  after handoff). They share lifecycle vocabulary but are governed
+  by separate predicates and produce different events; conflating
+  them has produced bugs in the past.
 
 ## Vocabulary
 
 The canonical lifecycle vocabulary lives in
-[`shipment_lifecycle.constants.js`](../../src/modules/shipments/shipment_lifecycle.constants.js).
+[`lifecycle/shipments.lifecycle.constants.js`](../../src/modules/shipments/lifecycle/shipments.lifecycle.constants.js).
 Per-module duplicates are explicitly forbidden by that file's header
 comment. Any change to vocabulary must start there; this document
 mirrors it.
@@ -77,7 +79,7 @@ mirrors it.
 ### Statuses
 
 `SHIPMENT_STATUSES` (anchor: exported `SHIPMENT_STATUSES` constant in
-`shipment_lifecycle.constants.js`):
+`lifecycle/shipments.lifecycle.constants.js`):
 
 - `created`
 - `awaiting_pickup`
@@ -99,7 +101,7 @@ Operational meaning:
 - `in_transit` is the working transit status that most lifecycle flows
   pass through.
 - `ready_for_pickup` is the recipient-collection status for
-  `delivery_type === 'pickup_location'` shipments. The display label
+  `delivery_type === 'collection_location'` shipments. The display label
   used by the detail/scanner views is "Ready for Collection"; the
   internal status key is unchanged.
 - `out_for_delivery` covers last-mile to-address dispatch.
@@ -112,7 +114,7 @@ Operational meaning:
 ### Event Types
 
 `SHIPMENT_EVENT_TYPES` (anchor: exported `SHIPMENT_EVENT_TYPES` constant
-in `shipment_lifecycle.constants.js`):
+in `lifecycle/shipments.lifecycle.constants.js`):
 
 - `created`
 - `picked_up`
@@ -130,7 +132,7 @@ Operational meaning:
 
 - Status is a **projection** over ordered events; it is intentionally
   not stored on individual rows. The schema header comment in
-  [`shipment_events.model.js`](../../src/modules/shipments/shipment_events.model.js)
+  [`events/shipments.events.model.js`](../../src/modules/shipments/events/shipments.events.model.js)
   is explicit: pre-v3 fields `action`, `status_before`, `status_after`,
   and the legacy confirmation fields are **removed**.
 - `transferred` is the **only** generic custody-movement event. There
@@ -146,7 +148,7 @@ Operational meaning:
 ### Confirmation States
 
 `CONFIRMATION_STATES` (anchor: exported `CONFIRMATION_STATES` constant
-in `shipment_lifecycle.constants.js`):
+in `lifecycle/shipments.lifecycle.constants.js`):
 
 - `reported`
 - `confirmed`
@@ -167,12 +169,12 @@ Operational meaning:
   they are recorded in event history but do not advance projection.
   Detailed projection rules belong in § Event Projection Matrix.
 - The schema treats `confirmation_state` as required on every recorded
-  event ([`shipment_events.model.js`](../../src/modules/shipments/shipment_events.model.js)).
+  event ([`events/shipments.events.model.js`](../../src/modules/shipments/events/shipments.events.model.js)).
 
 ### Holder Types
 
 `HOLDER_TYPES` (anchor: exported `HOLDER_TYPES` constant in
-`shipment_lifecycle.constants.js`):
+`lifecycle/shipments.lifecycle.constants.js`):
 
 - `account`
 - `driver`
@@ -198,7 +200,7 @@ Operational meaning:
   account standing or current control.
 - `sender` and `recipient` are person-side holders. The schema
   validator in
-  [`shipment_events.model.js`](../../src/modules/shipments/shipment_events.model.js)
+  [`events/shipments.events.model.js`](../../src/modules/shipments/events/shipments.events.model.js)
   forbids `account_id`, `location_id`, and `partner_id` on
   sender/recipient holder snapshots — these holders represent human
   custody only, never operational authority. The shipments model
@@ -212,7 +214,7 @@ Operational meaning:
 
 `SHIPMENT_ROUTE_CHAIN_HOP_STATUSES` (anchor: exported
 `SHIPMENT_ROUTE_CHAIN_HOP_STATUSES` constant in
-`shipment_lifecycle.constants.js`):
+`lifecycle/shipments.lifecycle.constants.js`):
 
 - `pending`
 - `active`
@@ -232,7 +234,7 @@ Operational meaning:
 
 The set `STANDING_HOP_STATUSES = { pending, active, completed }`
 defines which hop statuses contribute to standing
-([`shipment_route_chain.helpers.js`](../../src/modules/shipments/shipment_route_chain.helpers.js)).
+([`route_chain/shipments.route_chain.custody.js`](../../src/modules/shipments/route_chain/shipments.route_chain.custody.js)).
 At most one hop may be `active` at a time (schema-level invariant on
 `route_chain.hops`). Hop indexes are stable and contiguous starting
 from 0 — `hop.index === array position` (schema-level invariant).
@@ -243,12 +245,182 @@ in § Lifecycle Flows and § API Surface.
 ### Backend Product Constants
 
 - `SHIPMENT_ROUTE_CHAIN_MAX_HOPS = 4` (anchor: exported constant in
-  `shipment_lifecycle.constants.js`). This is **backend product
+  `lifecycle/shipments.lifecycle.constants.js`). This is **backend product
   policy**: the maximum number of account-backed hops in a single
   `route_chain`. It is **not stored** on the shipment, **not exposed**
   in any shipment response, and **not configurable per shipment**. It
   is enforced at validation time (request validator), at the schema
   layer (route-chain hops length), and at the service layer.
+
+## Service Ownership Model
+
+The shipments module is organised by ownership seam, not by action or
+by layer. Every lifecycle concern has exactly one home; the public
+facade is a barrel re-exporter that keeps existing
+`require('./shipments.service')` callers and
+`jest.spyOn(shipmentsService, 'recordShipmentEvent')` test patterns
+working.
+
+### File Layout
+
+```text
+src/modules/shipments/
+  shipments.service.js                  ← public facade (barrel)
+  shipments.service.create.js           ← createShipment, customer-origin context
+  shipments.service.read.js             ← getShipmentById/ByTrackingId/ViewById, listShipments, loadShipmentRoutingRefs
+  shipments.service.labels.js           ← label generation pipeline
+  shipments.controller.js               ← Express handlers + DisplayValue mapping
+  shipments.routes.js                   ← Express route table
+  shipments.validation.js               ← express-validator chains
+  shipments.model.js                    ← Mongoose shipments schema
+  shipments.repository.js               ← Mongo ops on the shipment document
+  events/
+    shipments.events.model.js           ← Mongoose shipment_events schema
+    shipments.events.repository.js      ← shipment_events Mongo ops (DB only)
+    shipments.events.projection.js      ← pure projectShipment + per-event handlers
+  lifecycle/
+    shipments.lifecycle.constants.js    ← canonical vocabulary (statuses, event types, holder types, confirmation states, hop statuses, max hops)
+    shipments.service.lifecycle.eligibility.js   ← every is*Eligible* predicate, driver-self gate, START_DELIVERY_RUN_SKIP_REASONS
+    shipments.service.lifecycle.next_action.js   ← detail-view single-emission cascade + per-action resolvers
+    shipments.service.lifecycle.scanner.js       ← scanner-result status-disjoint dispatcher + per-action scanner resolvers
+    shipments.service.lifecycle.actions.js       ← 12 perform*Action orchestrators + shared submit helpers
+    shipments.service.lifecycle.delivery_runs.js ← isLiveDeliveryRun, run gate, ensureActiveDeliveryRun, performStartDeliveryRunAction
+    shipments.service.lifecycle.workspace.js     ← getDriverWorkspace read model
+    shipments.service.lifecycle.events.js        ← recordShipmentEvent, deriveConfirmationState, holder validation
+  route_chain/
+    shipments.route_chain.custody.js    ← custody/standing/current-control + route-chain advance helpers
+  route_plan/
+    shipments.route_plan.rules.js       ← route-position rules + create-time route-plan validation
+  label/
+    …                                   ← label rendering subsystem (HTML/CSS/fonts/builders/renderers/storage)
+```
+
+`shipments.service.js` is the public compatibility facade. Existing
+controllers, tests, and external callers continue to use
+`require('./shipments.service')` and pull moved exports through it.
+
+Do not introduce vague generic-framework filenames in the shipments
+module — names like `engine`, `context`, `manager`, `processor`,
+`flow`, `policy`, `v2`, or `helpers` hide ownership and invite
+framework drift. The `route_plan/shipments.route_plan.rules.js` file
+is the deliberate exception: `rules` there names a single concrete
+domain — the route-plan rule set — and its filename pairs the
+ownership prefix `shipments.route_plan` with the role suffix
+`rules`. Any future filename that uses one of the otherwise-banned
+suffixes must follow the same pattern (concrete owner prefix +
+single-purpose role suffix) and be justified in this section.
+
+### Ownership Bullets
+
+- **Public facade.** `shipments.service.js` (~210 lines). Barrel
+  re-exporter plus the small set of locally-defined functions that
+  did not move: `assignShipment`, `unassignShipment`,
+  `requireAssignableShipment`, `requireControllingAccountMatch`,
+  `resolveReceiveAtLocationControllingAccount`, and the
+  `TERMINAL_ASSIGNMENT_STATUSES` set.
+- **HTTP boundary + persistence.** `shipments.controller.js`,
+  `shipments.routes.js`, `shipments.validation.js`,
+  `shipments.model.js`, `shipments.repository.js`. The controller
+  applies DisplayValue mapping and response shaping; the validator
+  rejects unknown request fields; the repository is DB-only.
+- **Shipment core.** `shipments.service.create.js` owns
+  `createShipment` and the customer-origin resolver;
+  `shipments.service.read.js` owns the detail/list/by-tracking read
+  paths and the routing-refs loader; `shipments.service.labels.js`
+  owns the label generation pipeline. Each file is consumed through
+  the facade.
+- **Events folder.** `events/shipments.events.model.js` is the
+  `shipment_events` schema; `events/shipments.events.repository.js`
+  is the DB-only ops surface; `events/shipments.events.projection.js`
+  is the pure `projectShipment` function plus the per-event handler
+  map. Projection has no I/O and no Express coupling.
+- **Lifecycle modules.** `lifecycle/shipments.lifecycle.constants.js`
+  is the single canonical vocabulary source. Each
+  `shipments.service.lifecycle.*` module owns exactly one read or
+  write surface: eligibility predicates, the detail-view next-action
+  cascade, scanner descriptors, action orchestrators, delivery-run
+  runtime, the driver workspace read model, and the event append
+  boundary.
+- **Route-chain custody.** `route_chain/shipments.route_chain.custody.js`
+  owns custody / standing / current-control predicates AND the
+  route-chain advance helpers (`applyTransferToAccountAdvance`,
+  `applyReceiveFromAccountAdvance`, `applyReportHandoverAdvance`,
+  `applyOriginReclaimRouteChain`). Custody truth lives here, not in
+  the service layer.
+- **Route-plan rules.** `route_plan/shipments.route_plan.rules.js`
+  owns route-position rules (`hasDownstreamPendingHop`,
+  `getExpectedLocationReceiver`, `getExpectedPartnerReceiverId`,
+  `isRouteExhausted`), the route-plan advance helpers
+  (`advanceTransferToLocation`, `advanceTransferToPartner`), and
+  create-time route-plan validation / template-compile entry points.
+  Route-position truth lives here, not in the service layer.
+
+### Dependency Direction Rules
+
+- `eligibility` may import from `route_chain/shipments.route_chain.custody.js`
+  and `route_plan/shipments.route_plan.rules.js`. It may import the
+  canonical constants. It must not import from any other lifecycle
+  module.
+- `next_action`, `scanner`, `actions`, `delivery_runs`, and `workspace`
+  may import from `eligibility`. They must not import from each other
+  (with one exception: `workspace` reads `isLiveDeliveryRun` and
+  `formatDeliveryRunEnvelope` from `delivery_runs`; `actions` reads
+  `isLiveDeliveryRun` from `delivery_runs` for the active-run fanout).
+- `actions` writes the per-action event through the public facade
+  (`require('../shipments.service').recordShipmentEvent`), never by
+  importing the events module directly at top level. The same lazy-
+  facade pattern is used by `delivery_runs.performStartDeliveryRunAction`.
+- The events module
+  (`lifecycle/shipments.service.lifecycle.events.js`) imports
+  `events/shipments.events.projection.js`,
+  `events/shipments.events.repository.js`,
+  `route_chain/shipments.route_chain.custody.js` (for the standing
+  predicate), and the locations and shipments repositories. It must
+  not import from `eligibility`, `next_action`, `scanner`, `actions`,
+  `delivery_runs`, or `workspace` — the event boundary is downstream
+  of every action.
+- Projection logic must not move into resolvers or eligibility
+  predicates.
+- Route-position truth must not move into service files.
+
+### `recordShipmentEvent` Spy-Seam Invariant
+
+Every action handler — both the orchestrators in
+`lifecycle/shipments.service.lifecycle.actions.js` and the Start
+Delivery Run orchestrator in `delivery_runs` — calls
+`recordShipmentEvent` through the public facade with a lazy require
+inside the function body:
+
+```js
+const shipmentsService = require('../shipments.service');
+// …
+return shipmentsService.recordShipmentEvent(shipmentId, payload, ctx);
+```
+
+This indirection is what lets
+`jest.spyOn(shipmentsService, 'recordShipmentEvent')` intercept every
+production write path during tests. Top-level facade capture is
+avoided to prevent stale-reference bugs after the spy replaces the
+property. Any new module that writes events must follow the same
+pattern.
+
+### What Not To Build
+
+The split is boring on purpose. To preserve that, do **not** build:
+
+- a central resolver that emits one canonical decision shape;
+- a facts / context object that snapshots derived booleans;
+- a lifecycle state machine with transition tables;
+- a rules engine, predicate registry, or DSL;
+- per-action service files (one file per business action);
+- new wire fields such as `rule_id`;
+- a new disabled-reason vocabulary outside `messageKeys.shared.json`;
+- frontend or mobile adapters that re-derive backend authority;
+- compatibility shims at old file paths.
+
+The current rules mostly work; what was wrong before the split was
+that they were buried. The split surfaced them. Anything from this
+list re-buries them.
 
 ## Data Shape
 
@@ -277,19 +449,18 @@ Lifecycle-relevant fields on `shipments` (anchor: `shipmentsSchema` in
   § Event Projection Matrix.
 - `origin_account_id` — the account that created the shipment;
   immutable. Always retains origin standing.
-- `partner_id` — top-level reference to a regular/off-platform
-  `partners` record. Optional. Indexed for label/view rendering. See
-  § Authority Model → Partner References for the standing rule.
 - `route_chain` — wrapper around `hops[]`; defaults to
   `{ hops: [] }`. Detailed structure documented under § Route Chain
-  below.
-- `delivery_type` — `to_address` or `pickup_location`. Pickup-location
+  below. Typed `partner` hops on `route_chain.hops[]` are the routing
+  channel for regular/off-platform partners; see § Authority Model →
+  Partner References for the standing rule.
+- `delivery_type` — `to_address` or `collection_location`. Collection-location
   shipments use the auto-transition to `ready_for_pickup` and have a
   different action surface; those behaviors belong in § Event
   Projection Matrix, § Lifecycle Flows, and § API Surface. This section
   records the field only.
-- `pickup_location_id` — optional concrete `locations` reference for
-  recipient pickup. Used by the pickup-location subsystem.
+- `collection_location_id` — optional concrete `locations` reference for
+  recipient pickup. Used by the collection-location subsystem.
 - `last_event_at` — lifecycle timestamp stored on the shipment
   projection. Event projection updates it from advancing event
   `created_at`; detailed projection rules belong in
@@ -305,9 +476,10 @@ shipment record; they live in a separate `shipment_events` collection
 ### Shipment Event Record
 
 Schema anchor: `shipmentEventsSchema` in
-[`shipment_events.model.js`](../../src/modules/shipments/shipment_events.model.js).
+[`events/shipments.events.model.js`](../../src/modules/shipments/events/shipments.events.model.js).
 Service entry point: `recordShipmentEvent` in
-[`shipments.service.js`](../../src/modules/shipments/shipments.service.js).
+[`lifecycle/shipments.service.lifecycle.events.js`](../../src/modules/shipments/lifecycle/shipments.service.lifecycle.events.js)
+(re-exported through the facade `shipments.service.js`).
 
 Fields:
 
@@ -343,7 +515,7 @@ ordering index.
 
 Schema anchors: `routeChainSchema` + `routeChainHopSchema` in
 `shipments.model.js`. Helpers: see
-[`shipment_route_chain.helpers.js`](../../src/modules/shipments/shipment_route_chain.helpers.js).
+[`route_chain/shipments.route_chain.custody.js`](../../src/modules/shipments/route_chain/shipments.route_chain.custody.js).
 
 Structure:
 
@@ -374,7 +546,7 @@ depth alongside the request validator and service layer; see
 Standing rules:
 
 - `STANDING_HOP_STATUSES = { pending, active, completed }`
-  ([`shipment_route_chain.helpers.js`](../../src/modules/shipments/shipment_route_chain.helpers.js)).
+  ([`route_chain/shipments.route_chain.custody.js`](../../src/modules/shipments/route_chain/shipments.route_chain.custody.js)).
   Cancelled hops never grant standing. See § Authority Model →
   Standing for the per-account rule.
 
@@ -382,14 +554,17 @@ Disjointness rule:
 
 - The **regular/off-platform partner** flow and the account-backed
   route-chain flow are mutually exclusive on a single shipment.
-  `partner_id` denotes regular/off-platform partner custody only, and
-  non-cancelled `route_chain.hops[]` denotes on-platform/account-
-  backed routing only. A linked/on-platform carrier selection resolves
-  at the create boundary into `route_chain` only — `partner_id` is not
-  persisted for linked partners. `partner_id + non-cancelled route_chain`
-  is invalid input and is rejected at create with
-  `shipment_partner_route_chain_conflict` (anchor:
-  [`shipments.service.js`](../../src/modules/shipments/shipments.service.js),
+  Regular/off-platform partners surface as typed `partner` hops on
+  `route_chain.hops[]` (created from a service-route template at
+  create time); on-platform/account-backed routing surfaces as typed
+  `account` hops. A linked/on-platform carrier selection resolves to
+  an account hop using the partner's `linked_account_id` — the
+  partner record is the source, but the persisted hop is account-
+  shaped. Client-supplied top-level `partner_id` is rejected at the
+  create boundary with `shipment_forbidden_field`; the legacy dual-
+  shape error key `shipment_partner_route_chain_conflict` is
+  preserved at the validator for hostile payloads (anchor:
+  [`shipments.service.create.js`](../../src/modules/shipments/shipments.service.create.js),
   the single-mode write rule in `validateCreateRouting`). Cancelled
   hops do not grant active account-backed routing standing. Detailed
   flow descriptions belong in § Routing Modes and § Lifecycle Flows.
@@ -408,7 +583,7 @@ route. Standing alone does **not** grant the right to perform every
 action — current control and per-action eligibility live below.
 
 Predicate (anchor: `hasShipmentStanding(shipment, accountId)` in
-[`shipment_route_chain.helpers.js`](../../src/modules/shipments/shipment_route_chain.helpers.js)):
+[`route_chain/shipments.route_chain.custody.js`](../../src/modules/shipments/route_chain/shipments.route_chain.custody.js)):
 
 `hasShipmentStanding` returns true iff `accountId` matches **any** of:
 
@@ -421,9 +596,11 @@ Negative invariants:
 
 - **Cancelled hops do not grant standing.** A cancelled-before-
   participation hop carries no visibility authority.
-- **`partner_id` does not grant standing.** A regular/off-platform
-  partner reference is a routing/label hint and a custody recipient
-  type; it never makes the partner's owner a Shanoo standing account.
+- **A partner reference does not grant standing.** A regular/off-
+  platform partner reference (typed `partner` hop on `route_chain.hops[]`
+  or `current_holder.partner_id` after handoff) is a routing/label
+  hint and a custody recipient type; it never makes the partner's
+  owner a Shanoo standing account.
 - **`current_holder.account_id` is not standing.** A holder snapshot
   is custody, not authority.
 
@@ -444,7 +621,7 @@ shipment **right now**.
 
 Predicate (anchor: `hasShipmentCurrentControl(shipment, accountId)`
 and `isCurrentControllingAccount(shipment, accountId)` in
-[`shipment_route_chain.helpers.js`](../../src/modules/shipments/shipment_route_chain.helpers.js)):
+[`route_chain/shipments.route_chain.custody.js`](../../src/modules/shipments/route_chain/shipments.route_chain.custody.js)):
 
 Current control reduces to `accountId === current_account_id`. The
 `current_account_id` field on the shipment is the canonical
@@ -454,7 +631,7 @@ Holder-vs-control rule:
 
 - A `to_holder.holder_type === 'account'` event causes projection to
   move `current_account_id` (anchor: `applyAccountResponsibility` in
-  [`shipment_events.projection.js`](../../src/modules/shipments/shipment_events.projection.js)).
+  [`events/shipments.events.projection.js`](../../src/modules/shipments/events/shipments.events.projection.js)).
 - `to_holder` types `driver`, `location`, `partner`, `sender`, and
   `recipient` are **non-account** holders. Projection's
   `applyAccountResponsibility` is a no-op for them — they move
@@ -466,41 +643,62 @@ Holder-vs-control rule:
 
 Detailed projection movement rules (which event types and which
 holder shapes move the controller, including the
-`PRESERVE_ON_TRANSFERRED` set, the pickup-location auto-transition,
+`PRESERVE_ON_TRANSFERRED` set, the collection-location auto-transition,
 and the recipient-holder behavior on `delivered`) are out of scope
 for this section and belong in § Event Projection Matrix.
 
 ### Partner References
 
-`partner_id` is a top-level reference on the shipment to a record in
-the `partners` collection. It exists for **regular/off-platform
-partners** — partner organizations that are known to the creating
-Shanoo account but are not themselves Shanoo accounts.
+A regular/off-platform partner — a partner organization that is known
+to the creating Shanoo account but is not itself a Shanoo account —
+appears on a shipment in two places, both scoped to the holder /
+route_chain shape:
+
+- as a typed `partner` hop on `route_chain.hops[]`, carrying the
+  partner's `partner_id`, which encodes the routing intent at create
+  time (anchor: `routeChainHopSchema` partner-hop branch in
+  [`shipments.model.js`](../../src/modules/shipments/shipments.model.js));
+- as `current_holder.partner_id` once `transfer_to_partner` has handed
+  physical custody to the partner (anchor: `currentHolderSchema` in
+  [`shipments.model.js`](../../src/modules/shipments/shipments.model.js)).
+
+Event holder snapshots (`event.from_holder.partner_id` /
+`event.to_holder.partner_id`) carry the same id at the event-history
+layer.
+
+There is **no top-level persisted `partner_id`** on the shipment
+document. The create-time service rejects any payload that supplies a
+top-level `partner_id` with `shipment_forbidden_field` (anchor: the
+forbidden-field guard in
+[`shipments.service.create.js`](../../src/modules/shipments/shipments.service.create.js));
+no production read consults a top-level field. The partner identity
+is reachable only through the two locations listed above.
 
 Rules:
 
-- **`partner_id` does not grant Shanoo standing.** The partner's
-  organization has no `hasShipmentStanding` membership unless it
-  separately holds origin / current / non-cancelled-hop authority,
-  which by definition a regular/off-platform partner does not.
+- **The partner identity does not grant Shanoo standing.** The
+  partner's organization has no `hasShipmentStanding` membership
+  unless it separately holds origin / current / non-cancelled-hop
+  authority, which by definition a regular/off-platform partner does
+  not.
 - **The regular/off-platform partner is not a Shanoo lifecycle
   actor.** It cannot record events through Shanoo's API surface; it
-  is a custody recipient (via the `partner` holder type) and a label/
+  is a custody recipient (via the `partner` holder type) and a label /
   routing reference. The current Shanoo controlling account remains
   the actor for any reporting that pertains to a partner-held
   shipment, including the regular partner outcome reporting that
   § Lifecycle Flows and § API Surface document.
-- **`partner_id` and non-cancelled `route_chain.hops[]` are mutually
-  exclusive on a single shipment.** `partner_id` denotes off-platform
-  partner custody; non-cancelled route-chain hops denote on-platform
-  account-backed routing. A linked/on-platform carrier selection
-  resolves into the route chain at create time — the chosen partner's
-  `linked_account_id` becomes the hop `account_id` and `partner_id` is
-  not persisted. Any create payload that attempts the dual shape is
-  rejected with `shipment_partner_route_chain_conflict` (anchor: the
-  single-mode write rule in
-  [`shipments.service.js`](../../src/modules/shipments/shipments.service.js)).
-  Cancelled hops grant no active account-backed routing standing of
+- **A top-level `partner_id` payload is rejected at create.** The
+  validator and the service both refuse client-supplied top-level
+  `partner_id`. Network routing — including any linked/on-platform
+  carrier selection — resolves into typed hops on `route_chain.hops[]`
+  at create time. A linked partner's `linked_account_id` becomes the
+  hop `account_id`. The dual-shape error key
+  `shipment_partner_route_chain_conflict` is preserved at the create
+  validator for legacy guard purposes (anchor: the single-mode write
+  rule in
+  [`shipments.service.create.js`](../../src/modules/shipments/shipments.service.create.js));
+  cancelled hops grant no active account-backed routing standing of
   their own.
 - **`current_account_id` does not move to a regular/off-platform
   partner.** Combined with the projection rule in § Current Control,
@@ -548,7 +746,7 @@ anchors for those rules.
 ### Projection Engine Contract
 
 `projectShipment` (in
-[`shipment_events.projection.js`](../../src/modules/shipments/shipment_events.projection.js))
+[`events/shipments.events.projection.js`](../../src/modules/shipments/events/shipments.events.projection.js))
 is a **pure, deterministic** function from a shipment baseline plus an
 ordered set of `shipment_events` rows to a four-field projection
 delta:
@@ -578,12 +776,12 @@ Mechanics:
   `last_event_at`. Anything else on the shipment baseline is returned
   unchanged.
 - Fields that are **NOT** part of projection: `route_chain`,
-  `partner_id`, `origin_account_id`, sender/recipient snapshots,
-  `delivery_type`, `pickup_location_id`, pricing/package fields,
+  `origin_account_id`, sender/recipient snapshots,
+  `delivery_type`, `collection_location_id`, pricing/package fields,
   fulfillment fields. The engine does not infer them, rewrite them,
   or update them. Routing decisions are explicit and live elsewhere;
   the file's header comment in
-  `shipment_events.projection.js` is explicit about this allowlist
+  `events/shipments.events.projection.js` is explicit about this allowlist
   and the repository persistence layer enforces it.
 
 Ordering and idempotence:
@@ -601,7 +799,7 @@ Ordering and idempotence:
 ### Advancing Confirmation-State Filter
 
 `ADVANCING_CONFIRMATION_STATES = { 'reported', 'confirmed' }` (anchor:
-exported in `shipment_events.projection.js`). The filter is applied
+exported in `events/shipments.events.projection.js`). The filter is applied
 inside the projection loop after the event-type handler is selected:
 
 - Events with `confirmation_state ∈ { 'reported', 'confirmed' }`
@@ -635,15 +833,15 @@ handler.
 
 | `event_type` | confirmation-state gate | `current_status` effect | `current_holder` effect | `current_account_id` effect | `last_event_at` effect | Notes / anchors |
 |---|---|---|---|---|---|---|
-| `created` | `reported` or `confirmed` | **preserved** from baseline (handler does not invent a status — create flow chose `created` or `awaiting_pickup` at write time) | re-derived from `event.to_holder` via `projectedHolderFromEvent`; falls back to baseline holder when event has no `to_holder` | **preserved** — `applyCreated` does not call `applyAccountResponsibility`; baseline `current_account_id` stays | **preserved** from baseline — intentional, so a deterministic recompute over a created-only history matches the create-time stored projection | `applyCreated` in `shipment_events.projection.js` |
+| `created` | `reported` or `confirmed` | **preserved** from baseline (handler does not invent a status — create flow chose `created` or `awaiting_pickup` at write time) | re-derived from `event.to_holder` via `projectedHolderFromEvent`; falls back to baseline holder when event has no `to_holder` | **preserved** — `applyCreated` does not call `applyAccountResponsibility`; baseline `current_account_id` stays | **preserved** from baseline — intentional, so a deterministic recompute over a created-only history matches the create-time stored projection | `applyCreated` in `events/shipments.events.projection.js` |
 | `picked_up` | `reported` or `confirmed` | → `'in_transit'` | re-derived from `event.to_holder` | moves to `event.to_holder.account_id` only when `to_holder.holder_type === 'account'`; otherwise preserved | → `event.created_at` (via `nextLastEventAt`) | `applyPickedUp` |
-| `transferred` | `reported` or `confirmed` | normally → `'in_transit'`, with two exceptions captured by `PRESERVE_ON_TRANSFERRED` and the pickup-location auto-transition rule below | re-derived from `event.to_holder` | moves only when `to_holder.holder_type === 'account'`; otherwise preserved | → `event.created_at` | `applyTransferred` |
-| `transferred` — `PRESERVE_ON_TRANSFERRED` exception | `reported` or `confirmed`, AND `prev.current_status ∈ { 'out_for_delivery', 'delivered' }` | **preserved** (no downgrade) | re-derived | account-responsibility rule still applies | → `event.created_at` | `PRESERVE_ON_TRANSFERRED` set in `shipment_events.projection.js` |
-| `transferred` — pickup_location final account-hop branch | `reported` or `confirmed`, AND `prev.current_status ∉ PRESERVE_ON_TRANSFERRED`, AND `shipment.delivery_type === 'pickup_location'`, AND `event.to_holder.holder_type === 'account'`, AND `isFinalAccountReceiverByRouteChain(shipment, event.to_holder.account_id)` true | → `'ready_for_pickup'` (display label "Ready for Collection") | re-derived | account-responsibility rule still applies | → `event.created_at` | `applyTransferred`; `isFinalAccountReceiverByRouteChain` in `shipment_route_chain.helpers.js`; pinned by `tests/shipments.projection.test.js` `pickup_location final-hop receive auto-transition (Ready for Collection)` |
-| `transferred` — pickup_location location-holder branch | `reported` or `confirmed`, AND `prev.current_status ∉ PRESERVE_ON_TRANSFERRED`, AND `shipment.delivery_type === 'pickup_location'`, AND `event.to_holder.holder_type === 'location'`, AND `String(event.to_holder.location_id) === String(shipment.pickup_location_id)` | → `'ready_for_pickup'` | re-derived (location holder) | location holder is non-account → `current_account_id` preserved | → `event.created_at` | `applyTransferred`; pinned by `tests/shipments.projection.test.js` `pickup_location transfer-to-location close-out (Ready for Collection on location holder)` |
+| `transferred` | `reported` or `confirmed` | normally → `'in_transit'`, with two exceptions captured by `PRESERVE_ON_TRANSFERRED` and the collection-location auto-transition rule below | re-derived from `event.to_holder` | moves only when `to_holder.holder_type === 'account'`; otherwise preserved | → `event.created_at` | `applyTransferred` |
+| `transferred` — `PRESERVE_ON_TRANSFERRED` exception | `reported` or `confirmed`, AND `prev.current_status ∈ { 'out_for_delivery', 'delivered' }` | **preserved** (no downgrade) | re-derived | account-responsibility rule still applies | → `event.created_at` | `PRESERVE_ON_TRANSFERRED` set in `events/shipments.events.projection.js` |
+| `transferred` — collection_location final account-hop branch | `reported` or `confirmed`, AND `prev.current_status ∉ PRESERVE_ON_TRANSFERRED`, AND `shipment.delivery_type === 'collection_location'`, AND `event.to_holder.holder_type === 'account'`, AND `isFinalAccountReceiverByRouteChain(shipment, event.to_holder.account_id)` true | → `'ready_for_pickup'` (display label "Ready for Collection") | re-derived | account-responsibility rule still applies | → `event.created_at` | `applyTransferred`; `isFinalAccountReceiverByRouteChain` in `route_chain/shipments.route_chain.custody.js`; pinned by `tests/shipments.projection.test.js` `collection_location final-hop receive auto-transition (Ready for Collection)` |
+| `transferred` — collection_location location-holder branch | `reported` or `confirmed`, AND `prev.current_status ∉ PRESERVE_ON_TRANSFERRED`, AND `shipment.delivery_type === 'collection_location'`, AND `event.to_holder.holder_type === 'location'`, AND `String(event.to_holder.location_id) === String(shipment.collection_location_id)` | → `'ready_for_pickup'` | re-derived (location holder) | location holder is non-account → `current_account_id` preserved | → `event.created_at` | `applyTransferred`; pinned by `tests/shipments.projection.test.js` `collection_location transfer-to-location close-out (Ready for Collection on location holder)` |
 | `out_for_delivery` | `reported` or `confirmed` | → `'out_for_delivery'` | re-derived from `event.to_holder` | moves only when `to_holder.holder_type === 'account'`; otherwise preserved | → `event.created_at` | `applyOutForDelivery` |
 | `delivered` | `reported` or `confirmed` | → `'delivered'` | re-derived from `event.to_holder` (typically `recipient`) | **preserved** — `applyDelivered` intentionally does NOT call `applyAccountResponsibility`. Recipient holders never carry account authority. | → `event.created_at` | `applyDelivered` |
-| `delivery_attempted` | n/a | unsupported / deferred | unsupported / deferred | unsupported / deferred | unsupported / deferred | Not in `HANDLERS` map → skipped by `projectShipment`; projection unchanged. Anchor: `HANDLERS` in `shipment_events.projection.js` |
+| `delivery_attempted` | n/a | unsupported / deferred | unsupported / deferred | unsupported / deferred | unsupported / deferred | Not in `HANDLERS` map → skipped by `projectShipment`; projection unchanged. Anchor: `HANDLERS` in `events/shipments.events.projection.js` |
 | `delivery_failed` | n/a | unsupported / deferred | unsupported / deferred | unsupported / deferred | unsupported / deferred | Not in `HANDLERS` → skipped |
 | `return_started` | n/a | unsupported / deferred | unsupported / deferred | unsupported / deferred | unsupported / deferred | Not in `HANDLERS` → skipped |
 | `returned` | n/a | unsupported / deferred | unsupported / deferred | unsupported / deferred | unsupported / deferred | Not in `HANDLERS` → skipped |
@@ -666,7 +864,7 @@ Notes that apply across the matrix:
   `applyAccountResponsibility(next, prev, event)` after building the
   next projection (except `applyCreated` and `applyDelivered`, which
   do not).
-- Cross-account aspects of the pickup_location auto-transition (the
+- Cross-account aspects of the collection_location auto-transition (the
   status moves regardless of confirmation strength as long as the
   filter passes): both the reported and confirmed shapes fire the
   rule, so `transfer_to_account`, `report_handover`, and
@@ -676,7 +874,7 @@ Notes that apply across the matrix:
 ### Account Responsibility Rule
 
 Anchor: `applyAccountResponsibility` in
-[`shipment_events.projection.js`](../../src/modules/shipments/shipment_events.projection.js).
+[`events/shipments.events.projection.js`](../../src/modules/shipments/events/shipments.events.projection.js).
 
 ```text
 applyAccountResponsibility(next, prev, event):
@@ -710,7 +908,7 @@ Consequences:
 ### Derivation Contract
 
 `confirmation_state` is **server-derived** by `deriveConfirmationState`
-(in [`shipments.service.js`](../../src/modules/shipments/shipments.service.js)).
+(in [`lifecycle/shipments.service.lifecycle.events.js`](../../src/modules/shipments/lifecycle/shipments.service.lifecycle.events.js)).
 The server is the only authority for the recorded value:
 
 - Clients **cannot** submit `rejected`, `corrected`, or `disputed`.
@@ -750,7 +948,7 @@ adds server-side location resolution.
 
 | `event_type` | Action / source shape | Receiving-side match | Derived `confirmation_state` | Notes / anchors |
 |---|---|---|---|---|
-| `delivered` | any (action layer always sets `to_holder = { recipient }`) | n/a — the handler short-circuits | **always `'reported'`** | `deriveConfirmationState` first branch in `shipments.service.js`. Recipients have no auth/proof in the current model. |
+| `delivered` | any (action layer always sets `to_holder = { recipient }`) | n/a — the handler short-circuits | **always `'reported'`** | `deriveConfirmationState` first branch in `lifecycle/shipments.service.lifecycle.events.js`. Recipients have no auth/proof in the current model. |
 | `picked_up` | `to_holder.holder_type === 'account'` | active account `_id === to_holder.account_id` | `'confirmed'` if match, else `'reported'` | `actorMatchesHolder` account branch. |
 | `picked_up` | `to_holder.holder_type === 'driver'` | authenticated `user.user_id === to_holder.user_id` | `'confirmed'` if match, else `'reported'` | `actorMatchesHolder` driver branch. Admin/operations recording on behalf of a driver does NOT match. |
 | `picked_up` | `to_holder.holder_type === 'location'` | server-resolved `location.account_id === active account._id` (client-supplied `to_holder.account_id` ignored) | `'confirmed'` if match, else `'reported'` | `activeActorIsReceivingSide` location branch — uses `locationsRepository.findById` to resolve ownership. |
@@ -758,14 +956,14 @@ adds server-side location resolution.
 | `transferred` | `to_holder.holder_type === 'account'` | active account `_id === to_holder.account_id` | `'confirmed'` if match, else `'reported'` | Same rule as `picked_up`. `receive_from_account` (active account confirms incoming) derives `confirmed`; `transfer_to_account` (sender-side reports outgoing) derives `reported`. |
 | `transferred` | `to_holder.holder_type === 'driver'` | authenticated `user.user_id === to_holder.user_id` | `'confirmed'` if match, else `'reported'` | Same rule as `picked_up`. |
 | `transferred` | generic event command with `to_holder.holder_type === 'location'` | server-resolved location ownership | `'confirmed'` if match, else `'reported'` | Same generic derivation rule as `picked_up`. `activeActorIsReceivingSide` resolves the location server-side. |
-| `transferred` | `transfer_to_location` action | action-local rule: driver actors report; admin/operations confirm only when `activeMembership.default_location_id === shipment.pickup_location_id` | `'confirmed'` for matching admin/operations default location; otherwise `'reported'` | `performTransferToLocationAction` derives the target from `shipment.pickup_location_id` and passes trusted service-only `confirmationStateOverride` to `recordShipmentEvent`. |
+| `transferred` | `transfer_to_location` action | action-local rule: driver actors report; admin/operations confirm only when `activeMembership.default_location_id === shipment.collection_location_id` | `'confirmed'` for matching admin/operations default location; otherwise `'reported'` | `performTransferToLocationAction` derives the target from `shipment.collection_location_id` and passes trusted service-only `confirmationStateOverride` to `recordShipmentEvent`. |
 | `transferred` | `to_holder.holder_type ∈ { 'partner', 'sender', 'recipient' }` | n/a | `'reported'` | Same rule as `picked_up`. The `transfer_to_partner` action, which writes `to_holder = { partner, partner_id }`, therefore always derives `reported`. |
 | `out_for_delivery` | `to_holder.holder_type === 'driver'` | authenticated `user.user_id === to_holder.user_id` | `'confirmed'` if match, else `'reported'` | Driver dispatching themselves derives `confirmed`; admin/operations dispatching another driver derives `reported`. |
 | `out_for_delivery` | `to_holder.holder_type ∈ { 'account', 'location', 'partner', 'sender', 'recipient' }` | per holder type | per `actorMatchesHolder` / `activeActorIsReceivingSide` | The action layer only emits `out_for_delivery` with a `driver` `to_holder` today (see `start_delivery_run` and the active-run pickup fanout in § Delivery Run Subsystem); other shapes fall through the same generic rules if a future emitter introduces them. |
 | `delivery_attempted` / `delivery_failed` / `return_started` / `returned` / `corrected` / `disputed` | any | n/a | unknown / needs follow-up | The current `deriveConfirmationState` short-circuits to `'reported'` for any `event_type` not in `{ picked_up, transferred, out_for_delivery, delivered }`, but the action layer does not emit these event types today and there is no test pinning the derivation behavior for them. Treat as deferred until code or tests introduce them. |
 
 `actorMatchesHolder` and `activeActorIsReceivingSide` source-of-truth
-anchors live in `shipments.service.js`. Tests pinning the derivation
+anchors live in `lifecycle/shipments.service.lifecycle.events.js`. Tests pinning the derivation
 behavior are under
 `tests/shipments.event-command.service.test.js` (the
 `confirmation_state derivation (Phase 2A1 receiving-side rule)`
@@ -819,23 +1017,23 @@ boundaries protect it from client tampering:
 
 ## Routing Modes
 
-A shipment's routing mode is decided at create time and reflected in
-the shape of `route_chain.hops[]` and `partner_id` on the persisted
-shipment. The detail-view detail-load reads those fields directly;
-projection never re-derives them. The route mode determines which
-lifecycle flow family the shipment follows (see § Lifecycle Flows).
-The action-flow rows below describe implemented **Shanoo-operated
-current-control shapes** only.
+A shipment's routing mode is decided at create time and reflected
+entirely in the shape of `route_chain.hops[]` and the
+`current_holder` snapshot on the persisted shipment. The detail-view
+detail-load reads those fields directly; projection never re-derives
+them. The route mode determines which lifecycle flow family the
+shipment follows (see § Lifecycle Flows). The action-flow rows below
+describe implemented **Shanoo-operated current-control shapes** only.
 
 ### Route Mode Matrix
 
-| Route mode | Identifying shape | `route_chain.hops` | `partner_id` | `current_account_id` owner | Custody holder pattern | Closure path | Invariants / anchors |
+| Route mode | Identifying shape | `route_chain.hops` | Partner-shape indicators | `current_account_id` owner | Custody holder pattern | Closure path | Invariants / anchors |
 |---|---|---|---|---|---|---|---|
-| Own-network `to_address` | `delivery_type === 'to_address'`, no account-backed hops, no regular partner, `current_account_id` set to the operating Shanoo account | empty (`hops.length === 0`) | absent | the operating Shanoo account; preserved for the entire flow | initial account holder → `driver` (pickup) → `driver` (out for delivery) → `recipient` (delivered) | `confirm_delivery` records `delivered` to recipient | `createShipment` writes `current_status: 'created'`, `current_holder` from `buildInitialCurrentHolder`, `route_chain: { hops: [] }`, `partner_id: null`. `applyAccountResponsibility` no-op for driver/recipient holders. Anchors: `createShipment`, `applyPickedUp`, `applyOutForDelivery`, `applyDelivered` |
-| Own-network `pickup_location` | `delivery_type === 'pickup_location'`, no account-backed hops, no regular partner, `current_account_id` set to the operating Shanoo account | empty | absent | the operating Shanoo account; preserved for the flow | account → `driver` (pickup) → `location` (transfer to location) → `recipient` (collection) | `confirm_collection` records `delivered` to recipient | Auto-transition to `ready_for_pickup` fires from `applyTransferred` when the `location` `to_holder` matches `shipment.pickup_location_id`. `current_account_id` preserved across location and recipient holders. Anchor: `applyTransferred` location-holder branch |
-| Account-backed network partner, single-hop | `route_chain.hops[]` carries one downstream Shanoo logistics account; `delivery_type` may be either `to_address` or `pickup_location` | one non-cancelled hop (typically starts `pending`) | absent | starts as the creating account; moves to the hop account on `transfer_to_account`; `applyAccountResponsibility` honors `to_holder.holder_type === 'account'` only | account → `driver` → account-hop → … (closure depends on `delivery_type`) | for `to_address`, closure is the receiving account's `confirm_delivery`; for `pickup_location`, closure is `confirm_collection` after the final-hop auto-transition to `ready_for_pickup` | Hop status transitions and `received_at` stamps are applied by the route-chain advance helpers via `recordShipmentEvent`'s `afterProjectionWrite` hook (`applyTransferToAccountAdvance`, `applyReceiveFromAccountAdvance`). Anchors: `performTransferToAccountAction`, `performReceiveFromAccountAction`, `applyTransferToAccountAdvance`, `applyReceiveFromAccountAdvance` in `shipment_route_chain.helpers.js` |
-| Account-backed network partner, multi-hop | `route_chain.hops[]` carries an ordered chain of Shanoo logistics accounts (max 4 by `SHIPMENT_ROUTE_CHAIN_MAX_HOPS`) | multiple non-cancelled hops; at most one `active` (schema invariant) | absent | moves hop-by-hop as `transfer_to_account`/`receive_from_account` advance the chain | account → `driver` → next account-hop → next account-hop → … → recipient (or location for pickup_location) | per-`delivery_type` closure (`confirm_delivery` for `to_address`, `confirm_collection` for `pickup_location`); prior accepted custodians may invoke the report_handover or report_delivered Path A escape hatches when the next receiver is stuck (see § Lifecycle Flows) | Hop indexes are stable, contiguous, and equal to array position (schema invariants on `routeChainSchema`). `getExpectedRouteReceiverAccountId` returns the first non-cancelled `pending` hop. `findReportHandoverDownstreamTarget` is the shared helper backing the report_handover advance. Anchors: `getExpectedRouteReceiverAccountId`, `findReportHandoverDownstreamTarget`, `applyReportHandoverAdvance`, `isFinalAccountReceiverByRouteChain` |
-| Regular/off-platform partner | `partner_id` references a regular partner record; `delivery_type` may be either; `current_account_id` set to the Shanoo controller for the operable action flow | no non-cancelled hops (the off-platform partner shape required by `isTransferToPartnerEligible` and `isRegularPartnerOutcomeReportEligible`) | present | the current Shanoo controller; preserved end-to-end | account → `driver` (pickup) → `partner` (handoff) → `recipient` (outcome report) | `report_delivered` Path B records `delivered` from `partner` to `recipient`; `current_account_id` and `partner_id` are preserved | `applyAccountResponsibility` is a no-op for the `partner` `to_holder`, so control never moves to the regular partner. The current Shanoo controlling account is the actor for the outcome report; the regular partner does not call Shanoo's API. Anchors: `performTransferToPartnerAction`, `isTransferToPartnerEligible`, `performReportDeliveredAction`, `isRegularPartnerOutcomeReportEligible`, and `isOffPlatformPartnerShape` for the shape recognizer |
+| Own-network `to_address` | `delivery_type === 'to_address'`, no account-backed hops, no typed partner hop, `current_account_id` set to the operating Shanoo account | empty (`hops.length === 0`) | none | the operating Shanoo account; preserved for the entire flow | initial account holder → `driver` (pickup) → `driver` (out for delivery) → `recipient` (delivered) | `confirm_delivery` records `delivered` to recipient | `createShipment` writes `current_status: 'created'`, `current_holder` from `buildInitialCurrentHolder`, `route_chain: { hops: [] }`. `applyAccountResponsibility` no-op for driver/recipient holders. Anchors: `createShipment`, `applyPickedUp`, `applyOutForDelivery`, `applyDelivered` |
+| Own-network `collection_location` | `delivery_type === 'collection_location'`, no account-backed hops, no typed partner hop, `current_account_id` set to the operating Shanoo account | empty | none | the operating Shanoo account; preserved for the flow | account → `driver` (pickup) → `location` (transfer to location) → `recipient` (collection) | `confirm_collection` records `delivered` to recipient | Auto-transition to `ready_for_pickup` fires from `applyTransferred` when the `location` `to_holder` matches `shipment.collection_location_id`. `current_account_id` preserved across location and recipient holders. Anchor: `applyTransferred` location-holder branch |
+| Account-backed network partner, single-hop | `route_chain.hops[]` carries one downstream Shanoo logistics account; `delivery_type` may be either `to_address` or `collection_location` | one non-cancelled hop (typically starts `pending`) | none | starts as the creating account; moves to the hop account on `transfer_to_account`; `applyAccountResponsibility` honors `to_holder.holder_type === 'account'` only | account → `driver` → account-hop → … (closure depends on `delivery_type`) | for `to_address`, closure is the receiving account's `confirm_delivery`; for `collection_location`, closure is `confirm_collection` after the final-hop auto-transition to `ready_for_pickup` | Hop status transitions and `received_at` stamps are applied by the route-chain advance helpers via `recordShipmentEvent`'s `afterProjectionWrite` hook (`applyTransferToAccountAdvance`, `applyReceiveFromAccountAdvance`). Anchors: `performTransferToAccountAction`, `performReceiveFromAccountAction`, `applyTransferToAccountAdvance`, `applyReceiveFromAccountAdvance` in `route_chain/shipments.route_chain.custody.js` |
+| Account-backed network partner, multi-hop | `route_chain.hops[]` carries an ordered chain of Shanoo logistics accounts (max 4 by `SHIPMENT_ROUTE_CHAIN_MAX_HOPS`) | multiple non-cancelled hops; at most one `active` (schema invariant) | none | moves hop-by-hop as `transfer_to_account`/`receive_from_account` advance the chain | account → `driver` → next account-hop → next account-hop → … → recipient (or location for collection_location) | per-`delivery_type` closure (`confirm_delivery` for `to_address`, `confirm_collection` for `collection_location`); prior accepted custodians may invoke the report_handover or report_delivered Path A escape hatches when the next receiver is stuck (see § Lifecycle Flows) | Hop indexes are stable, contiguous, and equal to array position (schema invariants on `routeChainSchema`). `getExpectedRouteReceiverAccountId` returns the first non-cancelled `pending` hop. `findReportHandoverDownstreamTarget` is the shared helper backing the report_handover advance. Anchors: `getExpectedRouteReceiverAccountId`, `findReportHandoverDownstreamTarget`, `applyReportHandoverAdvance`, `isFinalAccountReceiverByRouteChain` |
+| Regular/off-platform partner | `delivery_type` may be either; the route carries a typed `partner` hop on `route_chain.hops[]` (the partner's `partner_id` lives on the hop); `current_account_id` set to the Shanoo controller for the operable action flow | one or more non-cancelled hops including the typed `partner` hop required by `isTransferToPartnerEligible` (via `getExpectedPartnerReceiverId`) and `isRegularPartnerOutcomeReportEligible` (via `isPartnerHolderBackedByActiveRouteHop`) | typed `partner` hop on `route_chain.hops[]`; after `transfer_to_partner`, `current_holder = { holder_type: 'partner', partner_id }` matched against the now-`active` typed partner hop | the current Shanoo controller; preserved end-to-end | account → `driver` (pickup) → `partner` (handoff) → `recipient` (outcome report) | `report_delivered` Path B records `delivered` from `partner` to `recipient`; `current_account_id` is preserved and the partner-typed hop stays `active` for audit | `applyAccountResponsibility` is a no-op for the `partner` `to_holder`, so control never moves to the regular partner. The current Shanoo controlling account is the actor for the outcome report; the regular partner does not call Shanoo's API. Anchors: `performTransferToPartnerAction`, `isTransferToPartnerEligible`, `performReportDeliveredAction`, `isRegularPartnerOutcomeReportEligible`, `isPartnerHolderBackedByActiveRouteHop`, `getExpectedPartnerReceiverId` |
 
 ### Route Mode Invariants
 
@@ -843,9 +1041,11 @@ current-control shapes** only.
   time, mutated only by action orchestrators via the
   `afterProjectionWrite` hook on `recordShipmentEvent`, and never
   inferred or rewritten by `projectShipment`.
-- `partner_id` is an **explicit partner reference**. Like
-  `route_chain`, it is set at create time and never re-derived by
-  projection.
+- The **regular-partner identity** is reachable through the typed
+  `partner` hop on `route_chain.hops[]` (route intent) and through
+  `current_holder.partner_id` after `transfer_to_partner` (custody
+  truth). Neither is ever re-derived by projection; there is no top-
+  level persisted `partner_id` on the shipment.
 - `current_account_id` moves **only** through the projection's
   `applyAccountResponsibility` rule — i.e., when an event's
   `to_holder.holder_type === 'account'`. No other holder type moves
@@ -861,9 +1061,9 @@ current-control shapes** only.
   `isRegularPartnerOutcomeReportEligible` for the regular partner
   branch; the route-chain advance helpers and `isReportDeliveredEligible`
   for the account-backed branch) and produce different events.
-- **`pickup_location` is a delivery-mode/subsystem selector**, not an
+- **`collection_location` is a delivery-mode/subsystem selector**, not an
   authority-granting field. It identifies a planned collection point
-  (via `pickup_location_id`) and toggles the projection's
+  (via `collection_location_id`) and toggles the projection's
   `ready_for_pickup` auto-transitions; it does not by itself create
   or move account control.
 
@@ -897,7 +1097,7 @@ Applies to **logistics / operator** account creators. Customer-account
 creators follow § Customer Account Create below.
 
 Anchors: `createShipment` and `buildInitialCurrentHolder` in
-[`shipments.service.js`](../../src/modules/shipments/shipments.service.js).
+[`shipments.service.create.js`](../../src/modules/shipments/shipments.service.create.js).
 
 - The shipment record is written by `createShipment`. The lifecycle
   fields it produces:
@@ -913,15 +1113,17 @@ Anchors: `createShipment` and `buildInitialCurrentHolder` in
     field of the persisted shipment).
   - `origin_account_id` is the creating account; immutable.
   - `route_chain` is `{ hops: <resolved hops or []> }` (empty for
-    own-network and regular-partner shapes).
-  - `partner_id` is set when a regular/off-platform partner was
-    selected; null otherwise.
+    own-network direct shapes; carries a typed `partner` hop for
+    regular/off-platform partner routing; carries `account` /
+    `location` hops for network-account / own-location routing). The
+    typed `partner` hop's `partner_id` is the only place a regular-
+    partner identity is persisted.
 - Inside the same transaction, `createShipment` appends a
   `shipment_events` row with `event_type: 'created'` and
   `confirmation_state: 'confirmed'`. The row's `to_holder` mirrors
   the initial holder.
 - `applyCreated` (in
-  [`shipment_events.projection.js`](../../src/modules/shipments/shipment_events.projection.js))
+  [`events/shipments.events.projection.js`](../../src/modules/shipments/events/shipments.events.projection.js))
   preserves the baseline `current_status` and baseline
   `current_account_id` on a recompute — the create flow's chosen
   values win. `last_event_at` stays at its baseline (typically
@@ -954,7 +1156,7 @@ backend. The request may omit it; `createShipment` derives it from
 
 Anchors: `createShipment` (customer branch) and
 `resolveCustomerOriginLocationContext` in
-[`shipments.service.js`](../../src/modules/shipments/shipments.service.js).
+[`shipments.service.create.js`](../../src/modules/shipments/shipments.service.create.js).
 
 Applies when `account.account_type === 'customer'` at create time.
 Lifecycle is seeded so the existing post-create action surfaces
@@ -1006,12 +1208,13 @@ actions.
   strict shipment cross-check rules.
 - **Routing modes available to customer-origin shipments**: own-
   network private fleet (`fulfillment_type: 'private'`), account-
-  backed network partner (linked/on-platform carrier sends a single
-  pending `route_chain` hop for `partner.linked_account_id` and
-  omits `partner_id`), and regular/off-platform partner (`partner_id`
-  only, no `route_chain` hops). The dual `partner_id + non-cancelled
-  route_chain` payload is invalid input and is rejected at create
-  with `shipment_partner_route_chain_conflict`. Customer pickup-
+  backed network partner (linked/on-platform carrier resolves into a
+  single pending typed `account` hop for the partner's
+  `linked_account_id`), and regular/off-platform partner (a typed
+  `partner` hop on `route_chain.hops[]`). Client-supplied top-level
+  `partner_id` is rejected at create with `shipment_forbidden_field`;
+  the legacy dual-shape `shipment_partner_route_chain_conflict` key
+  remains at the validator for hostile payloads. Customer collection-
   location UI and customer driver per-shipment self-dispatch remain
   deferred — see § Reserved / Deferred → Customer-Account
   Lifecycle.
@@ -1063,7 +1266,7 @@ created → pickup → in_transit (any non-partner holder)
 ```
 
 - `pickup` (`performPickupAction` in
-  [`shipments.service.js`](../../src/modules/shipments/shipments.service.js))
+  [`lifecycle/shipments.service.lifecycle.actions.js`](../../src/modules/shipments/lifecycle/shipments.service.lifecycle.actions.js))
   records `event_type: 'picked_up'` with `to_holder = { holder_type:
   'driver', user_id }`. `applyPickedUp` advances `current_status →
   'in_transit'` and writes the driver as `current_holder`.
@@ -1102,7 +1305,7 @@ created → pickup → in_transit (any non-partner holder)
   `current_status === 'in_transit'`, `delivery_type ===
   'to_address'`, current holder is the authenticated driver, no
   pending downstream account hop, no partner-handoff shape, no
-  pickup-location collection state. Ineligible held shipments stay
+  collection-location collection state. Ineligible held shipments stay
   `in_transit` and surface in the per-shipment result list as
   `skipped`. See § Delivery Run Subsystem.
 - `confirm_delivery` (`performConfirmDeliveryAction`) records
@@ -1125,12 +1328,12 @@ created → pickup → in_transit (any non-partner holder)
   driver delivery step. See § Lifecycle Flows → Current-Controller
   report_delivered (Path C).
 - Non-mutation invariants for the entire Shanoo-operated flow:
-  `route_chain` stays empty, `partner_id` stays absent, and
-  `current_account_id` remains the operating Shanoo account.
+  `route_chain` stays empty and `current_account_id` remains the
+  operating Shanoo account.
 
-### Own-Network Pickup-Location
+### Own-Network Collection-Location
 
-Route mode: own-network `pickup_location` (see § Routing Modes).
+Route mode: own-network `collection_location` (see § Routing Modes).
 Path:
 
 ```
@@ -1138,18 +1341,18 @@ created → pickup → in_transit → transfer_to_location
         → ready_for_pickup → confirm_collection → delivered
 ```
 
-- `delivery_type === 'pickup_location'` and `pickup_location_id` is
+- `delivery_type === 'collection_location'` and `collection_location_id` is
   set at create time.
 - `pickup` records `event_type: 'picked_up'` to a driver
   `to_holder`; `applyPickedUp` advances to `in_transit`.
 - `transfer_to_location` (`performTransferToLocationAction`) submits
   an empty body. The orchestrator derives the target from
-  `shipment.pickup_location_id` and records `event_type:
+  `shipment.collection_location_id` and records `event_type:
   'transferred'` with `to_holder = { holder_type: 'location',
-  location_id: <derived> }`. `applyTransferred`'s pickup_location
+  location_id: <derived> }`. `applyTransferred`'s collection_location
   location-holder branch (see § Event Projection Matrix) advances
   `current_status → 'ready_for_pickup'` because the `to_holder`'s
-  location id matches `shipment.pickup_location_id`. The location
+  location id matches `shipment.collection_location_id`. The location
   holder is non-account, so `current_account_id` is preserved.
 - `transfer_to_location` carries an action-local
   `confirmationStateOverride`: `driver` actors record `'reported'`;
@@ -1166,9 +1369,9 @@ created → pickup → in_transit → transfer_to_location
 - The `ready_for_pickup` status's display label is
   "Ready for Collection"; the internal status key is unchanged
   (see § Vocabulary → Statuses).
-- Non-mutation invariants: `route_chain` stays empty, `partner_id`
-  stays absent, `current_account_id` is preserved through the
-  location and recipient holders.
+- Non-mutation invariants: `route_chain` stays empty and
+  `current_account_id` is preserved through the location and
+  recipient holders.
 
 ### Account-Backed Single-Hop Handoff
 
@@ -1178,7 +1381,7 @@ Route mode: account-backed network partner, single-hop. Path:
 created → pickup → in_transit → transfer_to_account → in_transit
         → receive_from_account (confirms accepted custody)
         → … (per delivery_type closure: confirm_delivery
-              for to_address; confirm_collection for pickup_location
+              for to_address; confirm_collection for collection_location
               after final-hop auto-transition to ready_for_pickup)
 ```
 
@@ -1201,14 +1404,14 @@ created → pickup → in_transit → transfer_to_account → in_transit
   which stamps `received_at` on the matching `active` hop.
   Confirmation derivation returns `'confirmed'` because the active
   account matches `to_holder.account_id`.
-- For `delivery_type === 'pickup_location'` with a single hop, the
+- For `delivery_type === 'collection_location'` with a single hop, the
   `transferred` event into the final non-cancelled hop fires the
-  pickup_location final-account-hop auto-transition in
+  collection_location final-account-hop auto-transition in
   `applyTransferred` (see § Event Projection Matrix), advancing
   status to `'ready_for_pickup'`. Both reported (`transfer_to_account`)
   and confirmed (`receive_from_account`) shapes fire this rule.
 - Closure uses the receiving account's `confirm_delivery`
-  (`to_address`) or `confirm_collection` (`pickup_location`) — the
+  (`to_address`) or `confirm_collection` (`collection_location`) — the
   same own-network terminal actions documented above. Their
   preconditions require the active account to be the current
   controller, which the receiving account becomes after
@@ -1241,7 +1444,7 @@ hops.
 - **Cancelled hops grant no standing.** They are skipped by every
   standing/control predicate.
 - Final-hop closure for `to_address` is the receiving account's
-  `confirm_delivery`. Final-hop closure for `pickup_location` is
+  `confirm_delivery`. Final-hop closure for `collection_location` is
   `confirm_collection` after the projection auto-transitions to
   `ready_for_pickup`.
 - Prior accepted custodians retain limited reporting authority via
@@ -1261,16 +1464,16 @@ A customer picks a carrier whose `partner` record has
 into the account-backed route-chain flow:
 
 - `partner.linked_account_id` becomes `route_chain.hops[0].account_id`
-  with `status: 'pending'`.
-- `partner_id` is **not** persisted for linked/on-platform selections.
-  The persisted shape is single-mode: route-chain only.
+  with `status: 'pending'`. The persisted hop is account-shaped; the
+  selected partner record is the source, not the persisted reference.
 - From that point on, the shipment behaves as the account-backed
   network partner route mode (single-hop or multi-hop as applicable).
   Authority, standing, holder transitions, route-chain advance, and
   closure path are all the account-backed contract.
-- The dual `partner_id + non-cancelled route_chain` payload is invalid
-  input and is rejected at create with
-  `shipment_partner_route_chain_conflict`.
+- Any client-supplied top-level `partner_id` payload is rejected at
+  create with `shipment_forbidden_field`. The legacy dual-shape
+  error key `shipment_partner_route_chain_conflict` remains at the
+  validator for hostile payloads.
 - If product wants to render the local-partner alias the customer
   originally selected, that lives in non-lifecycle metadata; it is
   not a top-level shipment field and is not part of the lifecycle
@@ -1350,20 +1553,20 @@ created → pickup → in_transit → transfer_to_partner
         → in_transit (current_holder = partner)
 ```
 
-- `partner_id` is set on the shipment and references a
-  regular/off-platform partner record. The shipment matches the
-  off-platform partner shape — `isTransferToPartnerEligible` requires
-  `isOffPlatformPartnerShape(shipment)`, i.e. `partner_id` set AND no
-  non-cancelled `route_chain.hops`. Cancelled hops grant no active
-  account-backed routing; non-cancelled hops are account-backed
-  routing and suppress this branch.
+- The shipment carries a typed `partner` hop on
+  `route_chain.hops[]` (created from a service-route template at
+  create time). `isTransferToPartnerEligible` requires the next
+  pending non-cancelled hop overall to be a typed `partner` hop —
+  `getExpectedPartnerReceiverId` returns the partner id only in that
+  shape; an earlier pending account or location hop suppresses the
+  partner handoff until the chain reaches the partner hop.
 - The operable action flow also requires `current_account_id` to be
-  set to the current Shanoo controller; `partner_id` never creates
-  that controller on its own.
+  set to the current Shanoo controller; the partner reference never
+  creates that controller on its own.
 - `transfer_to_partner` (`performTransferToPartnerAction`) records
   `event_type: 'transferred'` with `to_holder = { holder_type:
   'partner', partner_id }`. `applyTransferred` keeps
-  `current_status: 'in_transit'` (the pickup_location auto-transition
+  `current_status: 'in_transit'` (the collection_location auto-transition
   branches require an `account` or `location` `to_holder` — see
   § Event Projection Matrix). `current_holder` becomes the partner.
   `applyAccountResponsibility` is a no-op for the `partner` `to_holder`,
@@ -1391,9 +1594,9 @@ in_transit (current_holder = partner) → report_delivered Path B
   the prior-custodian Path A predicate or the regular-partner Path B
   predicate (`isRegularPartnerOutcomeReportEligible`). For this
   flow the Path B predicate fires: it requires
-  `current_holder.holder_type === 'partner'`, the partner id matches
-  `shipment.partner_id`, `isOffPlatformPartnerShape(shipment)` (i.e.
-  `partner_id` set AND no non-cancelled `route_chain.hops`),
+  `current_holder.holder_type === 'partner'`,
+  `current_holder.partner_id` matched against an `active` typed
+  `partner` hop on `route_chain.hops[]` (`isPartnerHolderBackedByActiveRouteHop`),
   `current_status === 'in_transit'`, and the active account is the
   current controller. The full predicate body and the rule that the
   two paths share the not-eligible error key belong to § Next Action
@@ -1405,8 +1608,9 @@ in_transit (current_holder = partner) → report_delivered Path B
   `applyAccountResponsibility` is not called; `current_account_id`
   is preserved.
 - Non-mutation invariants: the off-platform partner shape is
-  preserved (`partner_id` stays unchanged; `route_chain` retains its
-  no-non-cancelled-hops shape); `current_account_id` stays unchanged.
+  preserved (the typed `partner` hop stays `active` for audit;
+  `current_holder.partner_id` is unchanged); `current_account_id`
+  stays unchanged.
 - Confirmation derivation returns `'reported'` (delivered always
   derives reported).
 - This action is the **regular partner outcome report** in the
@@ -1431,7 +1635,7 @@ Anchor: `performDispatchToDriverAction`.
 - Recorded event: `event_type: 'transferred'` with `to_holder =
   { holder_type: 'driver', user_id }`. `applyTransferred` keeps
   `current_status: 'in_transit'` (driver custody is non-account, so
-  the pickup-location auto-transition does not fire and the
+  the collection-location auto-transition does not fire and the
   `PRESERVE_ON_TRANSFERRED` set does not apply because the prior
   status was already `in_transit`). `current_holder` becomes the
   dispatched driver. `applyAccountResponsibility` is a no-op for
@@ -1456,7 +1660,7 @@ Anchor: `performDispatchToDriverAction`.
   resolved through the shared message-key dictionary
   (`messageKeys.shipmentAction.driverPickupForDelivery` →
   `'Pick Up For Delivery'` for `to_address` shipments without a
-  `pickup_location_id`; otherwise
+  `collection_location_id`; otherwise
   `messageKeys.shipmentAction.driverPickupForDropoff` →
   `'Pick Up For Dropoff'`). Both detail `next_action` and the
   scanner `dispatch_to_driver` envelope share one helper
@@ -1481,10 +1685,11 @@ Anchor: `performDispatchToDriverAction`.
 
 ### start_delivery_run
 
-Anchors: `performStartDeliveryRunAction`,
-`isStartDeliveryRunShipmentEligible`, `ensureActiveDeliveryRun`,
+Anchors: `performStartDeliveryRunAction`, `ensureActiveDeliveryRun`,
 `isLiveDeliveryRun` in
-[`shipments.service.js`](../../src/modules/shipments/shipments.service.js);
+[`lifecycle/shipments.service.lifecycle.delivery_runs.js`](../../src/modules/shipments/lifecycle/shipments.service.lifecycle.delivery_runs.js);
+`isStartDeliveryRunShipmentEligible` in
+[`lifecycle/shipments.service.lifecycle.eligibility.js`](../../src/modules/shipments/lifecycle/shipments.service.lifecycle.eligibility.js);
 `delivery_runs` model in
 [`src/modules/delivery_runs/`](../../src/modules/delivery_runs/).
 
@@ -1508,7 +1713,7 @@ Anchors: `performStartDeliveryRunAction`,
   an active driver role on the active account, shipment is
   `in_transit`, `delivery_type === 'to_address'`, current holder
   is the authenticated driver, no pending downstream account hop,
-  no partner-handoff shape, no pickup-location collection state.
+  no partner-handoff shape, no collection-location collection state.
   Ineligible held shipments stay `in_transit` and surface in the
   per-shipment result list as `skipped` with a typed reason.
 - Run management: `ensureActiveDeliveryRun` returns or creates one
@@ -1546,7 +1751,7 @@ Anchor: `performTakeOverDeliveryAction` and
 
 Anchor: `performOriginLastMileHandoffAction` and
 `resolveScannerOriginLastMileHandoffAction`; route-chain helper in
-[`shipment_route_chain.helpers.js`](../../src/modules/shipments/shipment_route_chain.helpers.js).
+[`route_chain/shipments.route_chain.custody.js`](../../src/modules/shipments/route_chain/shipments.route_chain.custody.js).
 
 - Flow-level meaning: the shipment's origin account reclaims
   final-mile custody through a scanner-only driver action. Used
@@ -1561,7 +1766,7 @@ Anchor: `performOriginLastMileHandoffAction` and
 - **Account control snaps to origin.** Unlike the other
   driver-`to_holder` actions, the orchestrator's action-local rule
   moves `current_account_id` to `origin_account_id`. The pure
-  helper in `shipment_route_chain.helpers.js` enumerates the safe
+  helper in `route_chain/shipments.route_chain.custody.js` enumerates the safe
   v1 reclaim rule and is the single authority on which route-chain
   shapes are admitted; route-chain responsibility is handled
   explicitly, not silently.
@@ -1623,16 +1828,16 @@ Anchor: `isCurrentControllerReportDeliveredEligible` and
 ### transfer_to_location
 
 Anchor: `performTransferToLocationAction`. Used inside the
-own-network `pickup_location` flow.
+own-network `collection_location` flow.
 
 - Body must be empty; the orchestrator derives the receiving location
-  from `shipment.pickup_location_id`. Defense-in-depth verifies the
+  from `shipment.collection_location_id`. Defense-in-depth verifies the
   derived location belongs to the active account and is active.
 - Recorded event: `event_type: 'transferred'` with `to_holder =
   { holder_type: 'location', location_id: <derived> }`.
-  `applyTransferred`'s pickup_location location-holder branch
+  `applyTransferred`'s collection_location location-holder branch
   advances `current_status → 'ready_for_pickup'` when the `to_holder`'s
-  location id matches `shipment.pickup_location_id`. Location is a
+  location id matches `shipment.collection_location_id`. Location is a
   non-account holder; `current_account_id` is preserved.
 - Confirmation derivation override: driver actors record
   `'reported'`; admin/operations actors record `'confirmed'` only
@@ -1660,7 +1865,7 @@ Anchor: `performConfirmDeliveryAction`.
 
 Anchor: `performConfirmCollectionAction`.
 
-- Closes the own-network `pickup_location` flow once the shipment
+- Closes the own-network `collection_location` flow once the shipment
   has reached `'ready_for_pickup'`.
 - Recorded event: `event_type: 'delivered'` with `to_holder =
   { holder_type: 'recipient' }`. `applyDelivered` advances
@@ -1696,7 +1901,8 @@ gated by `requireAccountTypes(['operator'])` +
 `recordShipmentEventValidation` in
 [`shipments.validation.js`](../../src/modules/shipments/shipments.validation.js);
 service entry `recordShipmentEvent` in
-[`shipments.service.js`](../../src/modules/shipments/shipments.service.js).
+[`lifecycle/shipments.service.lifecycle.events.js`](../../src/modules/shipments/lifecycle/shipments.service.lifecycle.events.js)
+(re-exported through the facade `shipments.service.js`).
 
 - **Surface scope.** Operator-account admins only at the route gate.
   Client-facing flows do **not** use this endpoint — they go
@@ -1777,14 +1983,14 @@ row says otherwise:
 | `report_delivered` (Path A — escape hatch) | `POST /shipments/:id/actions/report-delivered` | admin, operations | `{}` | `delivered` | `{ holder_type: 'recipient' }` | always `reported` (delivered rule) | **none** — receiver's `active` hop with `received_at: null` is intentionally preserved | none (`applyDelivered` skips `applyAccountResponsibility`; recipient is non-account) | `isReportDeliveredEligible` (Path A); orchestrator `performReportDeliveredAction` accepts Path A, Path B, or Path C | `tests/shipments.actions.report-delivered.service.test.js`, `tests/shipments.actions.report-delivered.endpoint-spec.test.js` |
 | `report_delivered` (Path B — regular partner outcome report) | `POST /shipments/:id/actions/report-delivered` (same endpoint as Path A) | admin, operations | `{}` | `delivered` | `{ holder_type: 'recipient' }`; recorded `from_holder` is `{ holder_type: 'partner', partner_id }` from `current_holder` | always `reported` (delivered rule) | **none** | **none** (`current_account_id` preserved by design) | `isRegularPartnerOutcomeReportEligible`; same orchestrator `performReportDeliveredAction` | `tests/shipments.actions.report-delivered.service.test.js` (regular-partner-held cases), `tests/shipments.detail-view.next-action.integration.test.js` |
 | `report_delivered` (Path C — current-controller closure) | `POST /shipments/:id/actions/report-delivered` (same endpoint as Path A and Path B) | admin, operations | `{}` | `delivered` | `{ holder_type: 'recipient' }` | always `reported` (delivered rule) | **none** | **none** (`current_account_id` preserved by design; recipient holder is non-account) | `isCurrentControllerReportDeliveredEligible` (`delivery_type === 'to_address'`, status ∈ `{ in_transit, out_for_delivery }`, active account is current controller, route-chain compatible with current-controller closure); same orchestrator `performReportDeliveredAction`. Three predicates are structurally disjoint on `isCurrentControllingAccount` and `current_holder.holder_type` so they cannot fire together. | `tests/shipments.actions.report-delivered.service.test.js` |
-| `transfer_to_partner` | `POST /shipments/:id/actions/transfer-to-partner` | admin, operations, driver | `{}` | `transferred` | `{ holder_type: 'partner', partner_id }` (from `shipment.partner_id`) | per generic rule: `partner` `to_holder` is never a receiving-side anchor → `reported` | **none** | **none** (`partner` `to_holder` is non-account; `applyAccountResponsibility` no-op) | `isTransferToPartnerEligible`; orchestrator `performTransferToPartnerAction` (driver branch additionally requires both `current_holder.user_id` matches the authenticated user AND the authenticated user has an active driver role on the controlling account; the scanner / detail driver resolvers enforce the same gate) | `tests/shipments.actions.transfer-to-partner.service.test.js`, `tests/shipments.actions.transfer-to-partner.endpoint-spec.test.js` |
-| `transfer_to_location` | `POST /shipments/:id/actions/transfer-to-location` | admin, operations, driver | `{}` (any field including `location_id` rejected) | `transferred` | `{ holder_type: 'location', location_id: <derived from shipment.pickup_location_id> }` (server-resolved; ownership + active checked against active account) | **action-local override** — driver always `reported`; admin/operations `confirmed` only when `activeMembership.default_location_id === shipment.pickup_location_id`, else `reported` (passed via `confirmationStateOverride`) | **none** | **none** (location `to_holder` is non-account) | `isTransferToLocationEligible`; orchestrator `performTransferToLocationAction` | `tests/shipments.actions.transfer-to-location.endpoint-spec.test.js`, `tests/shipments.actions.transfer-to-location.service.test.js` |
+| `transfer_to_partner` | `POST /shipments/:id/actions/transfer-to-partner` | admin, operations, driver | `{}` | `transferred` | `{ holder_type: 'partner', partner_id }` (server-derived from the next pending typed `partner` hop via `getExpectedPartnerReceiverId`) | per generic rule: `partner` `to_holder` is never a receiving-side anchor → `reported` | **mutates** — `advanceTransferToPartner` via `afterProjectionWrite`: matching `partner` hop `pending → active`, any active sender hop `active → completed` | **none** (`partner` `to_holder` is non-account; `applyAccountResponsibility` no-op) | `isTransferToPartnerEligible`; orchestrator `performTransferToPartnerAction` (driver branch additionally requires both `current_holder.user_id` matches the authenticated user AND the authenticated user has an active driver role on the controlling account; the scanner / detail driver resolvers enforce the same gate) | `tests/shipments.actions.transfer-to-partner.service.test.js`, `tests/shipments.actions.transfer-to-partner.endpoint-spec.test.js` |
+| `transfer_to_location` | `POST /shipments/:id/actions/transfer-to-location` | admin, operations, driver | `{}` (any field including `location_id` rejected) | `transferred` | `{ holder_type: 'location', location_id: <derived from shipment.collection_location_id> }` (server-resolved; ownership + active checked against active account) | **action-local override** — driver always `reported`; admin/operations `confirmed` only when `activeMembership.default_location_id === shipment.collection_location_id`, else `reported` (passed via `confirmationStateOverride`) | **none** | **none** (location `to_holder` is non-account) | `isTransferToLocationEligible`; orchestrator `performTransferToLocationAction` | `tests/shipments.actions.transfer-to-location.endpoint-spec.test.js`, `tests/shipments.actions.transfer-to-location.service.test.js` |
 | `dispatch_to_driver` | `POST /shipments/:id/actions/dispatch-to-driver` | admin, operations, driver | admin/ops: `{ driver_user_id }` (required Mongo id); driver: omit `driver_user_id` or supply the authenticated user's id only | **`transferred`**; driver self-pickup with a live run may additionally record `out_for_delivery` | `{ holder_type: 'driver', user_id }` | per generic rule: driver-as-self → `confirmed`; admin/ops dispatching another driver → `reported`; fanout `out_for_delivery` is driver-as-self → `confirmed` | **none** | **none** (driver `to_holder` is non-account; `current_account_id` preserved). Status stays `in_transit` unless the driver self-pickup active-run fanout records `out_for_delivery` immediately after `transferred`. | `isDispatchToDriverEligibleCommon` + `isDispatchToDriverEligibleAdmin` / `isDispatchToDriverEligibleDriver` (driver branch is the no-reliance path; admin/ops branch requires accepted custody on the active hop); re-dispatch is rejected when `current_holder` is already a driver; orchestrator `performDispatchToDriverAction` owns the driver-self active-run fanout and reuses `isStartDeliveryRunShipmentEligible` | `tests/shipments.actions.dispatch-to-driver.service.test.js`, `tests/shipments.actions.dispatch-to-driver.endpoint-spec.test.js` |
-| `start_delivery_run` | `POST /shipments/actions/start-delivery-run` (route-level — no per-shipment id in the path) | driver | `{}` (route-level batch — no per-shipment id in body either) | `out_for_delivery` (one event per eligible held shipment) | `{ holder_type: 'driver', user_id }` (authenticated driver) | per generic rule: driver-as-self → `confirmed` | **none** | **none** (driver `to_holder` is non-account; `current_account_id` preserved per shipment) | `isStartDeliveryRunShipmentEligible` per held shipment (active driver role on controlling account, shipment is `in_transit`, `delivery_type === 'to_address'`, current holder is the authenticated driver, no pending downstream account hop, no partner-handoff shape, no pickup-location collection state); orchestrator `performStartDeliveryRunAction` creates / reuses one active run per `(account, driver)` via `ensureActiveDeliveryRun`, fans `out_for_delivery` per eligible shipment, and returns a per-shipment result list (`started` / `skipped` / `error`). See § Delivery Run Subsystem. | `tests/shipments.actions.start-delivery-run.service.test.js`, `tests/shipments.actions.start-delivery-run.endpoint-spec.test.js` |
+| `start_delivery_run` | `POST /shipments/actions/start-delivery-run` (route-level — no per-shipment id in the path) | driver | `{}` (route-level batch — no per-shipment id in body either) | `out_for_delivery` (one event per eligible held shipment) | `{ holder_type: 'driver', user_id }` (authenticated driver) | per generic rule: driver-as-self → `confirmed` | **none** | **none** (driver `to_holder` is non-account; `current_account_id` preserved per shipment) | `isStartDeliveryRunShipmentEligible` per held shipment (active driver role on controlling account, shipment is `in_transit`, `delivery_type === 'to_address'`, current holder is the authenticated driver, no pending downstream account hop, no partner-handoff shape, no collection-location collection state); orchestrator `performStartDeliveryRunAction` creates / reuses one active run per `(account, driver)` via `ensureActiveDeliveryRun`, fans `out_for_delivery` per eligible shipment, and returns a per-shipment result list (`started` / `skipped` / `error`). See § Delivery Run Subsystem. | `tests/shipments.actions.start-delivery-run.service.test.js`, `tests/shipments.actions.start-delivery-run.endpoint-spec.test.js` |
 | `take_over_delivery` | `POST /shipments/:id/actions/take-over-delivery` | driver | `{}` | `transferred` | `{ holder_type: 'driver', user_id }` (authenticated driver) | per generic rule: driver-as-self → `confirmed` | **none** | **none** (driver `to_holder` is non-account; status stays `out_for_delivery` via `PRESERVE_ON_TRANSFERRED`) | scanner-only resolver `resolveScannerTakeOverDeliveryAction`; orchestrator `performTakeOverDeliveryAction` requires shipment is OFD `to_address`, active account is current controller, current holder is a different driver in the same account, and authenticated user has an active driver role on the controlling account | `tests/shipments.actions.take-over-delivery.service.test.js`, `tests/shipments.actions.take-over-delivery.endpoint-spec.test.js` |
-| `origin_last_mile_handoff` | `POST /shipments/:id/actions/origin-last-mile-handoff` | driver | `{}` | `transferred` | `{ holder_type: 'driver', user_id }` (authenticated origin-account driver) | per generic rule: driver-as-self → `confirmed` | route-chain rule applied via `shipment_route_chain.helpers.js` (origin reclaim helper) — explicit handling, not silent | **moves to `origin_account_id`** (active account becomes origin); status preserved (in_transit / out_for_delivery via `PRESERVE_ON_TRANSFERRED`) | scanner-only resolver `resolveScannerOriginLastMileHandoffAction`; orchestrator `performOriginLastMileHandoffAction` requires `delivery_type === 'to_address'`, status ∈ `{ in_transit, out_for_delivery }`, active account is `origin_account_id`, authenticated user has an active driver role on `origin_account_id`, current holder is not already the same driver | `tests/shipments.actions.origin-last-mile-handoff.service.test.js`, `tests/shipments.actions.origin-last-mile-handoff.endpoint-spec.test.js` |
+| `origin_last_mile_handoff` | `POST /shipments/:id/actions/origin-last-mile-handoff` | driver | `{}` | `transferred` | `{ holder_type: 'driver', user_id }` (authenticated origin-account driver) | per generic rule: driver-as-self → `confirmed` | route-chain rule applied via `route_chain/shipments.route_chain.custody.js` (origin reclaim helper) — explicit handling, not silent | **moves to `origin_account_id`** (active account becomes origin); status preserved (in_transit / out_for_delivery via `PRESERVE_ON_TRANSFERRED`) | scanner-only resolver `resolveScannerOriginLastMileHandoffAction`; orchestrator `performOriginLastMileHandoffAction` requires `delivery_type === 'to_address'`, status ∈ `{ in_transit, out_for_delivery }`, active account is `origin_account_id`, authenticated user has an active driver role on `origin_account_id`, current holder is not already the same driver | `tests/shipments.actions.origin-last-mile-handoff.service.test.js`, `tests/shipments.actions.origin-last-mile-handoff.endpoint-spec.test.js` |
 | `confirm_delivery` | `POST /shipments/:id/actions/confirm-delivery` | admin, operations, driver | `{}` | `delivered` | `{ holder_type: 'recipient' }` | always `reported` (delivered rule) | **none** | **none** (recipient `to_holder` is non-account) | `isConfirmDeliveryEligible`; orchestrator `performConfirmDeliveryAction` (driver branch additionally requires authenticated user to match `current_holder.user_id` AND a live, non-expired delivery run for `(active account, authenticated user)` — see § Delivery Run Subsystem) | `tests/shipments.actions.confirm-delivery.service.test.js`, `tests/shipments.actions.confirm-delivery.endpoint-spec.test.js` |
-| `confirm_collection` | `POST /shipments/:id/actions/confirm-collection` | admin, operations | `{}` | `delivered` | `{ holder_type: 'recipient' }` | always `reported` (delivered rule) | **none** | **none** | `isConfirmCollectionEligible`; orchestrator `performConfirmCollectionAction` (additionally checks location ownership/active state when `pickup_location_id` is set or the current holder is a location) | `tests/shipments.actions.confirm-collection.service.test.js`, `tests/shipments.actions.confirm-collection.endpoint-spec.test.js` |
+| `confirm_collection` | `POST /shipments/:id/actions/confirm-collection` | admin, operations | `{}` | `delivered` | `{ holder_type: 'recipient' }` | always `reported` (delivered rule) | **none** | **none** | `isConfirmCollectionEligible`; orchestrator `performConfirmCollectionAction` (additionally checks location ownership/active state when `collection_location_id` is set or the current holder is a location) | `tests/shipments.actions.confirm-collection.service.test.js`, `tests/shipments.actions.confirm-collection.endpoint-spec.test.js` |
 
 Notes that apply across the matrix:
 
@@ -1812,7 +2018,7 @@ Notes that apply across the matrix:
 ## Next Action Cascade
 
 `resolveShipmentNextAction` (in
-[`shipments.service.js`](../../src/modules/shipments/shipments.service.js))
+[`lifecycle/shipments.service.lifecycle.next_action.js`](../../src/modules/shipments/lifecycle/shipments.service.lifecycle.next_action.js))
 emits **at most one** action descriptor per detail-view fetch. The
 detail-view controller reads it and serializes it onto the response
 as `next_action`. The cascade is the single authority for which
@@ -1868,14 +2074,14 @@ The cascade does **not** include `start_delivery_run`,
 | 2 | `receive_from_account` | `resolveReceiveFromAccountNextAction` | `isReceiveFromAccountEligible` — Path A: active hop with `received_at: null` and active account is current controller, status ∈ `{ in_transit, delivered, ready_for_pickup }`. Path B: active account is the first non-cancelled `pending` hop AND no other `active` hop exists, status ∈ `{ created, in_transit }` | account-route shipment whose receiving account has not yet stamped `received_at` | admin/operations only | `label: 'Confirm Receipt'`, `requires: []` | Ranked above the report actions because confirming inbound receipt or accepting a pending hop is always the receiver's preferred path; if the receiver can confirm, the prior-custodian escape hatches never need to surface. |
 | 3 | `report_handover` | `resolveReportHandoverNextAction` | `isReportHandoverEligible` — `current_status === 'in_transit'` AND active account is NOT current controller AND `hasAcceptedCustodyHistory(shipment, accountId)` AND `findReportHandoverDownstreamTarget` returns a target (active-unresolved hop with a strictly-later pending hop) | account-route shipment with a stuck active receiver and a pending hop to advance to | admin/operations only | `label: 'Report Handover'`, `requires: []` | Ranked above `report_delivered` because the two predicates are mutually exclusive on the pending-downstream-hop clause: `report_handover` requires one to exist, `report_delivered` Path A requires none. Ranking handover first means a multi-hop stuck receiver advances the chain rather than prematurely closing as delivered. |
 | 4 | `report_delivered` (Path A) | `resolveReportDeliveredNextAction` (first branch) | `isReportDeliveredEligible` — `current_status ∈ { in_transit, ready_for_pickup }` AND active account is NOT current controller AND `hasAcceptedCustodyHistory(shipment, accountId)` AND `getExpectedRouteReceiverAccountId === null` (no pending downstream hop) | account-route shipment whose route is exhausted but whose active receiver never confirmed | admin/operations only | `label: 'Report Delivered'`, `requires: []` | Final-only escape hatch for prior accepted custodians. Ranked above the normal `transfer_to_account` because the Path A predicate requires the actor NOT to be the current controller, so it never collides with the normal outbound handoff flow. |
-| 4 | `report_delivered` (Path B) | `resolveReportDeliveredNextAction` (second branch) | `isRegularPartnerOutcomeReportEligible` — `current_status === 'in_transit'` AND `isOffPlatformPartnerShape(shipment)` (i.e. `partner_id` set AND no non-cancelled `route_chain.hops`) AND active account IS current controller AND `current_holder.holder_type === 'partner'` AND `current_holder.partner_id` matches `shipment.partner_id` | regular/off-platform partner shipment after `transfer_to_partner` has handed custody to the partner | admin/operations only | `label: 'Report Delivered'` for `delivery_type === 'to_address'`; `label: 'Report Collected'` for `delivery_type === 'pickup_location'`; `requires: []` | Same key/endpoint as Path A but disjoint predicate. Path B requires `isCurrentControllingAccount === true` AND `current_holder.holder_type === 'partner'`; Path A requires `isCurrentControllingAccount === false`; Path C requires `isCurrentControllingAccount === true` AND `current_holder.holder_type !== 'partner'` AND `delivery_type === 'to_address'`. The three cannot fire together. The action endpoint accepts any of the three via `performReportDeliveredAction`. |
+| 4 | `report_delivered` (Path B) | `resolveReportDeliveredNextAction` (second branch) | `isRegularPartnerOutcomeReportEligible` — `current_status === 'in_transit'` AND active account IS current controller AND `current_holder.holder_type === 'partner'` AND `current_holder.partner_id` matched against an `active` typed `partner` hop on `route_chain.hops[]` via `isPartnerHolderBackedByActiveRouteHop` | regular/off-platform partner shipment after `transfer_to_partner` has handed custody to the partner | admin/operations only | `label: 'Report Delivered'` for `delivery_type === 'to_address'`; `label: 'Report Collected'` for `delivery_type === 'collection_location'`; `requires: []` | Same key/endpoint as Path A but disjoint predicate. Path B requires `isCurrentControllingAccount === true` AND `current_holder.holder_type === 'partner'`; Path A requires `isCurrentControllingAccount === false`; Path C requires `isCurrentControllingAccount === true` AND `current_holder.holder_type !== 'partner'` AND `delivery_type === 'to_address'`. The three cannot fire together. The action endpoint accepts any of the three via `performReportDeliveredAction`. |
 | 4 | `report_delivered` (Path C — current-controller closure) | `resolveReportDeliveredNextAction` (third branch) | `isCurrentControllerReportDeliveredEligible` — `current_status ∈ { in_transit, out_for_delivery }` AND active account IS current controller AND `delivery_type === 'to_address'` AND `current_holder.holder_type !== 'partner'` AND route-chain compatible with current-controller closure | own-network or account-backed shipment whose current controller has custody and is closing the to-address shipment without a separate driver delivery step | admin/operations only | `label: 'Report Delivered'`, `requires: []` | Allows admin/operations to close a to-address shipment they currently control without forcing a fake driver `out_for_delivery` step. Disjoint from Path A on `isCurrentControllingAccount` and from Path B on `current_holder.holder_type !== 'partner'`. |
 | 5 | `transfer_to_account` | `resolveTransferToAccountNextAction` | `isTransferToAccountEligible` — `current_status === 'in_transit'` AND active account IS current controller AND `getExpectedRouteReceiverAccountId !== null`; if the active account also appears as a hop, that hop must be `active` with `received_at` set (cannot hand off before completing own receipt) | account-route shipment whose current controller has a downstream pending hop to hand to | admin/operations only | `label: 'Handover Shipment'`, `requires: []` | Ranked below the report actions because their predicates require non-current-control prior accepted custodians, so they never collide with this outbound handoff branch. Ranked above the partner-handoff and own-network actions because a pending downstream account hop must be honored before the regular-partner or own-network branches can fire. |
-| 6 | `transfer_to_partner` | `resolveTransferToPartnerNextAction` | `isTransferToPartnerEligible` — `current_status === 'in_transit'` AND `isOffPlatformPartnerShape(shipment)` (i.e. `partner_id` set AND no non-cancelled `route_chain.hops`) AND active account IS current controller AND `current_holder.holder_type === 'driver'` | regular/off-platform partner shipment in the post-pickup state, ready to hand the parcel to the partner | admin/operations always; driver only when `current_holder.user_id` matches authenticated `user.user_id` AND the authenticated user has an active driver role on the controlling account (same gate enforced by `resolveScannerTransferToPartnerAction` and the `performTransferToPartnerAction` driver branch) | admin/ops: `label: 'Report Handover'`, `requires: []`. Driver: `label: 'Confirm Handover'`, `requires: []` (same key/endpoint, role-aware label) | Ranked above `transfer_to_location` and `dispatch_to_driver` because all three target the same "in_transit + current controller" slot and the off-platform partner shape is the most specific (no non-cancelled route-chain hop AND driver holder). When the partner shape holds, the partner handoff is the correct next step; the location/dispatch resolvers explicitly defer via `isTransferToPartnerEligible(...) === true ? false : ...` checks. |
-| 7 | `transfer_to_location` | `resolveTransferToLocationNextAction` | `isTransferToLocationEligible` — `current_status === 'in_transit'` AND active account IS current controller AND `current_holder.holder_type ∉ { partner, location }` AND `shipment.pickup_location_id` is set AND `getExpectedRouteReceiverAccountId === null` AND not in the pickup-location collection state | own-network in-transit shipment with a predetermined `pickup_location_id` not yet reached | admin/operations always; driver only when the authenticated user matches `current_holder.user_id` AND has an active driver role on the active account | admin/ops: `label: 'Transfer to Location'`, `requires: []`. Driver: `label: 'Drop at Location'`, `requires: []` | Ranked above `dispatch_to_driver` because own-location custody should be available before last-mile dispatch. The two predicates are structurally similar at the cascade level; `transfer_to_location` additionally requires `pickup_location_id` to be set and `current_holder` to not already be a location — the dispatch branch fires when those don't hold. |
-| 8 | `dispatch_to_driver` | `resolveDispatchToDriverNextAction` | `isDispatchToDriverEligibleCommon` (status, current control, holder is not already a driver, no pending downstream hop, not a partner-handoff shape, not in pickup-location collection state) plus role-specific `isDispatchToDriverEligibleAdmin` (active hop's `received_at` set) or `isDispatchToDriverEligibleDriver` (active driver role on controlling account; driver no-reliance path) | account / location-held shipment ready to be handed to a driver — `to_address` flows; `pickup_location` defenses block | admin/operations: requires accepted custody (`received_at` set on active own-hop; `receive_from_account` ranks ahead in the cascade for the missing-receipt case). Driver: no-reliance — driver bypasses the `received_at` check. Re-dispatch is rejected when `current_holder.holder_type === 'driver'`. | admin/ops: `label: 'Dispatch to Driver'`, `requires: [{ key: 'driver_user_id', type: 'driver_select', label: 'Dispatch to', required: true }]`. Driver: localized label from `messageKeys.shipmentAction.driverPickupForDelivery` (`to_address` without `pickup_location_id`) or `messageKeys.shipmentAction.driverPickupForDropoff` (otherwise), `requires: []` | Ranked below `transfer_to_location` per the rule "own-location custody is available before last-mile dispatch". The defensive `isPickupLocationCollectionState` guard prevents dispatch from surfacing on a `pickup_location` shipment that has reached the final-hop received state. Dispatch always records `transferred`; by default the shipment remains `in_transit`, but driver self-pickup while a live run exists may immediately record the same `out_for_delivery` fanout as Start Delivery Run. See § Delivery Run Subsystem. |
+| 6 | `transfer_to_partner` | `resolveTransferToPartnerNextAction` | `isTransferToPartnerEligible` — `current_status === 'in_transit'` AND the next pending non-cancelled hop overall is a typed `partner` hop (`getExpectedPartnerReceiverId` non-null) AND active account IS current controller AND `current_holder.holder_type === 'driver'` | regular/off-platform partner shipment in the post-pickup state, ready to hand the parcel to the partner | admin/operations always; driver only when `current_holder.user_id` matches authenticated `user.user_id` AND the authenticated user has an active driver role on the controlling account (same gate enforced by `resolveScannerTransferToPartnerAction` and the `performTransferToPartnerAction` driver branch) | admin/ops: `label: 'Report Handover'`, `requires: []`. Driver: `label: 'Confirm Handover'`, `requires: []` (same key/endpoint, role-aware label) | Ranked above `transfer_to_location` and `dispatch_to_driver` because all three target the same "in_transit + current controller" slot and the typed partner hop is the most specific shape. When the partner hop is the next pending hop, the partner handoff is the correct next step; the location/dispatch resolvers explicitly defer via `isTransferToPartnerEligible(...) === true ? false : ...` checks. |
+| 7 | `transfer_to_location` | `resolveTransferToLocationNextAction` | `isTransferToLocationEligible` — `current_status === 'in_transit'` AND active account IS current controller AND `current_holder.holder_type ∉ { partner, location }` AND `shipment.collection_location_id` is set AND `getExpectedRouteReceiverAccountId === null` AND not in the collection-location collection state | own-network in-transit shipment with a predetermined `collection_location_id` not yet reached | admin/operations always; driver only when the authenticated user matches `current_holder.user_id` AND has an active driver role on the active account | admin/ops: `label: 'Transfer to Location'`, `requires: []`. Driver: `label: 'Drop at Location'`, `requires: []` | Ranked above `dispatch_to_driver` because own-location custody should be available before last-mile dispatch. The two predicates are structurally similar at the cascade level; `transfer_to_location` additionally requires `collection_location_id` to be set and `current_holder` to not already be a location — the dispatch branch fires when those don't hold. |
+| 8 | `dispatch_to_driver` | `resolveDispatchToDriverNextAction` | `isDispatchToDriverEligibleCommon` (status, current control, holder is not already a driver, no pending downstream hop, not a partner-handoff shape, not in collection-location collection state) plus role-specific `isDispatchToDriverEligibleAdmin` (active hop's `received_at` set) or `isDispatchToDriverEligibleDriver` (active driver role on controlling account; driver no-reliance path) | account / location-held shipment ready to be handed to a driver — `to_address` flows; `collection_location` defenses block | admin/operations: requires accepted custody (`received_at` set on active own-hop; `receive_from_account` ranks ahead in the cascade for the missing-receipt case). Driver: no-reliance — driver bypasses the `received_at` check. Re-dispatch is rejected when `current_holder.holder_type === 'driver'`. | admin/ops: `label: 'Dispatch to Driver'`, `requires: [{ key: 'driver_user_id', type: 'driver_select', label: 'Dispatch to', required: true }]`. Driver: localized label from `messageKeys.shipmentAction.driverPickupForDelivery` (`to_address` without `collection_location_id`) or `messageKeys.shipmentAction.driverPickupForDropoff` (otherwise), `requires: []` | Ranked below `transfer_to_location` per the rule "own-location custody is available before last-mile dispatch". The defensive `isPickupLocationCollectionState` guard prevents dispatch from surfacing on a `collection_location` shipment that has reached the final-hop received state. Dispatch always records `transferred`; by default the shipment remains `in_transit`, but driver self-pickup while a live run exists may immediately record the same `out_for_delivery` fanout as Start Delivery Run. See § Delivery Run Subsystem. |
 | 9 | `confirm_delivery` | `resolveConfirmDeliveryNextAction` | Enabled submit shape: `isConfirmDeliveryEligible` — `current_status === 'out_for_delivery'` AND `delivery_type === 'to_address'` AND active account IS current controller AND no pending downstream hop. Driver visibility also covers the driver-held `in_transit` pre-run delivery shape when the shipment would be start-run eligible except for the missing or expired delivery run. | own-network last-mile to-address shipment ready to be closed, or driver-held `in_transit` delivery shape blocked only by the delivery-run gate | admin/operations always for the enabled OFD branch (no run gate); driver only when authenticated user matches `current_holder.user_id` AND has an active driver role in the controlling account. Driver descriptor is enabled only when the gate is live; missing or expired gate emits a disabled descriptor. | `label: 'Confirm Delivery'`, `requires: []` (descriptor may be `enabled: false` with a backend `disabled_reason` when the only blocker is the run gate) | Enabled submit remains `out_for_delivery` only. The disabled driver-held `in_transit` descriptor is visibility-only: it tells the driver the next delivery action is blocked until Start Delivery Run, while `performConfirmDeliveryAction` still rejects direct POST until OFD eligibility holds. |
-| 10 | `confirm_collection` | `resolveConfirmCollectionNextAction` | `isConfirmCollectionEligible` — `current_status === 'ready_for_pickup'` AND `delivery_type === 'pickup_location'` AND active account IS current controller AND no pending downstream hop | own-network or account-backed pickup-location shipment that has reached the collection point | admin/operations only (driver collection confirmation is not implemented; route gate enforces, orchestrator re-checks) | `label: 'Confirm Collection'`, `requires: []` | Status-disjoint AND `delivery_type`-disjoint with `confirm_delivery` (`out_for_delivery` + `to_address` vs `ready_for_pickup` + `pickup_location`), so the cascade never has to choose between them. Ranked last because `ready_for_pickup` is reached only after one of the upper actions (`transfer_to_account`, `report_handover`, `transfer_to_location`) lands the parcel at the collection point. |
+| 10 | `confirm_collection` | `resolveConfirmCollectionNextAction` | `isConfirmCollectionEligible` — `current_status === 'ready_for_pickup'` AND `delivery_type === 'collection_location'` AND active account IS current controller AND no pending downstream hop | own-network or account-backed collection-location shipment that has reached the collection point | admin/operations only (driver collection confirmation is not implemented; route gate enforces, orchestrator re-checks) | `label: 'Confirm Collection'`, `requires: []` | Status-disjoint AND `delivery_type`-disjoint with `confirm_delivery` (`out_for_delivery` + `to_address` vs `ready_for_pickup` + `collection_location`), so the cascade never has to choose between them. Ranked last because `ready_for_pickup` is reached only after one of the upper actions (`transfer_to_account`, `report_handover`, `transfer_to_location`) lands the parcel at the collection point. |
 
 ### Cascade Disjointness Rules
 
@@ -1910,21 +2116,21 @@ rules guarantee that at most one step matches:
   rule: account-handoff owns the next move when one is due.
 - **`transfer_to_partner` before `transfer_to_location` and
   `dispatch_to_driver`.** All three target the in-transit
-  current-controller slot; the partner shape (`partner_id` set,
-  empty hops, driver holder) is the most specific. The two later
-  predicates explicitly exclude that exact shape by calling
-  `isTransferToPartnerEligible` and returning false when it matches,
-  so when it applies, partner handoff wins.
+  current-controller slot; the partner shape (typed `partner` hop is
+  the next pending hop on `route_chain`, driver holder) is the most
+  specific. The two later predicates explicitly exclude that exact
+  shape by calling `isTransferToPartnerEligible` and returning false
+  when it matches, so when it applies, partner handoff wins.
 - **`transfer_to_location` before `dispatch_to_driver`.**
   Own-location custody is available before last-mile dispatch; the
-  location predicate additionally requires `pickup_location_id` and
+  location predicate additionally requires `collection_location_id` and
   `current_holder.holder_type ∉ { partner, location }`, so when no
   predetermined location exists the cascade falls through to
   dispatch.
 - **`confirm_delivery` and `confirm_collection` are status- and
   delivery-type-disjoint.** `confirm_delivery` requires
   `out_for_delivery + to_address`; `confirm_collection` requires
-  `ready_for_pickup + pickup_location`. The cascade never has to
+  `ready_for_pickup + collection_location`. The cascade never has to
   choose between them.
 
 ### `report_delivered` Path A vs Path B vs Path C
@@ -1947,7 +2153,7 @@ Disjointness:
 The resolver checks Path A first, then Path B, then Path C. Path A
 and Path C emit `Report Delivered`. Path B emits `Report
 Delivered` for `to_address` and `Report Collected` for
-`pickup_location`. The action endpoint accepts any of the three
+`collection_location`. The action endpoint accepts any of the three
 via `performReportDeliveredAction`. Test pins live in
 `tests/shipments.actions.report-delivered.service.test.js`;
 end-to-end detail-view coverage is
@@ -1957,7 +2163,7 @@ end-to-end detail-view coverage is
 
 Anchor: the two `isDispatchToDriverEligibleAdmin` and
 `isDispatchToDriverEligibleDriver` helpers in
-[`shipments.service.js`](../../src/modules/shipments/shipments.service.js),
+[`lifecycle/shipments.service.lifecycle.eligibility.js`](../../src/modules/shipments/lifecycle/shipments.service.lifecycle.eligibility.js),
 both layered on top of `isDispatchToDriverEligibleCommon`.
 
 - **Admin/operations** require the active account's own active
@@ -1975,12 +2181,13 @@ waiting for admin/operations to confirm receipt first.
 
 ### `transfer_to_location` Label / Body / Current-Holder Role
 
-Anchor: `resolveTransferToLocationNextAction` and
-`performTransferToLocationAction` in
-[`shipments.service.js`](../../src/modules/shipments/shipments.service.js).
+Anchor: `resolveTransferToLocationNextAction` in
+[`lifecycle/shipments.service.lifecycle.next_action.js`](../../src/modules/shipments/lifecycle/shipments.service.lifecycle.next_action.js)
+and `performTransferToLocationAction` in
+[`lifecycle/shipments.service.lifecycle.actions.js`](../../src/modules/shipments/lifecycle/shipments.service.lifecycle.actions.js).
 
 - **Body is empty.** The receiving location is server-derived from
-  `shipment.pickup_location_id`; clients cannot select a location
+  `shipment.collection_location_id`; clients cannot select a location
   at action time. Any field returns
   `validation.shipment_action_field_not_allowed`.
 - **Driver gate at the resolver.** The driver branch surfaces only
@@ -2084,8 +2291,7 @@ The portal does **not** infer eligibility from any of:
 - `current_status`
 - `current_holder`
 - `delivery_type`
-- `route_chain.hops` shape
-- `partner_id` presence
+- `route_chain.hops` shape (including typed `partner` hops)
 - account standing or current control
 - role (`admin` / `operations` / `driver`)
 - account type
@@ -2230,7 +2436,7 @@ and `GET /shipments/by-tracking/:tracking_id`);
 [`shipments.controller.js`](../../src/modules/shipments/shipments.controller.js)
 (`getShipmentScannerResultByTrackingId`, `buildScannerActionEnvelope`,
 `buildScannerActionShipment`);
-[`shipments.service.js`](../../src/modules/shipments/shipments.service.js)
+[`lifecycle/shipments.service.lifecycle.scanner.js`](../../src/modules/shipments/lifecycle/shipments.service.lifecycle.scanner.js)
 (`resolveScannerAction`, `resolveScannerPickupAction`,
 `resolveScannerTransferToLocationAction`,
 `resolveScannerConfirmDeliveryAction`);
@@ -2366,12 +2572,12 @@ not which action to allow.
 |---|---|---|---|---|---|
 | `pickup` | `current_status === 'created'` | `resolvePickupFromSenderControllingAccount` resolves a controlling account; in `resolveScannerPickupAction` | active driver role on the controlling account | empty `{}` | `/shipments/:id/actions/pickup` |
 | `dispatch_to_driver` (driver self-pickup) | `current_status === 'in_transit'` | Same driver branch used by detail `next_action`: `isDispatchToDriverEligibleCommon` plus `isDispatchToDriverEligibleDriver`. This is the scan-to-claim path for account-held current-controller shipments, including customer-origin shipments handed over to a logistics account. It does **not** require the active hop's `received_at` to be set. | `activeMembership.role === 'driver'` AND active driver role on the controlling account. No `current_holder.user_id` self-match is required because the pre-pickup holder is the account, not the driver. | empty `{}` (server derives authenticated driver as `to_holder`) | `/shipments/:id/actions/dispatch-to-driver` |
-| `transfer_to_partner` (driver) | `current_status === 'in_transit'` | `isTransferToPartnerEligible` (off-platform partner shape: `partner_id` set AND no non-cancelled `route_chain.hops`, current holder is the authenticated driver); in `resolveScannerTransferToPartnerAction` | `activeMembership.role === 'driver'` AND active driver role on the controlling account AND `current_holder.user_id` matches authenticated user | empty `{}` | `/shipments/:id/actions/transfer-to-partner` |
+| `transfer_to_partner` (driver) | `current_status === 'in_transit'` | `isTransferToPartnerEligible` (next pending non-cancelled hop is a typed `partner` hop, current holder is the authenticated driver); in `resolveScannerTransferToPartnerAction` | `activeMembership.role === 'driver'` AND active driver role on the controlling account AND `current_holder.user_id` matches authenticated user | empty `{}` | `/shipments/:id/actions/transfer-to-partner` |
 | `transfer_to_account` (driver) | `current_status === 'in_transit'` | `isTransferToAccountEligible` plus driver self-match (current holder is the authenticated driver, active driver role on the controlling account); in `resolveScannerTransferToAccountAction` | `activeMembership.role === 'driver'` AND active driver role on the controlling account AND `current_holder.user_id` matches authenticated user | empty `{}` (server derives the receiver from `route_chain`) | `/shipments/:id/actions/transfer-to-account` |
-| `transfer_to_location` | `current_status === 'in_transit'` | `isTransferToLocationEligible` (own-location custody, `pickup_location_id` set, no pending downstream hop, partner/location holder excluded, not in pickup-location collection state) | `activeMembership.role === 'driver'` AND active driver role on active account AND `current_holder.user_id` matches authenticated user | empty `{}` (server derives target from `shipment.pickup_location_id`) | `/shipments/:id/actions/transfer-to-location` |
+| `transfer_to_location` | `current_status === 'in_transit'` | `isTransferToLocationEligible` (own-location custody, `collection_location_id` set, no pending downstream hop, partner/location holder excluded, not in collection-location collection state) | `activeMembership.role === 'driver'` AND active driver role on active account AND `current_holder.user_id` matches authenticated user | empty `{}` (server derives target from `shipment.collection_location_id`) | `/shipments/:id/actions/transfer-to-location` |
 | `confirm_delivery` | enabled submit shape: `current_status === 'out_for_delivery'`; disabled pre-run visibility shape: driver-held `current_status === 'in_transit'` | Enabled shape uses `isConfirmDeliveryEligible` (`delivery_type === 'to_address'`, active account is current controller, no pending downstream hop). Driver-held `in_transit` visibility applies only to the start-run-eligible delivery shape: to-address, no pickup location, no partner, no pending downstream account hop, current holder is the authenticated driver. Both shapes consult `loadDriverConfirmDeliveryRunGate`; missing or expired run emits a disabled descriptor. | `activeMembership.role === 'driver'` AND active driver role on active account AND `current_holder.user_id` matches authenticated user | empty `{}` | `/shipments/:id/actions/confirm-delivery` |
 | `take_over_delivery` | `current_status === 'out_for_delivery'` | scanner-only driver action: shipment is OFD `to_address`, active account is current controller, current holder is a different driver in the same account, authenticated user has an active driver role on the controlling account; in `resolveScannerTakeOverDeliveryAction` | `activeMembership.role === 'driver'` AND active driver role on the controlling account AND `current_holder.user_id !== authenticated user` | empty `{}` | `/shipments/:id/actions/take-over-delivery` |
-| `origin_last_mile_handoff` | `current_status === 'in_transit'` or `'out_for_delivery'` | scanner-only driver action: shipment is `to_address`, authenticated user has an active driver role on `origin_account_id`, active account is the origin account, current holder is not already the same driver, route-chain responsibility is compatible with origin reclaim (`shipment_route_chain.helpers.js`); in `resolveScannerOriginLastMileHandoffAction` | `activeMembership.role === 'driver'` AND active driver role on `origin_account_id` AND active account is `origin_account_id` | empty `{}` | `/shipments/:id/actions/origin-last-mile-handoff` |
+| `origin_last_mile_handoff` | `current_status === 'in_transit'` or `'out_for_delivery'` | scanner-only driver action: shipment is `to_address`, authenticated user has an active driver role on `origin_account_id`, active account is the origin account, current holder is not already the same driver, route-chain responsibility is compatible with origin reclaim (`route_chain/shipments.route_chain.custody.js`); in `resolveScannerOriginLastMileHandoffAction` | `activeMembership.role === 'driver'` AND active driver role on `origin_account_id` AND active account is `origin_account_id` | empty `{}` | `/shipments/:id/actions/origin-last-mile-handoff` |
 
 **Pinned by tests.** Coverage spans
 [`tests/shipments.scanner-result.pickup.test.js`](../../tests/shipments.scanner-result.pickup.test.js),
@@ -2416,7 +2622,7 @@ fallthroughs documented and pinned by tests:
   `shipment_view`.
 - **Pickup-location collection state.** Once the parcel is in the
   collection state (`current_status === 'ready_for_pickup'` for the
-  pickup-location flow), `confirm_collection` is intentionally **not**
+  collection-location flow), `confirm_collection` is intentionally **not**
   exposed via scanner; the envelope is `shipment_view`. Admin /
   operations close the collection through the detail-view action
   card (§ Portal Action Card Contract → No-Input Action Branch).
@@ -2481,18 +2687,18 @@ for an unused legacy action key — current backend never emits
 that key, so the live submit body for every supported scanner
 action is `{}`.)
 
-## Pickup-Location Subsystem
+## Collection-Location Subsystem
 
-### Pickup-Location Lifecycle Role
+### Collection-Location Lifecycle Role
 
-`pickup_location` is a **delivery mode**, not an authority field. It
+`collection_location` is a **delivery mode**, not an authority field. It
 selects the recipient-collection path through the lifecycle and toggles
 two projection rules; it does not by itself create or move account
 control.
 
-- **`delivery_type === 'pickup_location'`** — selects this subsystem
+- **`delivery_type === 'collection_location'`** — selects this subsystem
   on the shipment record.
-- **`pickup_location_id`** — the optional concrete `locations`
+- **`collection_location_id`** — the optional concrete `locations`
   reference for the planned collection point. Used by the
   `transfer_to_location` action (server-derives its target from this
   field) and by the projection's location-holder auto-transition
@@ -2503,21 +2709,21 @@ control.
   **"Ready for Collection"**; the internal status key is unchanged.
 - **Two projection routes to `'ready_for_pickup'`** (anchor:
   `applyTransferred` in
-  [`shipment_events.projection.js`](../../src/modules/shipments/shipment_events.projection.js);
+  [`events/shipments.events.projection.js`](../../src/modules/shipments/events/shipments.events.projection.js);
   see § Event Projection Matrix):
   1. **Final account-hop branch** — when a `transferred` event lands
-     on the final non-cancelled hop of a `pickup_location` shipment
+     on the final non-cancelled hop of a `collection_location` shipment
      and the prior status is not in `PRESERVE_ON_TRANSFERRED`.
   2. **Location-holder branch** — when a `transferred` event has a
      `location` `to_holder` whose `location_id` matches
-     `shipment.pickup_location_id` and the prior status is not in
+     `shipment.collection_location_id` and the prior status is not in
      `PRESERVE_ON_TRANSFERRED`.
 - **Closure** — once the shipment is `'ready_for_pickup'`, closure
   is `confirm_collection` (own-network and account-backed network
   partner flows). For the regular/off-platform partner flow, the
-  parcel's `pickup_location` status reflects the partner's collection
+  parcel's `collection_location` status reflects the partner's collection
   point and closure is the regular partner outcome report; the
-  detail-view label override (`Report Collected` for `pickup_location`
+  detail-view label override (`Report Collected` for `collection_location`
   vs. `Report Delivered` for `to_address`) belongs to § Next Action
   Cascade.
 
@@ -2536,12 +2742,16 @@ shipment-level run membership, no manifest semantics.
 
 Anchors:
 [`src/modules/delivery_runs/`](../../src/modules/delivery_runs/);
-`isStartDeliveryRunShipmentEligible`, `isLiveDeliveryRun`,
-`loadDriverConfirmDeliveryRunGate`, `ensureActiveDeliveryRun`,
-`performStartDeliveryRunAction`, the active-run pickup fanout
-inside `performPickupAction`, and the active-run driver self-
-dispatch fanout inside `performDispatchToDriverAction` in
-[`shipments.service.js`](../../src/modules/shipments/shipments.service.js).
+`isLiveDeliveryRun`, `loadDriverConfirmDeliveryRunGate`,
+`ensureActiveDeliveryRun`, `performStartDeliveryRunAction`, and the
+`formatDeliveryRunEnvelope` helper in
+[`lifecycle/shipments.service.lifecycle.delivery_runs.js`](../../src/modules/shipments/lifecycle/shipments.service.lifecycle.delivery_runs.js);
+`isStartDeliveryRunShipmentEligible` in
+[`lifecycle/shipments.service.lifecycle.eligibility.js`](../../src/modules/shipments/lifecycle/shipments.service.lifecycle.eligibility.js);
+the active-run pickup fanout inside `performPickupAction` and the
+active-run driver self-dispatch fanout inside
+`performDispatchToDriverAction` in
+[`lifecycle/shipments.service.lifecycle.actions.js`](../../src/modules/shipments/lifecycle/shipments.service.lifecycle.actions.js).
 
 ### Run Model
 
@@ -2664,9 +2874,9 @@ path. The fanout uses the same predicate, the same payload shape
 no-route-chain-mutation rule as `start_delivery_run`. Admin/ops
 pickups never trigger the fanout (admin/ops do not carry their
 own runs); missing or expired runs preserve the single-event
-behavior; ineligible shapes (partner_id present,
-pickup_location_id present, pending downstream hop, pickup-location
-delivery type) stay `in_transit`. No lazy run end is ever
+behavior; ineligible shapes (typed `partner` hop on `route_chain.hops[]`,
+`collection_location_id` present, pending downstream hop, collection-
+location delivery type) stay `in_transit`. No lazy run end is ever
 triggered from the pickup path.
 
 The same fanout rule applies to the **driver self-pickup branch** of
@@ -2762,7 +2972,7 @@ the active account controls.
   not infer completion from local status strings or card state.
   Completed entries are bounded recent history so the driver can see
   that work did not disappear after a successful final action.
-  - **Source.** Backed by `shipment_events.repository.findRecentDriverCompletedShipmentIds`:
+  - **Source.** Backed by `findRecentDriverCompletedShipmentIds` in [`events/shipments.events.repository.js`](../../src/modules/shipments/events/shipments.events.repository.js):
     rows of `event_type ∈ {delivered, transferred}` where
     `from_holder.holder_type === 'driver'`,
     `from_holder.user_id === authenticated driver`, and
@@ -2814,7 +3024,7 @@ current truth."
 ### Deferred Event Types
 
 The `SHIPMENT_EVENT_TYPES` enum (in
-[`shipment_lifecycle.constants.js`](../../src/modules/shipments/shipment_lifecycle.constants.js))
+[`lifecycle/shipments.lifecycle.constants.js`](../../src/modules/shipments/lifecycle/shipments.lifecycle.constants.js))
 includes six event types that are **not** part of the current
 operational lifecycle: `delivery_attempted`, `delivery_failed`,
 `return_started`, `returned`, `corrected`, `disputed`. The action
@@ -2824,7 +3034,7 @@ enum entries exist for forward compatibility; this document treats
 them as deferred until code or tests introduce them.
 
 Projection behavior for unsupported / deferred event types: the
-`HANDLERS` map in `shipment_events.projection.js` exposes only the
+`HANDLERS` map in `events/shipments.events.projection.js` exposes only the
 five happy-path handlers (`created`, `picked_up`, `transferred`,
 `out_for_delivery`, `delivered`). `projectShipment` silently skips
 any other `event_type` — projection is unchanged. Stored deferred
@@ -2844,7 +3054,7 @@ The schema admits a correction layer that the projection engine
 does not yet honor:
 
 - `shipment_events.corrects_event_id` (in
-  [`shipment_events.model.js`](../../src/modules/shipments/shipment_events.model.js))
+  [`events/shipments.events.model.js`](../../src/modules/shipments/events/shipments.events.model.js))
   exists and is documented to be set on `event_type === 'corrected'`
   rows; the projection skips the corrected event in favor of the
   corrector. The current implementation does not honor that semantic
@@ -2919,7 +3129,7 @@ shapes receive a `shipment_view` envelope (with the same
 
 Customer-origin **create** is current truth — see § Lifecycle Flows
 → Customer Account Create. The customer-create resolver
-(`resolveCustomerOriginLocationContext` in `shipments.service.js`)
+(`resolveCustomerOriginLocationContext` in `shipments.service.create.js`)
 derives sender / origin city from the active customer account and
 its single active customer location, forbids client-supplied
 `sender` / `current_account_id` / mismatched `from_city_id`, and
@@ -2928,7 +3138,7 @@ existing post-create action surfaces operate.
 
 The deferred portion is the **customer-driven downstream action
 surface**: customer-account drivers as per-shipment actors,
-customer pickup-location UI, and any customer-origin lifecycle
+customer collection-location UI, and any customer-origin lifecycle
 behavior beyond what falls out of the existing role/holder model.
 The current operational action layer (admin/operations, drivers
 under a logistics or customer account, location holders, regular/
@@ -2977,10 +3187,10 @@ into invisible TODOs.
   future product change makes any two paths overlap, the cascade
   ordering rule must be re-derived from code; do not collapse the
   predicates.
-- **Customer pickup-location semantics.** Customer-origin create
-  blocks pickup-location at the portal in v1; backend retains
-  pickup-location support for non-customer creators. Whether
-  customer pickup-location is exposed (and what UX it gets) is a
+- **Customer collection-location semantics.** Customer-origin create
+  blocks collection-location at the portal in v1; backend retains
+  collection-location support for non-customer creators. Whether
+  customer collection-location is exposed (and what UX it gets) is a
   future product decision.
 - **Driver `confirm_collection`.** Reserved (see Deferred
   `confirm_collection` Driver Branch); not implemented today.
@@ -2996,7 +3206,7 @@ implementation.
 
 - v3 `shipment_events` rows do **not** carry pre-v3 fields. The
   schema in
-  [`shipment_events.model.js`](../../src/modules/shipments/shipment_events.model.js)
+  [`events/shipments.events.model.js`](../../src/modules/shipments/events/shipments.events.model.js)
   removes `action`, `status_before`, `status_after`,
   `confirmation_method`, `proof_ref`, `reason_code`,
   `override_reason`, `confirmed_by_user_id`, and `confirmed_at`.
@@ -3018,8 +3228,8 @@ implementation.
   `current_status`, `current_holder`, `current_account_id`,
   `last_event_at`. Anything else returned in the projection delta
   is preserved unchanged from the baseline.
-- `route_chain`, `partner_id`, `origin_account_id`, sender/recipient
-  snapshots, `delivery_type`, `pickup_location_id`, pricing fields,
+- `route_chain`, `origin_account_id`, sender/recipient
+  snapshots, `delivery_type`, `collection_location_id`, pricing fields,
   package-row counts, and fulfillment fields are **not projection
   outputs**. Integrations must not expect projection to derive,
   rewrite, or otherwise touch these fields.
@@ -3111,25 +3321,27 @@ implementation.
 
 ### Routing Compatibility
 
-- The **account-backed network partner** flow (`route_chain.hops[]`)
-  and the **regular/off-platform partner** flow (`partner_id`) are
-  distinct route modes (see § Routing Modes). They share lifecycle
-  vocabulary but are governed by separate predicates and produce
-  different events. Integrations must not collapse them.
-- `partner_id` grants no Shanoo standing of its own (see § Authority
-  Model → Partner References). A regular/off-platform partner is
-  not a Shanoo lifecycle actor.
+- The **account-backed network partner** flow (typed `account` hops
+  on `route_chain.hops[]`) and the **regular/off-platform partner**
+  flow (typed `partner` hop on `route_chain.hops[]`, custody held via
+  `current_holder.partner_id` after handoff) are distinct route modes
+  (see § Routing Modes). They share lifecycle vocabulary but are
+  governed by separate predicates and produce different events.
+  Integrations must not collapse them.
+- A partner reference grants no Shanoo standing of its own (see
+  § Authority Model → Partner References). A regular/off-platform
+  partner is not a Shanoo lifecycle actor.
 - `current_account_id` moves only through `applyAccountResponsibility`
   on `account` `to_holder` events. Integrations that rely on
   driver/location/partner/recipient/sender to_holders to move
   account control are operating outside the contract.
 
-### Pickup-Location Compatibility
+### Collection-Location Compatibility
 
-- `pickup_location` is a **delivery mode/subsystem selector**, not
+- `collection_location` is a **delivery mode/subsystem selector**, not
   authority. It selects the recipient-collection branch through
   the lifecycle and toggles two projection auto-transition rules
-  (see § Pickup-Location Subsystem). It does not by itself create
+  (see § Collection-Location Subsystem). It does not by itself create
   or move account control.
 - The two projection routes to `'ready_for_pickup'` (final
   account-hop branch and location-holder branch) are stable. Both
@@ -3223,6 +3435,7 @@ captures the document's current role.
 | [customer-create-shipment-slices.md](../archived/shipment-lifecycle/customer-create-shipment-slices.md) | sliced implementation breakdown for customer-origin create; superseded by the canonical doc | yes |
 | [customer-create-shipment-slice-1-builder-prompt.md](../archived/shipment-lifecycle/customer-create-shipment-slice-1-builder-prompt.md) | Slice 1 builder prompt for the customer-create plan; control doc, implementation-complete | yes |
 | [delivery-run-slice-1-driver-pickup-correction-audit.md](../archived/shipment-lifecycle/delivery-run-slice-1-driver-pickup-correction-audit.md) | pre-implementation audit for Delivery Run Slice 1 (`dispatch_to_driver` custody correction); superseded by § Lifecycle Flows → `dispatch_to_driver`, § API Surface, and § Delivery Run Subsystem | yes |
+| [shipments-service-ownership-split-plan.md](../archived/shipment-lifecycle/shipments-service-ownership-split-plan.md) | service-ownership split plan (Slices 0–7B); superseded by § Service Ownership Model | yes |
 
 Adjacent foundation docs (`auth.md`, `capability-model.md`,
 `contacts.md`, `conventions.md`, `identity.md`, `partners.md`,
@@ -3243,13 +3456,13 @@ out of canonical scope.
 - 2026-05-06 — Added event projection matrix and confirmation-state
   derivation. Documents `projectShipment`'s advancing-state filter,
   the per-event projection contract (including the
-  `PRESERVE_ON_TRANSFERRED` set and the two pickup-location
+  `PRESERVE_ON_TRANSFERRED` set and the two collection-location
   auto-transition branches), the `applyAccountResponsibility` rule,
   the server-side `deriveConfirmationState` matrix, and the
   validation boundary that protects derivation from client tampering.
 - 2026-05-06 — Added routing modes and lifecycle flow families.
   Documents the route-mode matrix (own-network `to_address` and
-  `pickup_location`, account-backed single-hop and multi-hop,
+  `collection_location`, account-backed single-hop and multi-hop,
   regular/off-platform partner, linked-partner traceability) and the
   per-flow action / event / projection sequences for create, the
   own-network terminal flows, account-backed handoffs, the
@@ -3257,7 +3470,7 @@ out of canonical scope.
   escape hatches, the regular partner handoff and outcome report,
   and the supporting `dispatch_to_driver`, `transfer_to_location`,
   `confirm_delivery`, and `confirm_collection` actions. Also
-  populates the Pickup-Location Subsystem with the two projection
+  populates the Collection-Location Subsystem with the two projection
   routes to `'ready_for_pickup'` and the display-label rule.
 - 2026-05-06 — Added the API surface and the next-action cascade.
   Documents the raw event-command boundary
@@ -3284,7 +3497,7 @@ out of canonical scope.
   with their preconditions and predicates, the fallback shapes
   that resolve to `shipment_view` (admin/operations actors,
   partner-held shipments, pending downstream account hops, the
-  pickup-location collection state, and any out-of-scope status),
+  collection-location collection state, and any out-of-scope status),
   and the mobile validation boundary including the action-object
   exact-key allowlist and the explicit unsupported-`screen` state.
 - 2026-05-06 — Closed out the canonical document. Populates
@@ -3294,7 +3507,7 @@ out of canonical scope.
   customer-account-lifecycle out-of-scope rule, and other
   reserved fields), compatibility boundaries (event log,
   projection, action surface, `next_action`, portal, scanner,
-  routing, and pickup-location boundaries plus explicit
+  routing, and collection-location boundaries plus explicit
   non-promises), and historical notes (canonical entry-point
   rule, reading rules for older docs, and a per-doc disposition
   table covering 24 lifecycle-related historical documents).
@@ -3327,7 +3540,7 @@ out of canonical scope.
   Flows subsection; added § Reserved / Deferred → Open Lifecycle
   Decisions for portal alignment, Start Delivery Run result summary
   UX, workspace task copy ownership, three-path cascade ranking,
-  customer pickup-location, and driver `confirm_collection`. Updated
+  customer collection-location, and driver `confirm_collection`. Updated
   the action-endpoint matrix, the next-action cascade ordering and
   table, the scanner contract supported-actions table, and the
   scanner mobile-validation boundary. Removed the Slice 1 / Slice 3
@@ -3346,3 +3559,26 @@ out of canonical scope.
   doc now owns those specs; Translation Ownership Laws remain
   because they apply across multiple feature areas (label
   generation, partner labels, etc.).
+- 2026-05-14 — Folded the completed shipments-service ownership split
+  (Slices 1–7B) into this canonical document. Added a new
+  § Service Ownership Model section between § Vocabulary and § Data
+  Shape that documents the final file layout, per-folder ownership
+  bullets, dependency-direction rules, the `recordShipmentEvent`
+  spy-seam invariant, and the "What Not To Build" list. Refreshed
+  every file anchor across the doc to the post-split paths: the
+  event-store/projection files moved into `events/` (Slice 7A);
+  the route-chain custody and route-plan rules files were renamed
+  to `route_chain/shipments.route_chain.custody.js` and
+  `route_plan/shipments.route_plan.rules.js` (Slice 7B); the
+  canonical-constants file was relocated to
+  `lifecycle/shipments.lifecycle.constants.js` (Slice 4.5). Stale
+  `shipments.service.js` anchors that named moved code now point at
+  their actual home modules under `lifecycle/`,
+  `shipments.service.create.js`, etc.; the public facade
+  (`shipments.service.js`) is referenced explicitly only where the
+  re-export indirection matters for the spy seam. The temporary
+  service-ownership split plan
+  (`shipments-service-ownership-split-plan.md`) was archived under
+  `docs/archived/shipment-lifecycle/` and added to the disposition
+  table as superseded by § Service Ownership Model. No runtime code
+  or tests were edited.
