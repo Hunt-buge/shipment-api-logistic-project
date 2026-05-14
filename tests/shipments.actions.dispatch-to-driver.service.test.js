@@ -49,6 +49,9 @@ const shipmentsRepository = require('../src/modules/shipments/shipments.reposito
 const shipmentEventsRepository = require('../src/modules/shipments/shipment_events.repository');
 const userRolesRepository = require('../src/modules/user_roles/user_roles.repository');
 const deliveryRunsRepository = require('../src/modules/delivery_runs/delivery_runs.repository');
+
+const { mapReadableMessage } = require('../src/utils/responseMessages');
+const messageKeys = require('../src/config/messageKeys.shared.json');
 // Suppress unused-import warning for the events repo mock; some tests
 // don't reference it directly, but the auto-mock pulls it in for hooks.
 void shipmentEventsRepository;
@@ -162,7 +165,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             activeMembership: { role: 'admin' },
         });
         expect(action?.key).toBe('dispatch_to_driver');
-        expect(action?.label).toBe('Dispatch to Driver');
+        expect(action?.label).toBe(mapReadableMessage(messageKeys.shipmentAction.dispatchToDriver));
         expect(action?.endpoint).toBe(
             `/shipments/${SHIPMENT_ID}/actions/dispatch-to-driver`,
         );

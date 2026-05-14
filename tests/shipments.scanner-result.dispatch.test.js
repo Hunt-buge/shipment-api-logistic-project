@@ -60,6 +60,9 @@ jest.mock('../src/modules/delivery_runs/delivery_runs.repository', () => ({
 const shipmentsRoutes = require('../src/modules/shipments/shipments.routes');
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 
+const { mapReadableMessage } = require('../src/utils/responseMessages');
+const messageKeys = require('../src/config/messageKeys.shared.json');
+
 function buildApp() {
     const app = express();
     app.use(express.json());

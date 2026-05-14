@@ -34,6 +34,9 @@ const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
 const deliveryRunsRepository = require('../src/modules/delivery_runs/delivery_runs.repository');
 
+const { mapReadableMessage } = require('../src/utils/responseMessages');
+const messageKeys = require('../src/config/messageKeys.shared.json');
+
 // Default the run gate to "active run exists, not expired" so the
 // existing Slice-1 driver tests do not have to be rewritten — the
 // dedicated Slice-2 active-run-gate suite at the bottom of this file
@@ -168,7 +171,7 @@ describe('resolveShipmentNextAction — confirm_delivery cascade', () => {
             ...operationsContext(ACCOUNT_A),
         });
         expect(action?.key).toBe('report_delivered');
-        expect(action?.label).toBe('Report Delivered');
+        expect(action?.label).toBe(mapReadableMessage(messageKeys.shipmentAction.reportDelivered));
     });
 
     it('current driver (current_holder.user_id === auth user) sees Confirm Delivery', () => {

@@ -33,6 +33,9 @@ const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
 const locationsRepository = require('../src/modules/locations/locations.repository');
 
+const { mapReadableMessage } = require('../src/utils/responseMessages');
+const messageKeys = require('../src/config/messageKeys.shared.json');
+
 const SHIPMENT_ID = '507f1f77bcf86cd799439030';
 const ACCOUNT_A = '507f1f77bcf86cd799439500';
 const ACCOUNT_OTHER = '507f1f77bcf86cd799439999';
@@ -119,7 +122,7 @@ describe('resolveShipmentNextAction — confirm_collection cascade', () => {
         });
         expect(action).toEqual({
             key: 'confirm_collection',
-            label: 'Confirm Collection',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmCollection),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-collection`,
             method: 'POST',
             requires: [],

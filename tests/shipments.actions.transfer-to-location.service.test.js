@@ -33,6 +33,9 @@ const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
 const locationsRepository = require('../src/modules/locations/locations.repository');
 
+const { mapReadableMessage } = require('../src/utils/responseMessages');
+const messageKeys = require('../src/config/messageKeys.shared.json');
+
 const SHIPMENT_ID = '507f1f77bcf86cd799439030';
 const ACCOUNT_A = '507f1f77bcf86cd799439500';
 const ACCOUNT_B = '507f1f77bcf86cd799439501';
@@ -124,7 +127,7 @@ describe('resolveShipmentNextAction — transfer_to_location cascade', () => {
         });
         expect(action).toEqual({
             key: 'transfer_to_location',
-            label: 'Transfer to Location',
+            label: mapReadableMessage(messageKeys.shipmentAction.transferToLocation),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-location`,
             method: 'POST',
             requires: [],
@@ -149,7 +152,7 @@ describe('resolveShipmentNextAction — transfer_to_location cascade', () => {
         });
         expect(action).toEqual({
             key: 'transfer_to_location',
-            label: 'Drop at Location',
+            label: mapReadableMessage(messageKeys.shipmentAction.dropAtLocation),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-location`,
             method: 'POST',
             requires: [],

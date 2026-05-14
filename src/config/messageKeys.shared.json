@@ -391,6 +391,28 @@
     "shipmentAction": {
         "driverPickupForDelivery": "shipment.action.driver_pickup_for_delivery",
         "driverPickupForDropoff": "shipment.action.driver_pickup_for_dropoff",
-        "confirmDelivery": "shipment.action.confirm_delivery"
+        "confirmDelivery": "shipment.action.confirm_delivery",
+        "confirmPickup": "shipment.action.confirm_pickup",
+        "recordPickup": "shipment.action.record_pickup",
+        "pickedUpBy": "shipment.action.input.picked_up_by",
+        "confirmReceipt": "shipment.action.confirm_receipt",
+        "reportDelivered": "shipment.action.report_delivered",
+        "reportCollected": "shipment.action.report_collected",
+        "reportHandover": "shipment.action.report_handover",
+        "confirmHandover": "shipment.action.confirm_handover",
+        "dispatchToDriver": "shipment.action.dispatch_to_driver",
+        "dispatchTo": "shipment.action.input.dispatch_to",
+        "transferToLocation": "shipment.action.transfer_to_location",
+        "dropAtLocation": "shipment.action.drop_at_location",
+        "confirmCollection": "shipment.action.confirm_collection",
+        "takeOverDelivery": "shipment.action.take_over_delivery",
+        "acceptLastMileHandoff": "shipment.action.accept_last_mile_handoff"
+    },
+    "shipmentWorkspace": {
+        "taskDeliver": "shipment.workspace.task.deliver",
+        "taskDropOff": "shipment.workspace.task.drop_off",
+        "disabledRunRequiredToConfirm": "shipment.workspace.disabled.run_required_to_confirm",
+        "disabledRunRequiredToDropOff": "shipment.workspace.disabled.run_required_to_drop_off",
+        "disabledDeliveryNotStarted": "shipment.workspace.disabled.delivery_not_started"
     }
 }

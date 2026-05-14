@@ -27,6 +27,9 @@ jest.mock('../src/modules/user_roles/user_roles.repository', () => ({
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
 
+const { mapReadableMessage } = require('../src/utils/responseMessages');
+const messageKeys = require('../src/config/messageKeys.shared.json');
+
 const SHIPMENT_ID = '507f1f77bcf86cd799439030';
 const ACCOUNT_A = '507f1f77bcf86cd799439500';
 const ACCOUNT_HOP_B = '507f1f77bcf86cd799439801';
@@ -111,7 +114,7 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
         });
         expect(action).toEqual({
             key: 'transfer_to_partner',
-            label: 'Report Handover',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportHandover),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-partner`,
             method: 'POST',
             requires: [],
@@ -137,7 +140,7 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
         });
         expect(action).toEqual({
             key: 'transfer_to_partner',
-            label: 'Report Handover',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportHandover),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-partner`,
             method: 'POST',
             requires: [],
@@ -152,7 +155,7 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
             ...operationsContext(ACCOUNT_A),
         });
         expect(action?.key).toBe('transfer_to_partner');
-        expect(action?.label).toBe('Report Handover');
+        expect(action?.label).toBe(mapReadableMessage(messageKeys.shipmentAction.reportHandover));
     });
 
     it('current driver sees transfer_to_partner with label "Confirm Handover"', () => {
@@ -162,7 +165,7 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
         });
         expect(action).toEqual({
             key: 'transfer_to_partner',
-            label: 'Confirm Handover',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmHandover),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-partner`,
             method: 'POST',
             requires: [],
@@ -628,7 +631,7 @@ describe('resolveShipmentNextAction — post-partner-handoff outcome cascade', (
         });
         expect(action).toEqual({
             key: 'report_delivered',
-            label: 'Report Delivered',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportDelivered),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
             requires: [],
@@ -643,7 +646,7 @@ describe('resolveShipmentNextAction — post-partner-handoff outcome cascade', (
             ...operationsContext(ACCOUNT_A),
         });
         expect(action?.key).toBe('report_delivered');
-        expect(action?.label).toBe('Report Delivered');
+        expect(action?.label).toBe(mapReadableMessage(messageKeys.shipmentAction.reportDelivered));
     });
 
     it('admin sees label "Report Collected" for collection_location partner-held shipments', () => {
@@ -652,7 +655,7 @@ describe('resolveShipmentNextAction — post-partner-handoff outcome cascade', (
             ...adminContext(ACCOUNT_A),
         });
         expect(action?.key).toBe('report_delivered');
-        expect(action?.label).toBe('Report Collected');
+        expect(action?.label).toBe(mapReadableMessage(messageKeys.shipmentAction.reportCollected));
     });
 
     it('driver context returns null after partner handoff (no driver outcome action)', () => {

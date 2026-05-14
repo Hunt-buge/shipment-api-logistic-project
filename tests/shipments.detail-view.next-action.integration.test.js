@@ -196,7 +196,7 @@ describe('GET /shipments/:id/view — real resolver next_action integration', ()
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual({
             key: 'report_handover',
-            label: 'Report Handover',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportHandover),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-handover`,
             method: 'POST',
             requires: [],
@@ -265,7 +265,7 @@ describe('GET /shipments/:id/view — post-pickup logistics A with B pending hop
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual({
             key: 'transfer_to_account',
-            label: 'Report Handover',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportHandover),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-account`,
             method: 'POST',
             requires: [],
@@ -338,7 +338,7 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual({
             key: 'transfer_to_partner',
-            label: 'Report Handover',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportHandover),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-partner`,
             method: 'POST',
             requires: [],
@@ -378,13 +378,44 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual({
             key: 'transfer_to_partner',
-            label: 'Confirm Handover',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmHandover),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-partner`,
             method: 'POST',
             requires: [],
             enabled: true,
             disabled_reason: null,
         });
+    });
+
+    it('current driver transfer_to_partner label resolves through the shared message-key dictionary for Arabic (Translation Ownership Law 2)', async () => {
+        mockAccountContext = {
+            account: { _id: ACCOUNT_A, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'driver' },
+            userRoles: [{
+                user_id: '507f1f77bcf86cd799439011',
+                account_id: ACCOUNT_A,
+                role: 'driver',
+                is_active: true,
+                is_deleted: false,
+            }],
+        };
+        shipmentsRepository.findById.mockResolvedValue({
+            ...buildPartnerHandoffShipment(),
+            current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439011' },
+        });
+
+        const response = await request(app)
+            .get(`/shipments/${SHIPMENT_ID}/view`)
+            .set('Accept-Language', 'ar');
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action?.key).toBe('transfer_to_partner');
+        expect(response.body.data.next_action?.label).toBe(
+            mapReadableMessage(messageKeys.shipmentAction.confirmHandover, 'ar'),
+        );
+        expect(response.body.data.next_action?.label).not.toBe(
+            mapReadableMessage(messageKeys.shipmentAction.confirmHandover),
+        );
     });
 
     // Slice 6B review fix — current-holder driver WITHOUT an active
@@ -443,7 +474,7 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual({
             key: 'report_delivered',
-            label: 'Report Delivered',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportDelivered),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
             requires: [],
@@ -470,7 +501,7 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual({
             key: 'report_delivered',
-            label: 'Report Collected',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportCollected),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
             requires: [],
@@ -589,7 +620,7 @@ describe('GET /shipments/:id/view — Slice 6B downstream account-hop driver han
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual({
             key: 'transfer_to_account',
-            label: 'Confirm Handover',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmHandover),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-account`,
             method: 'POST',
             requires: [],
@@ -807,7 +838,7 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual({
             key: 'report_delivered',
-            label: 'Report Delivered',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportDelivered),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
             requires: [],
@@ -1002,7 +1033,7 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual({
             key: 'report_delivered',
-            label: 'Report Delivered',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportDelivered),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
             requires: [],
@@ -1108,7 +1139,7 @@ describe('GET /shipments/:id/view — collection_location ready_for_pickup (Read
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual({
             key: 'confirm_collection',
-            label: 'Confirm Collection',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmCollection),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-collection`,
             method: 'POST',
             requires: [],
@@ -1200,7 +1231,7 @@ describe('GET /shipments/:id/view — collection_location B sees Confirm Receipt
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual(expect.objectContaining({
             key: 'receive_from_account',
-            label: 'Confirm Receipt',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmReceipt),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/receive-from-account`,
             method: 'POST',
             requires: [],
@@ -1423,7 +1454,7 @@ describe('GET /shipments/:id/view — confirm_delivery (own-network to_address)'
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual({
             key: 'report_delivered',
-            label: 'Report Delivered',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportDelivered),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
             requires: [],
@@ -1441,7 +1472,7 @@ describe('GET /shipments/:id/view — confirm_delivery (own-network to_address)'
 
         expect(response.status).toBe(200);
         expect(response.body.data.next_action?.key).toBe('report_delivered');
-        expect(response.body.data.next_action?.label).toBe('Report Delivered');
+        expect(response.body.data.next_action?.label).toBe(mapReadableMessage(messageKeys.shipmentAction.reportDelivered));
     });
 
     it('current driver (current_holder.user_id === auth user) sees Confirm Delivery', async () => {
@@ -1724,7 +1755,7 @@ describe('GET /shipments/:id/view — confirm_collection (own-network collection
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual({
             key: 'confirm_collection',
-            label: 'Confirm Collection',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmCollection),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-collection`,
             method: 'POST',
             requires: [],
@@ -1742,6 +1773,24 @@ describe('GET /shipments/:id/view — confirm_collection (own-network collection
 
         expect(response.status).toBe(200);
         expect(response.body.data.next_action?.key).toBe('confirm_collection');
+    });
+
+    it('A admin Confirm Collection label resolves through the shared message-key dictionary for Arabic (Translation Ownership Law 2)', async () => {
+        setAccountAAdminContext();
+        shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkReadyForPickupShipment());
+
+        const response = await request(app)
+            .get(`/shipments/${SHIPMENT_ID}/view`)
+            .set('Accept-Language', 'ar');
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action?.key).toBe('confirm_collection');
+        expect(response.body.data.next_action?.label).toBe(
+            mapReadableMessage(messageKeys.shipmentAction.confirmCollection, 'ar'),
+        );
+        expect(response.body.data.next_action?.label).not.toBe(
+            mapReadableMessage(messageKeys.shipmentAction.confirmCollection),
+        );
     });
 
     it('driver receives null next_action (driver collection confirmation is deferred in Slice 2)', async () => {
@@ -1827,7 +1876,7 @@ describe('GET /shipments/:id/view — confirm_collection (own-network collection
             expect(response.status).toBe(200);
             expect(response.body.data.next_action).toEqual({
                 key: 'confirm_collection',
-                label: 'Confirm Collection',
+                label: mapReadableMessage(messageKeys.shipmentAction.confirmCollection),
                 endpoint: `/shipments/${SHIPMENT_ID}/actions/confirm-collection`,
                 method: 'POST',
                 requires: [],
@@ -1970,7 +2019,7 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual({
             key: 'transfer_to_location',
-            label: 'Transfer to Location',
+            label: mapReadableMessage(messageKeys.shipmentAction.transferToLocation),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-location`,
             method: 'POST',
             requires: [],
@@ -1999,7 +2048,7 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
         expect(response.status).toBe(200);
         expect(response.body.data.next_action).toEqual({
             key: 'transfer_to_location',
-            label: 'Drop at Location',
+            label: mapReadableMessage(messageKeys.shipmentAction.dropAtLocation),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-location`,
             method: 'POST',
             requires: [],

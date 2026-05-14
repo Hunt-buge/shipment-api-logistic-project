@@ -35,6 +35,9 @@ const shipmentsRepository = require('../src/modules/shipments/shipments.reposito
 const userRolesRepository = require('../src/modules/user_roles/user_roles.repository');
 const deliveryRunsRepository = require('../src/modules/delivery_runs/delivery_runs.repository');
 
+const { mapReadableMessage } = require('../src/utils/responseMessages');
+const messageKeys = require('../src/config/messageKeys.shared.json');
+
 const ACTIVE_ACCOUNT = '507f1f77bcf86cd799439500';
 const OTHER_ACCOUNT = '507f1f77bcf86cd799439999';
 const THIRD_ACCOUNT = '507f1f77bcf86cd799439998';
@@ -79,11 +82,11 @@ describe('resolveShipmentNextAction — Phase 1 (pickup-only)', () => {
 
         expect(result).toEqual({
             key: 'pickup',
-            label: 'Record Pickup',
+            label: mapReadableMessage(messageKeys.shipmentAction.recordPickup),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/pickup`,
             method: 'POST',
             requires: [
-                { key: 'driver_user_id', type: 'driver_select', label: 'Picked up by', required: true },
+                { key: 'driver_user_id', type: 'driver_select', label: mapReadableMessage(messageKeys.shipmentAction.pickedUpBy), required: true },
             ],
             enabled: true,
             disabled_reason: null,
@@ -99,7 +102,7 @@ describe('resolveShipmentNextAction — Phase 1 (pickup-only)', () => {
             activeMembership: { role: 'operations' },
         });
         expect(result?.key).toBe('pickup');
-        expect(result?.label).toBe('Record Pickup');
+        expect(result?.label).toBe(mapReadableMessage(messageKeys.shipmentAction.recordPickup));
         expect(result?.requires).toHaveLength(1);
     });
 
@@ -114,7 +117,7 @@ describe('resolveShipmentNextAction — Phase 1 (pickup-only)', () => {
 
         expect(result).toEqual({
             key: 'pickup',
-            label: 'Confirm Pickup',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmPickup),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/pickup`,
             method: 'POST',
             requires: [],
@@ -157,7 +160,7 @@ describe('resolveShipmentNextAction — Phase 1 (pickup-only)', () => {
 
         expect(result).toEqual(expect.objectContaining({
             key: 'pickup',
-            label: 'Confirm Pickup',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmPickup),
             requires: [],
         }));
     });

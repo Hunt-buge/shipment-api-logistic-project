@@ -2561,6 +2561,7 @@ function resolveScannerPickupAction(result, context) {
     const account = context.account;
     const user = context.user;
     const userRoles = context.userRoles;
+    const locale = context.locale;
 
     if (shipment.current_status !== 'created') return null;
     if (!hasAccountStanding(shipment, account._id)) return null;
@@ -2582,7 +2583,7 @@ function resolveScannerPickupAction(result, context) {
 
     return {
         key: 'pickup',
-        label: 'Confirm Pickup',
+        label: mapReadableMessage(messageKeys.shipmentAction.confirmPickup, locale),
         screen: 'confirm',
         endpoint: `/shipments/${shipmentId}/actions/pickup`,
         method: 'POST',
@@ -2703,6 +2704,7 @@ function resolveScannerTransferToLocationAction(result, context) {
     const user = context.user;
     const userRoles = context.userRoles;
     const activeMembership = context.activeMembership;
+    const locale = context.locale;
 
     if (activeMembership?.role !== 'driver') return null;
     if (!hasAccountStanding(shipment, account._id)) return null;
@@ -2719,7 +2721,7 @@ function resolveScannerTransferToLocationAction(result, context) {
 
     return {
         key: 'transfer_to_location',
-        label: 'Drop at Location',
+        label: mapReadableMessage(messageKeys.shipmentAction.dropAtLocation, locale),
         screen: 'confirm',
         method: 'POST',
         endpoint: `/shipments/${shipmentId}/actions/transfer-to-location`,
@@ -2741,6 +2743,7 @@ function resolveScannerTransferToPartnerAction(result, context) {
     const user = context.user;
     const userRoles = context.userRoles;
     const activeMembership = context.activeMembership;
+    const locale = context.locale;
 
     if (activeMembership?.role !== 'driver') return null;
     if (!hasAccountStanding(shipment, account._id)) return null;
@@ -2756,11 +2759,11 @@ function resolveScannerTransferToPartnerAction(result, context) {
     if (!shipmentId) return null;
 
     // Same key/label/endpoint/method the detail driver branch emits.
-    // No new copy variant is introduced — `Confirm Handover` already
-    // exists on the detail surface.
+    // `Confirm Handover` already exists on the detail surface and
+    // resolves through the shared dictionary.
     return {
         key: 'transfer_to_partner',
-        label: 'Confirm Handover',
+        label: mapReadableMessage(messageKeys.shipmentAction.confirmHandover, locale),
         screen: 'confirm',
         method: 'POST',
         endpoint: `/shipments/${shipmentId}/actions/transfer-to-partner`,
@@ -2781,6 +2784,7 @@ function resolveScannerTransferToAccountAction(result, context) {
     const user = context.user;
     const userRoles = context.userRoles;
     const activeMembership = context.activeMembership;
+    const locale = context.locale;
 
     if (activeMembership?.role !== 'driver') return null;
     if (!hasAccountStanding(shipment, account._id)) return null;
@@ -2797,7 +2801,7 @@ function resolveScannerTransferToAccountAction(result, context) {
 
     return {
         key: 'transfer_to_account',
-        label: 'Confirm Handover',
+        label: mapReadableMessage(messageKeys.shipmentAction.confirmHandover, locale),
         screen: 'confirm',
         method: 'POST',
         endpoint: `/shipments/${shipmentId}/actions/transfer-to-account`,
@@ -3029,16 +3033,17 @@ function _resolveShipmentNextAction({
         userRoles,
         role,
         shipmentId,
+        locale,
     });
     if (pickup) return pickup;
 
-    const receive = resolveReceiveFromAccountNextAction({ shipment, account, role, shipmentId });
+    const receive = resolveReceiveFromAccountNextAction({ shipment, account, role, shipmentId, locale });
     if (receive) return receive;
 
-    const handover = resolveReportHandoverNextAction({ shipment, account, role, shipmentId });
+    const handover = resolveReportHandoverNextAction({ shipment, account, role, shipmentId, locale });
     if (handover) return handover;
 
-    const report = resolveReportDeliveredNextAction({ shipment, account, role, shipmentId });
+    const report = resolveReportDeliveredNextAction({ shipment, account, role, shipmentId, locale });
     if (report) return report;
 
     const transfer = resolveTransferToAccountNextAction({
@@ -3048,6 +3053,7 @@ function _resolveShipmentNextAction({
         userRoles,
         role,
         shipmentId,
+        locale,
     });
     if (transfer) return transfer;
 
@@ -3058,6 +3064,7 @@ function _resolveShipmentNextAction({
         userRoles,
         role,
         shipmentId,
+        locale,
     });
     if (partnerHandoff) return partnerHandoff;
 
@@ -3068,6 +3075,7 @@ function _resolveShipmentNextAction({
         userRoles,
         role,
         shipmentId,
+        locale,
     });
     if (transferToLocation) return transferToLocation;
 
@@ -3103,13 +3111,14 @@ function _resolveShipmentNextAction({
         account,
         role,
         shipmentId,
+        locale,
     });
     if (confirmCollection) return confirmCollection;
 
     return null;
 }
 
-function resolvePickupNextAction({ shipment, account, user, userRoles, role, shipmentId }) {
+function resolvePickupNextAction({ shipment, account, user, userRoles, role, shipmentId, locale }) {
     if (shipment.current_status !== 'created') return null;
 
     let controllingAccountId;
@@ -3125,14 +3134,14 @@ function resolvePickupNextAction({ shipment, account, user, userRoles, role, shi
     if (role === 'admin' || role === 'operations') {
         return {
             key: 'pickup',
-            label: 'Record Pickup',
+            label: mapReadableMessage(messageKeys.shipmentAction.recordPickup, locale),
             endpoint,
             method: 'POST',
             requires: [
                 {
                     key: 'driver_user_id',
                     type: 'driver_select',
-                    label: 'Picked up by',
+                    label: mapReadableMessage(messageKeys.shipmentAction.pickedUpBy, locale),
                     required: true,
                 },
             ],
@@ -3146,7 +3155,7 @@ function resolvePickupNextAction({ shipment, account, user, userRoles, role, shi
         }
         return {
             key: 'pickup',
-            label: 'Confirm Pickup',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmPickup, locale),
             endpoint,
             method: 'POST',
             requires: [],
@@ -3239,7 +3248,7 @@ function isFirstPendingRouteHop(shipment, accountId) {
     return expected === String(accountId);
 }
 
-function resolveReceiveFromAccountNextAction({ shipment, account, role, shipmentId }) {
+function resolveReceiveFromAccountNextAction({ shipment, account, role, shipmentId, locale }) {
     // V1: admin/operations only. Driver receive flow is deferred per the
     // actions-button plan ("Driver physical actions are different ...
     // remains backend-authorized per action").
@@ -3248,7 +3257,7 @@ function resolveReceiveFromAccountNextAction({ shipment, account, role, shipment
 
     return {
         key: 'receive_from_account',
-        label: 'Confirm Receipt',
+        label: mapReadableMessage(messageKeys.shipmentAction.confirmReceipt, locale),
         endpoint: `/shipments/${shipmentId}/actions/receive-from-account`,
         method: 'POST',
         requires: [],
@@ -3419,7 +3428,7 @@ function isCurrentControllerReportDeliveredEligible(shipment, accountId) {
     return true;
 }
 
-function resolveReportDeliveredNextAction({ shipment, account, role, shipmentId }) {
+function resolveReportDeliveredNextAction({ shipment, account, role, shipmentId, locale }) {
     // V1: admin/operations only. Driver report flow is deferred.
     if (role !== 'admin' && role !== 'operations') return null;
 
@@ -3433,15 +3442,14 @@ function resolveReportDeliveredNextAction({ shipment, account, role, shipmentId 
     //     reports the off-platform partner outcome. Label is
     //     `Report Collected` for `collection_location`, `Report Delivered`
     //     for `to_address`. Same key, same endpoint.
-    //   - Slice 3 path: current-controller delivery close-out for
-    //     to_address shipments in `in_transit` or `out_for_delivery`.
-    //     Label `Report Delivered`. Disjoint from Path A on
-    //     `isCurrentControllingAccount`; disjoint from Path B on
-    //     `current_holder.holder_type !== 'partner'`.
+    //   - Current-controller delivery close-out for to_address shipments
+    //     in `in_transit` or `out_for_delivery`. Label `Report Delivered`.
+    //     Disjoint from Path A on `isCurrentControllingAccount`;
+    //     disjoint from Path B on `current_holder.holder_type !== 'partner'`.
     if (isReportDeliveredEligible(shipment, account._id)) {
         return {
             key: 'report_delivered',
-            label: 'Report Delivered',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportDelivered, locale),
             endpoint: `/shipments/${shipmentId}/actions/report-delivered`,
             method: 'POST',
             requires: [],
@@ -3449,12 +3457,12 @@ function resolveReportDeliveredNextAction({ shipment, account, role, shipmentId 
     }
 
     if (isRegularPartnerOutcomeReportEligible(shipment, account._id)) {
-        const label = shipment.delivery_type === 'collection_location'
-            ? 'Report Collected'
-            : 'Report Delivered';
+        const labelKey = shipment.delivery_type === 'collection_location'
+            ? messageKeys.shipmentAction.reportCollected
+            : messageKeys.shipmentAction.reportDelivered;
         return {
             key: 'report_delivered',
-            label,
+            label: mapReadableMessage(labelKey, locale),
             endpoint: `/shipments/${shipmentId}/actions/report-delivered`,
             method: 'POST',
             requires: [],
@@ -3464,7 +3472,7 @@ function resolveReportDeliveredNextAction({ shipment, account, role, shipmentId 
     if (isCurrentControllerReportDeliveredEligible(shipment, account._id)) {
         return {
             key: 'report_delivered',
-            label: 'Report Delivered',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportDelivered, locale),
             endpoint: `/shipments/${shipmentId}/actions/report-delivered`,
             method: 'POST',
             requires: [],
@@ -3505,14 +3513,14 @@ function isReportHandoverEligible(shipment, accountId) {
     return true;
 }
 
-function resolveReportHandoverNextAction({ shipment, account, role, shipmentId }) {
+function resolveReportHandoverNextAction({ shipment, account, role, shipmentId, locale }) {
     // V1: admin/operations only. Driver report flow is deferred.
     if (role !== 'admin' && role !== 'operations') return null;
     if (!isReportHandoverEligible(shipment, account._id)) return null;
 
     return {
         key: 'report_handover',
-        label: 'Report Handover',
+        label: mapReadableMessage(messageKeys.shipmentAction.reportHandover, locale),
         endpoint: `/shipments/${shipmentId}/actions/report-handover`,
         method: 'POST',
         requires: [],
@@ -3551,7 +3559,7 @@ function isTransferToAccountEligible(shipment, accountId) {
     return true;
 }
 
-function resolveTransferToAccountNextAction({ shipment, account, user, userRoles, role, shipmentId }) {
+function resolveTransferToAccountNextAction({ shipment, account, user, userRoles, role, shipmentId, locale }) {
     if (!isTransferToAccountEligible(shipment, account._id)) return null;
 
     const endpoint = `/shipments/${shipmentId}/actions/transfer-to-account`;
@@ -3564,20 +3572,19 @@ function resolveTransferToAccountNextAction({ shipment, account, user, userRoles
             // operator action from the user's perspective regardless of whether
             // the next leg is a Shanoo account or an off-platform partner.
             // The backend action key/endpoint is unchanged.
-            label: 'Report Handover',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportHandover, locale),
             endpoint,
             method: 'POST',
             requires: [],
         };
     }
 
-    // Scan / Track Action Parity Slice 6B — driver outbound account
-    // handoff. Driver may see/perform only when they ARE the current
-    // holder (post-pickup state), the actor is an active driver in the
-    // active account, and the eligibility predicate already proven
-    // above for admin/ops also holds. Mirrors `transfer_to_partner`'s
-    // driver branch in shape and uses the existing `Confirm Handover`
-    // label — no new copy variant is introduced.
+    // Driver outbound account handoff. Driver may see/perform only when
+    // they ARE the current holder (post-pickup state), the actor is an
+    // active driver in the active account, and the eligibility
+    // predicate already proven above for admin/ops also holds.
+    // Mirrors `transfer_to_partner`'s driver branch in shape and uses
+    // the existing `Confirm Handover` label.
     if (role === 'driver') {
         if (!user || !user.user_id) return null;
         if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) return null;
@@ -3587,7 +3594,7 @@ function resolveTransferToAccountNextAction({ shipment, account, user, userRoles
         if (!holderUserId || holderUserId !== String(user.user_id)) return null;
         return {
             key: 'transfer_to_account',
-            label: 'Confirm Handover',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmHandover, locale),
             endpoint,
             method: 'POST',
             requires: [],
@@ -3619,7 +3626,7 @@ function isTransferToPartnerEligible(shipment, accountId) {
     return true;
 }
 
-function resolveTransferToPartnerNextAction({ shipment, account, user, userRoles, role, shipmentId }) {
+function resolveTransferToPartnerNextAction({ shipment, account, user, userRoles, role, shipmentId, locale }) {
     if (!isTransferToPartnerEligible(shipment, account._id)) return null;
 
     const endpoint = `/shipments/${shipmentId}/actions/transfer-to-partner`;
@@ -3627,7 +3634,7 @@ function resolveTransferToPartnerNextAction({ shipment, account, user, userRoles
     if (role === 'admin' || role === 'operations') {
         return {
             key: 'transfer_to_partner',
-            label: 'Report Handover',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportHandover, locale),
             endpoint,
             method: 'POST',
             requires: [],
@@ -3637,11 +3644,11 @@ function resolveTransferToPartnerNextAction({ shipment, account, user, userRoles
     if (role === 'driver') {
         // Driver may see/perform only when they ARE the current holder —
         // the post-pickup driver is the one who must hand the parcel off.
-        // Slice 6B review fix: also require an active driver role in the
-        // active account so the detail resolver matches the scanner
-        // resolver (`resolveScannerTransferToPartnerAction`) exactly.
-        // Without this gate, Scan and Track produce different outcomes
-        // for the same actor/shipment/state — Parity Law 1 violation.
+        // Also require an active driver role in the active account so
+        // the detail resolver matches the scanner resolver
+        // (`resolveScannerTransferToPartnerAction`) exactly. Without
+        // this gate, Scan and Track produce different outcomes for the
+        // same actor/shipment/state — Parity Law 1 violation.
         if (!user || !user.user_id) return null;
         if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) {
             return null;
@@ -3655,7 +3662,7 @@ function resolveTransferToPartnerNextAction({ shipment, account, user, userRoles
         }
         return {
             key: 'transfer_to_partner',
-            label: 'Confirm Handover',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmHandover, locale),
             endpoint,
             method: 'POST',
             requires: [],
@@ -3797,14 +3804,14 @@ function resolveDispatchToDriverNextAction({
         if (!isDispatchToDriverEligibleAdmin(shipment, account._id)) return null;
         return {
             key: 'dispatch_to_driver',
-            label: 'Dispatch to Driver',
+            label: mapReadableMessage(messageKeys.shipmentAction.dispatchToDriver, locale),
             endpoint,
             method: 'POST',
             requires: [
                 {
                     key: 'driver_user_id',
                     type: 'driver_select',
-                    label: 'Dispatch to',
+                    label: mapReadableMessage(messageKeys.shipmentAction.dispatchTo, locale),
                     required: true,
                 },
             ],
@@ -3887,7 +3894,7 @@ function isTransferToLocationEligible(shipment, accountId) {
     return true;
 }
 
-function resolveTransferToLocationNextAction({ shipment, account, user, userRoles, role, shipmentId }) {
+function resolveTransferToLocationNextAction({ shipment, account, user, userRoles, role, shipmentId, locale }) {
     if (!isTransferToLocationEligible(shipment, account._id)) return null;
 
     const endpoint = `/shipments/${shipmentId}/actions/transfer-to-location`;
@@ -3895,7 +3902,7 @@ function resolveTransferToLocationNextAction({ shipment, account, user, userRole
     if (role === 'admin' || role === 'operations') {
         return {
             key: 'transfer_to_location',
-            label: 'Transfer to Location',
+            label: mapReadableMessage(messageKeys.shipmentAction.transferToLocation, locale),
             endpoint,
             method: 'POST',
             requires: [],
@@ -3920,7 +3927,7 @@ function resolveTransferToLocationNextAction({ shipment, account, user, userRole
         }
         return {
             key: 'transfer_to_location',
-            label: 'Drop at Location',
+            label: mapReadableMessage(messageKeys.shipmentAction.dropAtLocation, locale),
             endpoint,
             method: 'POST',
             requires: [],
@@ -4091,16 +4098,17 @@ function isConfirmCollectionEligible(shipment, accountId) {
     return true;
 }
 
-// Slice 2 driver gate: drivers do not perform confirm_collection in
-// Slice 2. The collection branch is admin/ops only — see Slice 2
-// builder prompt §"Eligibility" and §"next_action resolver".
-function resolveConfirmCollectionNextAction({ shipment, account, role, shipmentId }) {
+// Confirm-collection close-out is admin/operations only — drivers do
+// not surface this action. The collection branch closes the recipient
+// custody snapshot for `delivery_type: 'collection_location'`
+// shipments; eligibility is owned by `isConfirmCollectionEligible`.
+function resolveConfirmCollectionNextAction({ shipment, account, role, shipmentId, locale }) {
     if (role !== 'admin' && role !== 'operations') return null;
     if (!isConfirmCollectionEligible(shipment, account._id)) return null;
 
     return {
         key: 'confirm_collection',
-        label: 'Confirm Collection',
+        label: mapReadableMessage(messageKeys.shipmentAction.confirmCollection, locale),
         endpoint: `/shipments/${shipmentId}/actions/confirm-collection`,
         method: 'POST',
         requires: [],
@@ -5184,6 +5192,7 @@ function resolveScannerTakeOverDeliveryAction(result, context) {
     const user = context.user;
     const userRoles = context.userRoles;
     const activeMembership = context.activeMembership;
+    const locale = context.locale;
 
     if (activeMembership?.role !== 'driver') return null;
     if (!hasAccountStanding(shipment, account._id)) return null;
@@ -5195,7 +5204,7 @@ function resolveScannerTakeOverDeliveryAction(result, context) {
 
     return {
         key: 'take_over_delivery',
-        label: 'Take Over Delivery',
+        label: mapReadableMessage(messageKeys.shipmentAction.takeOverDelivery, locale),
         screen: 'confirm',
         method: 'POST',
         endpoint: `/shipments/${shipmentId}/actions/take-over-delivery`,
@@ -5390,6 +5399,7 @@ function resolveScannerOriginLastMileHandoffAction(result, context) {
     const user = context.user;
     const userRoles = context.userRoles;
     const activeMembership = context.activeMembership;
+    const locale = context.locale;
 
     if (activeMembership?.role !== 'driver') return null;
     if (!account || !account._id || !user || !user.user_id) return null;
@@ -5405,7 +5415,7 @@ function resolveScannerOriginLastMileHandoffAction(result, context) {
 
     return {
         key: 'origin_last_mile_handoff',
-        label: 'Accept Last-Mile Handoff',
+        label: mapReadableMessage(messageKeys.shipmentAction.acceptLastMileHandoff, locale),
         screen: 'confirm',
         method: 'POST',
         endpoint: `/shipments/${shipmentId}/actions/origin-last-mile-handoff`,
@@ -6141,51 +6151,60 @@ function classifyDriverWorkspaceTask(shipment) {
     return { type: 'drop_off' };
 }
 
-function buildWorkspaceTaskDescriptor(shipment, hasActiveRun) {
+function buildWorkspaceTaskDescriptor(shipment, hasActiveRun, locale) {
     const classification = classifyDriverWorkspaceTask(shipment);
+    const deliverLabel = mapReadableMessage(messageKeys.shipmentWorkspace.taskDeliver, locale);
+    const dropOffLabel = mapReadableMessage(messageKeys.shipmentWorkspace.taskDropOff, locale);
     if (classification.type === 'deliver') {
         const status = String(shipment.current_status);
         if (!hasActiveRun) {
             return {
                 type: 'deliver',
-                label: 'Deliver',
+                label: deliverLabel,
                 enabled: false,
-                disabled_reason: 'You must start delivery run to confirm',
+                disabled_reason: mapReadableMessage(
+                    messageKeys.shipmentWorkspace.disabledRunRequiredToConfirm,
+                    locale,
+                ),
             };
         }
         if (status === 'out_for_delivery') {
             return {
                 type: 'deliver',
-                label: 'Deliver',
+                label: deliverLabel,
                 enabled: true,
                 disabled_reason: null,
             };
         }
         // Active run, but the shipment itself is still `in_transit`.
-        // The previous copy ("Start delivery run to begin delivery")
-        // implied no run existed, which contradicts the on_route bucket
-        // the shipment is sitting in. The shipment hasn't been moved to
-        // out_for_delivery yet (Start Run only fans out at run-create
-        // time), so the gate is per-shipment, not run-level.
+        // Start Run only fans out at run-create time, so a shipment
+        // picked up after the run was created stays `in_transit` until
+        // its own fanout fires.
         return {
             type: 'deliver',
-            label: 'Deliver',
+            label: deliverLabel,
             enabled: false,
-            disabled_reason: 'Delivery has not started for this shipment yet',
+            disabled_reason: mapReadableMessage(
+                messageKeys.shipmentWorkspace.disabledDeliveryNotStarted,
+                locale,
+            ),
         };
     }
     // Drop-off / handoff shape.
     if (!hasActiveRun) {
         return {
             type: 'drop_off',
-            label: 'Drop Off',
+            label: dropOffLabel,
             enabled: false,
-            disabled_reason: 'You must start delivery run to drop off',
+            disabled_reason: mapReadableMessage(
+                messageKeys.shipmentWorkspace.disabledRunRequiredToDropOff,
+                locale,
+            ),
         };
     }
     return {
         type: 'drop_off',
-        label: 'Drop Off',
+        label: dropOffLabel,
         enabled: true,
         disabled_reason: null,
     };
@@ -6270,7 +6289,7 @@ async function formatDriverWorkspaceShipment(shipment, hasActiveRun, refs, local
         from_city_id: normalizeCityIdField(shipment.from_city_id),
         to_city_id: normalizeCityIdField(shipment.to_city_id),
         last_event_at: shipment.last_event_at || null,
-        task: buildWorkspaceTaskDescriptor(shipment, hasActiveRun),
+        task: buildWorkspaceTaskDescriptor(shipment, hasActiveRun, locale),
         display: {
             customer: buildCustomerDisplay(shipment.sender),
             destination_city: buildDestinationCityDisplay(shipment.to_city_id, locale),

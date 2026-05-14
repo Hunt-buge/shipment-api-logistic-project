@@ -64,6 +64,9 @@ jest.mock('../src/modules/shipments/shipments.service', () => ({
 const shipmentsRoutes = require('../src/modules/shipments/shipments.routes');
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 
+const { mapReadableMessage } = require('../src/utils/responseMessages');
+const messageKeys = require('../src/config/messageKeys.shared.json');
+
 function buildApp() {
     const app = express();
     app.use(express.json());
@@ -105,7 +108,7 @@ describe('GET /shipments/driver-workspace', () => {
             id: '507f1f77bcf86cd799439111',
             tracking_id: 'TRK-1',
             current_status: 'out_for_delivery',
-            task: { type: 'deliver', label: 'Deliver', enabled: true, disabled_reason: null },
+            task: { type: 'deliver', label: mapReadableMessage(messageKeys.shipmentWorkspace.taskDeliver), enabled: true, disabled_reason: null },
             display: {
                 customer: { label: 'Acme Co', kind: 'business' },
                 destination_city: { id: '507f1f77bcf86cd799439801', name: 'Riyadh', name_ar: 'الرياض', label: 'Riyadh' },

@@ -593,29 +593,20 @@ async function getShipmentScannerResultByTrackingId(req, res) {
     }
 }
 
-// Localized scanner action labels. Pickup is the first re-enabled action
-// (drivers who scan an eligible shipment receive a pickup descriptor). New
-// keys are added per action as they are wired up.
-const SCANNER_ACTION_LABEL_KEYS = {};
-
-function buildScannerActionEnvelope(action, locale) {
-    const labels = SCANNER_ACTION_LABEL_KEYS[action.key] || {};
-    const localizedLabel = labels.labelKey ? mapReadableMessage(labels.labelKey, locale) : null;
-
+function buildScannerActionEnvelope(action, _locale) {
     // `requires` aligns the scanner envelope with the detail-view
-    // `next_action` descriptor shape. Per Scan / Track Action Parity
-    // Slice 1, both surfaces emit `{ key, label, endpoint, method,
-    // requires }`; the scanner envelope additionally carries `screen`
-    // as scanner-routing metadata (not action authority). Resolvers
-    // that do not advertise required inputs default to `[]`.
+    // `next_action` descriptor shape. Both surfaces emit `{ key,
+    // label, endpoint, method, requires }`; the scanner envelope
+    // additionally carries `screen` as scanner-routing metadata (not
+    // action authority). Resolvers that do not advertise required
+    // inputs default to `[]`.
     const requires = Array.isArray(action.requires) ? action.requires : [];
 
-    // Scan / Track Action Parity Slice 2 (corrected) — every scanner
-    // envelope carries `enabled` and `disabled_reason` so the wire
-    // shape matches the detail-view `next_action`. Per-action
-    // resolvers may opt in to a disabled variant (today: driver
-    // `confirm_delivery` when the only blocker is a missing or
-    // expired delivery run); for actionable cases the envelope
+    // Every scanner envelope carries `enabled` and `disabled_reason`
+    // so the wire shape matches the detail-view `next_action`.
+    // Per-action resolvers may opt in to a disabled variant (today:
+    // driver `confirm_delivery` when the only blocker is a missing
+    // or expired delivery run); for actionable cases the envelope
     // defaults to `enabled: true`, `disabled_reason: null`. Mobile
     // renders these fields verbatim and never re-derives availability.
     const enabled = action.enabled !== undefined ? action.enabled : true;
@@ -625,10 +616,11 @@ function buildScannerActionEnvelope(action, locale) {
 
     return {
         key: action.key,
-        // Prefer a localized label from the message-key map; fall back to
-        // the resolver-supplied plain label so v3 actions don't have to
-        // introduce a new wire key just to surface a label.
-        label: localizedLabel || action.label || '',
+        // Scanner action resolvers in shipments.service.js already
+        // localize backend-owned labels via `mapReadableMessage`
+        // (Translation Ownership Law 2). The envelope passes the
+        // localized label through verbatim.
+        label: action.label || '',
         screen: action.screen,
         method: action.method,
         endpoint: action.endpoint,

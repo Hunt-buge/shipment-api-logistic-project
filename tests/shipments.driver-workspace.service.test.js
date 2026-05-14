@@ -50,6 +50,9 @@ const locationsRepository = require('../src/modules/locations/locations.reposito
 const partnersService = require('../src/modules/partners/partners.service');
 const accountsRepository = require('../src/modules/accounts/accounts.repository');
 
+const { mapReadableMessage } = require('../src/utils/responseMessages');
+const messageKeys = require('../src/config/messageKeys.shared.json');
+
 const ACCOUNT_A = '507f1f77bcf86cd799439500';
 const ACCOUNT_B = '507f1f77bcf86cd799439501';
 const DRIVER_USER_ID = '507f1f77bcf86cd799439055';
@@ -304,7 +307,7 @@ describe('getDriverWorkspace — task descriptors', () => {
         const [shipment] = result.buckets.on_route;
         expect(shipment.task).toEqual({
             type: 'deliver',
-            label: 'Deliver',
+            label: mapReadableMessage(messageKeys.shipmentWorkspace.taskDeliver),
             enabled: true,
             disabled_reason: null,
         });
@@ -326,9 +329,9 @@ describe('getDriverWorkspace — task descriptors', () => {
         const [shipment] = result.buckets.on_route;
         expect(shipment.task).toEqual({
             type: 'deliver',
-            label: 'Deliver',
+            label: mapReadableMessage(messageKeys.shipmentWorkspace.taskDeliver),
             enabled: false,
-            disabled_reason: 'Delivery has not started for this shipment yet',
+            disabled_reason: mapReadableMessage(messageKeys.shipmentWorkspace.disabledDeliveryNotStarted),
         });
         // Must not reuse the "start delivery run" wording reserved for
         // the no-run state below.
@@ -361,9 +364,9 @@ describe('getDriverWorkspace — task descriptors', () => {
         const [shipment] = result.buckets.in_custody;
         expect(shipment.task).toEqual({
             type: 'deliver',
-            label: 'Deliver',
+            label: mapReadableMessage(messageKeys.shipmentWorkspace.taskDeliver),
             enabled: false,
-            disabled_reason: 'You must start delivery run to confirm',
+            disabled_reason: mapReadableMessage(messageKeys.shipmentWorkspace.disabledRunRequiredToConfirm),
         });
     });
 
@@ -381,10 +384,57 @@ describe('getDriverWorkspace — task descriptors', () => {
         const [shipment] = result.buckets.on_route;
         expect(shipment.task).toEqual({
             type: 'drop_off',
-            label: 'Drop Off',
+            label: mapReadableMessage(messageKeys.shipmentWorkspace.taskDropOff),
             enabled: true,
             disabled_reason: null,
         });
+    });
+
+    it('deliver task labels and disabled reasons resolve through the shared message-key dictionary for Arabic (Translation Ownership Law 2)', async () => {
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({ _id: '507f1f77bcf86cd799439111', current_status: 'out_for_delivery' }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace({
+            ...driverContext(ACCOUNT_A),
+            locale: 'ar',
+        });
+        const [shipment] = result.buckets.on_route;
+        expect(shipment.task.label).toBe(
+            mapReadableMessage(messageKeys.shipmentWorkspace.taskDeliver, 'ar'),
+        );
+        // Arabic dictionary value must NOT match the English default.
+        expect(shipment.task.label).not.toBe(
+            mapReadableMessage(messageKeys.shipmentWorkspace.taskDeliver),
+        );
+    });
+
+    it('drop_off task label and disabled reason resolve through the shared message-key dictionary for Arabic (Translation Ownership Law 2)', async () => {
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(null);
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({
+                _id: '507f1f77bcf86cd799439111',
+                delivery_type: 'collection_location',
+                current_status: 'in_transit',
+            }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace({
+            ...driverContext(ACCOUNT_A),
+            locale: 'ar',
+        });
+        const [shipment] = result.buckets.in_custody;
+        expect(shipment.task.type).toBe('drop_off');
+        expect(shipment.task.label).toBe(
+            mapReadableMessage(messageKeys.shipmentWorkspace.taskDropOff, 'ar'),
+        );
+        expect(shipment.task.disabled_reason).toBe(
+            mapReadableMessage(messageKeys.shipmentWorkspace.disabledRunRequiredToDropOff, 'ar'),
+        );
+        expect(shipment.task.disabled_reason).not.toBe(
+            mapReadableMessage(messageKeys.shipmentWorkspace.disabledRunRequiredToDropOff),
+        );
     });
 
     it('drop_off task — typed partner-hop shape is classified as drop_off', async () => {
@@ -489,9 +539,9 @@ describe('getDriverWorkspace — task descriptors', () => {
         const [shipment] = result.buckets.in_custody;
         expect(shipment.task).toEqual({
             type: 'drop_off',
-            label: 'Drop Off',
+            label: mapReadableMessage(messageKeys.shipmentWorkspace.taskDropOff),
             enabled: false,
-            disabled_reason: 'You must start delivery run to drop off',
+            disabled_reason: mapReadableMessage(messageKeys.shipmentWorkspace.disabledRunRequiredToDropOff),
         });
     });
 });
@@ -930,7 +980,7 @@ describe('getDriverWorkspace — completed bucket', () => {
         const [shipment] = result.buckets.on_route;
         expect(shipment.task).toEqual({
             type: 'deliver',
-            label: 'Deliver',
+            label: mapReadableMessage(messageKeys.shipmentWorkspace.taskDeliver),
             enabled: true,
             disabled_reason: null,
         });

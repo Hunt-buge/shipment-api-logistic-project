@@ -24,6 +24,9 @@ jest.mock('../src/modules/user_roles/user_roles.repository', () => ({
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
 
+const { mapReadableMessage } = require('../src/utils/responseMessages');
+const messageKeys = require('../src/config/messageKeys.shared.json');
+
 const SHIPMENT_ID = '507f1f77bcf86cd799439030';
 const ORIGIN_CUSTOMER = '507f1f77bcf86cd799439500';
 const HOP_A = '507f1f77bcf86cd799439801';
@@ -118,7 +121,7 @@ describe('resolveShipmentNextAction — V1 account custody cascade', () => {
         });
         expect(action).toEqual({
             key: 'transfer_to_account',
-            label: 'Report Handover',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportHandover),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-account`,
             method: 'POST',
             requires: [],
@@ -152,7 +155,7 @@ describe('resolveShipmentNextAction — V1 account custody cascade', () => {
         });
         expect(action).toEqual({
             key: 'transfer_to_account',
-            label: 'Report Handover',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportHandover),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-account`,
             method: 'POST',
             requires: [],
@@ -180,7 +183,7 @@ describe('resolveShipmentNextAction — V1 account custody cascade', () => {
         });
         expect(action).toEqual({
             key: 'receive_from_account',
-            label: 'Confirm Receipt',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmReceipt),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/receive-from-account`,
             method: 'POST',
             requires: [],
@@ -821,7 +824,7 @@ describe('isReceiveFromAccountEligible — explicit status allow-set', () => {
         });
         expect(action).toEqual(expect.objectContaining({
             key: 'receive_from_account',
-            label: 'Confirm Receipt',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmReceipt),
         }));
     });
 
@@ -909,7 +912,7 @@ describe('isReceiveFromAccountEligible — Path B (pending receiver acceptance)'
         });
         expect(action).toEqual(expect.objectContaining({
             key: 'receive_from_account',
-            label: 'Confirm Receipt',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmReceipt),
         }));
     });
 
@@ -1082,7 +1085,7 @@ describe('resolveShipmentNextAction — report_handover cascade', () => {
         });
         expect(action).toEqual({
             key: 'report_handover',
-            label: 'Report Handover',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportHandover),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-handover`,
             method: 'POST',
             requires: [],
@@ -1396,7 +1399,7 @@ describe('resolveShipmentNextAction — collection_location final-handover casca
         });
         expect(action).toEqual(expect.objectContaining({
             key: 'receive_from_account',
-            label: 'Confirm Receipt',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmReceipt),
         }));
     });
 
@@ -1504,7 +1507,7 @@ describe('collection_location B receives under status = ready_for_pickup', () =>
         });
         expect(action).toEqual(expect.objectContaining({
             key: 'receive_from_account',
-            label: 'Confirm Receipt',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmReceipt),
         }));
     });
 

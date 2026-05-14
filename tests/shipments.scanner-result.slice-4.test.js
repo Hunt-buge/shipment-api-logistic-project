@@ -276,7 +276,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — confirm_del
         expect(response.body.data.result_type).toBe('action');
         expect(response.body.data.action).toEqual({
             key: 'take_over_delivery',
-            label: 'Take Over Delivery',
+            label: mapReadableMessage(messageKeys.shipmentAction.takeOverDelivery),
             screen: 'confirm',
             method: 'POST',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/take-over-delivery`,
@@ -487,7 +487,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
         expect(response.body.data.result_type).toBe('action');
         expect(response.body.data.action).toEqual({
             key: 'transfer_to_location',
-            label: 'Drop at Location',
+            label: mapReadableMessage(messageKeys.shipmentAction.dropAtLocation),
             screen: 'confirm',
             method: 'POST',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-location`,
@@ -506,6 +506,25 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
         expect(response.status).toBe(200);
         expect(response.body.data.result_type).toBe('action');
         expect(response.body.data.action?.key).toBe('transfer_to_location');
+    });
+
+    it('resolves the transfer_to_location label through the shared message-key dictionary for Arabic (Translation Ownership Law 2)', async () => {
+        setDriverContext();
+        setupTrackingFetch(buildInTransitShipment());
+
+        const response = await request(app)
+            .get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`)
+            .set('Accept-Language', 'ar');
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.action?.key).toBe('transfer_to_location');
+        expect(response.body.data.action?.label).toBe(
+            mapReadableMessage(messageKeys.shipmentAction.dropAtLocation, 'ar'),
+        );
+        // The Arabic dictionary entry must NOT match the English label.
+        expect(response.body.data.action?.label).not.toBe(
+            mapReadableMessage(messageKeys.shipmentAction.dropAtLocation),
+        );
     });
 
     it('falls back to shipment_view for a non-current driver (current_holder.user_id mismatch)', async () => {
@@ -554,7 +573,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
         expect(response.body.data.result_type).toBe('action');
         expect(response.body.data.action).toEqual({
             key: 'transfer_to_partner',
-            label: 'Confirm Handover',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmHandover),
             screen: 'confirm',
             method: 'POST',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-partner`,
@@ -645,7 +664,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
         expect(response.body.data.result_type).toBe('action');
         expect(response.body.data.action).toEqual({
             key: 'transfer_to_account',
-            label: 'Confirm Handover',
+            label: mapReadableMessage(messageKeys.shipmentAction.confirmHandover),
             screen: 'confirm',
             method: 'POST',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/transfer-to-account`,
@@ -898,7 +917,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — origin_last
         expect(response.body.data.result_type).toBe('action');
         expect(response.body.data.action).toEqual({
             key: 'origin_last_mile_handoff',
-            label: 'Accept Last-Mile Handoff',
+            label: mapReadableMessage(messageKeys.shipmentAction.acceptLastMileHandoff),
             screen: 'confirm',
             method: 'POST',
             endpoint: `/shipments/${SHIPMENT_ID}/actions/origin-last-mile-handoff`,

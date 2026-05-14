@@ -27,6 +27,9 @@ jest.mock('../src/modules/user_roles/user_roles.repository', () => ({
 const shipmentsService = require('../src/modules/shipments/shipments.service');
 const shipmentsRepository = require('../src/modules/shipments/shipments.repository');
 
+const { mapReadableMessage } = require('../src/utils/responseMessages');
+const messageKeys = require('../src/config/messageKeys.shared.json');
+
 const SHIPMENT_ID = '507f1f77bcf86cd799439030';
 const ORIGIN_CUSTOMER = '507f1f77bcf86cd799439500';
 const HOP_A = '507f1f77bcf86cd799439801';
@@ -82,7 +85,7 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
         });
         expect(action).toEqual({
             key: 'report_delivered',
-            label: 'Report Delivered',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportDelivered),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
             requires: [],
@@ -569,7 +572,7 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             });
             expect(action).toEqual({
                 key: 'report_delivered',
-                label: 'Report Delivered',
+                label: mapReadableMessage(messageKeys.shipmentAction.reportDelivered),
                 endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
                 method: 'POST',
                 requires: [],
@@ -587,7 +590,7 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
                 activeMembership: { role: 'operations' },
             });
             expect(action?.key).toBe('report_delivered');
-            expect(action?.label).toBe('Report Delivered');
+            expect(action?.label).toBe(mapReadableMessage(messageKeys.shipmentAction.reportDelivered));
         });
 
         it('collection_location partner-held + admin sees report_delivered with label "Report Collected"', () => {
@@ -597,7 +600,7 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             });
             expect(action).toEqual({
                 key: 'report_delivered',
-                label: 'Report Collected',
+                label: mapReadableMessage(messageKeys.shipmentAction.reportCollected),
                 endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
                 method: 'POST',
                 requires: [],
@@ -620,7 +623,7 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
                 activeMembership: { role: 'operations' },
             });
             expect(action?.key).toBe('report_delivered');
-            expect(action?.label).toBe('Report Collected');
+            expect(action?.label).toBe(mapReadableMessage(messageKeys.shipmentAction.reportCollected));
         });
 
         it('driver context after partner handoff returns null (no driver outcome action)', () => {
@@ -1024,7 +1027,7 @@ describe('resolveShipmentNextAction — Slice 3 current-controller report_delive
         });
         expect(action).toEqual({
             key: 'report_delivered',
-            label: 'Report Delivered',
+            label: mapReadableMessage(messageKeys.shipmentAction.reportDelivered),
             endpoint: `/shipments/${SHIPMENT_ID}/actions/report-delivered`,
             method: 'POST',
             requires: [],
@@ -1039,7 +1042,7 @@ describe('resolveShipmentNextAction — Slice 3 current-controller report_delive
             ...operationsContext(HOP_A),
         });
         expect(action?.key).toBe('report_delivered');
-        expect(action?.label).toBe('Report Delivered');
+        expect(action?.label).toBe(mapReadableMessage(messageKeys.shipmentAction.reportDelivered));
     });
 
     it('admin in current-controller in_transit to_address driver-held shape (post-pickup gap) sees Report Delivered', () => {
@@ -1074,7 +1077,7 @@ describe('resolveShipmentNextAction — Slice 3 current-controller report_delive
             ...adminContext(HOP_A),
         });
         expect(action?.key).toBe('report_delivered');
-        expect(action?.label).toBe('Report Delivered');
+        expect(action?.label).toBe(mapReadableMessage(messageKeys.shipmentAction.reportDelivered));
     });
 
     it('current-controller in_transit shape with completed-then-active+received_at hops surfaces Report Delivered', () => {
@@ -1219,7 +1222,7 @@ describe('resolveShipmentNextAction — Slice 3 current-controller report_delive
         });
         // Path B fires; label is `Report Delivered` for to_address.
         expect(action?.key).toBe('report_delivered');
-        expect(action?.label).toBe('Report Delivered');
+        expect(action?.label).toBe(mapReadableMessage(messageKeys.shipmentAction.reportDelivered));
     });
 
     it('typed partner pre-handoff shape (driver-held + pending partner hop) surfaces transfer_to_partner, not Report Delivered', () => {
