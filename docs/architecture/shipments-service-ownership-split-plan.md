@@ -155,9 +155,9 @@ Acceptance:
 - Create-flow tests pass with no edits.
 - No lifecycle action/next-action/scanner files touched.
 
-### Slice 4 — Extract Lifecycle Eligibility
+### Slice 4 — Extract Read-Side Lifecycle
 
-Risk: medium, but architecturally important.
+Risk: medium to high, but architecturally important.
 
 Move into `shipments.lifecycle.eligibility.service.js`:
 
@@ -175,22 +175,6 @@ Move into `shipments.lifecycle.eligibility.service.js`:
 - scanner-only action eligibility predicates
 - `START_DELIVERY_RUN_SKIP_REASONS`
 
-Allowed files:
-
-- `src/modules/shipments/shipments.service.js`
-- `src/modules/shipments/shipments.lifecycle.eligibility.service.js`
-
-Acceptance:
-
-- No predicate logic changes.
-- No predicate renames.
-- No cascade reorder.
-- Existing lifecycle action/scanner/workspace tests pass.
-
-### Slice 5 — Extract Detail Next-Action Descriptors
-
-Risk: medium.
-
 Move into `shipments.lifecycle.next-action.service.js`:
 
 - `resolveShipmentNextAction`
@@ -200,17 +184,6 @@ Move into `shipments.lifecycle.next-action.service.js`:
 
 Import eligibility predicates from `shipments.lifecycle.eligibility.service.js`.
 
-Acceptance:
-
-- Detail `next_action` tests pass.
-- Scanner code untouched.
-- Submit handlers untouched.
-- No descriptor shape changes.
-
-### Slice 6 — Extract Scanner Descriptors
-
-Risk: medium.
-
 Move into `shipments.lifecycle.scanner.service.js`:
 
 - `resolveScannerAction`
@@ -218,13 +191,25 @@ Move into `shipments.lifecycle.scanner.service.js`:
 
 Import eligibility predicates from `shipments.lifecycle.eligibility.service.js`.
 
+Allowed files:
+
+- `src/modules/shipments/shipments.service.js`
+- `src/modules/shipments/shipments.lifecycle.eligibility.service.js`
+- `src/modules/shipments/shipments.lifecycle.next-action.service.js`
+- `src/modules/shipments/shipments.lifecycle.scanner.service.js`
+
 Acceptance:
 
+- No predicate logic changes.
+- No predicate renames.
+- No cascade reorder.
+- Detail `next_action` tests pass.
 - Scanner result tests pass.
 - Scanner envelope shape unchanged.
+- Submit handlers untouched.
 - No controller changes unless a require path needs the existing facade export preserved.
 
-### Slice 7 — Extract Delivery Runs
+### Slice 5 — Extract Driver Runtime Surfaces
 
 Risk: medium.
 
@@ -238,16 +223,6 @@ Move into `shipments.lifecycle.delivery-runs.service.js`:
 
 Import fanout eligibility from `shipments.lifecycle.eligibility.service.js`.
 
-Acceptance:
-
-- Start-delivery-run tests pass.
-- Pickup/dispatch active-run fanout tests pass.
-- No event-recording move yet.
-
-### Slice 8 — Extract Workspace Shaping
-
-Risk: medium.
-
 Move into `shipments.lifecycle.workspace.service.js`:
 
 - `classifyDriverWorkspaceTask`
@@ -259,19 +234,32 @@ Move into `shipments.lifecycle.workspace.service.js`:
 
 Import `isDriverPickupForDeliveryShape` from eligibility.
 
+Allowed files:
+
+- `src/modules/shipments/shipments.service.js`
+- `src/modules/shipments/shipments.lifecycle.delivery-runs.service.js`
+- `src/modules/shipments/shipments.lifecycle.workspace.service.js`
+
 Acceptance:
 
+- Start-delivery-run tests pass.
+- Pickup/dispatch active-run fanout tests pass.
 - Driver workspace tests pass.
 - Workspace labels still come from backend message keys.
 - No duplicate final-mile/dropoff rule introduced.
+- No event-recording move yet.
 
-### Slice 9 — Extract Submit Handlers, Keep Event Boundary Stable
+### Slice 6 — Extract Write-Side Lifecycle
+
+Risk: high to highest. This slice may be split into 6A and 6B if the `recordShipmentEvent` spy seam gets noisy.
+
+#### Slice 6A — Extract Submit Handlers, Keep Event Boundary Stable
 
 Risk: high.
 
 Move into `shipments.lifecycle.submit.service.js`:
 
-- every `perform*Action` except `performStartDeliveryRunAction` if it already moved in Slice 7
+- every `perform*Action` except `performStartDeliveryRunAction` if it already moved in Slice 5
 - `buildHolderSnapshotOrThrow`
 - `rejectIfActionPayloadHasFields`
 - `readMembershipDefaultLocationId`
@@ -292,9 +280,9 @@ Acceptance:
 - Existing `jest.spyOn(shipmentsService, 'recordShipmentEvent')` tests still intercept.
 - No tests edited.
 
-### Slice 10 — Extract Event Write Boundary
+#### Slice 6B — Extract Event Write Boundary
 
-Risk: highest. Do only after Slices 1-9 are merged and stable.
+Risk: highest. Do only after Slice 6A is merged and stable.
 
 Move into `shipments.lifecycle.events.service.js`:
 
