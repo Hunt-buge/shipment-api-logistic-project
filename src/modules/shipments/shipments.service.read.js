@@ -80,7 +80,7 @@ async function getShipmentViewById(id, options = {}) {
 // accounts into a small read-only ref bag. Used by:
 //   * formatShipmentDetailView (controller) — attaches `context.routing`
 //     to the GET /shipments/:id/view response.
-//   * generateLabels in `shipments.labels.service.js` — feeds `routing`
+//   * generateLabels in `shipments.service.labels.js` — feeds `routing`
 //     into label template data so label layout consumes the same shape
 //     the detail-view response carries.
 //   * driver workspace shaping — formats drop-off targets and completed

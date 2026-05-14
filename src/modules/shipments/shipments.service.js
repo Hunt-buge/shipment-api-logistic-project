@@ -10,12 +10,12 @@ const destinationsRepository = require('../destinations/destinations.repository'
 const locationsService = require('../locations/locations.service');
 const locationsRepository = require('../locations/locations.repository');
 const usersRepository = require('../users/users.repository');
-const shipmentsLabelsService = require('./shipments.labels.service');
-const shipmentsReadService = require('./shipments.read.service');
-const shipmentsCreateService = require('./shipments.create.service');
-const shipmentsLifecycleEligibility = require('./shipments.lifecycle.eligibility.service');
-const shipmentsLifecycleNextAction = require('./shipments.lifecycle.next-action.service');
-const shipmentsLifecycleScanner = require('./shipments.lifecycle.scanner.service');
+const shipmentsLabelsService = require('./shipments.service.labels');
+const shipmentsReadService = require('./shipments.service.read');
+const shipmentsCreateService = require('./shipments.service.create');
+const shipmentsLifecycleEligibility = require('./lifecycle/shipments.service.lifecycle.eligibility');
+const shipmentsLifecycleNextAction = require('./lifecycle/shipments.service.lifecycle.next_action');
+const shipmentsLifecycleScanner = require('./lifecycle/shipments.service.lifecycle.scanner');
 const {
     hasActiveDriverRoleInAccount,
     isReceiveFromAccountEligible,
@@ -3199,7 +3199,7 @@ module.exports = {
     getShipmentById: shipmentsReadService.getShipmentById,
     getShipmentByTrackingId: shipmentsReadService.getShipmentByTrackingId,
     getShipmentViewById: shipmentsReadService.getShipmentViewById,
-    // Shared routing-ref loader. Public so `shipments.labels.service.js`
+    // Shared routing-ref loader. Public so `shipments.service.labels.js`
     // can resolve it through the facade at call time without capturing a
     // partial export during the circular require created by the facade's
     // re-export of `generateLabels`.

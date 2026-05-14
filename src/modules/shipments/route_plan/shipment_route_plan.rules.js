@@ -21,7 +21,7 @@
 const {
     SHIPMENT_ROUTE_CHAIN_HOP_STATUSES,
     SHIPMENT_ROUTE_CHAIN_MAX_HOPS,
-} = require('../shipment_lifecycle.constants');
+} = require('../lifecycle/shipments.lifecycle.constants');
 const {
     ROUTE_HOP_TYPE_ACCOUNT,
     ROUTE_HOP_TYPE_LOCATION,

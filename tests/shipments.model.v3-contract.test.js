@@ -4,7 +4,7 @@ const {
     HOLDER_TYPES,
     SHIPMENT_ROUTE_CHAIN_HOP_STATUSES,
     SHIPMENT_ROUTE_CHAIN_MAX_HOPS,
-} = require('../src/modules/shipments/shipment_lifecycle.constants');
+} = require('../src/modules/shipments/lifecycle/shipments.lifecycle.constants');
 
 describe('shipments.model — v3 contract', () => {
     const paths = ShipmentsModel.schema.paths;

@@ -12,7 +12,7 @@ const {
 } = require('./service_routes.constants');
 const {
     SHIPMENT_ROUTE_CHAIN_MAX_HOPS,
-} = require('../shipments/shipment_lifecycle.constants');
+} = require('../shipments/lifecycle/shipments.lifecycle.constants');
 
 const TEMPLATE_HOP_MAX = SHIPMENT_ROUTE_CHAIN_MAX_HOPS;
 

@@ -8,7 +8,7 @@
 // This module owns the actor/role gates and the action eligibility
 // predicates that compose them.
 
-const messageKeys = require('../../config/messageKeys.shared.json');
+const messageKeys = require('../../../config/messageKeys.shared.json');
 const {
     isExpectedRouteReceiver,
     getExpectedRouteReceiverAccountId,
@@ -21,15 +21,15 @@ const {
     hasAnyActiveHop,
     hasActiveUnresolvedHop,
     isCollectionLocationState,
-} = require('./shipment_route_chain.helpers');
+} = require('../shipment_route_chain.helpers');
 const {
     ROUTE_HOP_TYPE_PARTNER,
-} = require('../service_routes/service_routes.constants');
+} = require('../../service_routes/service_routes.constants');
 const {
     getExpectedLocationReceiver,
     getExpectedPartnerReceiverId,
     hasDownstreamPendingHop,
-} = require('./route_plan/shipment_route_plan.rules');
+} = require('../route_plan/shipment_route_plan.rules');
 
 // =====================================================================
 // Role / holder gates

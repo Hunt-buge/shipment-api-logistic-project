@@ -5,9 +5,9 @@ const {
     HOLDER_TYPES,
     SHIPMENT_ROUTE_CHAIN_HOP_STATUSES,
     SHIPMENT_ROUTE_CHAIN_MAX_HOPS,
-} = require('../src/modules/shipments/shipment_lifecycle.constants');
+} = require('../src/modules/shipments/lifecycle/shipments.lifecycle.constants');
 
-describe('shipment_lifecycle.constants — v3 vocabulary', () => {
+describe('shipments.lifecycle.constants — v3 vocabulary', () => {
     it('SHIPMENT_STATUSES is exactly the v3 canonical set', () => {
         expect([...SHIPMENT_STATUSES]).toEqual([
             'created',

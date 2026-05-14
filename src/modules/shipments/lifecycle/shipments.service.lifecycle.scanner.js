@@ -5,17 +5,17 @@
 // either a single backend-derived action descriptor or a read-only
 // shipment_view fallback. This module owns the status-disjoint
 // dispatcher and the per-action scanner descriptors; eligibility
-// predicates come from `shipments.lifecycle.eligibility.service` so
+// predicates come from `shipments.service.lifecycle.eligibility` so
 // scanner preflight cannot drift from the detail / submit surfaces.
 //
 // Scanner is driver-only. The mobile envelope is informational — the
 // action endpoint revalidates every check on submit.
 
-const { mapReadableMessage } = require('../../utils/responseMessages');
-const messageKeys = require('../../config/messageKeys.shared.json');
+const { mapReadableMessage } = require('../../../utils/responseMessages');
+const messageKeys = require('../../../config/messageKeys.shared.json');
 const {
     hasShipmentStanding: hasAccountStanding,
-} = require('./shipment_route_chain.helpers');
+} = require('../shipment_route_chain.helpers');
 const {
     hasActiveDriverRoleInAccount,
     isDriverSelfHolder,
@@ -29,7 +29,7 @@ const {
     isOriginLastMileHandoffEligible,
     isDriverHeldPreRunConfirmDeliveryShape,
     resolveDriverPickupLabelKey,
-} = require('./shipments.lifecycle.eligibility.service');
+} = require('./shipments.service.lifecycle.eligibility');
 
 // =====================================================================
 // Cascade

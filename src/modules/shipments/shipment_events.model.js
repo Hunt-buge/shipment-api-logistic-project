@@ -3,7 +3,7 @@ const {
     SHIPMENT_EVENT_TYPES,
     CONFIRMATION_STATES,
     HOLDER_TYPES,
-} = require('./shipment_lifecycle.constants');
+} = require('./lifecycle/shipments.lifecycle.constants');
 
 // Holder snapshot used inside an event row's from_holder/to_holder.
 //

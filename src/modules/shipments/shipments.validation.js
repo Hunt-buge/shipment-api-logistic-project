@@ -4,7 +4,7 @@ const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone'
 const {
     SHIPMENT_STATUSES,
     HOLDER_TYPES,
-} = require('./shipment_lifecycle.constants');
+} = require('./lifecycle/shipments.lifecycle.constants');
 
 // Hex-id shape check used by route_chain hop validation. Mirrors
 // express-validator's isMongoId() rule without re-parsing through ObjectId.

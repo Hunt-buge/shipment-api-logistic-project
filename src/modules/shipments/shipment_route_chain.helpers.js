@@ -46,7 +46,7 @@
 //     returns null — `transfer_to_account` does not skip past location
 //     or partner hops.
 
-const { SHIPMENT_ROUTE_CHAIN_HOP_STATUSES } = require('./shipment_lifecycle.constants');
+const { SHIPMENT_ROUTE_CHAIN_HOP_STATUSES } = require('./lifecycle/shipments.lifecycle.constants');
 const { ROUTE_HOP_TYPE_ACCOUNT } = require('../service_routes/service_routes.constants');
 
 const HOP_STATUSES = Object.freeze({

@@ -21,16 +21,18 @@ Use exactly these filenames unless a slice proves a dependency cycle that requir
 ```text
 src/modules/shipments/
   shipments.service.js
-  shipments.create.service.js
-  shipments.read.service.js
-  shipments.labels.service.js
-  shipments.lifecycle.eligibility.service.js
-  shipments.lifecycle.next-action.service.js
-  shipments.lifecycle.scanner.service.js
-  shipments.lifecycle.submit.service.js
-  shipments.lifecycle.delivery-runs.service.js
-  shipments.lifecycle.workspace.service.js
-  shipments.lifecycle.events.service.js
+  shipments.service.create.js
+  shipments.service.read.js
+  shipments.service.labels.js
+  lifecycle/
+    shipments.lifecycle.constants.js
+    shipments.service.lifecycle.eligibility.js
+    shipments.service.lifecycle.next_action.js
+    shipments.service.lifecycle.scanner.js
+    shipments.service.lifecycle.submit.js
+    shipments.service.lifecycle.delivery_runs.js
+    shipments.service.lifecycle.workspace.js
+    shipments.service.lifecycle.events.js
 ```
 
 `shipments.service.js` is the public compatibility facade at the end. Existing controller/test imports should continue to use `require('./shipments.service')`.
@@ -66,7 +68,7 @@ Purpose:
 
 Risk: lowest.
 
-Move into `shipments.labels.service.js`:
+Move into `shipments.service.labels.js`:
 
 - `classifyLabelState`
 - storage-key and upload cleanup helpers
@@ -83,7 +85,7 @@ Keep unchanged:
 Allowed files:
 
 - `src/modules/shipments/shipments.service.js`
-- `src/modules/shipments/shipments.labels.service.js`
+- `src/modules/shipments/shipments.service.labels.js`
 
 Forbidden:
 
@@ -102,7 +104,7 @@ Acceptance:
 
 Risk: low to medium.
 
-Move into `shipments.read.service.js`:
+Move into `shipments.service.read.js`:
 
 - `attachCityNames`
 - `getShipmentById`
@@ -118,7 +120,7 @@ Keep lifecycle controlling-account helpers in lifecycle eligibility if they are 
 Allowed files:
 
 - `src/modules/shipments/shipments.service.js`
-- `src/modules/shipments/shipments.read.service.js`
+- `src/modules/shipments/shipments.service.read.js`
 
 Acceptance:
 
@@ -130,7 +132,7 @@ Acceptance:
 
 Risk: medium.
 
-Move into `shipments.create.service.js`:
+Move into `shipments.service.create.js`:
 
 - tracking ID generation helpers
 - create context resolution
@@ -148,7 +150,7 @@ Important boundary:
 Allowed files:
 
 - `src/modules/shipments/shipments.service.js`
-- `src/modules/shipments/shipments.create.service.js`
+- `src/modules/shipments/shipments.service.create.js`
 
 Acceptance:
 
@@ -159,7 +161,7 @@ Acceptance:
 
 Risk: medium to high, but architecturally important.
 
-Move into `shipments.lifecycle.eligibility.service.js`:
+Move into `lifecycle/shipments.service.lifecycle.eligibility.js`:
 
 - `hasActiveDriverRoleInAccount`
 - `isDriverSelfHolder`
@@ -175,28 +177,28 @@ Move into `shipments.lifecycle.eligibility.service.js`:
 - scanner-only action eligibility predicates
 - `START_DELIVERY_RUN_SKIP_REASONS`
 
-Move into `shipments.lifecycle.next-action.service.js`:
+Move into `lifecycle/shipments.service.lifecycle.next_action.js`:
 
 - `resolveShipmentNextAction`
 - `_resolveShipmentNextAction`
 - every `resolve*NextAction`
 - `withAvailabilityDefaults`
 
-Import eligibility predicates from `shipments.lifecycle.eligibility.service.js`.
+Import eligibility predicates from `lifecycle/shipments.service.lifecycle.eligibility.js`.
 
-Move into `shipments.lifecycle.scanner.service.js`:
+Move into `lifecycle/shipments.service.lifecycle.scanner.js`:
 
 - `resolveScannerAction`
 - every `resolveScanner*Action`
 
-Import eligibility predicates from `shipments.lifecycle.eligibility.service.js`.
+Import eligibility predicates from `lifecycle/shipments.service.lifecycle.eligibility.js`.
 
 Allowed files:
 
 - `src/modules/shipments/shipments.service.js`
-- `src/modules/shipments/shipments.lifecycle.eligibility.service.js`
-- `src/modules/shipments/shipments.lifecycle.next-action.service.js`
-- `src/modules/shipments/shipments.lifecycle.scanner.service.js`
+- `src/modules/shipments/lifecycle/shipments.service.lifecycle.eligibility.js`
+- `src/modules/shipments/lifecycle/shipments.service.lifecycle.next_action.js`
+- `src/modules/shipments/lifecycle/shipments.service.lifecycle.scanner.js`
 
 Acceptance:
 
@@ -213,7 +215,7 @@ Acceptance:
 
 Risk: medium.
 
-Move into `shipments.lifecycle.delivery-runs.service.js`:
+Move into `lifecycle/shipments.service.lifecycle.delivery_runs.js`:
 
 - `isLiveDeliveryRun`
 - `loadDriverConfirmDeliveryRunGate`
@@ -221,9 +223,9 @@ Move into `shipments.lifecycle.delivery-runs.service.js`:
 - `formatDeliveryRunEnvelope`
 - `performStartDeliveryRunAction`
 
-Import fanout eligibility from `shipments.lifecycle.eligibility.service.js`.
+Import fanout eligibility from `lifecycle/shipments.service.lifecycle.eligibility.js`.
 
-Move into `shipments.lifecycle.workspace.service.js`:
+Move into `lifecycle/shipments.service.lifecycle.workspace.js`:
 
 - `classifyDriverWorkspaceTask`
 - `buildWorkspaceTaskDescriptor`
@@ -237,8 +239,8 @@ Import `isDriverPickupForDeliveryShape` from eligibility.
 Allowed files:
 
 - `src/modules/shipments/shipments.service.js`
-- `src/modules/shipments/shipments.lifecycle.delivery-runs.service.js`
-- `src/modules/shipments/shipments.lifecycle.workspace.service.js`
+- `src/modules/shipments/lifecycle/shipments.service.lifecycle.delivery_runs.js`
+- `src/modules/shipments/lifecycle/shipments.service.lifecycle.workspace.js`
 
 Acceptance:
 
@@ -257,7 +259,7 @@ Risk: high to highest. This slice may be split into 6A and 6B if the `recordShip
 
 Risk: high.
 
-Move into `shipments.lifecycle.submit.service.js`:
+Move into `lifecycle/shipments.service.lifecycle.submit.js`:
 
 - every `perform*Action` except `performStartDeliveryRunAction` if it already moved in Slice 5
 - `buildHolderSnapshotOrThrow`
@@ -284,7 +286,7 @@ Acceptance:
 
 Risk: highest. Do only after Slice 6A is merged and stable.
 
-Move into `shipments.lifecycle.events.service.js`:
+Move into `lifecycle/shipments.service.lifecycle.events.js`:
 
 - `defensiveValidateHolder`
 - `buildHolderSnapshot`

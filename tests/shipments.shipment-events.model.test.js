@@ -3,7 +3,7 @@ const {
     SHIPMENT_EVENT_TYPES,
     CONFIRMATION_STATES,
     HOLDER_TYPES,
-} = require('../src/modules/shipments/shipment_lifecycle.constants');
+} = require('../src/modules/shipments/lifecycle/shipments.lifecycle.constants');
 
 describe('shipment_events model — v3 contract', () => {
     const paths = ShipmentEventsModel.schema.paths;

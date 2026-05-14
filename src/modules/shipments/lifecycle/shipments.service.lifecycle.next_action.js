@@ -3,14 +3,14 @@
 // `resolveShipmentNextAction` returns at most one backend-derived
 // action descriptor for the active actor on the active shipment.
 // Per-action eligibility predicates live in
-// `shipments.lifecycle.eligibility.service`; this module owns the
+// `shipments.service.lifecycle.eligibility`; this module owns the
 // cascade order and the descriptor shape only.
 
-const { mapReadableMessage } = require('../../utils/responseMessages');
-const messageKeys = require('../../config/messageKeys.shared.json');
+const { mapReadableMessage } = require('../../../utils/responseMessages');
+const messageKeys = require('../../../config/messageKeys.shared.json');
 const {
     hasShipmentStanding: hasAccountStanding,
-} = require('./shipment_route_chain.helpers');
+} = require('../shipment_route_chain.helpers');
 const {
     hasActiveDriverRoleInAccount,
     isDriverSelfHolder,
@@ -29,7 +29,7 @@ const {
     isConfirmDeliveryEligible,
     isConfirmCollectionEligible,
     isDriverHeldPreRunConfirmDeliveryShape,
-} = require('./shipments.lifecycle.eligibility.service');
+} = require('./shipments.service.lifecycle.eligibility');
 
 // =====================================================================
 // Descriptor availability wrapper
