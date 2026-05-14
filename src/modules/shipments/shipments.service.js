@@ -16,6 +16,13 @@ const shipmentsCreateService = require('./shipments.service.create');
 const shipmentsLifecycleEligibility = require('./lifecycle/shipments.service.lifecycle.eligibility');
 const shipmentsLifecycleNextAction = require('./lifecycle/shipments.service.lifecycle.next_action');
 const shipmentsLifecycleScanner = require('./lifecycle/shipments.service.lifecycle.scanner');
+const shipmentsLifecycleDeliveryRuns = require('./lifecycle/shipments.service.lifecycle.delivery_runs');
+const {
+    isLiveDeliveryRun,
+    loadDriverConfirmDeliveryRunGate,
+    formatDeliveryRunEnvelope,
+    performStartDeliveryRunAction,
+} = shipmentsLifecycleDeliveryRuns;
 const {
     hasActiveDriverRoleInAccount,
     isReceiveFromAccountEligible,
@@ -1566,23 +1573,6 @@ async function performOriginLastMileHandoffAction(shipmentId, payload, context =
 // still rejects every non-OFD shipment with
 // `shipment_confirm_delivery_not_eligible`.
 
-// Find or create the active delivery run for (account, driver). The
-// active-slot uniqueness invariant ("at most one non-ended row per
-// pair") is enforced by the partial unique index on
-// `delivery_runs`. The service composes that durable invariant with a
-// tiny retry loop so that:
-//
-//   1. concurrent starts converge on a single active row (loser
-//      catches E11000 and re-reads to find the winner's row);
-//   2. an expired-but-not-ended row is ended lazily before the new
-//      insert (otherwise the partial unique index would block the
-//      fresh row).
-//
-// Both transitions are race-safe: insert is mediated by the unique
-// index; the lazy end is mediated by a narrow `{_id, ended_at: null}`
-// filter so a competing caller that already ended the row produces a
-// no-op. `MAX_ENSURE_RUN_RETRIES` is generous — realistic concurrency
-// on a single (account, driver) pair never collides more than twice.
 // Scan / Track Action Parity Slice 2 (corrected) — every emitted
 // next-action descriptor (detail and scanner) carries `enabled` and
 // `disabled_reason`. The wrapper applies actionable defaults to any
@@ -1597,337 +1587,6 @@ async function performOriginLastMileHandoffAction(shipmentId, payload, context =
 // delivery run). Mobile renders the descriptor verbatim and never
 // re-derives availability from status / holder / run / account.
 
-// Backend-owned copy for the disabled `confirm_delivery` descriptor
-// emitted by Scan / Track Action Parity Slice 2 (corrected) is
-// localized through the shared message-key dictionary, not held as
-// service-local English constants. The two run-gate reasons reuse
-// existing dictionary entries so the disabled descriptor speaks with
-// one voice and Translation Ownership Law 2 holds:
-//
-//   `messageKeys.validation.shipmentConfirmDeliveryRunRequired` →
-//     `validation.shipment_confirm_delivery_run_required`
-//   `messageKeys.validation.shipmentConfirmDeliveryRunExpired` →
-//     `validation.shipment_confirm_delivery_run_expired`
-//
-// Both keys also back the `performConfirmDeliveryAction` orchestrator
-// errors, so the disabled-descriptor copy and the POST-rejection copy
-// stay in sync by construction.
-
-// Pure liveness check shared by every read surface that decides
-// whether a `delivery_runs` row counts as the driver's active run:
-// workspace endpoint, Scan / Track confirm-delivery visibility gate,
-// and `ensureActiveDeliveryRun`. Live ⇔ row exists, has a stamped
-// `expires_at`, and that timestamp is strictly in the future. The
-// helper performs no I/O and never mutates the row.
-function isLiveDeliveryRun(run, now) {
-    if (!run) return false;
-    if (!run.expires_at) return false;
-    const cutoff = now instanceof Date ? now : new Date();
-    const expiresAt = run.expires_at instanceof Date
-        ? run.expires_at
-        : new Date(run.expires_at);
-    if (Number.isNaN(expiresAt.getTime())) return false;
-    return expiresAt.getTime() > cutoff.getTime();
-}
-
-// Read-only confirm-delivery driver run gate. The gate is consulted by:
-//   - `resolveScannerConfirmDeliveryAction` via `context.confirmDeliveryDriverRunGate`;
-//   - `resolveConfirmDeliveryNextAction` driver branch via the
-//     same key threaded through `resolveShipmentNextAction`.
-// It is computed once per request by the controllers (passing the
-// fetched shipment) and threaded through resolver context so the
-// resolvers stay synchronous and pure.
-//
-// Two shapes admit a driver `confirm_delivery` descriptor (and hence a
-// gate read):
-//   - OFD shape — `current_status === 'out_for_delivery'`, the full
-//     `isConfirmDeliveryEligible` predicate, and the driver is the
-//     current holder. Gate state determines `enabled`: live → enabled,
-//     missing/expired → disabled with the gate-supplied
-//     `disabled_reason`.
-//   - Driver-held pre-run shape —
-//     `isStartDeliveryRunShipmentEligible(...) === null`
-//     (in_transit, driver-held, current-controller, to_address, no
-//     partner, no collection_location, no pending downstream account
-//     hop). The descriptor is always disabled with the start-delivery-run
-//     reason; the gate is still consulted so the visibility surfaces
-//     share one repo-read site.
-//
-// Returns:
-//   - `null` when the request shape cannot produce a driver
-//     `confirm_delivery` descriptor. In that case the helper does
-//     **not** read `deliveryRunsRepository`. The cheap-check skip set:
-//       * actor is not a driver;
-//       * shipment is missing or matches neither the OFD nor the
-//         driver-held pre-run shape;
-//       * `current_holder.user_id` does not match the authenticated
-//         user (driver-branch holder-self requirement);
-//       * authenticated user does not have an active driver role on
-//         the active account.
-//     Unrelated scanner/detail flows (pickup, transfer-to-location,
-//     take-over-delivery, origin-last-mile-handoff, admin/ops detail,
-//     partner shipments, collection-location delivery, pending downstream
-//     hops, terminal states) never depend on a delivery-run read.
-//   - `{ live: true, missing: false, expired: false, run_id }` when a
-//     live (non-expired, non-ended) run exists.
-//   - `{ live: false, missing: true,  expired: false, disabled_reason }`
-//     when no non-ended row exists.
-//   - `{ live: false, missing: false, expired: true,  disabled_reason }`
-//     when the non-ended row's `expires_at <= now`.
-//
-// Strict invariants:
-//   - This helper MUST NOT call `endRunIfNotEnded` or any other
-//     mutator. Lazy ending of expired rows is owned by
-//     `ensureActiveDeliveryRun` (Start Delivery Run).
-//   - This helper MUST NOT throw on a missing/expired row. The shape
-//     above is the wire contract for visibility callers.
-//   - This helper MUST NOT widen visibility: a missing or expired row
-//     produces a non-live verdict. The orchestrator
-//     (`performConfirmDeliveryAction`) re-checks the run on submit
-//     and is the sole authority for the distinct
-//     `shipment_confirm_delivery_run_required` /
-//     `shipment_confirm_delivery_run_expired` errors.
-async function loadDriverConfirmDeliveryRunGate({
-    account,
-    user,
-    activeMembership,
-    userRoles,
-    shipment,
-    now,
-    locale,
-} = {}) {
-    // Cheap actor checks. Admin/operations and unauthenticated callers
-    // never see driver `confirm_delivery`; skip the repo read.
-    if (!activeMembership || activeMembership.role !== 'driver') return null;
-    if (!account || !account._id) return null;
-    if (!user || !user.user_id) return null;
-
-    // Cheap shape checks. The gate only matters when the resolver could
-    // emit driver `confirm_delivery`; mirror its preconditions exactly
-    // so we never read the run repo for shapes the resolver would
-    // reject anyway.
-    if (!shipment) return null;
-    const isOfdEligible = isConfirmDeliveryEligible(shipment, account._id);
-    const isPreRunEligible = isDriverHeldPreRunConfirmDeliveryShape(
-        shipment,
-        account._id,
-        user.user_id,
-    );
-    if (!isOfdEligible && !isPreRunEligible) return null;
-
-    const holderUserId = shipment.current_holder?.user_id
-        ? String(shipment.current_holder.user_id)
-        : null;
-    if (!holderUserId || holderUserId !== String(user.user_id)) return null;
-
-    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) {
-        return null;
-    }
-
-    // Only after every cheap check passes do we touch the
-    // delivery_runs repository. The read is a single
-    // `findCurrentRunByDriverAccount` call — no mutator, no lazy end.
-    const cutoff = now instanceof Date ? now : new Date();
-    const run = await deliveryRunsRepository.findCurrentRunByDriverAccount({
-        account_id: String(account._id),
-        driver_user_id: String(user.user_id),
-    });
-
-    if (!run) {
-        return {
-            live: false,
-            missing: true,
-            expired: false,
-            disabled_reason: mapReadableMessage(
-                messageKeys.validation.shipmentConfirmDeliveryRunRequired,
-                locale,
-            ),
-        };
-    }
-    if (!isLiveDeliveryRun(run, cutoff)) {
-        return {
-            live: false,
-            missing: false,
-            expired: true,
-            disabled_reason: mapReadableMessage(
-                messageKeys.validation.shipmentConfirmDeliveryRunExpired,
-                locale,
-            ),
-        };
-    }
-    return {
-        live: true,
-        missing: false,
-        expired: false,
-        run_id: run._id ? String(run._id) : null,
-    };
-}
-
-const MAX_ENSURE_RUN_RETRIES = 5;
-async function ensureActiveDeliveryRun({ account, user, now }) {
-    const accountId = String(account._id);
-    const driverUserId = String(user.user_id);
-    const cutoff = now instanceof Date ? now : new Date();
-
-    for (let attempt = 0; attempt < MAX_ENSURE_RUN_RETRIES; attempt += 1) {
-        const existing = await deliveryRunsRepository.findCurrentRunByDriverAccount({
-            account_id: accountId,
-            driver_user_id: driverUserId,
-        });
-
-        if (isLiveDeliveryRun(existing, cutoff)) {
-            // Live active run — reuse.
-            return { run: existing, created: false };
-        }
-
-        if (existing) {
-            // Expired-but-not-ended row blocks the partial unique
-            // index. End it lazily so the new insert can succeed.
-            const expiryStamp = existing.expires_at instanceof Date
-                ? existing.expires_at
-                : cutoff;
-            await deliveryRunsRepository.endRunIfNotEnded(existing._id, expiryStamp);
-        }
-
-        try {
-            const run = await deliveryRunsRepository.createRun({
-                account_id: accountId,
-                driver_user_id: driverUserId,
-                started_at: cutoff,
-            });
-            return { run, created: true };
-        } catch (err) {
-            if (deliveryRunsRepository.isDuplicateKeyError(err)) {
-                // A competing request inserted the active row first
-                // (or our lazy-end raced with another caller's
-                // lazy-end + insert). Retry: the next read converges
-                // on whichever row currently occupies the slot.
-                continue;
-            }
-            throw err;
-        }
-    }
-
-    // Race exhausted only if MAX_ENSURE_RUN_RETRIES concurrent
-    // requests collided on the same (account, driver) — practically
-    // impossible for a single driver. The not-eligible key is the
-    // safest mapping (the route's role gate already proves the
-    // driver is allowed; the failure here is operational, not
-    // authorization). The catch path lets the controller surface a
-    // 403 with a clean validation message.
-    throw new Error('shipment_start_delivery_run_not_eligible');
-}
-
-function formatDeliveryRunEnvelope(run) {
-    if (!run) return null;
-    return {
-        id: run._id ? String(run._id) : null,
-        account_id: run.account_id ? String(run.account_id) : null,
-        driver_user_id: run.driver_user_id ? String(run.driver_user_id) : null,
-        started_at: run.started_at || null,
-        expires_at: run.expires_at || null,
-        ended_at: run.ended_at || null,
-    };
-}
-
-async function performStartDeliveryRunAction(payload, context = {}) {
-    const account = context.account;
-    const user = context.user;
-    const userRoles = context.userRoles;
-    const activeMembership = context.activeMembership;
-    const initiated_by_user_id = context.initiated_by_user_id || user?.user_id;
-
-    if (!account || !account._id) {
-        throw new Error('shipment_event_no_standing');
-    }
-    if (!user || !user.user_id) {
-        throw new Error('shipment_event_payload_invalid');
-    }
-    if (!initiated_by_user_id) {
-        throw new Error('shipment_event_payload_invalid');
-    }
-
-    const role = activeMembership?.role;
-    if (role !== 'driver') {
-        throw new Error('shipment_start_delivery_run_role_invalid');
-    }
-
-    const accountIdStr = String(account._id);
-    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, accountIdStr)) {
-        throw new Error('shipment_start_delivery_run_not_eligible');
-    }
-
-    // Reject hostile body fields. The route validator already rejects
-    // these at the wire, but direct service callers (internal flows /
-    // tests) cannot smuggle anything past the action either.
-    rejectIfActionPayloadHasFields(payload, 'shipment_action_field_not_allowed');
-
-    const driverUserIdStr = String(user.user_id);
-    const heldShipments = await shipmentsRepository.listShipmentsHeldByDriver({
-        account_id: accountIdStr,
-        driver_user_id: driverUserIdStr,
-    });
-
-    // Find or create the active run BEFORE fanning out events. Confirm
-    // Delivery's run gate reads this row, so the run must exist by the
-    // time the per-shipment events land.
-    const { run, created: runCreated } = await ensureActiveDeliveryRun({ account, user });
-
-    const results = [];
-    for (const shipment of heldShipments) {
-        const skipReason = isStartDeliveryRunShipmentEligible(
-            shipment,
-            accountIdStr,
-            driverUserIdStr
-        );
-        const shipmentId = shipment._id ? String(shipment._id) : null;
-        if (skipReason) {
-            results.push({
-                shipment_id: shipmentId,
-                status: 'skipped',
-                reason: skipReason,
-            });
-            continue;
-        }
-        const fromHolder = (() => {
-            const ch = shipment.current_holder;
-            const snap = { holder_type: ch.holder_type };
-            if (ch.user_id) snap.user_id = String(ch.user_id);
-            return snap;
-        })();
-        const toHolder = { holder_type: 'driver', user_id: driverUserIdStr };
-        try {
-            const { event } = await module.exports.recordShipmentEvent(
-                shipmentId,
-                {
-                    event_type: 'out_for_delivery',
-                    from_holder: fromHolder,
-                    to_holder: toHolder,
-                },
-                { account, user, initiated_by_user_id }
-            );
-            results.push({
-                shipment_id: shipmentId,
-                status: 'started',
-                event_id: event && event._id ? String(event._id) : null,
-            });
-        } catch (error) {
-            // One bad shipment must not block the rest of the run. Log
-            // through the error message so callers can correlate.
-            results.push({
-                shipment_id: shipmentId,
-                status: 'error',
-                reason: error?.message || 'shipment_event_failed',
-            });
-        }
-    }
-
-    return {
-        run: formatDeliveryRunEnvelope(run),
-        run_created: runCreated,
-        results,
-    };
-}
 
 // =====================================================================
 // Driver workspace read model
@@ -3225,6 +2884,11 @@ module.exports = {
     performConfirmDeliveryAction,
     performConfirmCollectionAction,
     performTransferToLocationAction,
+    // Internal helper exposed so the lifecycle delivery-runs module can
+    // reject hostile action-body fields through the facade without
+    // duplicating the validator. Submit handlers in this file still
+    // call it lexically.
+    rejectIfActionPayloadHasFields,
     // exposed for focused testing of Slice 2 fan-out predicate
     isStartDeliveryRunShipmentEligible,
     START_DELIVERY_RUN_SKIP_REASONS,
