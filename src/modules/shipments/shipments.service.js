@@ -2419,6 +2419,33 @@ function hasActiveDriverRoleInAccount(userRoles, userId, accountId) {
     });
 }
 
+// True iff the authenticated user is the current driver-holder of the
+// shipment AND has an active driver role on the given account. Encodes
+// the read-side driver-self-holder gate every driver-branch resolver
+// uses for actions whose current_holder must already be the actor —
+// e.g. the driver-facing branches of transfer_to_account /
+// transfer_to_partner / transfer_to_location and the scanner mirrors
+// of the same. Returns false on missing user, missing/non-matching
+// holder snapshot, or missing active driver role.
+//
+// Does NOT consult `route_chain`, `delivery_type`, action keys, or
+// labels — this is the holder/role gate only. Does NOT apply to
+// `dispatch_to_driver` self-pickup: that action fires from an
+// account- or location-held shipment where the authenticated driver
+// is not yet the holder; its eligibility lives in
+// `isDispatchToDriverEligibleDriver`.
+function isDriverSelfHolder(shipment, user, userRoles, accountId) {
+    if (!user || !user.user_id) return false;
+    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(accountId))) {
+        return false;
+    }
+    const holderUserId = shipment?.current_holder?.user_id
+        ? String(shipment.current_holder.user_id)
+        : null;
+    if (!holderUserId) return false;
+    return holderUserId === String(user.user_id);
+}
+
 function resolvePickupFromSenderActionEligibility(shipment, context) {
     if (!shipment) {
         return false;
@@ -2634,12 +2661,7 @@ function resolveScannerConfirmDeliveryAction(result, context) {
     );
     if (!isOfdEligible && !isPreRunEligible) return null;
 
-    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) return null;
-
-    const holderUserId = shipment.current_holder?.user_id
-        ? String(shipment.current_holder.user_id)
-        : null;
-    if (!holderUserId || holderUserId !== String(user.user_id)) return null;
+    if (!isDriverSelfHolder(shipment, user, userRoles, account._id)) return null;
 
     // Visibility for `confirm_delivery` is run-aware. The controller
     // pre-fetches the gate via `loadDriverConfirmDeliveryRunGate` and
@@ -2710,12 +2732,7 @@ function resolveScannerTransferToLocationAction(result, context) {
     if (activeMembership?.role !== 'driver') return null;
     if (!hasAccountStanding(shipment, account._id)) return null;
     if (!isTransferToLocationEligible(shipment, account._id)) return null;
-    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) return null;
-
-    const holderUserId = shipment.current_holder?.user_id
-        ? String(shipment.current_holder.user_id)
-        : null;
-    if (!holderUserId || holderUserId !== String(user.user_id)) return null;
+    if (!isDriverSelfHolder(shipment, user, userRoles, account._id)) return null;
 
     const shipmentId = shipment._id ? String(shipment._id) : null;
     if (!shipmentId) return null;
@@ -2749,12 +2766,7 @@ function resolveScannerTransferToPartnerAction(result, context) {
     if (activeMembership?.role !== 'driver') return null;
     if (!hasAccountStanding(shipment, account._id)) return null;
     if (!isTransferToPartnerEligible(shipment, account._id)) return null;
-    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) return null;
-
-    const holderUserId = shipment.current_holder?.user_id
-        ? String(shipment.current_holder.user_id)
-        : null;
-    if (!holderUserId || holderUserId !== String(user.user_id)) return null;
+    if (!isDriverSelfHolder(shipment, user, userRoles, account._id)) return null;
 
     const shipmentId = shipment._id ? String(shipment._id) : null;
     if (!shipmentId) return null;
@@ -2790,12 +2802,7 @@ function resolveScannerTransferToAccountAction(result, context) {
     if (activeMembership?.role !== 'driver') return null;
     if (!hasAccountStanding(shipment, account._id)) return null;
     if (!isTransferToAccountEligible(shipment, account._id)) return null;
-    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) return null;
-
-    const holderUserId = shipment.current_holder?.user_id
-        ? String(shipment.current_holder.user_id)
-        : null;
-    if (!holderUserId || holderUserId !== String(user.user_id)) return null;
+    if (!isDriverSelfHolder(shipment, user, userRoles, account._id)) return null;
 
     const shipmentId = shipment._id ? String(shipment._id) : null;
     if (!shipmentId) return null;
@@ -3606,12 +3613,7 @@ function resolveTransferToAccountNextAction({ shipment, account, user, userRoles
     // Mirrors `transfer_to_partner`'s driver branch in shape and uses
     // the existing `Confirm Handover` label.
     if (role === 'driver') {
-        if (!user || !user.user_id) return null;
-        if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) return null;
-        const holderUserId = shipment.current_holder?.user_id
-            ? String(shipment.current_holder.user_id)
-            : null;
-        if (!holderUserId || holderUserId !== String(user.user_id)) return null;
+        if (!isDriverSelfHolder(shipment, user, userRoles, account._id)) return null;
         return {
             key: 'transfer_to_account',
             label: mapReadableMessage(messageKeys.shipmentAction.confirmHandover, locale),
@@ -3669,17 +3671,7 @@ function resolveTransferToPartnerNextAction({ shipment, account, user, userRoles
         // (`resolveScannerTransferToPartnerAction`) exactly. Without
         // this gate, Scan and Track produce different outcomes for the
         // same actor/shipment/state — Parity Law 1 violation.
-        if (!user || !user.user_id) return null;
-        if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) {
-            return null;
-        }
-        const holderUserId = shipment.current_holder?.user_id
-            ? String(shipment.current_holder.user_id)
-            : null;
-        const actorUserId = String(user.user_id);
-        if (!holderUserId || holderUserId !== actorUserId) {
-            return null;
-        }
+        if (!isDriverSelfHolder(shipment, user, userRoles, account._id)) return null;
         return {
             key: 'transfer_to_partner',
             label: mapReadableMessage(messageKeys.shipmentAction.confirmHandover, locale),
@@ -3978,21 +3970,13 @@ function resolveTransferToLocationNextAction({ shipment, account, user, userRole
     }
 
     if (role === 'driver') {
-        if (!user || !user.user_id) return null;
-        // Driver-specific gate: driver must be the current holder. The
+        // Driver-specific gate: driver must be the current holder AND
+        // have an active driver role on the controlling account. The
         // current_holder snapshot is the only audit trail for the
         // delivering / dropping driver — admin/ops do not need
         // driver_user_id and a non-holder driver must not be able to
         // record a custody change for a parcel they aren't carrying.
-        const holderUserId = shipment.current_holder?.user_id
-            ? String(shipment.current_holder.user_id)
-            : null;
-        if (!holderUserId || holderUserId !== String(user.user_id)) return null;
-        // Driver must also have an active driver role on the controlling
-        // account — same constraint dispatch_to_driver enforces.
-        if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) {
-            return null;
-        }
+        if (!isDriverSelfHolder(shipment, user, userRoles, account._id)) return null;
         return {
             key: 'transfer_to_location',
             label: mapReadableMessage(messageKeys.shipmentAction.dropAtLocation, locale),
