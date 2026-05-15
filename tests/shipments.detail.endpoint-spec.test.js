@@ -822,6 +822,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             const created_at = new Date('2026-05-01T00:00:00.000Z');
             const picked_up_at = new Date('2026-05-01T01:00:00.000Z');
             const handed_to_a_at = new Date('2026-05-01T02:00:00.000Z');
+            const a_driver_custody_at = new Date('2026-05-01T02:30:00.000Z');
             const arrived_at_b_at = new Date('2026-05-01T03:00:00.000Z');
             const out_for_delivery_at = new Date('2026-05-01T04:00:00.000Z');
             const delivered_at = new Date('2026-05-01T05:00:00.000Z');
@@ -849,6 +850,10 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                     { event_type: 'created', confirmation_state: 'confirmed', created_at, to_holder: { holder_type: 'account', account_id: '507f1f77bcf86cd799439012' } },
                     { event_type: 'picked_up', confirmation_state: 'reported', created_at: picked_up_at },
                     { event_type: 'transferred', confirmation_state: 'confirmed', created_at: handed_to_a_at, to_holder: { holder_type: 'account', account_id: carrierAId } },
+                    // Carrier A's driver takes custody to move the shipment
+                    // toward the destination city — this is the qualifying
+                    // evidence for `heading_to_destination_city`.
+                    { event_type: 'transferred', confirmation_state: 'confirmed', created_at: a_driver_custody_at, reported_by_account_id: carrierAId, to_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439555' } },
                     { event_type: 'transferred', confirmation_state: 'confirmed', created_at: arrived_at_b_at, to_holder: { holder_type: 'account', account_id: carrierBId } },
                     { event_type: 'out_for_delivery', confirmation_state: 'reported', created_at: out_for_delivery_at },
                     { event_type: 'delivered', confirmation_state: 'reported', created_at: delivered_at, to_holder: { holder_type: 'recipient' } },
@@ -887,6 +892,9 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             expect(byKey.heading_to_destination_city.actor_label).toBeUndefined();
             expect(byKey.arrived_at_destination_city.actor_label).toBe('Carrier B');
             expect(byKey.handed_to_shipping_partner.timestamp).toBe(handed_to_a_at.toISOString());
+            // Heading completes from the carrier-driver custody event, not
+            // from the account handoff.
+            expect(byKey.heading_to_destination_city.timestamp).toBe(a_driver_custody_at.toISOString());
             expect(byKey.arrived_at_destination_city.timestamp).toBe(arrived_at_b_at.toISOString());
             expect(byKey.delivered.timestamp).toBe(delivered_at.toISOString());
 

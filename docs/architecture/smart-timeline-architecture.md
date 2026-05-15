@@ -292,7 +292,7 @@ Not every shipment receives every milestone.
 Rules:
 
 - `Handed to shipping partner` + `actor_label=<name>` appears when the shipment enters a named participating carrier or logistics partner leg that is meaningful to the customer story.
-- `Heading to destination city` appears when the shipment has left origin-side custody for the destination leg or the route evidence supports that story.
+- `Heading to destination city` completes only when a logistics/carrier driver has taken custody to move the shipment toward the destination city — a carrier-driver custody event (`picked_up` or `transferred` to a driver holder) reported by an account that participates in the shipment's non-cancelled route. It is not satisfied by origin/sender pickup, account/partner/location handoff, admin receipt confirmation, inferred lazy receipt, or last-mile `out_for_delivery`, and is never completed from projection state alone. It is omitted entirely (along with `Arrived at destination city`) for same-city shipments where `from_city_id === to_city_id`.
 - `Arrived at destination city` + `actor_label=<name>` appears when route/event evidence shows the final destination-side logistics participant has custody or has continued the shipment.
 - `Out for delivery` is only recipient-facing last-mile delivery, not driver custody for account, partner, or location dropoff.
 - `Ready for Collection` applies to `collection_location` shipments once the shipment is available for recipient collection.

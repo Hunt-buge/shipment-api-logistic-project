@@ -486,6 +486,276 @@ describe('shipments.service.timeline.buildShipmentTimeline', () => {
         });
     });
 
+    describe('heading_to_destination_city requires carrier-driver custody', () => {
+        const CITY_FROM = '507f1f77bcf86cd799439601';
+        const CITY_TO = '507f1f77bcf86cd799439602';
+        const carrierAId = '507f1f77bcf86cd799439401';
+        const carrierBId = '507f1f77bcf86cd799439402';
+        const carrierADriver = '507f1f77bcf86cd799439411';
+
+        function cityShipment(overrides = {}) {
+            return shipment({
+                from_city_id: CITY_FROM,
+                to_city_id: CITY_TO,
+                current_status: 'in_transit',
+                route_chain: {
+                    hops: [{ index: 0, type: 'account', account_id: carrierAId, status: 'active' }],
+                },
+                current_account_id: carrierAId,
+                ...overrides,
+            });
+        }
+
+        function headingOf(result) {
+            return result.find((entry) => entry.key === 'heading_to_destination_city');
+        }
+
+        it('transfer to a carrier account alone does not complete or timestamp heading', () => {
+            const result = buildShipmentTimeline({
+                shipment: cityShipment(),
+                events: [
+                    event('created'),
+                    event('picked_up'),
+                    event('transferred', { to_holder: { holder_type: 'account', account_id: carrierAId } }),
+                ],
+            }, 'en');
+            const heading = headingOf(result);
+            expect(heading.status).toBe('pending');
+            expect(heading.timestamp).toBeUndefined();
+        });
+
+        it('admin receipt confirmation alone does not complete heading', () => {
+            const result = buildShipmentTimeline({
+                shipment: cityShipment(),
+                events: [
+                    event('created'),
+                    event('picked_up'),
+                    event('transferred', {
+                        confirmation_state: 'confirmed',
+                        reported_by_account_id: carrierAId,
+                        to_holder: { holder_type: 'account', account_id: carrierAId },
+                    }),
+                ],
+            }, 'en');
+            expect(headingOf(result).status).toBe('pending');
+        });
+
+        it('driver-reported handoff to an account does not complete heading', () => {
+            const result = buildShipmentTimeline({
+                shipment: cityShipment(),
+                events: [
+                    event('created'),
+                    event('picked_up'),
+                    event('transferred', {
+                        reported_by_account_id: carrierAId,
+                        from_holder: { holder_type: 'driver', user_id: carrierADriver },
+                        to_holder: { holder_type: 'account', account_id: carrierBId },
+                    }),
+                ],
+            }, 'en');
+            expect(headingOf(result).status).toBe('pending');
+            expect(headingOf(result).timestamp).toBeUndefined();
+        });
+
+        it('initial customer/sender pickup does not complete heading', () => {
+            // Customer/origin account is NOT a non-cancelled route account
+            // hop, so its driver pickup is not carrier-leg custody.
+            const customerOriginAccount = '507f1f77bcf86cd799439888';
+            const result = buildShipmentTimeline({
+                shipment: cityShipment(),
+                events: [
+                    event('created'),
+                    event('picked_up', {
+                        reported_by_account_id: customerOriginAccount,
+                        to_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439777' },
+                    }),
+                ],
+            }, 'en');
+            expect(headingOf(result).status).toBe('pending');
+            expect(headingOf(result).timestamp).toBeUndefined();
+        });
+
+        it('admin/ops-reported carrier-driver pickup completes and timestamps heading', () => {
+            const pickedUpAt = new Date('2026-05-01T01:30:00.000Z');
+            const result = buildShipmentTimeline({
+                shipment: cityShipment({ current_status: 'delivered' }),
+                events: [
+                    event('created'),
+                    // Admin/ops reports the carrier's own driver pickup:
+                    // confirmation_state `reported`, reported by the route
+                    // carrier account, driver to_holder.
+                    event('picked_up', {
+                        created_at: pickedUpAt,
+                        confirmation_state: 'reported',
+                        reported_by_account_id: carrierAId,
+                        to_holder: { holder_type: 'driver', user_id: carrierADriver },
+                    }),
+                    event('delivered', { to_holder: { holder_type: 'recipient' } }),
+                ],
+            }, 'en');
+            const heading = headingOf(result);
+            expect(heading.status).toBe('completed');
+            expect(heading.timestamp).toBe(pickedUpAt.toISOString());
+        });
+
+        it('carrier-driver confirmed self-pickup completes and timestamps heading', () => {
+            const pickedUpAt = new Date('2026-05-01T01:45:00.000Z');
+            const result = buildShipmentTimeline({
+                shipment: cityShipment({ current_status: 'delivered' }),
+                events: [
+                    event('created'),
+                    // Carrier driver confirms its own pickup.
+                    event('picked_up', {
+                        created_at: pickedUpAt,
+                        confirmation_state: 'confirmed',
+                        reported_by_account_id: carrierAId,
+                        to_holder: { holder_type: 'driver', user_id: carrierADriver },
+                    }),
+                    event('delivered', { to_holder: { holder_type: 'recipient' } }),
+                ],
+            }, 'en');
+            const heading = headingOf(result);
+            expect(heading.status).toBe('completed');
+            expect(heading.timestamp).toBe(pickedUpAt.toISOString());
+        });
+
+        it('carrier driver custody after account handoff completes and timestamps heading', () => {
+            const carrierDriverAt = new Date('2026-05-01T03:30:00.000Z');
+            const result = buildShipmentTimeline({
+                shipment: cityShipment({ current_status: 'delivered' }),
+                events: [
+                    event('created'),
+                    event('picked_up'),
+                    event('transferred', {
+                        created_at: new Date('2026-05-01T02:00:00.000Z'),
+                        to_holder: { holder_type: 'account', account_id: carrierAId },
+                    }),
+                    event('transferred', {
+                        created_at: carrierDriverAt,
+                        reported_by_account_id: carrierAId,
+                        to_holder: { holder_type: 'driver', user_id: carrierADriver },
+                    }),
+                    event('delivered', { to_holder: { holder_type: 'recipient' } }),
+                ],
+            }, 'en');
+            const heading = headingOf(result);
+            expect(heading.status).toBe('completed');
+            expect(heading.timestamp).toBe(carrierDriverAt.toISOString());
+        });
+
+        it('out_for_delivery is not the first heading evidence', () => {
+            const result = buildShipmentTimeline({
+                shipment: cityShipment({ current_status: 'out_for_delivery' }),
+                events: [
+                    event('created'),
+                    event('picked_up'),
+                    event('transferred', { to_holder: { holder_type: 'account', account_id: carrierAId } }),
+                    event('out_for_delivery', {
+                        reported_by_account_id: carrierAId,
+                        to_holder: { holder_type: 'driver', user_id: carrierADriver },
+                    }),
+                ],
+            }, 'en');
+            expect(headingOf(result).status).toBe('pending');
+            expect(headingOf(result).timestamp).toBeUndefined();
+        });
+
+        it('same-city shipments omit heading_to_destination_city and arrived_at_destination_city', () => {
+            const result = buildShipmentTimeline({
+                shipment: cityShipment({
+                    from_city_id: CITY_FROM,
+                    to_city_id: CITY_FROM,
+                    current_status: 'delivered',
+                    route_chain: {
+                        hops: [
+                            { index: 0, type: 'account', account_id: carrierAId, status: 'completed' },
+                            { index: 1, type: 'account', account_id: carrierBId, status: 'active' },
+                        ],
+                    },
+                }),
+                events: [
+                    event('created'),
+                    event('picked_up'),
+                    event('transferred', { to_holder: { holder_type: 'account', account_id: carrierAId } }),
+                    event('transferred', { to_holder: { holder_type: 'account', account_id: carrierBId } }),
+                    event('delivered', { to_holder: { holder_type: 'recipient' } }),
+                ],
+            }, 'en');
+            const keys = result.map((entry) => entry.key);
+            expect(keys).not.toContain('heading_to_destination_city');
+            expect(keys).not.toContain('arrived_at_destination_city');
+            expect(keys).toContain('handed_to_shipping_partner');
+        });
+
+        it('lazy-admin inferred receipt stays authorized context only and creates no false public heading', () => {
+            const buildArgs = (viewer) => ({
+                shipment: cityShipment({
+                    current_status: 'delivered',
+                    current_account_id: carrierAId,
+                }),
+                events: [
+                    event('created'),
+                    event('picked_up'),
+                    event('transferred', {
+                        confirmation_state: 'reported',
+                        reported_by_account_id: '507f1f77bcf86cd799439888',
+                        to_holder: { holder_type: 'account', account_id: carrierAId },
+                    }),
+                    // Carrier A continues the shipment with its own driver.
+                    // This is genuine carrier-driver custody (heading is
+                    // legitimately reached) AND the driver action that
+                    // makes the unconfirmed receipt "inferred" for an
+                    // authorized Carrier A viewer. The inferred receipt
+                    // must stay authorized-only and never appear publicly.
+                    event('transferred', {
+                        confirmation_state: 'reported',
+                        reported_by_account_id: carrierAId,
+                        to_holder: { holder_type: 'driver', user_id: carrierADriver },
+                    }),
+                    event('delivered', { to_holder: { holder_type: 'recipient' } }),
+                ],
+                accountNames: new Map([[carrierAId, { id: carrierAId, name: 'Carrier A' }]]),
+                ...(viewer ? { viewer } : {}),
+            });
+
+            const publicResult = buildShipmentTimeline(buildArgs(null), 'en');
+            // The only carrier-driver custody event IS present here, so
+            // heading legitimately completes; assert it never carries
+            // viewer context publicly.
+            const publicHeading = headingOf(publicResult);
+            expect(publicHeading.context).toBeUndefined();
+            expect(publicResult.every((entry) => entry.context === undefined)).toBe(true);
+
+            const authorized = buildShipmentTimeline(
+                buildArgs({ accountId: carrierAId, accountType: 'logistics', visibility: 'context' }),
+                'en',
+            );
+            const handed = authorized.find((e) => e.key === 'handed_to_shipping_partner');
+            expect(handed.context.receipt_status.key).toBe('inferred');
+            expect(handed.context.inferred_from.key).toBe('driver_action');
+        });
+
+        it('emitted heading evidence never leaks driver identifiers publicly', () => {
+            const result = buildShipmentTimeline({
+                shipment: cityShipment({ current_status: 'delivered' }),
+                events: [
+                    event('created'),
+                    event('picked_up'),
+                    event('transferred', { to_holder: { holder_type: 'account', account_id: carrierAId } }),
+                    event('transferred', {
+                        reported_by_account_id: carrierAId,
+                        to_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439555' },
+                    }),
+                    event('delivered', { to_holder: { holder_type: 'recipient' } }),
+                ],
+                accountNames: new Map([[carrierAId, { id: carrierAId, name: 'Carrier A' }]]),
+            }, 'en');
+            const serialized = JSON.stringify(result);
+            expect(serialized).not.toMatch(/user_id|driver|admin/i);
+            expect(serialized).not.toMatch(/account_id|route_chain|reported_by_account_id/);
+        });
+    });
+
     it('returns an English baseline timeline when events are empty (projection-only state)', () => {
         const result = buildShipmentTimeline({
             shipment: shipment({ current_status: 'out_for_delivery' }),

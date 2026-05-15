@@ -133,6 +133,57 @@ function evidenceHandedToFirstCarrier(shipment, events, firstCarrier) {
     return { achieved: false };
 }
 
+function nonCancelledAccountHopIds(shipment) {
+    return new Set(
+        listNonCancelledAccountHops(shipment).map((hop) => String(hop.account_id)),
+    );
+}
+
+function isSameCityShipment(shipment) {
+    const fromCity = shipment.from_city_id ? String(shipment.from_city_id) : '';
+    const toCity = shipment.to_city_id ? String(shipment.to_city_id) : '';
+    return Boolean(fromCity && toCity && fromCity === toCity);
+}
+
+// `heading_to_destination_city` completes only when a logistics/carrier
+// driver has taken custody to move the shipment toward the destination
+// city. The qualifying event is a carrier-driver custody move — either a
+// `picked_up` or a `transferred` whose `to_holder` is a driver — reported
+// by an account that participates in the shipment's non-cancelled route.
+// That route-account check is what distinguishes a carrier-driver pickup
+// from the origin customer/sender pickup: the customer/sender account is
+// never a non-cancelled route account hop, so its pickup is excluded.
+//
+// It is NOT satisfied by account/partner/location handoff, admin receipt
+// confirmation, inferred lazy receipt, or last-mile out_for_delivery.
+// Projection state alone never completes this milestone — a real carrier
+// driver custody event must be present in the loaded history.
+function evidenceHeadingToDestinationCity(shipment, events) {
+    const fromCity = shipment.from_city_id ? String(shipment.from_city_id) : '';
+    const toCity = shipment.to_city_id ? String(shipment.to_city_id) : '';
+    if (!fromCity || !toCity || fromCity === toCity) {
+        return { achieved: false };
+    }
+    const carrierAccountIds = nonCancelledAccountHopIds(shipment);
+    if (carrierAccountIds.size === 0) {
+        return { achieved: false };
+    }
+    for (const event of events) {
+        if (!isAdvancingEvent(event)) continue;
+        if (event.event_type !== 'picked_up' && event.event_type !== 'transferred') {
+            continue;
+        }
+        const toHolder = event.to_holder;
+        if (!toHolder || toHolder.holder_type !== 'driver' || !toHolder.user_id) continue;
+        const reportedBy = event.reported_by_account_id
+            ? String(event.reported_by_account_id)
+            : '';
+        if (!reportedBy || !carrierAccountIds.has(reportedBy)) continue;
+        return { achieved: true, timestamp: eventCreatedIso(event), event };
+    }
+    return { achieved: false };
+}
+
 function evidenceArrivedAtFinalCarrier(shipment, events, finalCarrier) {
     if (!finalCarrier) return { achieved: false };
     const accountId = String(finalCarrier.account_id);
@@ -317,18 +368,25 @@ function buildMilestoneDescriptors(shipment) {
         { key: 'created', messageKey: messageKeys.shipmentView.timelineCreated },
         { key: 'picked_up', messageKey: messageKeys.shipmentView.timelinePickedUp },
     ];
+    // City-to-city milestones only apply when origin and destination
+    // cities differ. A same-city shipment never heads to or arrives at a
+    // different destination city, so those entries are omitted entirely
+    // rather than left pending forever.
+    const sameCity = isSameCityShipment(shipment);
     if (first) {
         descriptors.push({
             key: 'handed_to_shipping_partner',
             messageKey: messageKeys.shipmentView.timelineHandedToShippingPartner,
             actorAccountId: first.account_id,
         });
-        descriptors.push({
-            key: 'heading_to_destination_city',
-            messageKey: messageKeys.shipmentView.timelineHeadingToDestinationCity,
-        });
+        if (!sameCity) {
+            descriptors.push({
+                key: 'heading_to_destination_city',
+                messageKey: messageKeys.shipmentView.timelineHeadingToDestinationCity,
+            });
+        }
     }
-    if (final) {
+    if (final && !sameCity) {
         descriptors.push({
             key: 'arrived_at_destination_city',
             messageKey: messageKeys.shipmentView.timelineArrivedAtDestinationCity,
@@ -354,7 +412,7 @@ function computeEvidence(descriptor, shipment, events, firstCarrier, finalCarrie
         case 'handed_to_shipping_partner':
             return evidenceHandedToFirstCarrier(shipment, events, firstCarrier);
         case 'heading_to_destination_city':
-            return evidenceHandedToFirstCarrier(shipment, events, firstCarrier);
+            return evidenceHeadingToDestinationCity(shipment, events);
         case 'arrived_at_destination_city':
             return evidenceArrivedAtFinalCarrier(shipment, events, finalCarrier);
         case 'out_for_delivery':
