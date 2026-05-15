@@ -3443,9 +3443,10 @@ Adjacent foundation docs (`auth.md`, `capability-model.md`,
 active references that this document links to where appropriate.
 They do **not** receive a historical banner.
 
-Future-roadmap docs (`smart-timeline-plan.md`) are **not** historical
-either; they are forward-pointers to unimplemented work and are
-out of canonical scope.
+Smart timeline docs (`smart-timeline-architecture.md` and
+`smart-timeline-implementation-plan.md`) are active read-side shipment-story
+references. They do not define lifecycle mutation, route-chain custody,
+projection, scanner, or next-action policy.
 
 ## Change Log
 
