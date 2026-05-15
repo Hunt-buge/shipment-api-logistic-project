@@ -851,6 +851,38 @@ router.get(
 
 /**
  * @swagger
+ * /shipments/workspace/logistics:
+ *   get:
+ *     summary: Logistics workspace read model
+ *     description: |
+ *       Backend-owned, read-only derived view for a logistics account's
+ *       operational shipments. Returns a stable bucket/count envelope
+ *       (`incoming`, `at_facility`, `on_route`, `last_mile`,
+ *       `completed`). Visibility is the same standing boundary as the
+ *       shipments list: origin account, current controlling account, or
+ *       a non-cancelled account route_chain hop —
+ *       `current_holder.account_id` alone is not standing. Client input
+ *       cannot widen account scope. Logistics accounts only; admin /
+ *       operations role with the `shipments.view` capability; drivers,
+ *       customer accounts, and operator accounts are 403. Must be
+ *       registered before `/:id` so the literal path is not captured as
+ *       an id.
+ *     tags: [Shipments]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.get(
+    '/workspace/logistics',
+    authMiddleware,
+    requireAccountContext,
+    requireAccountTypes(['logistics']),
+    requireCapability('shipments.view'),
+    requireAccountRoles(['admin', 'operations']),
+    shipmentsController.getLogisticsWorkspace
+);
+
+/**
+ * @swagger
  * /shipments/{id}:
  *   get:
  *     summary: Get shipment by internal ID with packages

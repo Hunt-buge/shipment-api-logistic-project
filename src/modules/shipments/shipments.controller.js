@@ -2087,6 +2087,51 @@ async function getDriverWorkspace(req, res) {
     }
 }
 
+// Logistics workspace read model. Single GET that returns the stable
+// bucket/count envelope for the active logistics account's shipments,
+// scoped to list-standing visibility. Read-only: never records events,
+// never mutates route_chain. Admin/operations role is enforced at the
+// route layer; the service additionally re-validates active account and
+// role so the contract is the same whether the request is rejected at
+// the gate or by the handler.
+const SHIPMENT_LOGISTICS_WORKSPACE_ERROR_KEY_MAP = {
+    shipment_logistics_workspace_not_eligible: messageKeys.validation.shipmentLogisticsWorkspaceNotEligible,
+    shipment_logistics_workspace_role_invalid: messageKeys.validation.shipmentLogisticsWorkspaceRoleInvalid,
+};
+
+function resolveLogisticsWorkspaceStatus(error) {
+    if (error.message === 'shipment_logistics_workspace_role_invalid') return 403;
+    if (error.message === 'shipment_logistics_workspace_not_eligible') return 403;
+    return 400;
+}
+
+async function getLogisticsWorkspace(req, res) {
+    const locale = resolveLocale(req);
+    try {
+        const result = await shipmentsService.getLogisticsWorkspace({
+            account: req.account,
+            user: req.user,
+            userRoles: req.userRoles,
+            activeMembership: req.activeMembership,
+            locale,
+        });
+
+        return res.status(200).json({
+            message_key: messageKeys.success.shipmentsLogisticsWorkspaceFetched,
+            message: mapReadableMessage(messageKeys.success.shipmentsLogisticsWorkspaceFetched, locale),
+            data: result,
+        });
+    } catch (error) {
+        const mappedKey = SHIPMENT_LOGISTICS_WORKSPACE_ERROR_KEY_MAP[error.message]
+            || messageKeys.validation.shipmentOperationFailed;
+        const status = resolveLogisticsWorkspaceStatus(error);
+        return res.status(status).json({
+            message_key: mappedKey,
+            message: mapReadableMessage(mappedKey, locale),
+        });
+    }
+}
+
 // Slice 1 own-network terminal action handler. Server-derived event
 // payload (`delivered` to a recipient to_holder) and the same
 // { event, shipment_projection } envelope as the other action endpoints.
@@ -2334,6 +2379,7 @@ module.exports = {
     performOriginLastMileHandoffAction,
     performStartDeliveryRunAction,
     getDriverWorkspace,
+    getLogisticsWorkspace,
     performConfirmDeliveryAction,
     performConfirmCollectionAction,
     performTransferToLocationAction,

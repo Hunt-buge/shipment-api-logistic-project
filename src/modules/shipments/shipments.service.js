@@ -9,6 +9,7 @@ const shipmentsLifecycleNextAction = require('./lifecycle/shipments.service.life
 const shipmentsLifecycleScanner = require('./lifecycle/shipments.service.lifecycle.scanner');
 const shipmentsLifecycleDeliveryRuns = require('./lifecycle/shipments.service.lifecycle.delivery_runs');
 const shipmentsLifecycleWorkspace = require('./lifecycle/shipments.service.lifecycle.workspace');
+const shipmentsWorkspaceLogistics = require('./workspace/shipments.workspace.logistics');
 const shipmentsLifecycleActions = require('./lifecycle/shipments.service.lifecycle.actions');
 const shipmentsLifecycleEvents = require('./lifecycle/shipments.service.lifecycle.events');
 const {
@@ -22,6 +23,7 @@ const {
     performStartDeliveryRunAction,
 } = shipmentsLifecycleDeliveryRuns;
 const { getDriverWorkspace } = shipmentsLifecycleWorkspace;
+const { getLogisticsWorkspace } = shipmentsWorkspaceLogistics;
 const {
     rejectIfActionPayloadHasFields,
     performPickupAction,
@@ -190,6 +192,7 @@ module.exports = {
     performOriginLastMileHandoffAction,
     performStartDeliveryRunAction,
     getDriverWorkspace,
+    getLogisticsWorkspace,
     performConfirmDeliveryAction,
     performConfirmCollectionAction,
     performTransferToLocationAction,
