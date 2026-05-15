@@ -1,63 +1,304 @@
 const { messageKeys } = require('../../config/messageKeys');
 const { mapReadableMessage } = require('../../utils/responseMessages');
+const { ROUTE_HOP_TYPE_ACCOUNT } = require('../service_routes/service_routes.constants');
+const { HOP_STATUSES } = require('./route_chain/shipments.route_chain.custody');
 
-const TIMELINE_MILESTONES = [
-    { key: 'created', messageKey: messageKeys.shipmentView.timelineCreated },
-    { key: 'picked_up_or_received', messageKey: messageKeys.shipmentView.timelinePickedUpOrReceived },
-    { key: 'in_transit', messageKey: messageKeys.shipmentView.timelineInTransit },
-    { key: 'out_for_delivery', messageKey: messageKeys.shipmentView.timelineOutForDelivery },
-    { key: 'delivered', messageKey: messageKeys.shipmentView.timelineDelivered },
-];
+const ADVANCING_CONFIRMATION_STATES = new Set(['reported', 'confirmed']);
 
-const STATUS_TO_TIMELINE_INDEX = {
-    created: 0,
-    ready_for_pickup: 1,
-    in_transit: 2,
-    out_for_delivery: 3,
-    delivery_failed: 3,
-    returning: 2,
-    delivered: 4,
-    returned: 4,
-    cancelled: -1,
-};
+// Projection states that imply each milestone has already occurred even
+// without an explicit event row. Events remain authoritative when present;
+// these maps describe the *current state* of a shipment whose history we
+// did not load (e.g., focused detail tests). Both signals are valid read
+// inputs per the smart-timeline architecture: events are ordered history;
+// projection is current-state truth.
+const PROJECTION_PICKED_UP_REACHED = new Set([
+    'in_transit',
+    'ready_for_pickup',
+    'out_for_delivery',
+    'delivery_failed',
+    'returning',
+    'delivered',
+    'returned',
+]);
 
-function buildShipmentTimeline(shipment, locale) {
+const PROJECTION_OUT_FOR_DELIVERY_REACHED = new Set([
+    'out_for_delivery',
+    'delivery_failed',
+    'returning',
+    'returned',
+]);
+
+const PROJECTION_READY_FOR_COLLECTION_REACHED = new Set([
+    'ready_for_pickup',
+]);
+
+function isNonCancelledAccountHop(hop) {
+    return Boolean(
+        hop
+        && hop.type === ROUTE_HOP_TYPE_ACCOUNT
+        && hop.status !== HOP_STATUSES.CANCELLED
+        && hop.account_id
+    );
+}
+
+function listNonCancelledAccountHops(shipment) {
+    const hops = shipment && shipment.route_chain && Array.isArray(shipment.route_chain.hops)
+        ? shipment.route_chain.hops
+        : [];
+    return hops.filter(isNonCancelledAccountHop);
+}
+
+function pickCarriers(shipment) {
+    const accountHops = listNonCancelledAccountHops(shipment);
+    if (accountHops.length === 0) {
+        return { first: null, final: null };
+    }
+    const first = accountHops[0];
+    const last = accountHops[accountHops.length - 1];
+    if (String(first.account_id) === String(last.account_id)) {
+        return { first, final: null };
+    }
+    return { first, final: last };
+}
+
+function isAdvancingEvent(event) {
+    return Boolean(event)
+        && ADVANCING_CONFIRMATION_STATES.has(String(event.confirmation_state || ''));
+}
+
+function eventCreatedIso(event) {
+    if (!event || !event.created_at) return undefined;
+    return new Date(event.created_at).toISOString();
+}
+
+function firstEventOfType(events, eventType) {
+    for (const event of events) {
+        if (!isAdvancingEvent(event)) continue;
+        if (event.event_type === eventType) return event;
+    }
+    return null;
+}
+
+function firstTransferredEventToAccount(events, accountId) {
+    if (!accountId) return null;
+    const target = String(accountId);
+    for (const event of events) {
+        if (!isAdvancingEvent(event)) continue;
+        if (event.event_type !== 'transferred') continue;
+        const toHolder = event.to_holder;
+        if (!toHolder || toHolder.holder_type !== 'account') continue;
+        if (!toHolder.account_id) continue;
+        if (String(toHolder.account_id) === target) return event;
+    }
+    return null;
+}
+
+function resolveAccountName(accountNames, accountId) {
+    if (!accountId || !accountNames) return null;
+    const entry = accountNames.get(String(accountId));
+    if (!entry) return null;
+    const name = typeof entry.name === 'string' ? entry.name.trim() : '';
+    return name || null;
+}
+
+function evidenceCreated(shipment, events) {
+    const event = firstEventOfType(events, 'created');
+    const timestamp = eventCreatedIso(event)
+        || (shipment.created_at ? new Date(shipment.created_at).toISOString() : undefined);
+    return { achieved: true, timestamp };
+}
+
+function evidencePickedUp(shipment, events) {
+    const event = firstEventOfType(events, 'picked_up');
+    if (event) {
+        return { achieved: true, timestamp: eventCreatedIso(event) };
+    }
     const status = String(shipment.current_status || '');
-    const currentIdx = Object.prototype.hasOwnProperty.call(STATUS_TO_TIMELINE_INDEX, status)
-        ? STATUS_TO_TIMELINE_INDEX[status]
-        : -1;
+    if (PROJECTION_PICKED_UP_REACHED.has(status)) {
+        return { achieved: true };
+    }
+    return { achieved: false };
+}
 
-    const createdAt = shipment.created_at ? new Date(shipment.created_at).toISOString() : undefined;
-    const lastTransferAt = shipment.last_event_at
+function evidenceHandedToFirstCarrier(shipment, events, firstCarrier) {
+    if (!firstCarrier) return { achieved: false };
+    const accountId = String(firstCarrier.account_id);
+    const event = firstTransferredEventToAccount(events, accountId);
+    if (event) {
+        return { achieved: true, timestamp: eventCreatedIso(event) };
+    }
+    if (shipment.current_account_id && String(shipment.current_account_id) === accountId) {
+        return { achieved: true };
+    }
+    return { achieved: false };
+}
+
+function evidenceArrivedAtFinalCarrier(shipment, events, finalCarrier) {
+    if (!finalCarrier) return { achieved: false };
+    const accountId = String(finalCarrier.account_id);
+    const event = firstTransferredEventToAccount(events, accountId);
+    if (event) {
+        return { achieved: true, timestamp: eventCreatedIso(event) };
+    }
+    if (shipment.current_account_id && String(shipment.current_account_id) === accountId) {
+        return { achieved: true };
+    }
+    return { achieved: false };
+}
+
+function evidenceOutForDelivery(shipment, events) {
+    const event = firstEventOfType(events, 'out_for_delivery');
+    if (event) {
+        return { achieved: true, timestamp: eventCreatedIso(event) };
+    }
+    const status = String(shipment.current_status || '');
+    if (PROJECTION_OUT_FOR_DELIVERY_REACHED.has(status) || status === 'delivered') {
+        return { achieved: true };
+    }
+    return { achieved: false };
+}
+
+function evidenceDelivered(shipment, events) {
+    if (shipment.delivery_type !== 'to_address') return { achieved: false };
+    if (String(shipment.current_status || '') !== 'delivered') return { achieved: false };
+    const event = firstEventOfType(events, 'delivered');
+    return { achieved: true, timestamp: eventCreatedIso(event) };
+}
+
+function evidenceReadyForCollection(shipment, events, finalCarrier, firstCarrier) {
+    if (shipment.delivery_type !== 'collection_location') return { achieved: false };
+    const status = String(shipment.current_status || '');
+    if (PROJECTION_READY_FOR_COLLECTION_REACHED.has(status) || status === 'delivered') {
+        const targetHop = finalCarrier || firstCarrier;
+        const transferEvent = targetHop
+            ? firstTransferredEventToAccount(events, targetHop.account_id)
+            : null;
+        return { achieved: true, timestamp: eventCreatedIso(transferEvent) };
+    }
+    return { achieved: false };
+}
+
+function evidenceCollected(shipment, events) {
+    if (shipment.delivery_type !== 'collection_location') return { achieved: false };
+    if (String(shipment.current_status || '') !== 'delivered') return { achieved: false };
+    const event = firstEventOfType(events, 'delivered');
+    return { achieved: true, timestamp: eventCreatedIso(event) };
+}
+
+function buildMilestoneDescriptors(shipment) {
+    const { first, final } = pickCarriers(shipment);
+    const descriptors = [
+        { key: 'created', messageKey: messageKeys.shipmentView.timelineCreated },
+        { key: 'picked_up', messageKey: messageKeys.shipmentView.timelinePickedUp },
+    ];
+    if (first) {
+        descriptors.push({
+            key: 'handed_to_shipping_partner',
+            messageKey: messageKeys.shipmentView.timelineHandedToShippingPartner,
+            actorAccountId: first.account_id,
+        });
+        descriptors.push({
+            key: 'heading_to_destination_city',
+            messageKey: messageKeys.shipmentView.timelineHeadingToDestinationCity,
+        });
+    }
+    if (final) {
+        descriptors.push({
+            key: 'arrived_at_destination_city',
+            messageKey: messageKeys.shipmentView.timelineArrivedAtDestinationCity,
+            actorAccountId: final.account_id,
+        });
+    }
+    if (shipment.delivery_type === 'to_address') {
+        descriptors.push({ key: 'out_for_delivery', messageKey: messageKeys.shipmentView.timelineOutForDelivery });
+        descriptors.push({ key: 'delivered', messageKey: messageKeys.shipmentView.timelineDelivered });
+    } else if (shipment.delivery_type === 'collection_location') {
+        descriptors.push({ key: 'ready_for_collection', messageKey: messageKeys.shipmentView.timelineReadyForCollection });
+        descriptors.push({ key: 'collected', messageKey: messageKeys.shipmentView.timelineCollected });
+    }
+    return { descriptors, firstCarrier: first, finalCarrier: final };
+}
+
+function computeEvidence(descriptor, shipment, events, firstCarrier, finalCarrier) {
+    switch (descriptor.key) {
+        case 'created':
+            return evidenceCreated(shipment, events);
+        case 'picked_up':
+            return evidencePickedUp(shipment, events);
+        case 'handed_to_shipping_partner':
+            return evidenceHandedToFirstCarrier(shipment, events, firstCarrier);
+        case 'heading_to_destination_city':
+            return evidenceHandedToFirstCarrier(shipment, events, firstCarrier);
+        case 'arrived_at_destination_city':
+            return evidenceArrivedAtFinalCarrier(shipment, events, finalCarrier);
+        case 'out_for_delivery':
+            return evidenceOutForDelivery(shipment, events);
+        case 'delivered':
+            return evidenceDelivered(shipment, events);
+        case 'ready_for_collection':
+            return evidenceReadyForCollection(shipment, events, finalCarrier, firstCarrier);
+        case 'collected':
+            return evidenceCollected(shipment, events);
+        default:
+            return { achieved: false };
+    }
+}
+
+function buildShipmentTimeline({ shipment, events = [], accountNames } = {}, locale) {
+    if (!shipment) return [];
+    const safeEvents = Array.isArray(events) ? events : [];
+    const safeAccountNames = accountNames instanceof Map ? accountNames : new Map();
+    const status = String(shipment.current_status || '');
+    const { descriptors, firstCarrier, finalCarrier } = buildMilestoneDescriptors(shipment);
+
+    const evidence = descriptors.map((descriptor) => computeEvidence(
+        descriptor,
+        shipment,
+        safeEvents,
+        firstCarrier,
+        finalCarrier,
+    ));
+
+    const isCancelled = status === 'cancelled';
+    let highestAchievedIndex = -1;
+    if (!isCancelled) {
+        for (let i = 0; i < descriptors.length; i += 1) {
+            if (evidence[i].achieved) highestAchievedIndex = i;
+        }
+    }
+
+    const lastEventIso = shipment.last_event_at
         ? new Date(shipment.last_event_at).toISOString()
         : undefined;
 
-    return TIMELINE_MILESTONES.map((milestone, index) => {
+    return descriptors.map((descriptor, index) => {
+        const ev = evidence[index];
         let entryStatus;
-        if (status === 'cancelled') {
-            // Cancelled: only the creation milestone is truthful; do not mark
-            // a current step. Remaining milestones are pending.
+        if (isCancelled) {
             entryStatus = index === 0 ? 'completed' : 'pending';
-        } else if (currentIdx === -1) {
+        } else if (!ev.achieved) {
             entryStatus = 'pending';
-        } else if (index < currentIdx) {
-            entryStatus = 'completed';
-        } else if (index === currentIdx) {
+        } else if (index === highestAchievedIndex) {
             entryStatus = 'current';
         } else {
-            entryStatus = 'pending';
+            entryStatus = 'completed';
         }
 
         const entry = {
-            key: milestone.key,
-            label: mapReadableMessage(milestone.messageKey, locale),
+            key: descriptor.key,
+            label: mapReadableMessage(descriptor.messageKey, locale),
             status: entryStatus,
         };
 
-        if (milestone.key === 'created' && createdAt) {
-            entry.timestamp = createdAt;
-        } else if (entryStatus === 'current' && lastTransferAt) {
-            entry.timestamp = lastTransferAt;
+        let timestamp = ev.timestamp;
+        if (!timestamp && entryStatus === 'current' && index !== 0) {
+            timestamp = lastEventIso;
+        }
+        if (timestamp) entry.timestamp = timestamp;
+
+        if (descriptor.actorAccountId && ev.achieved) {
+            const actorName = resolveAccountName(safeAccountNames, descriptor.actorAccountId);
+            if (actorName) entry.actor_label = actorName;
         }
 
         return entry;

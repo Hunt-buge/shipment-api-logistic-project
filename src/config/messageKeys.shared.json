@@ -383,10 +383,14 @@
         "deliveryTypeToAddress": "shipment.delivery_type.to_address",
         "deliveryTypeCollectionLocation": "shipment.delivery_type.collection_location",
         "timelineCreated": "shipment.timeline.created",
-        "timelinePickedUpOrReceived": "shipment.timeline.picked_up_or_received",
-        "timelineInTransit": "shipment.timeline.in_transit",
+        "timelinePickedUp": "shipment.timeline.picked_up",
+        "timelineHandedToShippingPartner": "shipment.timeline.handed_to_shipping_partner",
+        "timelineHeadingToDestinationCity": "shipment.timeline.heading_to_destination_city",
+        "timelineArrivedAtDestinationCity": "shipment.timeline.arrived_at_destination_city",
         "timelineOutForDelivery": "shipment.timeline.out_for_delivery",
-        "timelineDelivered": "shipment.timeline.delivered"
+        "timelineReadyForCollection": "shipment.timeline.ready_for_collection",
+        "timelineDelivered": "shipment.timeline.delivered",
+        "timelineCollected": "shipment.timeline.collected"
     },
     "shipmentAction": {
         "driverPickupForDelivery": "shipment.action.driver_pickup_for_delivery",

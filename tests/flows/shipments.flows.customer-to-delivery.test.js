@@ -74,6 +74,7 @@ jest.mock('../../src/modules/delivery_runs/delivery_runs.repository', () => ({
 }));
 
 const shipmentsService = require('../../src/modules/shipments/shipments.service');
+const { buildShipmentTimeline } = require('../../src/modules/shipments/shipments.service.timeline');
 const shipmentsRepository = require('../../src/modules/shipments/shipments.repository');
 const shipmentPackagesRepository = require('../../src/modules/shipment_packages/shipment_packages.repository');
 const shipmentEventsRepository = require('../../src/modules/shipments/events/shipments.events.repository');
@@ -193,6 +194,18 @@ function eventTypes(db, shipmentId) {
 
 function latestShipment(db, shipmentId) {
     return clone(db.shipments.get(id(shipmentId)));
+}
+
+function timelineForShipment(harness, shipmentId) {
+    const ship = latestShipment(harness.db, shipmentId);
+    const events = clone(harness.db.events.get(id(shipmentId)) || []);
+    const accountNames = new Map(
+        [...harness.accounts.values()].map((acct) => [
+            id(acct._id),
+            { id: id(acct._id), name: acct.name },
+        ])
+    );
+    return buildShipmentTimeline({ shipment: ship, events, accountNames }, 'en');
 }
 
 function setupFlowHarness() {
@@ -613,6 +626,33 @@ describe('shipments practical flows - customer to delivery', () => {
             'out_for_delivery',
             'delivered',
         ]);
+
+        const timeline = timelineForShipment(harness, shipmentId);
+        expect(timeline.map((entry) => entry.key)).toEqual([
+            'created',
+            'picked_up',
+            'handed_to_shipping_partner',
+            'heading_to_destination_city',
+            'arrived_at_destination_city',
+            'out_for_delivery',
+            'delivered',
+        ]);
+        expect(timeline.map((entry) => entry.status)).toEqual([
+            'completed',
+            'completed',
+            'completed',
+            'completed',
+            'completed',
+            'completed',
+            'current',
+        ]);
+        const byKey = Object.fromEntries(timeline.map((entry) => [entry.key, entry]));
+        expect(byKey.handed_to_shipping_partner.actor_label).toBe('Carrier A');
+        expect(byKey.arrived_at_destination_city.actor_label).toBe('Carrier B');
+        // Public story has no `context`, no driver names, no IDs.
+        const serialized = JSON.stringify(timeline);
+        expect(serialized).not.toMatch(/user_id|driver|admin/i);
+        expect(serialized).not.toMatch(/account_id|route_chain/);
     });
 
     // Flow:
@@ -843,5 +883,34 @@ describe('shipments practical flows - customer to delivery', () => {
             'out_for_delivery', // live-run fanout from B driver self-dispatch
             'delivered',
         ]);
+
+        // Lazy-admin variant: A admin never confirmed receipt (route hop 0 has
+        // received_at: null). Public story must still emit the clean
+        // shipping-partner handoff because downstream events (A driver
+        // dispatch + transfer to B) prove the shipment continued.
+        const timeline = timelineForShipment(harness, shipmentId);
+        expect(timeline.map((entry) => entry.key)).toEqual([
+            'created',
+            'picked_up',
+            'handed_to_shipping_partner',
+            'heading_to_destination_city',
+            'arrived_at_destination_city',
+            'out_for_delivery',
+            'delivered',
+        ]);
+        expect(timeline.map((entry) => entry.status)).toEqual([
+            'completed',
+            'completed',
+            'completed',
+            'completed',
+            'completed',
+            'completed',
+            'current',
+        ]);
+        const byKey = Object.fromEntries(timeline.map((entry) => [entry.key, entry]));
+        expect(byKey.handed_to_shipping_partner.actor_label).toBe('Carrier A');
+        expect(byKey.arrived_at_destination_city.actor_label).toBe('Carrier B');
+        // Public story exposes no inferred-receipt context in Slice 2.
+        expect(timeline.some((entry) => entry.context !== undefined)).toBe(false);
     });
 });

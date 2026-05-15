@@ -1,5 +1,6 @@
 const shipmentsRepository = require('./shipments.repository');
 const shipmentPackagesRepository = require('../shipment_packages/shipment_packages.repository');
+const shipmentEventsRepository = require('./events/shipments.events.repository');
 const accountsRepository = require('../accounts/accounts.repository');
 const destinationsRepository = require('../destinations/destinations.repository');
 const locationsRepository = require('../locations/locations.repository');
@@ -45,13 +46,15 @@ async function getShipmentByTrackingId(tracking_id, options = {}) {
         return null;
     }
 
-    const [packages, , holder_display_name] = await Promise.all([
+    const [packages, , holder_display_name, events, route_chain_accounts] = await Promise.all([
         shipmentPackagesRepository.findByShipmentId(shipment._id),
         attachCityNames(shipment),
         resolveHolderDisplayName(shipment.current_holder, options.locale, shipment),
+        shipmentEventsRepository.findByShipmentId(shipment._id),
+        loadDetailRouteChainAccounts(shipment.route_chain),
     ]);
 
-    return { shipment, packages, holder_display_name };
+    return { shipment, packages, holder_display_name, events, route_chain_accounts };
 }
 
 // Read-only product detail view loader. Mirrors getShipmentByTrackingId in
@@ -65,14 +68,15 @@ async function getShipmentViewById(id, options = {}) {
         return null;
     }
 
-    const [packages, , holder_display_name, routing_refs] = await Promise.all([
+    const [packages, , holder_display_name, routing_refs, events] = await Promise.all([
         shipmentPackagesRepository.findByShipmentId(shipment._id),
         attachCityNames(shipment),
         resolveHolderDisplayName(shipment.current_holder, options.locale, shipment),
         loadShipmentRoutingRefs(shipment),
+        shipmentEventsRepository.findByShipmentId(shipment._id),
     ]);
 
-    return { shipment, packages, holder_display_name, routing_refs };
+    return { shipment, packages, holder_display_name, routing_refs, events };
 }
 
 // Internal shipment routing-ref loader. Resolves the optional pickup

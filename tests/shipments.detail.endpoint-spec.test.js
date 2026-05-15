@@ -791,7 +791,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             });
         });
 
-        it('timeline uses stable non-sensitive keys and human-readable labels', async () => {
+        it('timeline uses stable non-sensitive keys and backend-resolved labels for the no-handoff baseline', async () => {
             setupShipment({ current_status: 'in_transit' });
             mockActiveAccountId = INVOLVED_ACCOUNT_ID;
 
@@ -800,23 +800,142 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             const timeline = response.body.data.timeline;
             expect(timeline.map((t) => t.key)).toEqual([
                 'created',
-                'picked_up_or_received',
-                'in_transit',
+                'picked_up',
                 'out_for_delivery',
                 'delivered',
             ]);
             expect(timeline.map((t) => t.label)).toEqual([
                 'Shipment created',
-                'Picked up / received',
-                'In transit',
+                'Picked up',
                 'Out for delivery',
                 'Delivered',
             ]);
             expect(timeline[0].status).toBe('completed');
-            expect(timeline[1].status).toBe('completed');
-            expect(timeline[2].status).toBe('current');
+            expect(timeline[1].status).toBe('current');
+            expect(timeline[2].status).toBe('pending');
             expect(timeline[3].status).toBe('pending');
-            expect(timeline[4].status).toBe('pending');
+            // No internal action names or admin/driver identifiers in public output.
+            expect(timeline.some((entry) => entry.actor_label !== undefined)).toBe(false);
+        });
+
+        it('event-backed timeline emits handed_to_shipping_partner and arrived_at_destination_city with carrier actor labels', async () => {
+            const created_at = new Date('2026-05-01T00:00:00.000Z');
+            const picked_up_at = new Date('2026-05-01T01:00:00.000Z');
+            const handed_to_a_at = new Date('2026-05-01T02:00:00.000Z');
+            const arrived_at_b_at = new Date('2026-05-01T03:00:00.000Z');
+            const out_for_delivery_at = new Date('2026-05-01T04:00:00.000Z');
+            const delivered_at = new Date('2026-05-01T05:00:00.000Z');
+
+            const carrierAId = '507f1f77bcf86cd799439401';
+            const carrierBId = '507f1f77bcf86cd799439402';
+
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildShipment({
+                    tracking_id: trackingId,
+                    current_status: 'delivered',
+                    current_account_id: carrierBId,
+                    delivery_type: 'to_address',
+                    created_at,
+                    last_event_at: delivered_at,
+                    route_chain: {
+                        hops: [
+                            { index: 0, type: 'account', account_id: carrierAId, status: 'completed' },
+                            { index: 1, type: 'account', account_id: carrierBId, status: 'active' },
+                        ],
+                    },
+                }),
+                packages: [],
+                events: [
+                    { event_type: 'created', confirmation_state: 'confirmed', created_at, to_holder: { holder_type: 'account', account_id: '507f1f77bcf86cd799439012' } },
+                    { event_type: 'picked_up', confirmation_state: 'reported', created_at: picked_up_at },
+                    { event_type: 'transferred', confirmation_state: 'confirmed', created_at: handed_to_a_at, to_holder: { holder_type: 'account', account_id: carrierAId } },
+                    { event_type: 'transferred', confirmation_state: 'confirmed', created_at: arrived_at_b_at, to_holder: { holder_type: 'account', account_id: carrierBId } },
+                    { event_type: 'out_for_delivery', confirmation_state: 'reported', created_at: out_for_delivery_at },
+                    { event_type: 'delivered', confirmation_state: 'reported', created_at: delivered_at, to_holder: { holder_type: 'recipient' } },
+                ],
+                route_chain_accounts: new Map([
+                    [carrierAId, { id: carrierAId, name: 'Carrier A' }],
+                    [carrierBId, { id: carrierBId, name: 'Carrier B' }],
+                ]),
+            });
+            mockActiveAccountId = INVOLVED_ACCOUNT_ID;
+
+            const response = await request(app).get(`/shipments/by-tracking/${trackingId}`);
+
+            expect(response.status).toBe(200);
+            const timeline = response.body.data.timeline;
+            expect(timeline.map((t) => t.key)).toEqual([
+                'created',
+                'picked_up',
+                'handed_to_shipping_partner',
+                'heading_to_destination_city',
+                'arrived_at_destination_city',
+                'out_for_delivery',
+                'delivered',
+            ]);
+            expect(timeline.map((t) => t.status)).toEqual([
+                'completed',
+                'completed',
+                'completed',
+                'completed',
+                'completed',
+                'completed',
+                'current',
+            ]);
+            const byKey = Object.fromEntries(timeline.map((entry) => [entry.key, entry]));
+            expect(byKey.handed_to_shipping_partner.actor_label).toBe('Carrier A');
+            expect(byKey.heading_to_destination_city.actor_label).toBeUndefined();
+            expect(byKey.arrived_at_destination_city.actor_label).toBe('Carrier B');
+            expect(byKey.handed_to_shipping_partner.timestamp).toBe(handed_to_a_at.toISOString());
+            expect(byKey.arrived_at_destination_city.timestamp).toBe(arrived_at_b_at.toISOString());
+            expect(byKey.delivered.timestamp).toBe(delivered_at.toISOString());
+
+            // Public privacy: no admin/driver/user names, no IDs, no internal action names.
+            const flatTimeline = JSON.stringify(timeline);
+            expect(flatTimeline).not.toMatch(/transfer_to_account|receive_from_account|dispatch_to_driver/);
+            expect(flatTimeline).not.toMatch(/driver|admin|user_id/i);
+            expect(response.body.data.context.timeline).toBeUndefined();
+        });
+
+        it('event-backed Arabic timeline labels resolve through the backend dictionary', async () => {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildShipment({
+                    tracking_id: trackingId,
+                    current_status: 'in_transit',
+                    delivery_type: 'to_address',
+                    route_chain: {
+                        hops: [
+                            { index: 0, type: 'account', account_id: '507f1f77bcf86cd799439401', status: 'active' },
+                        ],
+                    },
+                }),
+                packages: [],
+                events: [
+                    { event_type: 'created', confirmation_state: 'confirmed', created_at: new Date('2026-05-01T00:00:00.000Z') },
+                    { event_type: 'picked_up', confirmation_state: 'reported', created_at: new Date('2026-05-01T01:00:00.000Z') },
+                    { event_type: 'transferred', confirmation_state: 'confirmed', created_at: new Date('2026-05-01T02:00:00.000Z'), to_holder: { holder_type: 'account', account_id: '507f1f77bcf86cd799439401' } },
+                ],
+                route_chain_accounts: new Map([
+                    ['507f1f77bcf86cd799439401', { id: '507f1f77bcf86cd799439401', name: 'شركة الشحن' }],
+                ]),
+            });
+            mockActiveAccountId = INVOLVED_ACCOUNT_ID;
+
+            const response = await request(app)
+                .get(`/shipments/by-tracking/${trackingId}`)
+                .set('Accept-Language', 'ar');
+
+            expect(response.status).toBe(200);
+            const labelsByKey = Object.fromEntries(response.body.data.timeline.map((t) => [t.key, t.label]));
+            expect(labelsByKey.created).toBe('تم إنشاء الشحنة');
+            expect(labelsByKey.picked_up).toBe('تم الاستلام');
+            expect(labelsByKey.handed_to_shipping_partner).toBe('تم التسليم إلى شركة الشحن');
+            expect(labelsByKey.heading_to_destination_city).toBe('في الطريق إلى مدينة الوجهة');
+            expect(labelsByKey.out_for_delivery).toBe('في طريقه للتسليم');
+            expect(labelsByKey.delivered).toBe('تم التسليم');
+            // Dynamic carrier names stay data-owned (not translated through catalogues).
+            const handedEntry = response.body.data.timeline.find((t) => t.key === 'handed_to_shipping_partner');
+            expect(handedEntry.actor_label).toBe('شركة الشحن');
         });
 
         it('delivery_requirements is a DisplayValue[] containing the COD required entry when is_cod is true', async () => {

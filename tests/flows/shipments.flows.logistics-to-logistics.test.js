@@ -15,6 +15,19 @@ const {
     latestShipment,
     setupFlowHarness,
 } = require('./support/shipmentsFlowHarness');
+const { buildShipmentTimeline } = require('../../src/modules/shipments/shipments.service.timeline');
+
+function timelineForShipment(harness, shipmentId) {
+    const ship = harness.db.shipments.get(String(shipmentId));
+    const events = (harness.db.events.get(String(shipmentId)) || []).map((event) => ({ ...event }));
+    const accountNames = new Map(
+        [...harness.accounts.values()].map((acct) => [
+            String(acct._id),
+            { id: String(acct._id), name: acct.name },
+        ])
+    );
+    return buildShipmentTimeline({ shipment: ship, events, accountNames }, 'en');
+}
 
 async function createLogisticsShipment(harness, overrides = {}) {
     const carrierA = harness.accounts.get(IDS.carrierA);
@@ -227,6 +240,23 @@ describe('shipments practical flows - logistics to logistics', () => {
             'transferred',
             'delivered',
         ]);
+
+        // collection_location terminal `collected` is current; earlier story
+        // entries are `completed`. Carrier B is the destination-side
+        // logistics participant.
+        const timeline = timelineForShipment(harness, shipmentId);
+        expect(timeline.map((entry) => entry.key)).toEqual([
+            'created',
+            'picked_up',
+            'handed_to_shipping_partner',
+            'heading_to_destination_city',
+            'ready_for_collection',
+            'collected',
+        ]);
+        expect(timeline[timeline.length - 1].status).toBe('current');
+        expect(timeline[timeline.length - 1].key).toBe('collected');
+        const handed = timeline.find((entry) => entry.key === 'handed_to_shipping_partner');
+        expect(handed.actor_label).toBe('Carrier B');
     });
 
     // Flow:

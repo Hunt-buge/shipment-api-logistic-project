@@ -13,6 +13,7 @@ jest.mock('../src/modules/user_roles/user_roles.repository', () => ({
 
 jest.mock('../src/modules/shipments/events/shipments.events.repository', () => ({
     createShipmentEvent: jest.fn(),
+    findByShipmentId: jest.fn().mockResolvedValue([]),
 }));
 
 const shipmentsService = require('../src/modules/shipments/shipments.service');

@@ -909,7 +909,7 @@ function formatReadOnlyReason(code, locale) {
     };
 }
 
-function buildBaseShipmentView(shipment, locale) {
+function buildBaseShipmentView(shipment, locale, { events, accountNames } = {}) {
     return {
         tracking_id: shipment.tracking_id,
         current_status: formatShipmentStatus(shipment.current_status, locale),
@@ -918,7 +918,7 @@ function buildBaseShipmentView(shipment, locale) {
         to_city: shipment.to_city_name
             || mapReadableMessage(messageKeys.shipmentView.destinationUnavailable, locale),
         package_count: shipment.package_count,
-        timeline: buildShipmentTimeline(shipment, locale),
+        timeline: buildShipmentTimeline({ shipment, events, accountNames }, locale),
     };
 }
 
@@ -1030,9 +1030,12 @@ function isShipmentDetailContextVisible(shipment, account) {
 // Context view — there is no Base path on this endpoint. Non-standing
 // accounts get a 404 from the controller, never partial detail data.
 function formatShipmentDetailView(result, account, locale, actorContext = {}) {
-    const { shipment, packages, holder_display_name, routing_refs } = result;
+    const { shipment, packages, holder_display_name, routing_refs, events } = result;
+    const accountNames = routing_refs && routing_refs.route_chain_accounts instanceof Map
+        ? routing_refs.route_chain_accounts
+        : null;
 
-    const base = buildBaseShipmentView(shipment, locale);
+    const base = buildBaseShipmentView(shipment, locale, { events, accountNames });
     const reasonCode = resolveReadOnlyReasonCode(shipment, account, 'context');
 
     const response = {
@@ -1164,12 +1167,15 @@ function formatDetailRouteChainHop(hop, routeChainAccounts) {
 }
 
 function formatShipmentView(result, account, locale) {
-    const { shipment, packages, holder_display_name } = result;
+    const { shipment, packages, holder_display_name, events, route_chain_accounts } = result;
     const visibility = isShipmentContextVisibleToActiveAccount(shipment, account)
         ? 'context'
         : 'base';
 
-    const base = buildBaseShipmentView(shipment, locale);
+    const base = buildBaseShipmentView(shipment, locale, {
+        events,
+        accountNames: route_chain_accounts,
+    });
     const reasonCode = resolveReadOnlyReasonCode(shipment, account, visibility);
 
     const response = {

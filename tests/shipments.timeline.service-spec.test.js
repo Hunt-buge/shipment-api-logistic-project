@@ -1,0 +1,237 @@
+const { buildShipmentTimeline } = require('../src/modules/shipments/shipments.service.timeline');
+
+function event(type, overrides = {}) {
+    return {
+        event_type: type,
+        confirmation_state: 'confirmed',
+        created_at: new Date('2026-05-01T00:00:00.000Z'),
+        ...overrides,
+    };
+}
+
+function shipment(overrides = {}) {
+    return {
+        _id: '507f1f77bcf86cd799439001',
+        tracking_id: '111111111111',
+        current_status: 'in_transit',
+        delivery_type: 'to_address',
+        created_at: new Date('2026-04-30T00:00:00.000Z'),
+        last_event_at: new Date('2026-05-01T05:00:00.000Z'),
+        route_chain: { hops: [] },
+        ...overrides,
+    };
+}
+
+describe('shipments.service.timeline.buildShipmentTimeline', () => {
+    it('returns only created completed for cancelled shipments', () => {
+        const result = buildShipmentTimeline({
+            shipment: shipment({ current_status: 'cancelled' }),
+            events: [event('created')],
+        }, 'en');
+
+        expect(result.map((entry) => entry.status)).toEqual([
+            'completed',
+            'pending',
+            'pending',
+            'pending',
+        ]);
+        expect(result.every((entry, idx) => idx === 0 || !entry.actor_label)).toBe(true);
+    });
+
+    it('emits collection_location terminal collected current and ready_for_collection completed', () => {
+        const carrierBId = '507f1f77bcf86cd799439402';
+        const created = new Date('2026-05-01T00:00:00.000Z');
+        const collected = new Date('2026-05-01T08:00:00.000Z');
+        const result = buildShipmentTimeline({
+            shipment: shipment({
+                current_status: 'delivered',
+                delivery_type: 'collection_location',
+                current_account_id: carrierBId,
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: carrierBId, status: 'active' },
+                    ],
+                },
+            }),
+            events: [
+                event('created', { created_at: created }),
+                event('picked_up', { created_at: new Date('2026-05-01T01:00:00.000Z') }),
+                event('transferred', {
+                    created_at: new Date('2026-05-01T02:00:00.000Z'),
+                    to_holder: { holder_type: 'account', account_id: carrierBId },
+                }),
+                event('delivered', {
+                    created_at: collected,
+                    to_holder: { holder_type: 'recipient' },
+                }),
+            ],
+            accountNames: new Map([
+                [carrierBId, { id: carrierBId, name: 'Carrier B' }],
+            ]),
+        }, 'en');
+
+        expect(result.map((entry) => entry.key)).toEqual([
+            'created',
+            'picked_up',
+            'handed_to_shipping_partner',
+            'heading_to_destination_city',
+            'ready_for_collection',
+            'collected',
+        ]);
+        expect(result[result.length - 1].status).toBe('current');
+        expect(result[result.length - 1].key).toBe('collected');
+        expect(result[result.length - 1].timestamp).toBe(collected.toISOString());
+        const handed = result.find((entry) => entry.key === 'handed_to_shipping_partner');
+        expect(handed.actor_label).toBe('Carrier B');
+    });
+
+    it('lazy admin: handed_to_shipping_partner stays achieved even without a confirmed receipt into first carrier', () => {
+        const carrierAId = '507f1f77bcf86cd799439401';
+        const carrierBId = '507f1f77bcf86cd799439402';
+        const handedToA = new Date('2026-05-01T02:00:00.000Z');
+        const handedToB = new Date('2026-05-01T03:00:00.000Z');
+
+        const result = buildShipmentTimeline({
+            shipment: shipment({
+                current_status: 'delivered',
+                current_account_id: carrierBId,
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: carrierAId, status: 'completed', received_at: null },
+                        { index: 1, type: 'account', account_id: carrierBId, status: 'active' },
+                    ],
+                },
+            }),
+            events: [
+                event('created'),
+                event('picked_up', { created_at: new Date('2026-05-01T01:00:00.000Z') }),
+                event('transferred', {
+                    created_at: handedToA,
+                    to_holder: { holder_type: 'account', account_id: carrierAId },
+                }),
+                event('transferred', {
+                    created_at: handedToB,
+                    to_holder: { holder_type: 'account', account_id: carrierBId },
+                }),
+                event('out_for_delivery', { created_at: new Date('2026-05-01T04:00:00.000Z') }),
+                event('delivered', {
+                    created_at: new Date('2026-05-01T05:00:00.000Z'),
+                    to_holder: { holder_type: 'recipient' },
+                }),
+            ],
+            accountNames: new Map([
+                [carrierAId, { id: carrierAId, name: 'Carrier A' }],
+                [carrierBId, { id: carrierBId, name: 'Carrier B' }],
+            ]),
+        }, 'en');
+
+        const byKey = Object.fromEntries(result.map((entry) => [entry.key, entry]));
+        expect(byKey.handed_to_shipping_partner.actor_label).toBe('Carrier A');
+        expect(byKey.handed_to_shipping_partner.status).toBe('completed');
+        expect(byKey.handed_to_shipping_partner.timestamp).toBe(handedToA.toISOString());
+        expect(byKey.arrived_at_destination_city.actor_label).toBe('Carrier B');
+        expect(byKey.arrived_at_destination_city.timestamp).toBe(handedToB.toISOString());
+        expect(byKey.delivered.status).toBe('current');
+    });
+
+    it('drops actor_label when account names are unresolved', () => {
+        const carrierId = '507f1f77bcf86cd799439401';
+        const result = buildShipmentTimeline({
+            shipment: shipment({
+                current_status: 'in_transit',
+                route_chain: { hops: [{ index: 0, type: 'account', account_id: carrierId, status: 'active' }] },
+                current_account_id: carrierId,
+            }),
+            events: [
+                event('created'),
+                event('picked_up'),
+                event('transferred', { to_holder: { holder_type: 'account', account_id: carrierId } }),
+            ],
+        }, 'en');
+
+        const handed = result.find((entry) => entry.key === 'handed_to_shipping_partner');
+        expect(handed.actor_label).toBeUndefined();
+    });
+
+    it('public timeline never carries internal action names or driver identifiers', () => {
+        const carrierAId = '507f1f77bcf86cd799439401';
+        const carrierBId = '507f1f77bcf86cd799439402';
+        const result = buildShipmentTimeline({
+            shipment: shipment({
+                current_status: 'delivered',
+                current_account_id: carrierBId,
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: carrierAId, status: 'completed' },
+                        { index: 1, type: 'account', account_id: carrierBId, status: 'active' },
+                    ],
+                },
+            }),
+            events: [
+                event('created'),
+                event('picked_up'),
+                event('transferred', { to_holder: { holder_type: 'account', account_id: carrierAId } }),
+                event('transferred', { to_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439555' } }),
+                event('transferred', { to_holder: { holder_type: 'account', account_id: carrierBId } }),
+                event('out_for_delivery', { to_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439666' } }),
+                event('delivered', { to_holder: { holder_type: 'recipient' } }),
+            ],
+            accountNames: new Map([
+                [carrierAId, { id: carrierAId, name: 'Carrier A' }],
+                [carrierBId, { id: carrierBId, name: 'Carrier B' }],
+            ]),
+        }, 'en');
+
+        const serialized = JSON.stringify(result);
+        expect(serialized).not.toMatch(/user_id|driver|admin/i);
+        expect(serialized).not.toMatch(/transfer_to_account|receive_from_account|dispatch_to_driver/);
+        expect(serialized).not.toMatch(/route_chain|hops|account_id/);
+    });
+
+    it('rejected events do not advance the public story', () => {
+        const carrierAId = '507f1f77bcf86cd799439401';
+        const result = buildShipmentTimeline({
+            shipment: shipment({
+                current_status: 'in_transit',
+                route_chain: { hops: [{ index: 0, type: 'account', account_id: carrierAId, status: 'pending' }] },
+            }),
+            events: [
+                event('created'),
+                event('picked_up', { confirmation_state: 'reported' }),
+                event('transferred', {
+                    confirmation_state: 'rejected',
+                    to_holder: { holder_type: 'account', account_id: carrierAId },
+                }),
+            ],
+            accountNames: new Map([
+                [carrierAId, { id: carrierAId, name: 'Carrier A' }],
+            ]),
+        }, 'en');
+
+        const byKey = Object.fromEntries(result.map((entry) => [entry.key, entry]));
+        expect(byKey.handed_to_shipping_partner.status).toBe('pending');
+        expect(byKey.handed_to_shipping_partner.actor_label).toBeUndefined();
+        expect(byKey.handed_to_shipping_partner.timestamp).toBeUndefined();
+    });
+
+    it('returns an English baseline timeline when events are empty (projection-only state)', () => {
+        const result = buildShipmentTimeline({
+            shipment: shipment({ current_status: 'out_for_delivery' }),
+            events: [],
+        }, 'en');
+
+        expect(result.map((entry) => entry.key)).toEqual([
+            'created',
+            'picked_up',
+            'out_for_delivery',
+            'delivered',
+        ]);
+        expect(result.map((entry) => entry.status)).toEqual([
+            'completed',
+            'completed',
+            'current',
+            'pending',
+        ]);
+        expect(result[2].label).toBe('Out for delivery');
+    });
+});

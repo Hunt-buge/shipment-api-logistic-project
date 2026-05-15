@@ -74,6 +74,7 @@ jest.mock('../src/modules/shipments/shipments.repository', () => ({
 // every workspace-touching test must stub it explicitly.
 jest.mock('../src/modules/shipments/events/shipments.events.repository', () => ({
     findRecentDriverCompletedShipmentIds: jest.fn(() => []),
+    findByShipmentId: jest.fn().mockResolvedValue([]),
 }));
 
 // Slice 2 — the controller pre-fetches the driver confirm-delivery run

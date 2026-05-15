@@ -7,6 +7,7 @@ jest.mock('../src/modules/shipments/shipments.repository', () => ({
 
 jest.mock('../src/modules/shipments/events/shipments.events.repository', () => ({
     createShipmentEvent: jest.fn(),
+    findByShipmentId: jest.fn().mockResolvedValue([]),
 }));
 
 jest.mock('../src/modules/shipment_packages/shipment_packages.repository', () => ({

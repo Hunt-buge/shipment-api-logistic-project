@@ -49,6 +49,9 @@ jest.mock('../src/middleware/requireOperatorAdmin', () => (_req, _res, next) => 
 jest.mock('../src/modules/shipments/shipments.repository', () => ({
     findById: jest.fn(),
 }));
+jest.mock('../src/modules/shipments/events/shipments.events.repository', () => ({
+    findByShipmentId: jest.fn().mockResolvedValue([]),
+}));
 jest.mock('../src/modules/shipment_packages/shipment_packages.repository', () => ({
     findByShipmentId: jest.fn(),
 }));

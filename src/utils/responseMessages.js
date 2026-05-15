@@ -68,10 +68,14 @@ const arMessages = {
     'shipment.workspace.disabled.delivery_not_started': 'لم تبدأ عملية التسليم لهذه الشحنة بعد',
 
     'shipment.timeline.created': 'تم إنشاء الشحنة',
-    'shipment.timeline.picked_up_or_received': 'تم الاستلام',
-    'shipment.timeline.in_transit': 'قيد النقل',
+    'shipment.timeline.picked_up': 'تم الاستلام',
+    'shipment.timeline.handed_to_shipping_partner': 'تم التسليم إلى شركة الشحن',
+    'shipment.timeline.heading_to_destination_city': 'في الطريق إلى مدينة الوجهة',
+    'shipment.timeline.arrived_at_destination_city': 'وصلت إلى مدينة الوجهة',
     'shipment.timeline.out_for_delivery': 'في طريقه للتسليم',
+    'shipment.timeline.ready_for_collection': 'جاهزة للاستلام',
     'shipment.timeline.delivered': 'تم التسليم',
+    'shipment.timeline.collected': 'تم الاستلام من المستلم',
 
     'shipment.delivery_requirement.cod_required': 'الدفع عند الاستلام مطلوب',
     'shipment.city.origin_unavailable': 'المدينة الأصلية غير متاحة',
@@ -477,10 +481,14 @@ function mapReadableMessage(key, locale) {
         'shipment.workspace.disabled.delivery_not_started': 'Delivery has not started for this shipment yet',
 
         'shipment.timeline.created': 'Shipment created',
-        'shipment.timeline.picked_up_or_received': 'Picked up / received',
-        'shipment.timeline.in_transit': 'In transit',
+        'shipment.timeline.picked_up': 'Picked up',
+        'shipment.timeline.handed_to_shipping_partner': 'Handed to shipping partner',
+        'shipment.timeline.heading_to_destination_city': 'Heading to destination city',
+        'shipment.timeline.arrived_at_destination_city': 'Arrived at destination city',
         'shipment.timeline.out_for_delivery': 'Out for delivery',
+        'shipment.timeline.ready_for_collection': 'Ready for Collection',
         'shipment.timeline.delivered': 'Delivered',
+        'shipment.timeline.collected': 'Collected',
 
         'validation.contact_not_found': 'Contact not found',
         'validation.contact_id_invalid': 'Invalid contact ID',

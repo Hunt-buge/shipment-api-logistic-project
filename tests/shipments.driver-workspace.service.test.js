@@ -26,6 +26,7 @@ jest.mock('../src/modules/shipments/shipments.repository', () => ({
 }));
 jest.mock('../src/modules/shipments/events/shipments.events.repository', () => ({
     findRecentDriverCompletedShipmentIds: jest.fn(),
+    findByShipmentId: jest.fn().mockResolvedValue([]),
 }));
 jest.mock('../src/modules/delivery_runs/delivery_runs.repository', () => ({
     findCurrentRunByDriverAccount: jest.fn(),
