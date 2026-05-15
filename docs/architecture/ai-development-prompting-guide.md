@@ -179,6 +179,21 @@ For review prompts, make this gate findings-worthy. If the code works but the
 responsibility boundary is wrong, the reviewer should report it as a real
 finding, not a style nit.
 
+Builder and fix prompts for runtime changes must also include a mandatory
+`Self-Review Before Final Report` block. The agent must run it after
+implementation and before claiming readiness:
+
+```text
+Self-Review Before Final Report:
+- grep changed runtime files for `Phase|Slice|temporary|legacy|later work|added later|prove|proof|workaround|TODO|FIXME`;
+- verify every new backend `mapReadableMessage(...)` call passes locale when request locale exists;
+- verify every new route-level auth/account-type/role/capability/ownership gate has service-level fail-closed validation when the service can be called directly;
+- verify new tests include negative auth/scope/ownership cases, not only happy paths;
+- verify changed runtime code imports owning vocabulary/constants instead of defining duplicate local enum strings for shared contracts.
+
+If any gate fails, fix it before reporting. Do not report "ready" with known gate failures.
+```
+
 Prompts must also state whether assumptions are allowed:
 
 ```text
@@ -435,6 +450,14 @@ Code Quality / No-Fuckery Gate:
   owned by another layer.
 - Prefer boring, intention-revealing runtime names that describe current
   behavior, not implementation history.
+
+Self-Review Before Final Report:
+- grep changed runtime files for `Phase|Slice|temporary|legacy|later work|added later|prove|proof|workaround|TODO|FIXME`;
+- verify every new backend `mapReadableMessage(...)` call passes locale when request locale exists;
+- verify every new route-level auth/account-type/role/capability/ownership gate has service-level fail-closed validation when the service can be called directly;
+- verify new tests include negative auth/scope/ownership cases, not only happy paths;
+- verify changed runtime code imports owning vocabulary/constants instead of defining duplicate local enum strings for shared contracts.
+- If any gate fails, fix it before reporting. Do not report "ready" with known gate failures.
 
 Assumptions:
 - <state whether assumptions are allowed>

@@ -99,3 +99,28 @@ When a task touches a law area, the final report must include:
 - tests proving the law is respected;
 - grep evidence for removed or forbidden behavior when relevant;
 - explicit statement that no forbidden frontend translation, hidden fallback, or responsibility drift was introduced.
+
+## 7. Builder Self-Review Gate
+
+Before any builder or fix agent reports readiness, it must run its own
+reviewer-style gate on the files it changed. If any gate fails, the agent must
+fix the issue before sending the final report; it must not report known gate
+failures as "ready".
+
+Minimum gate for runtime changes:
+
+- grep changed runtime files for planning/proof vocabulary such as `Phase`,
+  `Slice`, `temporary`, `legacy`, `later work`, `added later`, `prove`,
+  `proof`, `workaround`, `TODO`, and `FIXME`;
+- verify every new backend `mapReadableMessage(...)` call passes the request
+  locale when a request locale exists;
+- verify every new route-level auth, account-type, role, capability, or
+  ownership gate has service-level fail-closed validation when the service can
+  be called directly;
+- verify new tests include negative auth/scope/ownership cases, not only happy
+  paths;
+- verify changed runtime code imports owning vocabulary/constants instead of
+  defining duplicate local enum strings for shared contracts.
+
+Reports must include the commands or concrete evidence used for this gate when
+the task changes runtime code.
