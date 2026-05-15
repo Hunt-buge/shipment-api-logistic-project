@@ -1170,7 +1170,7 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             expect(response.status).toBe(200);
             expect(shipmentsService.getShipmentByTrackingId).toHaveBeenCalledWith(
                 trackingId,
-                { locale: 'ar' }
+                expect.objectContaining({ locale: 'ar' })
             );
             expect(response.body.data.context.current_holder).toEqual({
                 type: { key: 'holder.location', label: 'موقع' },

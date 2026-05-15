@@ -105,13 +105,13 @@ function evidenceCreated(shipment, events) {
     const event = firstEventOfType(events, 'created');
     const timestamp = eventCreatedIso(event)
         || (shipment.created_at ? new Date(shipment.created_at).toISOString() : undefined);
-    return { achieved: true, timestamp };
+    return { achieved: true, timestamp, event };
 }
 
 function evidencePickedUp(shipment, events) {
     const event = firstEventOfType(events, 'picked_up');
     if (event) {
-        return { achieved: true, timestamp: eventCreatedIso(event) };
+        return { achieved: true, timestamp: eventCreatedIso(event), event };
     }
     const status = String(shipment.current_status || '');
     if (PROJECTION_PICKED_UP_REACHED.has(status)) {
@@ -125,7 +125,7 @@ function evidenceHandedToFirstCarrier(shipment, events, firstCarrier) {
     const accountId = String(firstCarrier.account_id);
     const event = firstTransferredEventToAccount(events, accountId);
     if (event) {
-        return { achieved: true, timestamp: eventCreatedIso(event) };
+        return { achieved: true, timestamp: eventCreatedIso(event), event };
     }
     if (shipment.current_account_id && String(shipment.current_account_id) === accountId) {
         return { achieved: true };
@@ -138,7 +138,7 @@ function evidenceArrivedAtFinalCarrier(shipment, events, finalCarrier) {
     const accountId = String(finalCarrier.account_id);
     const event = firstTransferredEventToAccount(events, accountId);
     if (event) {
-        return { achieved: true, timestamp: eventCreatedIso(event) };
+        return { achieved: true, timestamp: eventCreatedIso(event), event };
     }
     if (shipment.current_account_id && String(shipment.current_account_id) === accountId) {
         return { achieved: true };
@@ -149,7 +149,7 @@ function evidenceArrivedAtFinalCarrier(shipment, events, finalCarrier) {
 function evidenceOutForDelivery(shipment, events) {
     const event = firstEventOfType(events, 'out_for_delivery');
     if (event) {
-        return { achieved: true, timestamp: eventCreatedIso(event) };
+        return { achieved: true, timestamp: eventCreatedIso(event), event };
     }
     const status = String(shipment.current_status || '');
     if (PROJECTION_OUT_FOR_DELIVERY_REACHED.has(status) || status === 'delivered') {
@@ -162,7 +162,7 @@ function evidenceDelivered(shipment, events) {
     if (shipment.delivery_type !== 'to_address') return { achieved: false };
     if (String(shipment.current_status || '') !== 'delivered') return { achieved: false };
     const event = firstEventOfType(events, 'delivered');
-    return { achieved: true, timestamp: eventCreatedIso(event) };
+    return { achieved: true, timestamp: eventCreatedIso(event), event };
 }
 
 function evidenceReadyForCollection(shipment, events, finalCarrier, firstCarrier) {
@@ -173,7 +173,7 @@ function evidenceReadyForCollection(shipment, events, finalCarrier, firstCarrier
         const transferEvent = targetHop
             ? firstTransferredEventToAccount(events, targetHop.account_id)
             : null;
-        return { achieved: true, timestamp: eventCreatedIso(transferEvent) };
+        return { achieved: true, timestamp: eventCreatedIso(transferEvent), event: transferEvent };
     }
     return { achieved: false };
 }
@@ -182,7 +182,133 @@ function evidenceCollected(shipment, events) {
     if (shipment.delivery_type !== 'collection_location') return { achieved: false };
     if (String(shipment.current_status || '') !== 'delivered') return { achieved: false };
     const event = firstEventOfType(events, 'delivered');
-    return { achieved: true, timestamp: eventCreatedIso(event) };
+    return { achieved: true, timestamp: eventCreatedIso(event), event };
+}
+
+// Viewer-scoped context is emitted only for an authenticated logistics
+// account viewing its own context-visible response. Public/base tracking
+// and non-logistics viewers never receive `context`.
+const RECEIPT_CONTEXT_KEYS = new Set([
+    'handed_to_shipping_partner',
+    'arrived_at_destination_city',
+]);
+
+const DRIVER_CONTEXT_KEYS = new Set([
+    'picked_up',
+    'out_for_delivery',
+    'delivered',
+    'collected',
+]);
+
+function viewerContextEnabled(viewer) {
+    return Boolean(
+        viewer
+        && viewer.visibility === 'context'
+        && viewer.accountType === 'logistics'
+        && viewer.accountId
+    );
+}
+
+function isDriverHolderEvent(event) {
+    const to = event && event.to_holder;
+    const from = event && event.from_holder;
+    return Boolean(
+        (to && to.holder_type === 'driver' && to.user_id)
+        || (from && from.holder_type === 'driver' && from.user_id)
+    );
+}
+
+function extractOwnDriverUserId(event, viewerAccountId) {
+    if (!event) return null;
+    if (String(event.reported_by_account_id || '') !== String(viewerAccountId)) return null;
+    const to = event.to_holder;
+    if (to && to.holder_type === 'driver' && to.user_id) return String(to.user_id);
+    const from = event.from_holder;
+    if (from && from.holder_type === 'driver' && from.user_id) return String(from.user_id);
+    return null;
+}
+
+function resolveDriverName(driverNames, userId) {
+    if (!userId || !(driverNames instanceof Map)) return null;
+    const name = driverNames.get(String(userId));
+    if (typeof name !== 'string') return null;
+    const trimmed = name.trim();
+    return trimmed || null;
+}
+
+// Receipt context for the viewer's own carrier entry. `confirmed` when the
+// viewer account recorded its own receipt; `inferred` when the shipment
+// was handed toward the viewer account without a confirmed receipt but the
+// viewer account later continued it through its own driver action (the
+// "lazy admin" case).
+function resolveReceiptContext(events, viewerAccountId, locale) {
+    const accountId = String(viewerAccountId);
+    let handedIndex = -1;
+    for (let i = 0; i < events.length; i += 1) {
+        const ev = events[i];
+        if (!isAdvancingEvent(ev)) continue;
+        if (ev.event_type !== 'transferred') continue;
+        const to = ev.to_holder;
+        if (!to || to.holder_type !== 'account' || !to.account_id) continue;
+        if (String(to.account_id) !== accountId) continue;
+        if (handedIndex === -1) handedIndex = i;
+        if (ev.confirmation_state === 'confirmed') {
+            return {
+                receipt_status: {
+                    key: 'confirmed',
+                    label: mapReadableMessage(
+                        messageKeys.shipmentView.timelineReceiptConfirmed,
+                        locale,
+                    ),
+                },
+            };
+        }
+    }
+    if (handedIndex === -1) return null;
+    for (let i = handedIndex + 1; i < events.length; i += 1) {
+        const ev = events[i];
+        if (!isAdvancingEvent(ev)) continue;
+        if (String(ev.reported_by_account_id || '') !== accountId) continue;
+        if (!isDriverHolderEvent(ev)) continue;
+        return {
+            receipt_status: {
+                key: 'inferred',
+                label: mapReadableMessage(
+                    messageKeys.shipmentView.timelineReceiptInferred,
+                    locale,
+                ),
+            },
+            inferred_from: {
+                key: 'driver_action',
+                label: mapReadableMessage(
+                    messageKeys.shipmentView.timelineInferredFromDriverAction,
+                    locale,
+                ),
+            },
+        };
+    }
+    return null;
+}
+
+function resolveEntryContext(descriptor, evidenceEvent, events, viewer, driverNames, locale) {
+    if (!viewerContextEnabled(viewer)) return undefined;
+
+    if (RECEIPT_CONTEXT_KEYS.has(descriptor.key)) {
+        if (!descriptor.actorAccountId) return undefined;
+        if (String(descriptor.actorAccountId) !== String(viewer.accountId)) return undefined;
+        const receipt = resolveReceiptContext(events, viewer.accountId, locale);
+        return receipt || undefined;
+    }
+
+    if (DRIVER_CONTEXT_KEYS.has(descriptor.key)) {
+        const uid = extractOwnDriverUserId(evidenceEvent, viewer.accountId);
+        if (!uid) return undefined;
+        const driverName = resolveDriverName(driverNames, uid);
+        if (!driverName) return undefined;
+        return { driver_name: driverName };
+    }
+
+    return undefined;
 }
 
 function buildMilestoneDescriptors(shipment) {
@@ -244,10 +370,14 @@ function computeEvidence(descriptor, shipment, events, firstCarrier, finalCarrie
     }
 }
 
-function buildShipmentTimeline({ shipment, events = [], accountNames } = {}, locale) {
+function buildShipmentTimeline(
+    { shipment, events = [], accountNames, driverNames, viewer } = {},
+    locale,
+) {
     if (!shipment) return [];
     const safeEvents = Array.isArray(events) ? events : [];
     const safeAccountNames = accountNames instanceof Map ? accountNames : new Map();
+    const safeDriverNames = driverNames instanceof Map ? driverNames : new Map();
     const status = String(shipment.current_status || '');
     const { descriptors, firstCarrier, finalCarrier } = buildMilestoneDescriptors(shipment);
 
@@ -299,6 +429,18 @@ function buildShipmentTimeline({ shipment, events = [], accountNames } = {}, loc
         if (descriptor.actorAccountId && ev.achieved) {
             const actorName = resolveAccountName(safeAccountNames, descriptor.actorAccountId);
             if (actorName) entry.actor_label = actorName;
+        }
+
+        if (ev.achieved) {
+            const context = resolveEntryContext(
+                descriptor,
+                ev.event,
+                safeEvents,
+                viewer,
+                safeDriverNames,
+                locale,
+            );
+            if (context) entry.context = context;
         }
 
         return entry;

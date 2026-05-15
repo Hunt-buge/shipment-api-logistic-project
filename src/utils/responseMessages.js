@@ -76,6 +76,9 @@ const arMessages = {
     'shipment.timeline.ready_for_collection': 'جاهزة للاستلام',
     'shipment.timeline.delivered': 'تم التسليم',
     'shipment.timeline.collected': 'تم الاستلام من المستلم',
+    'shipment.timeline.receipt.confirmed': 'تم تأكيد الاستلام',
+    'shipment.timeline.receipt.inferred': 'استلام مُستنتَج',
+    'shipment.timeline.inferred_from.driver_action': 'مُستنتَج من إجراء السائق',
 
     'shipment.delivery_requirement.cod_required': 'الدفع عند الاستلام مطلوب',
     'shipment.city.origin_unavailable': 'المدينة الأصلية غير متاحة',
@@ -489,6 +492,9 @@ function mapReadableMessage(key, locale) {
         'shipment.timeline.ready_for_collection': 'Ready for Collection',
         'shipment.timeline.delivered': 'Delivered',
         'shipment.timeline.collected': 'Collected',
+        'shipment.timeline.receipt.confirmed': 'Receipt confirmed',
+        'shipment.timeline.receipt.inferred': 'Receipt inferred',
+        'shipment.timeline.inferred_from.driver_action': 'Inferred from driver action',
 
         'validation.contact_not_found': 'Contact not found',
         'validation.contact_id_invalid': 'Invalid contact ID',

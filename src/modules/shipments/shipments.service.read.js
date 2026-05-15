@@ -54,7 +54,9 @@ async function getShipmentByTrackingId(tracking_id, options = {}) {
         loadDetailRouteChainAccounts(shipment.route_chain),
     ]);
 
-    return { shipment, packages, holder_display_name, events, route_chain_accounts };
+    const driver_names = await loadViewerOwnedDriverNames(events, options.viewer);
+
+    return { shipment, packages, holder_display_name, events, route_chain_accounts, driver_names };
 }
 
 // Read-only product detail view loader. Mirrors getShipmentByTrackingId in
@@ -76,7 +78,59 @@ async function getShipmentViewById(id, options = {}) {
         shipmentEventsRepository.findByShipmentId(shipment._id),
     ]);
 
-    return { shipment, packages, holder_display_name, routing_refs, events };
+    const driver_names = await loadViewerOwnedDriverNames(events, options.viewer);
+
+    return { shipment, packages, holder_display_name, routing_refs, events, driver_names };
+}
+
+// Read-side driver-name loader, scoped to the active viewer's OWN logistics
+// account. A driver event is viewer-owned only when its
+// `reported_by_account_id` matches the active viewer account id. Other
+// accounts' driver names are never loaded here, so they cannot leak into a
+// timeline context downstream. Non-logistics viewers and public/base
+// tracking pass no viewer (or a non-logistics one) and get an empty map.
+async function loadViewerOwnedDriverNames(events, viewer) {
+    const empty = new Map();
+    if (!viewer || viewer.accountType !== 'logistics' || !viewer.accountId) {
+        return empty;
+    }
+    if (!Array.isArray(events) || events.length === 0) {
+        return empty;
+    }
+
+    const viewerAccountId = String(viewer.accountId);
+    const userIds = new Set();
+    for (const event of events) {
+        if (!event) continue;
+        if (String(event.reported_by_account_id || '') !== viewerAccountId) continue;
+        const to = event.to_holder;
+        if (to && to.holder_type === 'driver' && to.user_id) {
+            userIds.add(String(to.user_id));
+        }
+        const from = event.from_holder;
+        if (from && from.holder_type === 'driver' && from.user_id) {
+            userIds.add(String(from.user_id));
+        }
+    }
+    if (userIds.size === 0) return empty;
+
+    const map = new Map();
+    await Promise.all([...userIds].map(async (userId) => {
+        try {
+            const user = await usersRepository.findById(userId);
+            if (!user) return;
+            const fullName = [user.first_name, user.last_name]
+                .filter(Boolean)
+                .map((part) => String(part).trim())
+                .filter(Boolean)
+                .join(' ');
+            if (fullName) map.set(userId, fullName);
+        } catch (_) {
+            // A failed user lookup must not break the read path; the entry
+            // is simply absent and the timeline omits driver_name.
+        }
+    }));
+    return map;
 }
 
 // Internal shipment routing-ref loader. Resolves the optional pickup

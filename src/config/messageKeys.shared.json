@@ -390,7 +390,10 @@
         "timelineOutForDelivery": "shipment.timeline.out_for_delivery",
         "timelineReadyForCollection": "shipment.timeline.ready_for_collection",
         "timelineDelivered": "shipment.timeline.delivered",
-        "timelineCollected": "shipment.timeline.collected"
+        "timelineCollected": "shipment.timeline.collected",
+        "timelineReceiptConfirmed": "shipment.timeline.receipt.confirmed",
+        "timelineReceiptInferred": "shipment.timeline.receipt.inferred",
+        "timelineInferredFromDriverAction": "shipment.timeline.inferred_from.driver_action"
     },
     "shipmentAction": {
         "driverPickupForDelivery": "shipment.action.driver_pickup_for_delivery",

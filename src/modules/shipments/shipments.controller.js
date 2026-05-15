@@ -438,11 +438,27 @@ async function getShipmentById(req, res) {
     }
 }
 
+// Minimal viewer descriptor passed to the read-side and timeline builder.
+// Carries only the active account id and type — never roles, user ids, or
+// request internals. Timeline policy (which entries may carry context)
+// stays in the timeline module; the controller only forwards what the
+// request already knows.
+function buildViewerScope(account) {
+    if (!account || !account._id) return undefined;
+    return {
+        accountId: String(account._id),
+        accountType: account.account_type || null,
+    };
+}
+
 async function getShipmentByTrackingId(req, res) {
     try {
         const { tracking_id } = req.params;
         const locale = resolveLocale(req);
-        const result = await shipmentsService.getShipmentByTrackingId(tracking_id, { locale });
+        const result = await shipmentsService.getShipmentByTrackingId(tracking_id, {
+            locale,
+            viewer: buildViewerScope(req.account),
+        });
 
         if (!result) {
             return res.status(404).json({
@@ -480,7 +496,10 @@ async function getShipmentDetailView(req, res) {
     try {
         const { id } = req.params;
         const locale = resolveLocale(req);
-        const result = await shipmentsService.getShipmentViewById(id, { locale });
+        const result = await shipmentsService.getShipmentViewById(id, {
+            locale,
+            viewer: buildViewerScope(req.account),
+        });
 
         if (!result || !isShipmentDetailContextVisible(result.shipment, req.account)) {
             // Same response shape whether the shipment is missing or the
@@ -530,7 +549,10 @@ async function getShipmentScannerResultByTrackingId(req, res) {
     try {
         const { tracking_id } = req.params;
         const locale = resolveLocale(req);
-        const result = await shipmentsService.getShipmentByTrackingId(tracking_id, { locale });
+        const result = await shipmentsService.getShipmentByTrackingId(tracking_id, {
+            locale,
+            viewer: buildViewerScope(req.account),
+        });
 
         if (!result) {
             return res.status(404).json({
@@ -909,7 +931,9 @@ function formatReadOnlyReason(code, locale) {
     };
 }
 
-function buildBaseShipmentView(shipment, locale, { events, accountNames } = {}) {
+function buildBaseShipmentView(shipment, locale, {
+    events, accountNames, driverNames, viewer,
+} = {}) {
     return {
         tracking_id: shipment.tracking_id,
         current_status: formatShipmentStatus(shipment.current_status, locale),
@@ -918,7 +942,9 @@ function buildBaseShipmentView(shipment, locale, { events, accountNames } = {}) 
         to_city: shipment.to_city_name
             || mapReadableMessage(messageKeys.shipmentView.destinationUnavailable, locale),
         package_count: shipment.package_count,
-        timeline: buildShipmentTimeline({ shipment, events, accountNames }, locale),
+        timeline: buildShipmentTimeline({
+            shipment, events, accountNames, driverNames, viewer,
+        }, locale),
     };
 }
 
@@ -1030,12 +1056,28 @@ function isShipmentDetailContextVisible(shipment, account) {
 // Context view — there is no Base path on this endpoint. Non-standing
 // accounts get a 404 from the controller, never partial detail data.
 function formatShipmentDetailView(result, account, locale, actorContext = {}) {
-    const { shipment, packages, holder_display_name, routing_refs, events } = result;
+    const { shipment, packages, holder_display_name, routing_refs, events, driver_names } = result;
     const accountNames = routing_refs && routing_refs.route_chain_accounts instanceof Map
         ? routing_refs.route_chain_accounts
         : null;
 
-    const base = buildBaseShipmentView(shipment, locale, { events, accountNames });
+    // The detail endpoint is strict standing-only; the controller has
+    // already gated on isShipmentDetailContextVisible, so this is always a
+    // context-visible response for the active account.
+    const viewer = account && account._id
+        ? {
+            accountId: String(account._id),
+            accountType: account.account_type || null,
+            visibility: 'context',
+        }
+        : undefined;
+
+    const base = buildBaseShipmentView(shipment, locale, {
+        events,
+        accountNames,
+        driverNames: driver_names,
+        viewer,
+    });
     const reasonCode = resolveReadOnlyReasonCode(shipment, account, 'context');
 
     const response = {
@@ -1167,14 +1209,26 @@ function formatDetailRouteChainHop(hop, routeChainAccounts) {
 }
 
 function formatShipmentView(result, account, locale) {
-    const { shipment, packages, holder_display_name, events, route_chain_accounts } = result;
+    const {
+        shipment, packages, holder_display_name, events, route_chain_accounts, driver_names,
+    } = result;
     const visibility = isShipmentContextVisibleToActiveAccount(shipment, account)
         ? 'context'
         : 'base';
 
+    const viewer = account && account._id
+        ? {
+            accountId: String(account._id),
+            accountType: account.account_type || null,
+            visibility,
+        }
+        : undefined;
+
     const base = buildBaseShipmentView(shipment, locale, {
         events,
         accountNames: route_chain_accounts,
+        driverNames: driver_names,
+        viewer,
     });
     const reasonCode = resolveReadOnlyReasonCode(shipment, account, visibility);
 

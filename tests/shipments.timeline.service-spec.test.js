@@ -214,6 +214,278 @@ describe('shipments.service.timeline.buildShipmentTimeline', () => {
         expect(byKey.handed_to_shipping_partner.timestamp).toBeUndefined();
     });
 
+    describe('viewer-scoped context (Slice 3)', () => {
+        const customerId = '507f1f77bcf86cd799439101';
+        const carrierAId = '507f1f77bcf86cd799439401';
+        const carrierBId = '507f1f77bcf86cd799439402';
+        const carrierADriver = '507f1f77bcf86cd799439411';
+        const carrierBDriver = '507f1f77bcf86cd799439412';
+
+        // Explicit-receipt linked-carrier history: customer driver → A
+        // (reported), A confirms receipt, A driver → B, B confirms receipt,
+        // B driver out_for_delivery, delivered.
+        function explicitReceiptEvents() {
+            return [
+                event('created', { created_at: new Date('2026-05-01T00:00:00.000Z') }),
+                event('picked_up', {
+                    created_at: new Date('2026-05-01T01:00:00.000Z'),
+                    reported_by_account_id: customerId,
+                    to_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439301' },
+                }),
+                event('transferred', {
+                    created_at: new Date('2026-05-01T02:00:00.000Z'),
+                    confirmation_state: 'reported',
+                    reported_by_account_id: customerId,
+                    to_holder: { holder_type: 'account', account_id: carrierAId },
+                }),
+                event('transferred', {
+                    created_at: new Date('2026-05-01T03:00:00.000Z'),
+                    confirmation_state: 'confirmed',
+                    reported_by_account_id: carrierAId,
+                    to_holder: { holder_type: 'account', account_id: carrierAId },
+                }),
+                event('transferred', {
+                    created_at: new Date('2026-05-01T04:00:00.000Z'),
+                    confirmation_state: 'reported',
+                    reported_by_account_id: carrierAId,
+                    from_holder: { holder_type: 'driver', user_id: carrierADriver },
+                    to_holder: { holder_type: 'account', account_id: carrierBId },
+                }),
+                event('transferred', {
+                    created_at: new Date('2026-05-01T05:00:00.000Z'),
+                    confirmation_state: 'confirmed',
+                    reported_by_account_id: carrierBId,
+                    to_holder: { holder_type: 'account', account_id: carrierBId },
+                }),
+                event('out_for_delivery', {
+                    created_at: new Date('2026-05-01T06:00:00.000Z'),
+                    reported_by_account_id: carrierBId,
+                    to_holder: { holder_type: 'driver', user_id: carrierBDriver },
+                }),
+                event('delivered', {
+                    created_at: new Date('2026-05-01T07:00:00.000Z'),
+                    reported_by_account_id: carrierBId,
+                    from_holder: { holder_type: 'driver', user_id: carrierBDriver },
+                    to_holder: { holder_type: 'recipient' },
+                }),
+            ];
+        }
+
+        // Lazy-admin linked-carrier history: customer driver → A (reported,
+        // never confirmed by A admin), A driver dispatch + A driver → B,
+        // B confirms, B driver out_for_delivery, delivered.
+        function lazyAdminEvents() {
+            return [
+                event('created', { created_at: new Date('2026-05-01T00:00:00.000Z') }),
+                event('picked_up', {
+                    created_at: new Date('2026-05-01T01:00:00.000Z'),
+                    reported_by_account_id: customerId,
+                    to_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439301' },
+                }),
+                event('transferred', {
+                    created_at: new Date('2026-05-01T02:00:00.000Z'),
+                    confirmation_state: 'reported',
+                    reported_by_account_id: customerId,
+                    to_holder: { holder_type: 'account', account_id: carrierAId },
+                }),
+                event('transferred', {
+                    created_at: new Date('2026-05-01T03:00:00.000Z'),
+                    confirmation_state: 'reported',
+                    reported_by_account_id: carrierAId,
+                    to_holder: { holder_type: 'driver', user_id: carrierADriver },
+                }),
+                event('transferred', {
+                    created_at: new Date('2026-05-01T04:00:00.000Z'),
+                    confirmation_state: 'reported',
+                    reported_by_account_id: carrierAId,
+                    from_holder: { holder_type: 'driver', user_id: carrierADriver },
+                    to_holder: { holder_type: 'account', account_id: carrierBId },
+                }),
+                event('transferred', {
+                    created_at: new Date('2026-05-01T05:00:00.000Z'),
+                    confirmation_state: 'confirmed',
+                    reported_by_account_id: carrierBId,
+                    to_holder: { holder_type: 'account', account_id: carrierBId },
+                }),
+                event('out_for_delivery', {
+                    created_at: new Date('2026-05-01T06:00:00.000Z'),
+                    reported_by_account_id: carrierBId,
+                    to_holder: { holder_type: 'driver', user_id: carrierBDriver },
+                }),
+                event('delivered', {
+                    created_at: new Date('2026-05-01T07:00:00.000Z'),
+                    reported_by_account_id: carrierBId,
+                    from_holder: { holder_type: 'driver', user_id: carrierBDriver },
+                    to_holder: { holder_type: 'recipient' },
+                }),
+            ];
+        }
+
+        function linkedCarrierShipment(overrides = {}) {
+            return shipment({
+                current_status: 'delivered',
+                current_account_id: carrierBId,
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: carrierAId, status: 'completed' },
+                        { index: 1, type: 'account', account_id: carrierBId, status: 'active' },
+                    ],
+                },
+                ...overrides,
+            });
+        }
+
+        const accountNames = new Map([
+            [carrierAId, { id: carrierAId, name: 'Carrier A' }],
+            [carrierBId, { id: carrierBId, name: 'Carrier B' }],
+        ]);
+
+        function byKeyOf(result) {
+            return Object.fromEntries(result.map((entry) => [entry.key, entry]));
+        }
+
+        it('public/base timeline carries no context even with driver holders and names available', () => {
+            const result = buildShipmentTimeline({
+                shipment: linkedCarrierShipment(),
+                events: explicitReceiptEvents(),
+                accountNames,
+                driverNames: new Map([[carrierBDriver, 'Carrier B Driver']]),
+                viewer: { accountId: carrierBId, accountType: 'logistics', visibility: 'base' },
+            }, 'en');
+
+            expect(result.every((entry) => entry.context === undefined)).toBe(true);
+            expect(JSON.stringify(result)).not.toMatch(/Carrier B Driver/);
+        });
+
+        it('passing no viewer yields no context', () => {
+            const result = buildShipmentTimeline({
+                shipment: linkedCarrierShipment(),
+                events: explicitReceiptEvents(),
+                accountNames,
+                driverNames: new Map([[carrierBDriver, 'Carrier B Driver']]),
+            }, 'en');
+
+            expect(result.every((entry) => entry.context === undefined)).toBe(true);
+        });
+
+        it('Carrier B logistics viewer sees its own driver name on final-mile entries', () => {
+            const result = buildShipmentTimeline({
+                shipment: linkedCarrierShipment(),
+                events: explicitReceiptEvents(),
+                accountNames,
+                driverNames: new Map([[carrierBDriver, 'Carrier B Driver']]),
+                viewer: { accountId: carrierBId, accountType: 'logistics', visibility: 'context' },
+            }, 'en');
+
+            const byKey = byKeyOf(result);
+            expect(byKey.out_for_delivery.context).toEqual({ driver_name: 'Carrier B Driver' });
+            expect(byKey.delivered.context.driver_name).toBe('Carrier B Driver');
+        });
+
+        it('Carrier A sees Carrier B as actor_label but never Carrier B driver name', () => {
+            const result = buildShipmentTimeline({
+                shipment: linkedCarrierShipment(),
+                events: explicitReceiptEvents(),
+                accountNames,
+                // Carrier A's read-side only loaded its own drivers; B's
+                // driver name is intentionally absent for an A viewer.
+                driverNames: new Map([[carrierADriver, 'Carrier A Driver']]),
+                viewer: { accountId: carrierAId, accountType: 'logistics', visibility: 'context' },
+            }, 'en');
+
+            const byKey = byKeyOf(result);
+            expect(byKey.arrived_at_destination_city.actor_label).toBe('Carrier B');
+            expect(byKey.out_for_delivery.context).toBeUndefined();
+            expect(byKey.delivered.context).toBeUndefined();
+            expect(JSON.stringify(result)).not.toMatch(/Carrier B Driver/);
+        });
+
+        it('customer account viewer receives no driver-name context', () => {
+            const result = buildShipmentTimeline({
+                shipment: linkedCarrierShipment(),
+                events: explicitReceiptEvents(),
+                accountNames,
+                driverNames: new Map([[carrierBDriver, 'Carrier B Driver']]),
+                viewer: { accountId: customerId, accountType: 'customer', visibility: 'context' },
+            }, 'en');
+
+            expect(result.every((entry) => entry.context === undefined)).toBe(true);
+        });
+
+        it('explicit receipt produces receipt_status.key === "confirmed" for the viewer carrier entry', () => {
+            const result = buildShipmentTimeline({
+                shipment: linkedCarrierShipment(),
+                events: explicitReceiptEvents(),
+                accountNames,
+                driverNames: new Map(),
+                viewer: { accountId: carrierAId, accountType: 'logistics', visibility: 'context' },
+            }, 'en');
+
+            const handed = byKeyOf(result).handed_to_shipping_partner;
+            expect(handed.context.receipt_status).toEqual({
+                key: 'confirmed',
+                label: 'Receipt confirmed',
+            });
+            expect(handed.context.inferred_from).toBeUndefined();
+        });
+
+        it('lazy-admin continuation produces inferred receipt + driver_action only for the authorized account', () => {
+            const asCarrierA = buildShipmentTimeline({
+                shipment: linkedCarrierShipment(),
+                events: lazyAdminEvents(),
+                accountNames,
+                driverNames: new Map(),
+                viewer: { accountId: carrierAId, accountType: 'logistics', visibility: 'context' },
+            }, 'en');
+
+            const handedA = byKeyOf(asCarrierA).handed_to_shipping_partner;
+            expect(handedA.context.receipt_status.key).toBe('inferred');
+            expect(handedA.context.inferred_from.key).toBe('driver_action');
+
+            // Carrier B viewing the same shipment must not see Carrier A's
+            // inferred-receipt context on Carrier A's entry.
+            const asCarrierB = buildShipmentTimeline({
+                shipment: linkedCarrierShipment(),
+                events: lazyAdminEvents(),
+                accountNames,
+                driverNames: new Map(),
+                viewer: { accountId: carrierBId, accountType: 'logistics', visibility: 'context' },
+            }, 'en');
+            expect(byKeyOf(asCarrierB).handed_to_shipping_partner.context).toBeUndefined();
+            expect(byKeyOf(asCarrierB).arrived_at_destination_city.context.receipt_status.key)
+                .toBe('confirmed');
+        });
+
+        it('resolves context status labels from backend dictionaries in Arabic', () => {
+            const result = buildShipmentTimeline({
+                shipment: linkedCarrierShipment(),
+                events: lazyAdminEvents(),
+                accountNames,
+                driverNames: new Map(),
+                viewer: { accountId: carrierAId, accountType: 'logistics', visibility: 'context' },
+            }, 'ar');
+
+            const handed = byKeyOf(result).handed_to_shipping_partner;
+            expect(handed.context.receipt_status.label).toBe('استلام مُستنتَج');
+            expect(handed.context.inferred_from.label).toBe('مُستنتَج من إجراء السائق');
+        });
+
+        it('never emits raw ids in emitted context', () => {
+            const result = buildShipmentTimeline({
+                shipment: linkedCarrierShipment(),
+                events: explicitReceiptEvents(),
+                accountNames,
+                driverNames: new Map([[carrierBDriver, 'Carrier B Driver']]),
+                viewer: { accountId: carrierBId, accountType: 'logistics', visibility: 'context' },
+            }, 'en');
+
+            const serialized = JSON.stringify(result);
+            expect(serialized).not.toMatch(/account_id|user_id|reported_by_account_id|initiated_by_user_id/);
+            expect(serialized).not.toMatch(new RegExp(carrierBDriver));
+            expect(serialized).not.toMatch(new RegExp(carrierBId));
+        });
+    });
+
     it('returns an English baseline timeline when events are empty (projection-only state)', () => {
         const result = buildShipmentTimeline({
             shipment: shipment({ current_status: 'out_for_delivery' }),

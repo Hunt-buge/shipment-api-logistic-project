@@ -208,6 +208,40 @@ function timelineForShipment(harness, shipmentId) {
     return buildShipmentTimeline({ shipment: ship, events, accountNames }, 'en');
 }
 
+const DRIVER_NAMES = Object.freeze({
+    [IDS.customerDriver]: 'Customer Driver',
+    [IDS.carrierADriver]: 'Carrier A Driver',
+    [IDS.carrierBDriver]: 'Carrier B Driver',
+});
+
+// Mirrors the read-side scoping in shipments.service.read.js: a driver
+// name is only known to a viewer when the driver event was reported by
+// that viewer's own account. Other accounts' driver names are never put
+// in the map, so they cannot leak into context.
+function timelineForViewer(harness, shipmentId, viewer) {
+    const ship = latestShipment(harness.db, shipmentId);
+    const events = clone(harness.db.events.get(id(shipmentId)) || []);
+    const accountNames = new Map(
+        [...harness.accounts.values()].map((acct) => [
+            id(acct._id),
+            { id: id(acct._id), name: acct.name },
+        ])
+    );
+    const driverNames = new Map();
+    for (const ev of events) {
+        if (id(ev.reported_by_account_id || '') !== id(viewer.accountId)) continue;
+        for (const holder of [ev.to_holder, ev.from_holder]) {
+            if (holder && holder.holder_type === 'driver' && holder.user_id) {
+                const name = DRIVER_NAMES[id(holder.user_id)];
+                if (name) driverNames.set(id(holder.user_id), name);
+            }
+        }
+    }
+    return buildShipmentTimeline({
+        shipment: ship, events, accountNames, driverNames, viewer,
+    }, 'en');
+}
+
 function setupFlowHarness() {
     const accounts = new Map([
         [IDS.customerAccount, account(IDS.customerAccount, 'customer', 'Customer Co')],
@@ -653,6 +687,29 @@ describe('shipments practical flows - customer to delivery', () => {
         const serialized = JSON.stringify(timeline);
         expect(serialized).not.toMatch(/user_id|driver|admin/i);
         expect(serialized).not.toMatch(/account_id|route_chain/);
+
+        // Authorized context: Carrier B viewing its own context-visible
+        // response sees its own final-mile driver + confirmed receipt.
+        const asB = timelineForViewer(harness, shipmentId, {
+            accountId: IDS.carrierB, accountType: 'logistics', visibility: 'context',
+        });
+        const bByKey = Object.fromEntries(asB.map((entry) => [entry.key, entry]));
+        expect(bByKey.arrived_at_destination_city.context.receipt_status.key).toBe('confirmed');
+        expect(bByKey.out_for_delivery.context.driver_name).toBe('Carrier B Driver');
+        expect(bByKey.delivered.context.driver_name).toBe('Carrier B Driver');
+
+        // Carrier A sees its own confirmed receipt but never Carrier B's
+        // driver name or another account's context.
+        const asA = timelineForViewer(harness, shipmentId, {
+            accountId: IDS.carrierA, accountType: 'logistics', visibility: 'context',
+        });
+        const aByKey = Object.fromEntries(asA.map((entry) => [entry.key, entry]));
+        expect(aByKey.handed_to_shipping_partner.context.receipt_status.key).toBe('confirmed');
+        expect(aByKey.out_for_delivery.context).toBeUndefined();
+        expect(aByKey.delivered.context).toBeUndefined();
+        const asASerialized = JSON.stringify(asA);
+        expect(asASerialized).not.toMatch(/Carrier B Driver/);
+        expect(asASerialized).not.toMatch(/account_id|user_id|route_chain/);
     });
 
     // Flow:
@@ -910,7 +967,28 @@ describe('shipments practical flows - customer to delivery', () => {
         const byKey = Object.fromEntries(timeline.map((entry) => [entry.key, entry]));
         expect(byKey.handed_to_shipping_partner.actor_label).toBe('Carrier A');
         expect(byKey.arrived_at_destination_city.actor_label).toBe('Carrier B');
-        // Public story exposes no inferred-receipt context in Slice 2.
+        // Public story exposes no inferred-receipt context.
         expect(timeline.some((entry) => entry.context !== undefined)).toBe(false);
+
+        // Authorized context: Carrier A never confirmed receipt but
+        // continued the shipment via its own driver action — its own
+        // entry shows inferred receipt to the Carrier A viewer only.
+        const asA = timelineForViewer(harness, shipmentId, {
+            accountId: IDS.carrierA, accountType: 'logistics', visibility: 'context',
+        });
+        const aByKey = Object.fromEntries(asA.map((entry) => [entry.key, entry]));
+        expect(aByKey.handed_to_shipping_partner.context.receipt_status.key).toBe('inferred');
+        expect(aByKey.handed_to_shipping_partner.context.inferred_from.key).toBe('driver_action');
+        expect(JSON.stringify(asA)).not.toMatch(/Carrier B Driver|account_id|user_id|route_chain/);
+
+        // Carrier B sees confirmed receipt + its own final-mile driver,
+        // and does not inherit Carrier A's inferred-receipt context.
+        const asB = timelineForViewer(harness, shipmentId, {
+            accountId: IDS.carrierB, accountType: 'logistics', visibility: 'context',
+        });
+        const bByKey = Object.fromEntries(asB.map((entry) => [entry.key, entry]));
+        expect(bByKey.handed_to_shipping_partner.context).toBeUndefined();
+        expect(bByKey.arrived_at_destination_city.context.receipt_status.key).toBe('confirmed');
+        expect(bByKey.delivered.context.driver_name).toBe('Carrier B Driver');
     });
 });
