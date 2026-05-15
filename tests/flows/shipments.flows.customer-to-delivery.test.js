@@ -482,6 +482,27 @@ describe('shipments practical flows - customer to delivery', () => {
             'out_for_delivery',
             'delivered',
         ]);
+
+        // Private fleet has no carrier route hops: the public story is the
+        // four-step backbone with no partner handoff and no arrival entry.
+        const timeline = timelineForShipment(harness, shipmentId);
+        expect(timeline.map((entry) => entry.key)).toEqual([
+            'created',
+            'picked_up',
+            'out_for_delivery',
+            'delivered',
+        ]);
+        expect(timeline.map((entry) => entry.status)).toEqual([
+            'completed',
+            'completed',
+            'completed',
+            'current',
+        ]);
+        expect(timeline.some((entry) => entry.actor_label !== undefined)).toBe(false);
+        expect(timeline.some((entry) => entry.context !== undefined)).toBe(false);
+        const serialized = JSON.stringify(timeline);
+        expect(serialized).not.toMatch(/user_id|driver|admin/i);
+        expect(serialized).not.toMatch(/account_id|reported_by_account_id|route_chain/);
     });
 
     it('customer carrier shipment with regular partner: create -> carrier pickup -> receipt -> partner handoff -> report delivery', async () => {
@@ -563,6 +584,46 @@ describe('shipments practical flows - customer to delivery', () => {
             'transferred',
             'delivered',
         ]);
+
+        // Carrier A is the only account route hop; the off-platform regular
+        // partner is the destination leg, so there is a handoff entry
+        // (actor Carrier A) but no `arrived_at_destination_city` and no
+        // logistics destination participant name.
+        const timeline = timelineForShipment(harness, shipmentId);
+        expect(timeline.map((entry) => entry.key)).toEqual([
+            'created',
+            'picked_up',
+            'handed_to_shipping_partner',
+            'heading_to_destination_city',
+            'out_for_delivery',
+            'delivered',
+        ]);
+        expect(timeline.map((entry) => entry.status)).toEqual([
+            'completed',
+            'completed',
+            'completed',
+            'completed',
+            'completed',
+            'current',
+        ]);
+        const byKey = Object.fromEntries(timeline.map((entry) => [entry.key, entry]));
+        expect(byKey.handed_to_shipping_partner.actor_label).toBe('Carrier A');
+        expect(byKey.arrived_at_destination_city).toBeUndefined();
+        // Public story has no context / driver / id leaks.
+        expect(timeline.some((entry) => entry.context !== undefined)).toBe(false);
+        const serialized = JSON.stringify(timeline);
+        expect(serialized).not.toMatch(/user_id|driver|admin/i);
+        expect(serialized).not.toMatch(/account_id|reported_by_account_id|route_chain/);
+
+        // Authorized: Carrier A confirmed its own receipt; the regular
+        // partner handled last mile so there is no own-driver context.
+        const asA = timelineForViewer(harness, shipmentId, {
+            accountId: IDS.carrierA, accountType: 'logistics', visibility: 'context',
+        });
+        const aByKey = Object.fromEntries(asA.map((entry) => [entry.key, entry]));
+        expect(aByKey.handed_to_shipping_partner.context.receipt_status.key).toBe('confirmed');
+        expect(aByKey.delivered.context).toBeUndefined();
+        expect(JSON.stringify(asA)).not.toMatch(/account_id|user_id|route_chain/);
     });
 
     it('customer carrier shipment with linked partner account: create -> carrier A -> carrier B -> last-mile delivery', async () => {
@@ -834,6 +895,54 @@ describe('shipments practical flows - customer to delivery', () => {
             'out_for_delivery',
             'delivered',
         ]);
+
+        // Explicit receipts at both carriers: full public backbone.
+        const timeline = timelineForShipment(harness, shipmentId);
+        expect(timeline.map((entry) => entry.key)).toEqual([
+            'created',
+            'picked_up',
+            'handed_to_shipping_partner',
+            'heading_to_destination_city',
+            'arrived_at_destination_city',
+            'out_for_delivery',
+            'delivered',
+        ]);
+        expect(timeline.map((entry) => entry.status)).toEqual([
+            'completed',
+            'completed',
+            'completed',
+            'completed',
+            'completed',
+            'completed',
+            'current',
+        ]);
+        const byKey = Object.fromEntries(timeline.map((entry) => [entry.key, entry]));
+        expect(byKey.handed_to_shipping_partner.actor_label).toBe('Carrier A');
+        expect(byKey.arrived_at_destination_city.actor_label).toBe('Carrier B');
+        expect(timeline.some((entry) => entry.context !== undefined)).toBe(false);
+        const serialized = JSON.stringify(timeline);
+        expect(serialized).not.toMatch(/user_id|driver|admin/i);
+        expect(serialized).not.toMatch(/account_id|reported_by_account_id|route_chain/);
+
+        // Authorized: each carrier sees its OWN confirmed receipt and its
+        // own final-mile driver; neither inherits the other's context.
+        const asB = timelineForViewer(harness, shipmentId, {
+            accountId: IDS.carrierB, accountType: 'logistics', visibility: 'context',
+        });
+        const bByKey = Object.fromEntries(asB.map((entry) => [entry.key, entry]));
+        expect(bByKey.arrived_at_destination_city.context.receipt_status.key).toBe('confirmed');
+        expect(bByKey.out_for_delivery.context.driver_name).toBe('Carrier B Driver');
+        expect(bByKey.delivered.context.driver_name).toBe('Carrier B Driver');
+        expect(bByKey.handed_to_shipping_partner.context).toBeUndefined();
+
+        const asA = timelineForViewer(harness, shipmentId, {
+            accountId: IDS.carrierA, accountType: 'logistics', visibility: 'context',
+        });
+        const aByKey = Object.fromEntries(asA.map((entry) => [entry.key, entry]));
+        expect(aByKey.handed_to_shipping_partner.context.receipt_status.key).toBe('confirmed');
+        expect(aByKey.out_for_delivery.context).toBeUndefined();
+        expect(aByKey.delivered.context).toBeUndefined();
+        expect(JSON.stringify(asA)).not.toMatch(/Carrier B Driver/);
     });
 
     it('customer carrier shipment with linked partner account: customer driver hands over to A, A driver hands over to B, and B delivers', async () => {
