@@ -71,6 +71,13 @@ integrations {
 `config` is fully custom per integration. `secrets` is also fully custom per
 integration, but stores secret references only, never secret values.
 
+Indexes:
+
+```
+unique:
+  { key: 1 }
+```
+
 Examples:
 
 ```
@@ -120,6 +127,13 @@ integrations_accounts {
 
 `config_overrides`, `secrets_overrides`, and `rules` are fully custom per
 integration and validated by that integration's service code.
+
+Indexes:
+
+```
+unique:
+  { account_id: 1, integration_key: 1 }
+```
 
 `integrations.is_active` disables the base integration everywhere. If it is
 `false`, the resolver must not use that integration, even if account settings
