@@ -57,6 +57,7 @@ jest.mock('../src/modules/shipments/shipments.service', () => ({
     generateLabels: jest.fn(),
     getShipmentById: jest.fn(),
     getShipmentByTrackingId: jest.fn(),
+    getShipmentViewById: jest.fn(),
     listShipments: jest.fn(),
     resolveScannerAction: jest.fn(),
     // Scan / Track Action Parity Slice 2 — the controller pre-fetches
@@ -64,6 +65,10 @@ jest.mock('../src/modules/shipments/shipments.service', () => ({
     // `resolveScannerAction`. This mock returns null (non-driver
     // default) so existing tests in this file are unaffected.
     loadDriverConfirmDeliveryRunGate: jest.fn().mockResolvedValue(null),
+    // Detail-view next_action is out of scope for the city-localization
+    // fix; default to null so the view builds. next_action locale
+    // behavior is proven in shipments.detail-view.next-action.integration.
+    resolveShipmentNextAction: jest.fn().mockReturnValue(null),
 }));
 
 const shipmentsRoutes = require('../src/modules/shipments/shipments.routes');
@@ -274,6 +279,72 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
         expect(response.body.data.from_city_name_ar).toBeUndefined();
         expect(response.body.data.to_city_name).toBeUndefined();
         expect(response.body.data.to_city_name_ar).toBeUndefined();
+    });
+
+    describe('Shipment View city localization (Translation Ownership)', () => {
+        const AR_HAMA = 'حماة';
+        const AR_DAMASCUS = 'دمشق';
+
+        it('GET /shipments/:id/view with Accept-Language: ar emits Arabic from_city / to_city', async () => {
+            shipmentsService.getShipmentViewById.mockResolvedValue({
+                shipment: buildShipment({
+                    current_account_id: mockActiveAccountId,
+                    from_city_name: 'Hama',
+                    from_city_name_ar: AR_HAMA,
+                    to_city_name: 'Damascus',
+                    to_city_name_ar: AR_DAMASCUS,
+                }),
+                packages: [],
+            });
+
+            const response = await request(app)
+                .get('/shipments/507f1f77bcf86cd799439030/view')
+                .set('Accept-Language', 'ar');
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.from_city).toBe(AR_HAMA);
+            expect(response.body.data.to_city).toBe(AR_DAMASCUS);
+        });
+
+        it('GET /shipments/:id/view with default/English locale keeps English from_city / to_city', async () => {
+            shipmentsService.getShipmentViewById.mockResolvedValue({
+                shipment: buildShipment({
+                    current_account_id: mockActiveAccountId,
+                    from_city_name: 'Hama',
+                    from_city_name_ar: AR_HAMA,
+                    to_city_name: 'Damascus',
+                    to_city_name_ar: AR_DAMASCUS,
+                }),
+                packages: [],
+            });
+
+            const response = await request(app).get('/shipments/507f1f77bcf86cd799439030/view');
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.from_city).toBe('Hama');
+            expect(response.body.data.to_city).toBe('Damascus');
+        });
+
+        it('GET /shipments/by-tracking/:tracking_id with Accept-Language: ar emits Arabic city strings', async () => {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildShipment({
+                    tracking_id: '999999999999',
+                    from_city_name: 'Hama',
+                    from_city_name_ar: AR_HAMA,
+                    to_city_name: 'Damascus',
+                    to_city_name_ar: AR_DAMASCUS,
+                }),
+                packages: [{ package_tracking_id: '999999999999-01', package_index: 1 }],
+            });
+
+            const response = await request(app)
+                .get('/shipments/by-tracking/999999999999')
+                .set('Accept-Language', 'ar');
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.from_city).toBe(AR_HAMA);
+            expect(response.body.data.to_city).toBe(AR_DAMASCUS);
+        });
     });
 
     it('returns 404 when shipment is not found by id', async () => {

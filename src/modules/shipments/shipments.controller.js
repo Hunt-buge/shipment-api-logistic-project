@@ -659,10 +659,18 @@ function buildScannerActionShipment(result, locale) {
     const payload = {
         id: String(shipment._id),
         tracking_id: shipment.tracking_id,
-        from_city: shipment.from_city_name
-            || mapReadableMessage(messageKeys.shipmentView.originUnavailable, locale),
-        to_city: shipment.to_city_name
-            || mapReadableMessage(messageKeys.shipmentView.destinationUnavailable, locale),
+        from_city: resolveViewCityLabel(
+            shipment.from_city_name,
+            shipment.from_city_name_ar,
+            locale,
+            messageKeys.shipmentView.originUnavailable
+        ),
+        to_city: resolveViewCityLabel(
+            shipment.to_city_name,
+            shipment.to_city_name_ar,
+            locale,
+            messageKeys.shipmentView.destinationUnavailable
+        ),
         package_count: shipment.package_count,
     };
 
@@ -931,16 +939,37 @@ function formatReadOnlyReason(code, locale) {
     };
 }
 
+// Backend owns city label selection for view-facing strings. Arabic
+// name wins when the request is Arabic and an Arabic name exists;
+// otherwise the default name; otherwise the localized fallback message.
+function resolveViewCityLabel(name, nameAr, locale, fallbackKey) {
+    if (locale === 'ar' && nameAr) {
+        return nameAr;
+    }
+    if (name) {
+        return name;
+    }
+    return mapReadableMessage(fallbackKey, locale);
+}
+
 function buildBaseShipmentView(shipment, locale, {
     events, accountNames, driverNames, viewer,
 } = {}) {
     return {
         tracking_id: shipment.tracking_id,
         current_status: formatShipmentStatus(shipment.current_status, locale),
-        from_city: shipment.from_city_name
-            || mapReadableMessage(messageKeys.shipmentView.originUnavailable, locale),
-        to_city: shipment.to_city_name
-            || mapReadableMessage(messageKeys.shipmentView.destinationUnavailable, locale),
+        from_city: resolveViewCityLabel(
+            shipment.from_city_name,
+            shipment.from_city_name_ar,
+            locale,
+            messageKeys.shipmentView.originUnavailable
+        ),
+        to_city: resolveViewCityLabel(
+            shipment.to_city_name,
+            shipment.to_city_name_ar,
+            locale,
+            messageKeys.shipmentView.destinationUnavailable
+        ),
         package_count: shipment.package_count,
         timeline: buildShipmentTimeline({
             shipment, events, accountNames, driverNames, viewer,
