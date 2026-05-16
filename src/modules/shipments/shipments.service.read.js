@@ -3,6 +3,7 @@ const shipmentPackagesRepository = require('../shipment_packages/shipment_packag
 const shipmentEventsRepository = require('./events/shipments.events.repository');
 const accountsRepository = require('../accounts/accounts.repository');
 const destinationsRepository = require('../destinations/destinations.repository');
+const packageTypesRepository = require('../package_types/package_types.repository');
 const locationsRepository = require('../locations/locations.repository');
 const usersRepository = require('../users/users.repository');
 const partnersService = require('../partners/partners.service');
@@ -20,6 +21,22 @@ async function attachCityNames(shipment) {
     shipment.from_city_name_ar = fromCity?.name_ar ?? null;
     shipment.to_city_name = toCity?.name ?? null;
     shipment.to_city_name_ar = toCity?.name_ar ?? null;
+
+    return shipment;
+}
+
+// Resolves the data-owned package type name onto the shipment for
+// view-facing responses. Mirrors attachCityNames: both the default and
+// Arabic data names are attached; the controller selects by request
+// locale. Missing id / unresolved type leaves both null so the view
+// omits the field rather than failing.
+async function attachPackageTypeName(shipment) {
+    const packageType = shipment.package_type_id
+        ? await packageTypesRepository.findById(shipment.package_type_id)
+        : null;
+
+    shipment.package_type_name = packageType?.name ?? null;
+    shipment.package_type_name_ar = packageType?.name_ar ?? null;
 
     return shipment;
 }
@@ -46,9 +63,10 @@ async function getShipmentByTrackingId(tracking_id, options = {}) {
         return null;
     }
 
-    const [packages, , holder_display_name, events, route_chain_accounts] = await Promise.all([
+    const [packages, , , holder_display_name, events, route_chain_accounts] = await Promise.all([
         shipmentPackagesRepository.findByShipmentId(shipment._id),
         attachCityNames(shipment),
+        attachPackageTypeName(shipment),
         resolveHolderDisplayName(shipment.current_holder, options.locale, shipment),
         shipmentEventsRepository.findByShipmentId(shipment._id),
         loadDetailRouteChainAccounts(shipment.route_chain),
@@ -70,9 +88,10 @@ async function getShipmentViewById(id, options = {}) {
         return null;
     }
 
-    const [packages, , holder_display_name, routing_refs, events] = await Promise.all([
+    const [packages, , , holder_display_name, routing_refs, events] = await Promise.all([
         shipmentPackagesRepository.findByShipmentId(shipment._id),
         attachCityNames(shipment),
+        attachPackageTypeName(shipment),
         resolveHolderDisplayName(shipment.current_holder, options.locale, shipment),
         loadShipmentRoutingRefs(shipment),
         shipmentEventsRepository.findByShipmentId(shipment._id),

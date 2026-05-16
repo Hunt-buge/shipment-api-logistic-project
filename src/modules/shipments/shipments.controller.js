@@ -672,6 +672,11 @@ function buildScannerActionShipment(result, locale) {
             messageKeys.shipmentView.destinationUnavailable
         ),
         package_count: shipment.package_count,
+        package_type: resolveViewPackageType(
+            shipment.package_type_name,
+            shipment.package_type_name_ar,
+            locale
+        ),
     };
 
     if (shipment.current_status) {
@@ -952,6 +957,20 @@ function resolveViewCityLabel(name, nameAr, locale, fallbackKey) {
     return mapReadableMessage(fallbackKey, locale);
 }
 
+// Package type name is data-owned dynamic text (not a catalogue/enum),
+// so it is rendered verbatim from the package_types document, never
+// through a message key. Arabic name wins for Arabic requests; missing
+// names yield null so the view omits the field.
+function resolveViewPackageType(name, nameAr, locale) {
+    if (locale === 'ar' && nameAr) {
+        return { label: nameAr };
+    }
+    if (name) {
+        return { label: name };
+    }
+    return null;
+}
+
 function buildBaseShipmentView(shipment, locale, {
     events, accountNames, driverNames, viewer,
 } = {}) {
@@ -971,6 +990,11 @@ function buildBaseShipmentView(shipment, locale, {
             messageKeys.shipmentView.destinationUnavailable
         ),
         package_count: shipment.package_count,
+        package_type: resolveViewPackageType(
+            shipment.package_type_name,
+            shipment.package_type_name_ar,
+            locale
+        ),
         timeline: buildShipmentTimeline({
             shipment, events, accountNames, driverNames, viewer,
         }, locale),

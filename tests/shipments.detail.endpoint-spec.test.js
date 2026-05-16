@@ -347,6 +347,83 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
         });
     });
 
+    describe('Shipment View package type (data-owned)', () => {
+        const AR_BOX = 'صندوق';
+
+        it('GET /shipments/:id/view default locale returns package_type.label and never leaks package_type_id', async () => {
+            shipmentsService.getShipmentViewById.mockResolvedValue({
+                shipment: buildShipment({
+                    current_account_id: mockActiveAccountId,
+                    package_type_name: 'Box',
+                    package_type_name_ar: AR_BOX,
+                }),
+                packages: [],
+            });
+
+            const response = await request(app).get('/shipments/507f1f77bcf86cd799439030/view');
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.package_type).toEqual({ label: 'Box' });
+            expect(response.body.data.package_type_id).toBeUndefined();
+            expect(response.body.data.package_type_name).toBeUndefined();
+            expect(response.body.data.package_type_name_ar).toBeUndefined();
+        });
+
+        it('GET /shipments/:id/view with Accept-Language: ar returns the Arabic package type label', async () => {
+            shipmentsService.getShipmentViewById.mockResolvedValue({
+                shipment: buildShipment({
+                    current_account_id: mockActiveAccountId,
+                    package_type_name: 'Box',
+                    package_type_name_ar: AR_BOX,
+                }),
+                packages: [],
+            });
+
+            const response = await request(app)
+                .get('/shipments/507f1f77bcf86cd799439030/view')
+                .set('Accept-Language', 'ar');
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.package_type).toEqual({ label: AR_BOX });
+        });
+
+        it('GET /shipments/by-tracking/:tracking_id with Accept-Language: ar returns the Arabic package type label', async () => {
+            shipmentsService.getShipmentByTrackingId.mockResolvedValue({
+                shipment: buildShipment({
+                    tracking_id: '999999999999',
+                    package_type_name: 'Box',
+                    package_type_name_ar: AR_BOX,
+                }),
+                packages: [{ package_tracking_id: '999999999999-01', package_index: 1 }],
+            });
+
+            const response = await request(app)
+                .get('/shipments/by-tracking/999999999999')
+                .set('Accept-Language', 'ar');
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.package_type).toEqual({ label: AR_BOX });
+            expect(response.body.data.package_type_id).toBeUndefined();
+        });
+
+        it('GET /shipments/:id/view with an unresolved package type yields package_type null and a 200', async () => {
+            shipmentsService.getShipmentViewById.mockResolvedValue({
+                shipment: buildShipment({
+                    current_account_id: mockActiveAccountId,
+                    package_type_name: null,
+                    package_type_name_ar: null,
+                }),
+                packages: [],
+            });
+
+            const response = await request(app).get('/shipments/507f1f77bcf86cd799439030/view');
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.package_type).toBeNull();
+            expect(response.body.data.package_type_id).toBeUndefined();
+        });
+    });
+
     it('returns 404 when shipment is not found by id', async () => {
         shipmentsService.getShipmentById.mockResolvedValue(null);
 
