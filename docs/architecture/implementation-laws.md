@@ -22,6 +22,10 @@ These laws apply to all runtime code changes across API, portal, and mobile.
 7. If requirements are ambiguous and affect API shape, persisted state, lifecycle semantics, permissions, translation ownership, or user-visible copy, stop and report the decision needed.
 8. Helpers that centralize an invariant must enforce that invariant directly. Do not search for a convenient matching record while bypassing the canonical ordering, priority, ownership, or singleton rule the helper exists to protect. For ordered plans, queues, route hops, lifecycle steps, or precedence lists, the next item is the canonical next item; later matching items must not be activated, selected, or mutated by skipping earlier unresolved items.
 9. Do not duplicate contract vocabulary, enum strings, validation constants, helper names, or shape definitions for the same concept across modules. If two layers share a concept, define the vocabulary once in the owning module and import it. A second local alias is allowed only when it represents a genuinely different concept, and the difference must be obvious from the name and contract.
+10. Flexible persisted objects are allowed only behind an owning module's runtime validator. A field such as `config`, `secrets`, `rules`, `metadata`, or `payload` must not be consumed raw by unrelated code; the module that owns that shape must validate it before use and fail closed on missing, unknown, or invalid required values.
+11. New persisted contracts must define their collection/table name, required fields, indexes, allowed enum values, and ownership/account-scope behavior before implementation. Builders must not invent collection names, field names, enum names, or externally visible contract names when the prompt or architecture doc has not approved them.
+12. Route-level validation is not sufficient for critical invariants. Services that can be called directly must re-check account scope, active/inactive state, ownership, authorization, and persisted config validity when those invariants affect behavior.
+13. Runtime code must not store plaintext secrets in Mongo, logs, API responses, test snapshots, or fixtures. Persist secret references by default. If product requirements require user-provided dynamic secrets in the database, the storage/encryption mechanism must be explicitly approved before implementation.
 
 Reviewers must treat these as findings-worthy. Passing tests is not enough when the responsibility boundary is wrong, and tests that bless invariant bypasses are themselves findings.
 
@@ -86,6 +90,9 @@ Reject these unless the task is explicitly a historical-doc cleanup or test-only
 - English fallback strings that hide a missing backend dictionary entry.
 - Renderer-owned product block lists, business-policy constants, or visibility defaults.
 - Adapters that silently accept old and new fields instead of requiring the caller to send the current contract.
+- Raw reads from flexible persisted objects such as `config`, `secrets`, `rules`, `metadata`, or `payload` outside their owning module's validator/resolver path.
+- New Mongo collections, field names, or enum values invented by a builder without an approved architecture doc or prompt decision.
+- Plaintext API keys, tokens, refresh tokens, webhook secrets, or signing keys in Mongo documents, logs, API responses, snapshots, or fixtures.
 - Runtime comments explaining that something is a phase, slice, temporary bridge, or legacy behavior.
 - Helpers that use "first matching" logic when the contract says "next", "first", "active singleton", "owner", "priority", or "canonical source". This includes tests that assert a later matching record may be selected while an earlier unresolved record remains.
 - Duplicate enums/constants for the same contract, such as one module defining `HOP_TYPE_*` and another defining `ROUTE_HOP_TYPE_*` with the same values and meaning instead of importing the shared source of truth.
@@ -117,6 +124,10 @@ Minimum gate for runtime changes:
 - verify every new route-level auth, account-type, role, capability, or
   ownership gate has service-level fail-closed validation when the service can
   be called directly;
+- verify every changed flexible persisted object has an owning validator and is
+  not consumed raw across module boundaries;
+- verify new persisted collections/contracts use approved names, required
+  fields, indexes, enum values, and account-scope behavior;
 - verify new tests include negative auth/scope/ownership cases, not only happy
   paths;
 - verify changed runtime code imports owning vocabulary/constants instead of

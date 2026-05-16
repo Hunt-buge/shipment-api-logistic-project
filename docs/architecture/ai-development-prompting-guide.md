@@ -45,6 +45,7 @@ Include:
 - phase name, if any
 - exact goal
 - explicit non-goals
+- exact allowed file/module scope when the work is parallel with another builder
 - whether the agent may edit files
 - whether the agent may commit or push
 
@@ -54,6 +55,21 @@ Example:
 You are implementing Phase 1 of the clean route-chain cut in shanoo-api.
 This is a surgical foundation pass. Do not broaden scope.
 Do not commit or push unless explicitly requested.
+```
+
+When another builder is working in parallel, prompts must name the allowed scope
+and make unrelated edits a stop condition. Do not rely on "be careful" wording.
+
+Example:
+
+```text
+Parallel-work scope:
+- Allowed: `src/integrations/**`, `tests/integrations/**`, and the listed auth
+  wiring files only.
+- Not allowed: shipment lifecycle, shipment response-shape, custody, workspace,
+  or contract-hardening files.
+- If implementation appears to require a file outside the allowed scope, stop and
+  report the needed file and reason before editing it.
 ```
 
 ### 2. Git Workflow
@@ -141,6 +157,7 @@ Include rules such as:
 - no broad rewrites
 - no hidden defaults
 - no edits outside listed scope
+- no edits outside the parallel-work scope when one is provided
 - no committing or pushing unless requested
 
 Write them directly. Do not imply them.

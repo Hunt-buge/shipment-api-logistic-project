@@ -207,6 +207,17 @@ Each provider owns:
 - Its webhook/callback handling.
 - Its durable workflow state collections, if needed.
 
+Provider validators are mandatory before runtime use. `config`, `secrets`,
+`config_overrides`, `secrets_overrides`, and `rules` are intentionally flexible
+Mongo objects, but they are not lawless objects. Generic integration code may
+load and merge them; provider code must validate the final shape before making a
+provider call or applying provider rules.
+
+For new integrations, Zod is the recommended validator for provider-owned
+`config`, `secrets`, and `rules` shapes if the dependency is approved for the
+slice. Do not migrate existing route request validation from `express-validator`
+as part of integration work unless that migration is explicitly approved.
+
 Provider-specific state gets provider-specific collections only when a workflow
 needs durable state. Do not create state collections just for organization.
 
@@ -261,6 +272,8 @@ Bird Phase 1 should stay narrow:
 - Store Bird base config in `integrations.config`.
 - Store Bird secret references in `integrations.secrets`.
 - Add Bird-specific config/secrets validation in `src/integrations/bird/`.
+- Store secret references only. Do not store Bird access keys, webhook signing
+  secrets, refresh tokens, or API credentials as plaintext Mongo values.
 - Wire OTP delivery through Bird.
 - Add email fallback if email provider setup is ready.
 
@@ -277,3 +290,5 @@ should not be forced into the generic integration schema.
 - One collection that stores every provider's workflow state.
 - Embedding account lists inside integration documents.
 - Storing plaintext secrets in Mongo.
+- A TypeScript migration. This repo remains CommonJS JavaScript unless a
+  dedicated TypeScript migration is approved.
