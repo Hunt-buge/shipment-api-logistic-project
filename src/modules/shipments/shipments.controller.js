@@ -4,6 +4,7 @@ const { mapReadableMessage } = require('../../utils/responseMessages');
 const { resolveLocale } = require('../../utils/locale');
 const { hasShipmentStanding } = require('./route_chain/shipments.route_chain.custody');
 const { buildShipmentTimeline } = require('./shipments.service.timeline');
+const { HOLDER_TYPES } = require('./lifecycle/shipments.lifecycle.constants');
 
 // Strip Mongoose-populated subdocs / ObjectIds back to plain values for
 // the response. Returned hops carry the per-type target identity:
@@ -806,9 +807,12 @@ function formatShipmentStatus(status, locale) {
     };
 }
 
-// V3 holder vocabulary. `branch` and `operations` were never canonical v3
-// holder types and have been removed; `partner` and `sender` are added.
-// Generic `contact` is intentionally NOT a holder type.
+// Holder display metadata: maps each canonical holder type to its
+// DisplayValue key and backend message key. The canonical holder-type list
+// is owned by shipments.lifecycle.constants (HOLDER_TYPES); this map owns
+// only response formatting, not the holder-type list itself. Generic
+// `contact` is not a holder type — sender/recipient holders reference a
+// contact through the holder snapshot's contact_id.
 const HOLDER_TYPE_KEYS = {
     account: { key: 'holder.account', messageKey: messageKeys.shipmentView.holderAccount },
     driver: { key: 'holder.driver', messageKey: messageKeys.shipmentView.holderDriver },
@@ -817,6 +821,24 @@ const HOLDER_TYPE_KEYS = {
     sender: { key: 'holder.sender', messageKey: messageKeys.shipmentView.holderSender },
     recipient: { key: 'holder.recipient', messageKey: messageKeys.shipmentView.holderRecipient },
 };
+
+// Drift guard: holder display metadata must cover exactly the canonical
+// HOLDER_TYPES. The controller owns holder formatting, not the holder-type
+// vocabulary, so it must not silently diverge from the canonical owner.
+for (const holderType of HOLDER_TYPES) {
+    if (!HOLDER_TYPE_KEYS[holderType]) {
+        throw new Error(
+            `shipments.controller: HOLDER_TYPE_KEYS is missing canonical holder type "${holderType}"`
+        );
+    }
+}
+for (const holderType of Object.keys(HOLDER_TYPE_KEYS)) {
+    if (!HOLDER_TYPES.includes(holderType)) {
+        throw new Error(
+            `shipments.controller: HOLDER_TYPE_KEYS declares "${holderType}" which is not a canonical HOLDER_TYPES value`
+        );
+    }
+}
 
 // Strict v3 holder display lookup: returns null for unknown / unsupported
 // holder types. Callers must omit the holder type from the response payload
@@ -868,25 +890,16 @@ function buildDeliveryRequirements(shipment, locale) {
     return requirements;
 }
 
-// V3 holder vocabulary only: account, driver, location, partner, sender,
-// recipient. Unknown / unsupported holder types are NOT silently downgraded
-// to `account`; the response simply omits the holder block.
-const V3_HOLDER_TYPES = new Set([
-    'account',
-    'driver',
-    'location',
-    'partner',
-    'sender',
-    'recipient',
-]);
-
+// Holder membership is checked against the canonical HOLDER_TYPES owner.
+// Unknown / unsupported holder types are NOT silently downgraded to
+// `account`; the response simply omits the holder block.
 function formatCurrentHolder(holder, locale, displayName) {
     if (!holder) {
         return undefined;
     }
 
     const rawType = String(holder.holder_type || '');
-    if (!V3_HOLDER_TYPES.has(rawType)) {
+    if (!HOLDER_TYPES.includes(rawType)) {
         return undefined;
     }
 
