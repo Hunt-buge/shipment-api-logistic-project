@@ -595,3 +595,33 @@ describe('getLogisticsWorkspace — Translation Ownership (backend EN/AR labels)
         expect(ar.buckets.at_facility[0].display.route.to_city).toEqual({ id: 'cT', label: 'اللاذقية' });
     });
 });
+
+// receive_from_account must not be claimed before pickup. A pending
+// receiver row still surfaces in Incoming when scoped, but its task is
+// only receive_from_account once the shipment is in_transit; in
+// `created` the canonical resolver yields no receive task.
+describe('getLogisticsWorkspace — receive_from_account requires pickup (in_transit), not created', () => {
+    function pendingReceiverIncoming(id, currentStatus) {
+        return makeShipment({
+            _id: id,
+            current_status: currentStatus,
+            route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE, status: 'pending' }] },
+        });
+    }
+
+    it('created incoming pending-receiver row appears in Incoming but task is not receive_from_account', async () => {
+        installFixtures([pendingReceiverIncoming('CRT', 'created')]);
+        const result = await getLogisticsWorkspace(buildContext());
+        expect(result.buckets.incoming.map((r) => r.id)).toEqual(['CRT']);
+        const row = result.buckets.incoming[0];
+        expect(row.task?.key).not.toBe('receive_from_account');
+        expect(row.task).toBeNull();
+    });
+
+    it('in_transit incoming pending-receiver row emits task receive_from_account', async () => {
+        installFixtures([pendingReceiverIncoming('INT', 'in_transit')]);
+        const result = await getLogisticsWorkspace(buildContext());
+        expect(result.buckets.incoming.map((r) => r.id)).toEqual(['INT']);
+        expect(result.buckets.incoming[0].task.key).toBe('receive_from_account');
+    });
+});

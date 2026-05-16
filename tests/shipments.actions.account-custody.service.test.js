@@ -905,15 +905,14 @@ describe('isReceiveFromAccountEligible — Path B (pending receiver acceptance)'
         });
     }
 
-    it('created status + first pending receiver + no active hop → eligible (Path B)', () => {
+    it('created status + first pending receiver does NOT trigger Path B (cannot receive before pickup)', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: pendingReceiverShipment('created'),
             ...adminContext(HOP_A),
         });
-        expect(action).toEqual(expect.objectContaining({
-            key: 'receive_from_account',
-            label: mapReadableMessage(messageKeys.shipmentAction.confirmReceipt),
-        }));
+        // A downstream account cannot receive a shipment that has not
+        // been picked up yet — Path B requires in_transit.
+        expect(action?.key).not.toBe('receive_from_account');
     });
 
     it('in_transit status + first pending receiver + no active hop → eligible (Path B)', () => {
@@ -1034,6 +1033,17 @@ describe('performReceiveFromAccountAction — Path B', () => {
         const [, payload] = recordSpy.mock.calls[0];
         expect(payload.event_type).toBe('transferred');
         expect(payload.to_holder).toEqual({ holder_type: 'account', account_id: HOP_A });
+    });
+
+    it('rejects when status is created (cannot receive before pickup)', async () => {
+        setupPendingReceiver('created');
+        await expect(
+            shipmentsService.performReceiveFromAccountAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(HOP_A)
+            )
+        ).rejects.toThrow(/shipment_receive_from_account_(not_eligible|not_expected_receiver)/);
     });
 
     it('rejects when status is delivered (Path B status guard)', async () => {

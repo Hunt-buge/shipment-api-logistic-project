@@ -2185,3 +2185,68 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
         expect(response.body.data.next_action?.key).not.toBe('transfer_to_location');
     });
 });
+// receive_from_account Path B (pending-receiver no-reliance) must not
+// claim receipt before the shipment is picked up. The canonical
+// eligibility predicate gates Path B on `in_transit`; `created` is
+// excluded across every surface that consumes the resolver.
+describe('GET /shipments/:id/view — receive_from_account Path B requires pickup (in_transit), not created', () => {
+    const app = buildApp();
+
+    function buildPendingReceiverShipment(currentStatus) {
+        return {
+            _id: SHIPMENT_ID,
+            tracking_id: '123456789055',
+            package_count: 1,
+            sender: { name: 'S', phone: '+963900000000' },
+            recipient: { name: 'R', phone: '+963900000001' },
+            from_city_id: '507f1f77bcf86cd799439020',
+            to_city_id: '507f1f77bcf86cd799439021',
+            delivery_type: 'to_address',
+            handover_method: null,
+            is_cod: false,
+            cod_amount: 0,
+            fulfillment_type: 'network',
+            current_status: currentStatus,
+            origin_account_id: ACCOUNT_A,
+            current_account_id: ACCOUNT_A,
+            current_holder: { holder_type: 'account', account_id: ACCOUNT_A },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null },
+                ],
+            },
+            last_event_at: new Date('2026-05-04T01:00:00Z'),
+            created_at: new Date('2026-05-04T00:00:00Z'),
+            updated_at: new Date('2026-05-04T01:00:00Z'),
+        };
+    }
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockAccountContext = {
+            account: { _id: ACCOUNT_B, account_type: 'logistics', is_active: true },
+            activeMembership: { _id: '507f1f77bcf86cd799439501', role: 'admin' },
+            userRoles: [],
+        };
+        shipmentPackagesRepository.findByShipmentId.mockResolvedValue([]);
+        destinationsRepository.findById.mockResolvedValue({ name: 'City', name_ar: 'City AR' });
+        accountsRepository.findById.mockImplementation(async (id) => ({
+            _id: id,
+            name: `Account ${String(id).slice(-3)}`,
+        }));
+    });
+
+    it('created => next_action is NOT receive_from_account (cannot receive before pickup)', async () => {
+        shipmentsRepository.findById.mockResolvedValue(buildPendingReceiverShipment('created'));
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action?.key).not.toBe('receive_from_account');
+    });
+
+    it('in_transit => next_action.key === receive_from_account (lazy receipt allowed post-pickup)', async () => {
+        shipmentsRepository.findById.mockResolvedValue(buildPendingReceiverShipment('in_transit'));
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action?.key).toBe('receive_from_account');
+    });
+});

@@ -172,11 +172,12 @@ function resolvePickupFromSenderActionEligibility(shipment, context) {
 //
 // Path B — pending-receiver no-reliance: the active account is the
 // first non-cancelled pending hop AND no other hop is active. Allowed
-// statuses: `created`, `in_transit` only — `delivered` and
-// `ready_for_pickup` imply a prior reported handover already landed,
-// so only Path A can fire.
+// status: `in_transit` only. A downstream account cannot receive a
+// shipment that has not been picked up yet, so `created` is excluded;
+// `delivered` and `ready_for_pickup` imply a prior reported handover
+// already landed, so only Path A can fire for those.
 const RECEIVE_PATH_A_STATUSES = new Set(['in_transit', 'delivered', 'ready_for_pickup']);
-const RECEIVE_PATH_B_STATUSES = new Set(['created', 'in_transit']);
+const RECEIVE_PATH_B_STATUSES = new Set(['in_transit']);
 
 function isReceiveFromAccountEligible(shipment, accountId) {
     if (!shipment || !accountId) return false;
