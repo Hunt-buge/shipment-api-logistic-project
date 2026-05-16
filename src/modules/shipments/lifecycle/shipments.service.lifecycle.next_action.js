@@ -9,6 +9,9 @@
 const { mapReadableMessage } = require('../../../utils/responseMessages');
 const messageKeys = require('../../../config/messageKeys.shared.json');
 const {
+    normalizeActionDescriptor,
+} = require('./shipments.service.lifecycle.action_descriptor');
+const {
     hasShipmentStanding: hasAccountStanding,
 } = require('../route_chain/shipments.route_chain.custody');
 const {
@@ -35,21 +38,14 @@ const {
 // Descriptor availability wrapper
 // =====================================================================
 
-// Every emitted descriptor carries `enabled` and `disabled_reason`.
-// Per-action resolvers may opt in to the disabled variant (today: the
-// driver branch of `confirm_delivery` when the only blocker is the
-// delivery-run gate); every other descriptor gets actionable defaults.
-// Mobile renders the descriptor verbatim and never re-derives
-// availability from status / holder / run / account.
+// Detail `next_action` shares the canonical descriptor shape and
+// availability defaults with the scanner envelope through the
+// lifecycle-owned normalizer. Detail emits no scanner-routing
+// metadata, so `screen` is not requested here. Mobile/portal render
+// the descriptor verbatim and never re-derive availability from
+// status / holder / run / account.
 function withAvailabilityDefaults(descriptor) {
-    if (!descriptor) return null;
-    return {
-        ...descriptor,
-        enabled: descriptor.enabled !== undefined ? descriptor.enabled : true,
-        disabled_reason: descriptor.disabled_reason !== undefined
-            ? descriptor.disabled_reason
-            : null,
-    };
+    return normalizeActionDescriptor(descriptor);
 }
 
 // =====================================================================
