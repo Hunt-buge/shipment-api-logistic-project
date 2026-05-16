@@ -137,14 +137,56 @@ start a repo-wide validation migration.
 Contracts:
 
 - Bird owns Bird `config`, `secrets`, and `rules` validation.
-- Bird-specific required config fields must come from current Bird documentation
-  or an explicit Shanoo architecture decision. Do not guess workspace, channel,
-  sender, template, token, webhook, or credential requirements.
+- Bird validators must implement only the approved OTP shape:
+
+  ```js
+  config: {
+    workspace_id: '...',
+    message_triggers: {
+      auth_otp: {
+        channel_id: '...',
+        template: {
+          project_id: '...',
+          locale: '...',
+          version: '...'
+        }
+      }
+    }
+  }
+
+  secrets: {
+    access_key_ref: '...'
+  }
+
+  rules: {}
+  ```
+
+- Bird-backed names are `workspace_id`, `channel_id`,
+  `template.project_id`, `template.locale`, `template.version`, and
+  `access_key_ref`.
+- Shanoo-owned names approved for this slice are `message_triggers`,
+  `auth_otp`, and `is_active`.
+- `auth_otp` is the only approved trigger key right now. Future trigger keys,
+  including shipment creation or out-for-delivery, require explicit naming
+  approval before implementation.
+- Account config overrides may override one approved trigger under
+  `config_overrides.message_triggers.<trigger_key>`.
+- Account rules may disable one approved trigger under
+  `rules.message_triggers.<trigger_key>.is_active`.
+- `rules` must reject arbitrary rule fields. For now, it may be empty or may
+  contain only approved `message_triggers.<trigger_key>.is_active` entries.
+- Do not guess workspace, channel, sender, template, token, webhook, fallback,
+  or credential requirements beyond the approved names above.
 - Bird validators must fail closed on missing or invalid required values.
 - Secret fields are references only.
 - No Bird access key, webhook signing secret, refresh token, or API credential
   may be stored as plaintext config.
-- Generic integration code must not inspect Bird workspace/channel/sender rules.
+- Sender or phone-number config fields are forbidden unless a future Bird docs
+  audit proves Bird requires them as Shanoo config.
+- Webhook signing keys, delivery receipts, outbound audit state, retries,
+  shipment notifications, and email fallback are deferred decision gates.
+- Generic integration code must not inspect Bird workspace, channel, template,
+  or trigger rules.
 
 Tests:
 
@@ -153,6 +195,10 @@ Tests:
 - missing required secret reference fails.
 - plaintext-looking secret values are rejected if they violate the approved ref
   shape.
+- sender or phone-number fields are rejected as unknown fields.
+- unknown trigger keys are rejected until approved by name.
+- `rules.message_triggers.auth_otp.is_active` is accepted when boolean.
+- arbitrary rule fields are rejected.
 - account overrides are validated after merge, not independently guessed by the
   generic resolver.
 
