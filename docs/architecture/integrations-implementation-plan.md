@@ -171,10 +171,18 @@ Contracts:
   approval before implementation.
 - Account config overrides may override one approved trigger under
   `config_overrides.message_triggers.<trigger_key>`.
-- Account rules may disable one approved trigger under
-  `rules.message_triggers.<trigger_key>.is_active`.
+- `auth_otp` is a locked Shanoo system trigger. It may carry the generic
+  trigger-rule shape, but it cannot be disabled per account:
+  - `rules.message_triggers.auth_otp.is_active: true` is allowed but redundant.
+  - `rules.message_triggers.auth_otp.is_active: false` is invalid and must be
+    rejected by the Bird rules validator.
+  - To stop auth OTP delivery, disable the whole Bird integration with
+    `integrations.is_active = false`.
+- Future non-system trigger keys may reuse the same
+  `rules.message_triggers.<trigger_key>.is_active` shape for account-level
+  enable/disable, but only after explicit trigger-naming approval.
 - `rules` must reject arbitrary rule fields. For now, it may be empty or may
-  contain only approved `message_triggers.<trigger_key>.is_active` entries.
+  contain only the approved `message_triggers.auth_otp.is_active: true` entry.
 - Do not guess workspace, channel, sender, template, token, webhook, fallback,
   or credential requirements beyond the approved names above.
 - Bird validators must fail closed on missing or invalid required values.
@@ -197,7 +205,8 @@ Tests:
   shape.
 - sender or phone-number fields are rejected as unknown fields.
 - unknown trigger keys are rejected until approved by name.
-- `rules.message_triggers.auth_otp.is_active` is accepted when boolean.
+- `rules.message_triggers.auth_otp.is_active: true` is accepted; `false` is
+  rejected because `auth_otp` is a locked system trigger.
 - arbitrary rule fields are rejected.
 - account overrides are validated after merge, not independently guessed by the
   generic resolver.
@@ -262,6 +271,10 @@ Propose the Bird-owned outbound audit collection name.
 Propose exact field names.
 Propose exact status values.
 Propose provider-message-id and webhook correlation mapping.
+Require every outbound message record to include `account_id`,
+`message_trigger`, `created_at`, and `updated_at` so future monthly usage
+reports can aggregate by account and trigger. If a proposed outbound send cannot
+provide `account_id`, stop for an ownership decision before implementation.
 Get approval before implementing the audit model.
 ```
 
@@ -269,7 +282,8 @@ Do not implement guessed Bird requirements, guessed audit names, or guessed
 provider fields. The audit model is required because Bird messaging will grow
 beyond OTP, but exact Bird request/response/webhook requirements, collection
 name, field names, statuses, and provider-id mapping must be approved after
-reading Bird docs.
+reading Bird docs. This audit requirement is for operational usage reporting
+only; do not design billing or finance behavior in this plan.
 
 Contracts:
 
@@ -279,6 +293,8 @@ Contracts:
 - Bird client maps provider failures into Shanoo-owned errors.
 - Bird outbound sends must create a durable provider-owned audit record once the
   audit model is approved.
+- Approved outbound audit records must include `account_id`, `message_trigger`,
+  `created_at`, and `updated_at` for account/month usage reporting.
 - Provider errors must not leak raw secrets, tokens, or full provider payloads.
 - No shipment notifications, delivery receipts, webhooks, retries, or outbox
   behavior in this slice.

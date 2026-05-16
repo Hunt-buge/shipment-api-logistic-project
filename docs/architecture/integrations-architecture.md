@@ -310,11 +310,22 @@ Bird-backed names are `workspace_id`, `channel_id`, `template.project_id`,
 approved for this step are `message_triggers`, `auth_otp`, and `is_active`.
 
 Account-specific config may override one approved trigger under
-`config_overrides.message_triggers.<trigger_key>`. Account-specific rules may
-disable one approved trigger under
-`rules.message_triggers.<trigger_key>.is_active`. `auth_otp` is the only
+`config_overrides.message_triggers.<trigger_key>`. `auth_otp` is the only
 approved trigger key right now. Future trigger keys such as shipment creation or
 out-for-delivery require explicit naming approval before implementation.
+
+`auth_otp` is a locked Shanoo system trigger. It may carry the generic
+trigger-rule shape, but it cannot be disabled per account:
+
+- `rules.message_triggers.auth_otp.is_active: true` is allowed but redundant.
+- `rules.message_triggers.auth_otp.is_active: false` is invalid and is rejected
+  by the Bird rules validator.
+- To stop auth OTP delivery, disable the whole Bird integration with
+  `integrations.is_active = false`.
+
+Future non-system trigger keys may reuse the same
+`rules.message_triggers.<trigger_key>.is_active` shape for account-level
+enable/disable, but only after explicit trigger-naming approval.
 
 Sender or phone-number config fields are forbidden unless a future Bird docs
 audit proves Bird requires them as Shanoo config. Webhook signing keys, delivery
