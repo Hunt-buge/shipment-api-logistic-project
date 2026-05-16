@@ -120,6 +120,29 @@ describe('GET /shipments/workspace/logistics', () => {
         expect(shipmentsService.getShipmentById).not.toHaveBeenCalled();
     });
 
+    it('returns populated buckets/counts from the service result unchanged (no controller classification)', async () => {
+        setContext('logistics', 'admin');
+        const populated = {
+            buckets: {
+                incoming: [{ id: 's1', tracking_id: 'T1', task: null, bucket: { key: 'incoming', label: 'Incoming' } }],
+                at_facility: [],
+                on_route: [],
+                last_mile: [{ id: 's2', tracking_id: 'T2', task: null, bucket: { key: 'last_mile', label: 'Last Mile' }, attention: { key: 'receipt_pending', label: 'Receipt pending' } }],
+                completed: [],
+            },
+            counts: { incoming: 1, at_facility: 0, on_route: 0, last_mile: 1, completed: 0 },
+        };
+        shipmentsService.getLogisticsWorkspace.mockResolvedValueOnce(populated);
+
+        const response = await request(app).get('/shipments/workspace/logistics');
+
+        expect(response.status).toBe(200);
+        // Controller is a pass-through: the body data is byte-for-byte the
+        // service result, proving no row classification happens in the
+        // controller layer.
+        expect(response.body.data).toEqual(populated);
+    });
+
     it('logistics operations — allowed', async () => {
         setContext('logistics', 'operations');
         shipmentsService.getLogisticsWorkspace.mockResolvedValueOnce(EMPTY_ENVELOPE);
