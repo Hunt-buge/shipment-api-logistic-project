@@ -5,6 +5,8 @@
         "phoneNumberRequired": "validation.phone_number_required",
         "roleInvalid": "validation.role_invalid",
         "phoneNumberInvalid": "validation.phone_number_invalid",
+        "otpPurposeInvalid": "validation.otp_purpose_invalid",
+        "otpCodeRequired": "validation.otp_code_required",
         "destinationTypeInvalid": "validation.destination_type_invalid",
         "parentIdInvalid": "validation.parent_id_invalid",
         "destinationIdInvalid": "validation.destination_id_invalid",

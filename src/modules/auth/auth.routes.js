@@ -1,6 +1,6 @@
 const express = require('express');
 const authController = require('./auth.controller');
-const { requestCodeValidation } = require('./auth.validation');
+const { requestCodeValidation, verifyCodeValidation } = require('./auth.validation');
 const authMiddleware = require('../../middleware/auth.middleware');
 const validateRequest = require('../../middleware/validateRequest');
 
@@ -64,7 +64,7 @@ router.post('/request-code', requestCodeValidation, validateRequest, authControl
  *                 example: "+963900005602"
  *               purpose:
  *                 type: string
- *                 enum: [login]
+ *                 enum: [login, verify_phone, second_factor]
  *                 example: "login"
  *               code:
  *                 type: string
@@ -94,7 +94,7 @@ router.post('/request-code', requestCodeValidation, validateRequest, authControl
  *       403:
  *         description: User not found or no account access
  */
-router.post('/verify-code', authController.verifyCode);
+router.post('/verify-code', verifyCodeValidation, validateRequest, authController.verifyCode);
 
 /**
  * @swagger

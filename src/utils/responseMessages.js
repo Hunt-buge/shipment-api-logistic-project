@@ -176,6 +176,8 @@ const arMessages = {
     'success.service_route_updated': 'تم تحديث مسار الخدمة بنجاح',
     'success.service_route_deactivated': 'تم إلغاء تفعيل مسار الخدمة بنجاح',
     'success.service_route_availability_fetched': 'تم جلب مسارات الخدمة المتاحة بنجاح',
+    'validation.otp_purpose_invalid': 'نوع طلب رمز التحقق غير صالح',
+    'validation.otp_code_required': 'رمز التحقق مطلوب',
 };
 
 function mapReadableMessage(key, locale) {
@@ -189,6 +191,8 @@ function mapReadableMessage(key, locale) {
         'validation.phone_number_required': 'Phone number is required',
         'validation.role_invalid': 'Invalid role',
         'validation.channel_invalid': 'Invalid OTP channel',
+        'validation.otp_purpose_invalid': 'Invalid OTP purpose',
+        'validation.otp_code_required': 'OTP code is required',
 
         'success.account_created': 'Account created successfully',
         'success.accounts_fetched': 'Accounts fetched successfully',

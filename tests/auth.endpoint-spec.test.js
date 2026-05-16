@@ -177,6 +177,154 @@ describe('Auth endpoint requirements (spec suite)', () => {
             });
         });
 
+        it('REQ: forwards phone_number, purpose, code to service on valid input', async () => {
+            const res = await request(app)
+                .post('/auth/verify-code')
+                .send({ phone_number: '+963991234567', purpose: 'login', code: '123456' });
+
+            expect(res.status).toBe(200);
+            expect(authService.verifyCode).toHaveBeenCalledWith({
+                phone_number: '+963991234567',
+                purpose: 'login',
+                code: '123456',
+            });
+        });
+
+        it('REQ: rejects missing phone_number with validation_failed and does not call service', async () => {
+            const res = await request(app)
+                .post('/auth/verify-code')
+                .send({ purpose: 'login', code: '123456' });
+
+            expect(res.status).toBe(400);
+            expect(res.body).toMatchObject({
+                message: 'validation_failed',
+                errors: [
+                    { field: 'phone_number', message_key: 'validation.phone_number_invalid' },
+                ],
+            });
+            expect(authService.verifyCode).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects invalid phone_number with validation_failed and does not call service', async () => {
+            const res = await request(app)
+                .post('/auth/verify-code')
+                .send({ phone_number: 'not-a-phone', purpose: 'login', code: '123456' });
+
+            expect(res.status).toBe(400);
+            expect(res.body).toMatchObject({
+                message: 'validation_failed',
+                errors: [
+                    { field: 'phone_number', message_key: 'validation.phone_number_invalid' },
+                ],
+            });
+            expect(authService.verifyCode).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects array-shaped phone_number with validation_failed and does not call service', async () => {
+            const res = await request(app)
+                .post('/auth/verify-code')
+                .send({ phone_number: ['+963991234567'], purpose: 'login', code: '123456' });
+
+            expect(res.status).toBe(400);
+            expect(res.body).toMatchObject({
+                message: 'validation_failed',
+                errors: [
+                    { field: 'phone_number', message_key: 'validation.phone_number_invalid' },
+                ],
+            });
+            expect(authService.verifyCode).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects missing purpose with validation_failed and does not call service', async () => {
+            const res = await request(app)
+                .post('/auth/verify-code')
+                .send({ phone_number: '+963991234567', code: '123456' });
+
+            expect(res.status).toBe(400);
+            expect(res.body).toMatchObject({
+                message: 'validation_failed',
+                errors: [
+                    { field: 'purpose', message_key: 'validation.otp_purpose_invalid' },
+                ],
+            });
+            expect(authService.verifyCode).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects unsupported purpose with validation_failed and does not call service', async () => {
+            const res = await request(app)
+                .post('/auth/verify-code')
+                .send({ phone_number: '+963991234567', purpose: 'totally_invalid', code: '123456' });
+
+            expect(res.status).toBe(400);
+            expect(res.body).toMatchObject({
+                message: 'validation_failed',
+                errors: [
+                    { field: 'purpose', message_key: 'validation.otp_purpose_invalid' },
+                ],
+            });
+            expect(authService.verifyCode).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects array-shaped purpose with validation_failed and does not call service', async () => {
+            const res = await request(app)
+                .post('/auth/verify-code')
+                .send({ phone_number: '+963991234567', purpose: ['login'], code: '123456' });
+
+            expect(res.status).toBe(400);
+            expect(res.body).toMatchObject({
+                message: 'validation_failed',
+                errors: [
+                    { field: 'purpose', message_key: 'validation.otp_purpose_invalid' },
+                ],
+            });
+            expect(authService.verifyCode).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects missing code with validation_failed and does not call service', async () => {
+            const res = await request(app)
+                .post('/auth/verify-code')
+                .send({ phone_number: '+963991234567', purpose: 'login' });
+
+            expect(res.status).toBe(400);
+            expect(res.body).toMatchObject({
+                message: 'validation_failed',
+                errors: [
+                    { field: 'code', message_key: 'validation.otp_code_required' },
+                ],
+            });
+            expect(authService.verifyCode).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects non-string code with validation_failed and does not call service', async () => {
+            const res = await request(app)
+                .post('/auth/verify-code')
+                .send({ phone_number: '+963991234567', purpose: 'login', code: { value: 1234 } });
+
+            expect(res.status).toBe(400);
+            expect(res.body).toMatchObject({
+                message: 'validation_failed',
+                errors: [
+                    { field: 'code', message_key: 'validation.otp_code_required' },
+                ],
+            });
+            expect(authService.verifyCode).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects empty code with validation_failed and does not call service', async () => {
+            const res = await request(app)
+                .post('/auth/verify-code')
+                .send({ phone_number: '+963991234567', purpose: 'login', code: '' });
+
+            expect(res.status).toBe(400);
+            expect(res.body).toMatchObject({
+                message: 'validation_failed',
+                errors: [
+                    { field: 'code', message_key: 'validation.otp_code_required' },
+                ],
+            });
+            expect(authService.verifyCode).not.toHaveBeenCalled();
+        });
+
         it('REQ: returns 400 with message_key on invalid_otp_code', async () => {
             authService.verifyCode.mockRejectedValue(new Error('invalid_otp_code'));
 

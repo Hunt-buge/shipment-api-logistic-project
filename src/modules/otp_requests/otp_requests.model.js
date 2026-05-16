@@ -1,5 +1,7 @@
 const mongoose = require('mongoose');
 
+const { SUPPORTED_OTP_PURPOSES } = require('./otp_requests.constants');
+
 const otpRequestsSchema = new mongoose.Schema(
   {
     user_id: {
@@ -19,7 +21,7 @@ const otpRequestsSchema = new mongoose.Schema(
     purpose: {
       type: String,
       required: true,
-      enum: ['login', 'verify_phone', 'second_factor'],
+      enum: SUPPORTED_OTP_PURPOSES,
     },
     code_hash: {
       type: String,
