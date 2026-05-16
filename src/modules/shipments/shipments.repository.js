@@ -5,8 +5,8 @@ async function createShipment(data, options = {}) {
     return shipment;
 }
 
-async function findById(id) {
-    return await ShipmentsModel.findById(id);
+async function findById(id, options = {}) {
+    return await ShipmentsModel.findById(id).session(options.session || null);
 }
 
 async function findByTrackingId(tracking_id) {
@@ -248,21 +248,51 @@ async function updateShipmentCustodyTransfer(id, { current_status, current_holde
     );
 }
 
-// Projection persistence for the post-event recompute. Updates ONLY
-// the four projection fields. The $set object is built from an
-// explicit projection-field allowlist so the caller cannot
+// Projection persistence for the post-event recompute, and the single
+// lifecycle_version compare-and-swap owner per recordShipmentEvent
+// transaction.
+//
+// Updates ONLY the four projection fields. The $set object is built from
+// an explicit projection-field allowlist so the caller cannot
 // accidentally smuggle origin_account_id / route_chain / sender /
-// recipient / pricing / package / fulfillment fields through this
-// method. Session-aware so the projection write happens in the same
-// transaction as the event append in
+// recipient / pricing / package / fulfillment fields through this method.
+//
+// The filter is `_id` plus the expected pre-event lifecycle_version
+// (captured by the orchestrator from the in-transaction shipment read),
+// and the update $incs lifecycle_version by exactly one. Generation 0 is
+// the initial generation: a document whose lifecycle_version is 0 OR
+// absent matches it, so a shipment that predates the field advances on
+// its first lifecycle event without a backfill. If the conditional update
+// matches no document the expected generation is stale — a concurrent
+// lifecycle transition already advanced this shipment — and the write
+// fails closed with `shipment_lifecycle_conflict` instead of clobbering
+// it. This is mechanical compare-and-swap state, not eligibility policy.
+//
+// Session-aware so the projection write and the lifecycle_version bump
+// happen in the same transaction as the event append in
 // shipments.service.recordShipmentEvent.
 async function updateShipmentProjection(
     id,
     { current_status, current_holder, current_account_id, last_event_at } = {},
     options = {}
 ) {
-    return await ShipmentsModel.findByIdAndUpdate(
-        id,
+    const expected = options.expectedLifecycleVersion;
+    if (!Number.isInteger(expected) || expected < 0) {
+        throw new Error('shipment_lifecycle_version_expected_required');
+    }
+
+    const filter = { _id: id };
+    if (expected === 0) {
+        filter.$or = [
+            { lifecycle_version: 0 },
+            { lifecycle_version: { $exists: false } },
+        ];
+    } else {
+        filter.lifecycle_version = expected;
+    }
+
+    const updated = await ShipmentsModel.findOneAndUpdate(
+        filter,
         {
             $set: {
                 current_status,
@@ -270,6 +300,7 @@ async function updateShipmentProjection(
                 current_account_id,
                 last_event_at,
             },
+            $inc: { lifecycle_version: 1 },
         },
         {
             returnDocument: 'after',
@@ -277,6 +308,12 @@ async function updateShipmentProjection(
             session: options.session,
         }
     );
+
+    if (!updated) {
+        throw new Error('shipment_lifecycle_conflict');
+    }
+
+    return updated;
 }
 
 // Slice 5 of the Delivery Run lifecycle correction —

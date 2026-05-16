@@ -174,7 +174,7 @@ describe('performOriginLastMileHandoffAction', () => {
                 // session so the orchestrator's atomic writes are
                 // exercised end-to-end.
                 if (typeof opts.afterProjectionWrite === 'function') {
-                    await opts.afterProjectionWrite({ session: { id: 'mock-session' } });
+                    await opts.afterProjectionWrite({ session: { id: 'mock-session' }, shipment });
                 }
                 return {
                     event: { _id: 'evt_olmh', event_type: 'transferred', confirmation_state: 'confirmed' },
@@ -567,7 +567,7 @@ describe('performOriginLastMileHandoffAction', () => {
             .spyOn(shipmentsService, 'recordShipmentEvent')
             .mockImplementation(async (_id, payload, opts = {}) => {
                 if (typeof opts.afterProjectionWrite === 'function') {
-                    await opts.afterProjectionWrite({ session: { id: 'mock-session' } });
+                    await opts.afterProjectionWrite({ session: { id: 'mock-session' }, shipment });
                 }
                 // Production projection rule: applyAccountResponsibility
                 // is a no-op for driver to_holders, so the in-memory

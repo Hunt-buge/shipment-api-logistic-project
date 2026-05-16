@@ -213,7 +213,7 @@ describe('performReportHandoverAction', () => {
             .spyOn(shipmentsService, 'recordShipmentEvent')
             .mockImplementation(async (_id, _payload, opts = {}) => {
                 if (typeof opts.afterProjectionWrite === 'function') {
-                    await opts.afterProjectionWrite({ session: { id: 'mock-session' } });
+                    await opts.afterProjectionWrite({ session: { id: 'mock-session' }, shipment });
                 }
                 return {
                     event: { _id: 'evt_rh', event_type: 'transferred', confirmation_state: 'reported' },
@@ -420,7 +420,7 @@ describe('performReportHandoverAction', () => {
             .spyOn(shipmentsService, 'recordShipmentEvent')
             .mockImplementation(async (_id, _payload, opts = {}) => {
                 if (typeof opts.afterProjectionWrite === 'function') {
-                    await opts.afterProjectionWrite({ session: { id: 'mock-session' } });
+                    await opts.afterProjectionWrite({ session: { id: 'mock-session' }, shipment: driftedShipment });
                 }
                 return {
                     event: { _id: 'evt_rh_d', event_type: 'transferred', confirmation_state: 'reported' },

@@ -462,6 +462,22 @@ const shipmentsSchema = new mongoose.Schema(
             type: Date,
             default: null,
         },
+        // Monotonic lifecycle transition generation. Exactly one logical
+        // lifecycle event (one successful recordShipmentEvent transaction)
+        // advances it by one, via the projection write — the single
+        // compare-and-swap owner. Route-chain / current-account hook
+        // writers never touch it. The projection CAS reads the expected
+        // generation from the in-transaction shipment and fails the
+        // transaction closed when the document no longer matches it, so a
+        // stale lifecycle write cannot silently clobber a concurrent
+        // advance. Generation 0 is "no lifecycle transition recorded
+        // through the CAS yet"; an absent value is generation 0.
+        lifecycle_version: {
+            type: Number,
+            required: true,
+            default: 0,
+            min: 0,
+        },
         created_by: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'users',

@@ -583,7 +583,7 @@ describe('performTransferToAccountAction', () => {
         jest.spyOn(shipmentsService, 'recordShipmentEvent').mockImplementation(
             async (_id, _payload, opts = {}) => {
                 if (typeof opts.afterProjectionWrite === 'function') {
-                    await opts.afterProjectionWrite({ session: { id: 'mock-session' } });
+                    await opts.afterProjectionWrite({ session: { id: 'mock-session' }, shipment });
                 }
                 return { event: { _id: 'evt_1' }, projection: {} };
             }
@@ -671,7 +671,7 @@ describe('performReceiveFromAccountAction', () => {
             .spyOn(shipmentsService, 'recordShipmentEvent')
             .mockImplementation(async (_id, _payload, opts = {}) => {
                 if (typeof opts.afterProjectionWrite === 'function') {
-                    await opts.afterProjectionWrite({ session: { id: 'mock-session' } });
+                    await opts.afterProjectionWrite({ session: { id: 'mock-session' }, shipment });
                 }
                 return {
                     event: { _id: 'evt_2', event_type: 'transferred' },
@@ -986,7 +986,7 @@ describe('performReceiveFromAccountAction — Path B', () => {
             .spyOn(shipmentsService, 'recordShipmentEvent')
             .mockImplementation(async (_id, _payload, opts = {}) => {
                 if (typeof opts.afterProjectionWrite === 'function') {
-                    await opts.afterProjectionWrite({ session: { id: 'mock-session' } });
+                    await opts.afterProjectionWrite({ session: { id: 'mock-session' }, shipment });
                 }
                 return {
                     event: { _id: 'evt_pb', event_type: 'transferred' },
@@ -1263,7 +1263,7 @@ describe('performTransferToAccountAction — same-account revisit', () => {
             .spyOn(shipmentsService, 'recordShipmentEvent')
             .mockImplementation(async (_id, _payload, opts = {}) => {
                 if (typeof opts.afterProjectionWrite === 'function') {
-                    await opts.afterProjectionWrite({ session: { id: 'mock-session' } });
+                    await opts.afterProjectionWrite({ session: { id: 'mock-session' }, shipment });
                 }
                 return { event: { _id: 'evt_revisit' }, projection: {} };
             });
@@ -1309,7 +1309,7 @@ describe('performReceiveFromAccountAction — from_holder defensive override', (
             .spyOn(shipmentsService, 'recordShipmentEvent')
             .mockImplementation(async (_id, payload, opts = {}) => {
                 if (typeof opts.afterProjectionWrite === 'function') {
-                    await opts.afterProjectionWrite({ session: { id: 'mock-session' } });
+                    await opts.afterProjectionWrite({ session: { id: 'mock-session' }, shipment });
                 }
                 return {
                     event: { _id: 'evt_x', event_type: 'transferred' },
@@ -1532,7 +1532,7 @@ describe('collection_location B receives under status = ready_for_pickup', () =>
             .spyOn(shipmentsService, 'recordShipmentEvent')
             .mockImplementation(async (_id, payload, opts = {}) => {
                 if (typeof opts.afterProjectionWrite === 'function') {
-                    await opts.afterProjectionWrite({ session: { id: 'mock-session' } });
+                    await opts.afterProjectionWrite({ session: { id: 'mock-session' }, shipment });
                 }
                 return {
                     event: { _id: 'evt_b', event_type: 'transferred', confirmation_state: 'confirmed' },

@@ -363,15 +363,11 @@ async function performReceiveFromAccountAction(shipmentId, payload, context = {}
         account_id: String(account._id),
     };
 
-    // Pre-compute the route_chain advancement (received_at stamp).
-    // Stamps are idempotent — once set, the helper preserves them — so a
-    // withTransaction retry produces the same result. Persisting INSIDE
-    // the recordShipmentEvent transaction guarantees the event,
-    // projection, and route_chain commit together.
-    const advancedRouteChain = applyReceiveFromAccountAdvance(shipment.route_chain, {
-        accountId: String(account._id),
-        receivedAt: new Date(),
-    });
+    // The receipt-stamp time is decided once at action time; the
+    // route_chain advancement itself is recomputed inside the
+    // transaction from the re-read shipment so a concurrent advance
+    // is never clobbered by stale route-chain state.
+    const receivedAt = new Date();
 
     const shipmentsService = require('../shipments.service');
     return shipmentsService.recordShipmentEvent(
@@ -385,7 +381,23 @@ async function performReceiveFromAccountAction(shipmentId, payload, context = {}
             account,
             user,
             initiated_by_user_id,
-            afterProjectionWrite: async ({ session }) => {
+            afterProjectionWrite: async ({ session, shipment: txShipment }) => {
+                // Re-check the same pure invariant against in-transaction
+                // truth and recompute the advancement from the re-read
+                // route_chain. If the shipment changed after the
+                // pre-checks, fail closed so the event recorder retries
+                // against fresh shipment state instead of writing stale
+                // hops.
+                if (!txShipment || !isReceiveFromAccountEligible(txShipment, account._id)) {
+                    throw new Error('shipment_lifecycle_conflict');
+                }
+                const advancedRouteChain = applyReceiveFromAccountAdvance(
+                    txShipment.route_chain,
+                    {
+                        accountId: String(account._id),
+                        receivedAt,
+                    }
+                );
                 await shipmentsRepository.updateShipmentRouteChain(
                     shipmentId,
                     advancedRouteChain.hops,
@@ -493,16 +505,6 @@ async function performTransferToAccountAction(shipmentId, payload, context = {})
         account_id: String(expectedReceiverAccountId),
     };
 
-    // Idempotent advance: cancelled hops never reactivate; re-applying
-    // produces the same result. Persisting INSIDE recordShipmentEvent's
-    // transaction guarantees event/projection/route_chain commit together
-    // — no partial state where current_account_id moved but the receiver
-    // hop is still pending.
-    const advancedRouteChain = applyTransferToAccountAdvance(shipment.route_chain, {
-        fromAccountId,
-        toAccountId: expectedReceiverAccountId,
-    });
-
     const shipmentsService = require('../shipments.service');
     return shipmentsService.recordShipmentEvent(
         shipmentId,
@@ -515,7 +517,33 @@ async function performTransferToAccountAction(shipmentId, payload, context = {})
             account,
             user,
             initiated_by_user_id,
-            afterProjectionWrite: async ({ session }) => {
+            afterProjectionWrite: async ({ session, shipment: txShipment }) => {
+                // Recompute the advance from the in-transaction shipment.
+                // Re-run the same pure eligibility predicate and require
+                // the route's next receiver still be the account the
+                // recorded event's to_holder names — divergence means a
+                // concurrent transfer advanced the chain, so fail closed
+                // and let the event recorder retry against fresh shipment
+                // state rather than write stale or mismatched hops.
+                if (
+                    !txShipment
+                    || !isTransferToAccountEligible(txShipment, account._id, { role })
+                ) {
+                    throw new Error('shipment_lifecycle_conflict');
+                }
+                if (
+                    getExpectedRouteReceiverAccountId(txShipment)
+                    !== String(expectedReceiverAccountId)
+                ) {
+                    throw new Error('shipment_lifecycle_conflict');
+                }
+                const advancedRouteChain = applyTransferToAccountAdvance(
+                    txShipment.route_chain,
+                    {
+                        fromAccountId,
+                        toAccountId: expectedReceiverAccountId,
+                    }
+                );
                 await shipmentsRepository.updateShipmentRouteChain(
                     shipmentId,
                     advancedRouteChain.hops,
@@ -535,11 +563,12 @@ async function performTransferToAccountAction(shipmentId, payload, context = {})
 // time. Partner hops grant no Shanoo account standing of their own; the
 // eligibility predicate enforces admin/operations OR driver-as-current-
 // holder. The matching pending partner hop moves to `active`; any active
-// sender hop on the chain moves to `completed`. The advancement is pre-
-// computed and committed via `afterProjectionWrite` so event /
-// projection / route_chain land in the same transaction.
-// `current_account_id` is not moved (partner to_holder is non-account so
-// applyAccountResponsibility is a no-op). Status stays `in_transit`.
+// sender hop on the chain moves to `completed`. The advancement is
+// recomputed inside `afterProjectionWrite` from the transaction-scoped
+// shipment and committed there so event / projection / route_chain land
+// in the same transaction. `current_account_id` is not moved (partner
+// to_holder is non-account so applyAccountResponsibility is a no-op).
+// Status stays `in_transit`.
 async function performTransferToPartnerAction(shipmentId, payload, context = {}) {
     if (!shipmentId) {
         throw new Error('shipment_event_payload_invalid');
@@ -613,15 +642,6 @@ async function performTransferToPartnerAction(shipmentId, payload, context = {})
         partner_id: String(targetPartnerId),
     };
 
-    // Pre-compute the typed partner-hop advancement so the event,
-    // projection, and route_chain write commit together inside the
-    // recordShipmentEvent transaction. The advancement is idempotent —
-    // re-applying the same args after a successful run is a no-op —
-    // so withTransaction retries re-run safely.
-    const advancedRouteChain = advanceTransferToPartner(shipment.route_chain, {
-        partnerId: String(targetPartnerId),
-    });
-
     const shipmentsService = require('../shipments.service');
     return shipmentsService.recordShipmentEvent(
         shipmentId,
@@ -634,7 +654,29 @@ async function performTransferToPartnerAction(shipmentId, payload, context = {})
             account,
             user,
             initiated_by_user_id,
-            afterProjectionWrite: async ({ session }) => {
+            afterProjectionWrite: async ({ session, shipment: txShipment }) => {
+                // Recompute the typed partner-hop advancement from the
+                // in-transaction shipment. Re-run the pure predicate and
+                // require the route's next partner receiver still match
+                // the recorded event's to_holder; divergence means a
+                // concurrent advance, so fail closed so the event
+                // recorder retries against fresh shipment state.
+                if (
+                    !txShipment
+                    || !isTransferToPartnerEligible(txShipment, account._id)
+                ) {
+                    throw new Error('shipment_lifecycle_conflict');
+                }
+                if (
+                    String(getExpectedPartnerReceiverId(txShipment))
+                    !== String(targetPartnerId)
+                ) {
+                    throw new Error('shipment_lifecycle_conflict');
+                }
+                const advancedRouteChain = advanceTransferToPartner(
+                    txShipment.route_chain,
+                    { partnerId: String(targetPartnerId) }
+                );
                 await shipmentsRepository.updateShipmentRouteChain(
                     shipmentId,
                     advancedRouteChain.hops,
@@ -652,9 +694,10 @@ async function performTransferToPartnerAction(shipmentId, payload, context = {})
 // select a location at action time — changing the planned location is a
 // separate reroute/edit-location workflow. The matching pending location
 // hop is moved to `active`, and any active sender hop on the chain is
-// moved to `completed`. The advancement is pre-computed and committed via
-// `afterProjectionWrite` so event / projection / route_chain land in the
-// same transaction. `current_account_id` is not moved (location holder is
+// moved to `completed`. The advancement is recomputed inside
+// `afterProjectionWrite` from the transaction-scoped shipment and
+// committed there so event / projection / route_chain land in the same
+// transaction. `current_account_id` is not moved (location holder is
 // non-account so applyAccountResponsibility is a no-op).
 //
 // Authority: admin / operations / driver actor allowed; driver must be
@@ -792,15 +835,6 @@ async function performTransferToLocationAction(shipmentId, payload, context = {}
         }
     }
 
-    // Pre-compute the advanced route_chain so the event/projection/
-    // route_chain write commit together inside the recordShipmentEvent
-    // transaction. The advancement is idempotent — re-applying the
-    // same args after a successful run is a no-op — so withTransaction
-    // retries re-run safely.
-    const advancedRouteChain = advanceTransferToLocation(shipment.route_chain, {
-        locationId: targetLocationId,
-    });
-
     const shipmentsService = require('../shipments.service');
     return shipmentsService.recordShipmentEvent(
         shipmentId,
@@ -814,7 +848,30 @@ async function performTransferToLocationAction(shipmentId, payload, context = {}
             user,
             initiated_by_user_id,
             confirmationStateOverride,
-            afterProjectionWrite: async ({ session }) => {
+            afterProjectionWrite: async ({ session, shipment: txShipment }) => {
+                // Recompute the location-hop advancement from the
+                // in-transaction shipment. Re-run the pure predicate and
+                // require the route's next location receiver still match
+                // the recorded event's to_holder; divergence means a
+                // concurrent advance, so fail closed so the event
+                // recorder retries against fresh shipment state.
+                if (
+                    !txShipment
+                    || !isTransferToLocationEligible(txShipment, account._id)
+                ) {
+                    throw new Error('shipment_lifecycle_conflict');
+                }
+                const txLocationReceiver = getExpectedLocationReceiver(txShipment);
+                if (
+                    !txLocationReceiver
+                    || String(txLocationReceiver.location_id) !== targetLocationId
+                ) {
+                    throw new Error('shipment_lifecycle_conflict');
+                }
+                const advancedRouteChain = advanceTransferToLocation(
+                    txShipment.route_chain,
+                    { locationId: targetLocationId }
+                );
                 await shipmentsRepository.updateShipmentRouteChain(
                     shipmentId,
                     advancedRouteChain.hops,
@@ -1011,15 +1068,6 @@ async function performReportHandoverAction(shipmentId, payload, context = {}) {
         account_id: String(downstreamAccountId),
     };
 
-    // Pre-compute the route_chain advancement. The helper is idempotent —
-    // once the active hop is marked completed and the next pending hop is
-    // activated, re-applying produces the same shape. Persisting INSIDE
-    // the recordShipmentEvent transaction guarantees the event/projection/
-    // route_chain commit together. Both the `to_holder` above and the
-    // hop activation below come from `findReportHandoverDownstreamTarget`
-    // — they cannot disagree.
-    const advanced = applyReportHandoverAdvance(shipment.route_chain);
-
     const shipmentsService = require('../shipments.service');
     return shipmentsService.recordShipmentEvent(
         shipmentId,
@@ -1032,7 +1080,32 @@ async function performReportHandoverAction(shipmentId, payload, context = {}) {
             account,
             user,
             initiated_by_user_id,
-            afterProjectionWrite: async ({ session }) => {
+            afterProjectionWrite: async ({ session, shipment: txShipment }) => {
+                // Recompute the handover advancement from the
+                // in-transaction shipment. Re-run the pure predicate and
+                // require the downstream target still match the recorded
+                // event's to_holder; divergence means a concurrent
+                // advance, so fail closed so the event recorder retries
+                // against fresh shipment state.
+                // Both the recorded `to_holder` and the hop activation
+                // come from `findReportHandoverDownstreamTarget`, so they
+                // cannot disagree within one in-transaction view.
+                if (
+                    !txShipment
+                    || !isReportHandoverEligible(txShipment, account._id)
+                ) {
+                    throw new Error('shipment_lifecycle_conflict');
+                }
+                const txTarget = findReportHandoverDownstreamTarget(txShipment);
+                const txDownstreamAccountId =
+                    txTarget && txTarget.nextPendingHop && txTarget.nextPendingHop.account_id;
+                if (
+                    !txDownstreamAccountId
+                    || String(txDownstreamAccountId) !== String(downstreamAccountId)
+                ) {
+                    throw new Error('shipment_lifecycle_conflict');
+                }
+                const advanced = applyReportHandoverAdvance(txShipment.route_chain);
                 if (!advanced.advanced) return;
                 await shipmentsRepository.updateShipmentRouteChain(
                     shipmentId,
@@ -1409,18 +1482,6 @@ async function performOriginLastMileHandoffAction(shipmentId, payload, context =
         user_id: String(user.user_id),
     };
 
-    // Compute the optional route_chain mutation BEFORE recording so
-    // the afterProjectionWrite hook is a pure write. The helper is a
-    // no-op pass-through for empty hops / completed-or-cancelled-only
-    // shapes; it only mutates when the previous controller has an
-    // active+received_at hop.
-    const previousControllerId = shipment.current_account_id
-        ? String(shipment.current_account_id)
-        : null;
-    const reclaim = applyOriginReclaimRouteChain(shipment.route_chain, {
-        previousControllerAccountId: previousControllerId,
-    });
-
     const shipmentsService = require('../shipments.service');
     const recorded = await shipmentsService.recordShipmentEvent(
         shipmentId,
@@ -1436,7 +1497,27 @@ async function performOriginLastMileHandoffAction(shipmentId, payload, context =
             // Projection alone leaves `current_account_id` unchanged
             // for driver to_holders, so the orchestrator must write
             // it explicitly inside the event-recording transaction.
-            afterProjectionWrite: async ({ session }) => {
+            afterProjectionWrite: async ({ session, shipment: txShipment }) => {
+                // Re-run the pure predicate against in-transaction truth
+                // and recompute both the optional route_chain reclaim and
+                // the account-snap from the re-read shipment. The helper
+                // only mutates when the previous controller has an
+                // active+received_at hop; an empty / completed-only chain
+                // is a no-op pass-through. Fail closed so the event
+                // recorder retries against fresh shipment state if the
+                // shipment changed.
+                if (
+                    !txShipment
+                    || !isOriginLastMileHandoffEligible(txShipment, account._id, user.user_id)
+                ) {
+                    throw new Error('shipment_lifecycle_conflict');
+                }
+                const txPreviousControllerId = txShipment.current_account_id
+                    ? String(txShipment.current_account_id)
+                    : null;
+                const reclaim = applyOriginReclaimRouteChain(txShipment.route_chain, {
+                    previousControllerAccountId: txPreviousControllerId,
+                });
                 if (reclaim.mutated) {
                     await shipmentsRepository.updateShipmentRouteChain(
                         shipmentId,
@@ -1446,7 +1527,7 @@ async function performOriginLastMileHandoffAction(shipmentId, payload, context =
                 }
                 await shipmentsRepository.updateShipmentCurrentAccountId(
                     shipmentId,
-                    originAccountId,
+                    String(txShipment.origin_account_id),
                     { session }
                 );
             },

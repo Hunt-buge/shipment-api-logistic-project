@@ -323,7 +323,7 @@ describe('performTransferToPartnerAction', () => {
                 // tests can assert the route_chain write side-effect
                 // on the repo mock.
                 if (typeof opts.afterProjectionWrite === 'function') {
-                    await opts.afterProjectionWrite({ session: 'mock-session' });
+                    await opts.afterProjectionWrite({ session: 'mock-session', shipment });
                 }
                 return {
                     event: { _id: 'evt_p', event_type: 'transferred', confirmation_state: 'reported' },

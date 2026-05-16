@@ -307,7 +307,7 @@ describe('performTransferToLocationAction', () => {
                 // tests can assert the route_chain write side-effect on
                 // the repo mock.
                 if (typeof opts.afterProjectionWrite === 'function') {
-                    await opts.afterProjectionWrite({ session: 'mock-session' });
+                    await opts.afterProjectionWrite({ session: 'mock-session', shipment });
                 }
                 // Capture the override on the shape used by tests; it
                 // determines the recorded confirmation_state.

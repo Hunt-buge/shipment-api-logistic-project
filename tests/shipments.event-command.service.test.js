@@ -227,7 +227,10 @@ describe('shipments.service.recordShipmentEvent — V3 Phase 2A', () => {
             await shipmentsService.recordShipmentEvent(SHIPMENT_ID, buildPickedUpPayload(), buildContext());
 
             const [, , options] = shipmentsRepository.updateShipmentProjection.mock.calls[0];
-            expect(options).toEqual({ session });
+            // The projection write is also the lifecycle_version CAS owner:
+            // it carries the expected pre-event generation captured from
+            // the in-transaction shipment read (0 for this baseline).
+            expect(options).toEqual({ session, expectedLifecycleVersion: 0 });
             // findByShipmentId is called inside the same transaction
             // (with the same session) to read back the full ordered
             // event history for projection recompute.
@@ -269,7 +272,10 @@ describe('shipments.service.recordShipmentEvent — V3 Phase 2A', () => {
         });
 
         it('does NOT change current_account_id when to_holder is a driver (no account authority transfer)', async () => {
-            shipmentsRepository.findById.mockResolvedValueOnce(buildShipment({
+            // Projection derives from the in-transaction re-read, so the
+            // baseline must be returned for both the pre-transaction
+            // standing read and the in-transaction read.
+            shipmentsRepository.findById.mockResolvedValue(buildShipment({
                 current_account_id: ORIGIN_ACCOUNT_ID,
             }));
 
@@ -284,7 +290,7 @@ describe('shipments.service.recordShipmentEvent — V3 Phase 2A', () => {
 
         it('DOES change current_account_id when to_holder is an explicit account holder', async () => {
             const HANDOFF_ACCOUNT_ID = '507f1f77bcf86cd799439007';
-            shipmentsRepository.findById.mockResolvedValueOnce(buildShipment({
+            shipmentsRepository.findById.mockResolvedValue(buildShipment({
                 current_account_id: ORIGIN_ACCOUNT_ID,
             }));
 

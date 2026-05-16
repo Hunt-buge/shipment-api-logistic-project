@@ -386,6 +386,28 @@ async function recordShipmentEvent(shipmentId, payload, { account, user, initiat
         for (let attempt = 0; attempt < MAX_EVENT_SEQUENCE_RETRIES; attempt += 1) {
             try {
                 await session.withTransaction(async () => {
+                    // Re-read the shipment inside the transaction, on every
+                    // attempt, so projection, the expected
+                    // lifecycle_version, and the afterProjectionWrite hook
+                    // all derive from in-transaction truth rather than the
+                    // pre-transaction standing baseline. A retry (sequence
+                    // or lifecycle conflict) re-derives from the refreshed
+                    // document instead of a baseline a concurrent event
+                    // already moved past.
+                    const txShipment = await shipmentsRepository.findById(
+                        shipment._id,
+                        { session }
+                    );
+                    if (!txShipment) {
+                        throw new Error('shipment_not_found');
+                    }
+                    // The model guarantees lifecycle_version (default 0);
+                    // generation 0 is the initial generation for documents
+                    // that predate the field.
+                    const expectedLifecycleVersion = Number.isInteger(txShipment.lifecycle_version)
+                        ? txShipment.lifecycle_version
+                        : 0;
+
                     const sequenceNo = await shipmentEventsRepository.getNextSequenceNo(
                         shipment._id,
                         { session }
@@ -418,11 +440,11 @@ async function recordShipmentEvent(shipmentId, payload, { account, user, initiat
                         shipment._id,
                         { session }
                     );
-                    projection = projectShipment({ shipment, events: allEvents });
+                    projection = projectShipment({ shipment: txShipment, events: allEvents });
                     await shipmentsRepository.updateShipmentProjection(
                         shipment._id,
                         projection,
-                        { session }
+                        { session, expectedLifecycleVersion }
                     );
 
                     // Atomic afterProjectionWrite hook. Action handlers
@@ -435,7 +457,7 @@ async function recordShipmentEvent(shipmentId, payload, { account, user, initiat
                     if (typeof afterProjectionWrite === 'function') {
                         await afterProjectionWrite({
                             session,
-                            shipment,
+                            shipment: txShipment,
                             projection,
                             event: recordedEvent,
                         });
@@ -443,18 +465,29 @@ async function recordShipmentEvent(shipmentId, payload, { account, user, initiat
                 });
                 break;
             } catch (error) {
-                // Concurrent commands may race the unique
-                // (shipment_id, sequence_no) index. Retry the whole
-                // transaction a small bounded number of times. After the
-                // final attempt, surface a stable sequence-conflict error
-                // so the caller can map to 409. The projection write is
-                // inside the transaction body, so a sequence-conflict
-                // abort also rolls projection back automatically.
-                if (
+                // Concurrent commands race in two ways: the unique
+                // (shipment_id, sequence_no) index, and the projection
+                // lifecycle_version compare-and-swap (a competing logical
+                // event already advanced this shipment). Both mean "your
+                // baseline is stale": retry the whole transaction a small
+                // bounded number of times, each retry re-reading the
+                // shipment in-transaction so projection is rebuilt from the
+                // advanced state. After the final attempt, surface the
+                // stable sequence-conflict error so the caller maps it to
+                // the existing 409 path. The projection write is inside the
+                // transaction body, so the abort rolls projection back
+                // automatically. A Mongo WriteConflict /
+                // TransientTransactionError on the shipment document is
+                // retried by session.withTransaction itself; the
+                // lifecycle_version CAS is the deterministic guard for the
+                // lost-update case.
+                const isSequenceConflict =
                     shipmentsCreateService.isDuplicateKeyError(error)
                     && error.keyPattern
-                    && Object.prototype.hasOwnProperty.call(error.keyPattern, 'sequence_no')
-                ) {
+                    && Object.prototype.hasOwnProperty.call(error.keyPattern, 'sequence_no');
+                const isLifecycleConflict =
+                    Boolean(error) && error.message === 'shipment_lifecycle_conflict';
+                if (isSequenceConflict || isLifecycleConflict) {
                     if (attempt + 1 >= MAX_EVENT_SEQUENCE_RETRIES) {
                         throw new Error('shipment_event_sequence_conflict');
                     }
