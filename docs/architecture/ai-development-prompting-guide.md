@@ -206,6 +206,40 @@ Assumptions:
   report under "Assumptions".
 ```
 
+### 4.2 Portal shadcn/ui Prompting
+
+Portal prompts that ask an agent to design or implement shadcn/ui pages must
+separate **component-system correctness** from **visual-layout inheritance**.
+The agent should use the official shadcn tooling and project tokens, but it
+must not treat existing weak portal screens as the quality bar.
+
+Include this block, or an equivalent task-specific version, in portal builder,
+fix, and reviewer prompts that touch shadcn/ui page design:
+
+```text
+Portal shadcn/ui requirements:
+- Use the official shadcn skill and shadcn MCP when available.
+- Use shadcn/ui primitives, installed project components, Tailwind tokens,
+  `components.json`, and the configured icon library as the implementation
+  source of truth.
+- Inspect existing portal screens for routing, data shape, permissions,
+  component imports, and interaction seams only.
+- Do not copy existing weak page layouts as the visual standard.
+- Do not create generic dashboard/card soup just because nearby pages do.
+- Use semantic tokens and existing shadcn/ui composition patterns; do not
+  hardcode random colors, spacing systems, or icon libraries.
+- Use `lucide-react` when the portal icon system is lucide.
+- Use frontend i18n for portal-owned UI chrome.
+- Render backend-owned DisplayValue labels verbatim; do not translate,
+  title-case, or prettify backend keys in the portal.
+- If the intended design needs data the API does not provide, report the API
+  contract gap instead of inventing placeholders or frontend policy inference.
+```
+
+For review prompts, make this findings-worthy: a page can compile and still
+fail if it copies a known-bad layout, invents frontend policy, ignores shadcn
+composition, or bypasses the installed shadcn skill/MCP guidance.
+
 ### 5. Implementation Requirements
 
 For builder and fix prompts, list the exact implementation requirements.
