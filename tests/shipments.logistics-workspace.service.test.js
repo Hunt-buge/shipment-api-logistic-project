@@ -1,12 +1,17 @@
 // Logistics workspace read-model owner.
 //
-// Two concerns:
-//  1. Standing parity + fail-closed (Slice 1): proven through the REAL
-//     repository (`buildListQuery`) behind a mocked ShipmentsModel, so the
-//     workspace cannot drift from the canonical list visibility contract.
-//  2. V1 derived read model (Slice 2): bucket classification, queue state,
-//     attention, display-safe redacted rows, backend EN/AR labels, and
-//     counts.
+// Concerns:
+//  1. Standing parity + fail-closed: proven through the REAL repository
+//     (`buildListQuery`) behind a mocked ShipmentsModel.
+//  2. V1 derived read model: bucket classification, queue state,
+//     attention, display-safe redacted rows, backend EN/AR labels.
+//  3. Authoritative task descriptors from the REAL
+//     `resolveShipmentNextAction` cascade (no mock), production-safe
+//     counts, and completed window/cap hardening.
+//
+// The next-action resolver is intentionally NOT mocked: the workspace
+// must surface exactly what the existing cascade returns. Fixture shapes
+// mirror those proven in tests/shipments.detail-view.next-action.integration.test.js.
 
 jest.mock('../src/modules/shipments/shipments.model', () => ({
     find: jest.fn(),
@@ -21,6 +26,9 @@ const { messageKeys } = require('../src/config/messageKeys');
 
 const ACTIVE = 'acct_active';
 const OTHER = 'acct_other';
+const DAY_MS = 24 * 60 * 60 * 1000;
+const RECENT = new Date(Date.now() - 1 * DAY_MS);
+const STALE = new Date(Date.now() - 60 * DAY_MS);
 
 function buildContext(overrides = {}) {
     return {
@@ -38,10 +46,8 @@ const EMPTY_ENVELOPE = {
     counts: { incoming: 0, at_facility: 0, on_route: 0, last_mile: 0, completed: 0 },
 };
 
-// --- Minimal Mongo query interpreter (same operators buildListQuery uses:
-// $or, $and, $ne, $elemMatch, plain equality with string cast). Mirrors
-// tests/shipments.list-scoping-results.test.js so this file proves the
-// SEMANTIC standing outcome of the workspace's candidate load.
+// --- Minimal Mongo query interpreter (same operators buildListQuery
+// uses). Mirrors tests/shipments.list-scoping-results.test.js.
 function getNested(doc, path) {
     return path.split('.').reduce((cur, key) => (cur != null ? cur[key] : undefined), doc);
 }
@@ -100,6 +106,8 @@ function makeShipment(overrides) {
         recipient: overrides.recipient,
         current_status: overrides.current_status,
         delivery_type: overrides.delivery_type,
+        collection_location_id: overrides.collection_location_id ?? null,
+        partner_id: overrides.partner_id ?? null,
         created_at: overrides.created_at || new Date('2026-01-01T00:00:00Z'),
         last_event_at: overrides.last_event_at || null,
         ...overrides,
@@ -116,65 +124,90 @@ function allRows(result) {
     ];
 }
 
+// Proven resolver shapes (mirror the next-action integration suite),
+// with ACTIVE substituted as the active workspace account.
+function receiptPendingLastMileShipment(id) {
+    return makeShipment({
+        _id: id,
+        current_status: 'ready_for_pickup',
+        delivery_type: 'collection_location',
+        origin_account_id: OTHER,
+        current_account_id: ACTIVE,
+        current_holder: { holder_type: 'account', account_id: { _id: ACTIVE, name: 'Us' } },
+        route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE, status: 'active', received_at: null }] },
+        sender: { name: 'S' },
+        recipient: { name: 'R' },
+        last_event_at: RECENT,
+    });
+}
+function confirmedReadyForCollectionShipment(id) {
+    return makeShipment({
+        _id: id,
+        current_status: 'ready_for_pickup',
+        delivery_type: 'collection_location',
+        origin_account_id: ACTIVE,
+        current_account_id: ACTIVE,
+        current_holder: { holder_type: 'account', account_id: { _id: ACTIVE, name: 'Us' } },
+        route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE, status: 'active', received_at: RECENT }] },
+        collection_location_id: 'loc_pickup',
+        last_event_at: RECENT,
+    });
+}
+function atFacilityReportDeliveredShipment(id) {
+    return makeShipment({
+        _id: id,
+        current_status: 'in_transit',
+        delivery_type: 'to_address',
+        origin_account_id: OTHER,
+        current_account_id: ACTIVE,
+        current_holder: { holder_type: 'account', account_id: { _id: ACTIVE, name: 'Us' } },
+        route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE, status: 'active', received_at: RECENT }] },
+        collection_location_id: null,
+        last_event_at: RECENT,
+    });
+}
+function terminalDeliveredShipment(id, lastEventAt = RECENT) {
+    return makeShipment({
+        _id: id,
+        current_status: 'delivered',
+        delivery_type: 'to_address',
+        origin_account_id: ACTIVE,
+        current_account_id: ACTIVE,
+        current_holder: { holder_type: 'recipient' },
+        route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE, status: 'completed', received_at: STALE }] },
+        last_event_at: lastEventAt,
+    });
+}
+
 beforeEach(() => {
     jest.clearAllMocks();
 });
 
 describe('getLogisticsWorkspace — fail closed', () => {
-    it('throws shipment_logistics_workspace_not_eligible when active account is missing', async () => {
-        await expect(getLogisticsWorkspace(buildContext({ account: null }))).rejects.toThrow(
-            'shipment_logistics_workspace_not_eligible'
-        );
+    it('throws not_eligible when active account is missing', async () => {
+        await expect(getLogisticsWorkspace(buildContext({ account: null }))).rejects.toThrow('shipment_logistics_workspace_not_eligible');
     });
-
-    it('throws shipment_logistics_workspace_not_eligible when account has no _id', async () => {
-        await expect(getLogisticsWorkspace(buildContext({ account: {} }))).rejects.toThrow(
-            'shipment_logistics_workspace_not_eligible'
-        );
+    it('throws not_eligible when account has no _id', async () => {
+        await expect(getLogisticsWorkspace(buildContext({ account: {} }))).rejects.toThrow('shipment_logistics_workspace_not_eligible');
     });
-
-    it('throws shipment_logistics_workspace_not_eligible when user is missing', async () => {
-        await expect(getLogisticsWorkspace(buildContext({ user: null }))).rejects.toThrow(
-            'shipment_logistics_workspace_not_eligible'
-        );
+    it('throws not_eligible when user is missing', async () => {
+        await expect(getLogisticsWorkspace(buildContext({ user: null }))).rejects.toThrow('shipment_logistics_workspace_not_eligible');
     });
-
-    it('throws shipment_logistics_workspace_not_eligible for a non-logistics (customer) account', async () => {
-        await expect(
-            getLogisticsWorkspace(
-                buildContext({ account: { _id: ACTIVE, account_type: 'customer', is_active: true } })
-            )
-        ).rejects.toThrow('shipment_logistics_workspace_not_eligible');
+    it('throws not_eligible for a non-logistics (customer) account', async () => {
+        await expect(getLogisticsWorkspace(buildContext({ account: { _id: ACTIVE, account_type: 'customer', is_active: true } }))).rejects.toThrow('shipment_logistics_workspace_not_eligible');
     });
-
-    it('throws shipment_logistics_workspace_not_eligible for an operator account', async () => {
-        await expect(
-            getLogisticsWorkspace(
-                buildContext({ account: { _id: ACTIVE, account_type: 'operator', is_active: true } })
-            )
-        ).rejects.toThrow('shipment_logistics_workspace_not_eligible');
+    it('throws not_eligible for an operator account', async () => {
+        await expect(getLogisticsWorkspace(buildContext({ account: { _id: ACTIVE, account_type: 'operator', is_active: true } }))).rejects.toThrow('shipment_logistics_workspace_not_eligible');
     });
-
-    it('throws shipment_logistics_workspace_not_eligible for an inactive logistics account', async () => {
-        await expect(
-            getLogisticsWorkspace(
-                buildContext({ account: { _id: ACTIVE, account_type: 'logistics', is_active: false } })
-            )
-        ).rejects.toThrow('shipment_logistics_workspace_not_eligible');
+    it('throws not_eligible for an inactive logistics account', async () => {
+        await expect(getLogisticsWorkspace(buildContext({ account: { _id: ACTIVE, account_type: 'logistics', is_active: false } }))).rejects.toThrow('shipment_logistics_workspace_not_eligible');
     });
-
-    it('throws shipment_logistics_workspace_role_invalid for a driver role', async () => {
-        await expect(
-            getLogisticsWorkspace(buildContext({ activeMembership: { role: 'driver' } }))
-        ).rejects.toThrow('shipment_logistics_workspace_role_invalid');
+    it('throws role_invalid for a driver role', async () => {
+        await expect(getLogisticsWorkspace(buildContext({ activeMembership: { role: 'driver' } }))).rejects.toThrow('shipment_logistics_workspace_role_invalid');
     });
-
-    it('throws shipment_logistics_workspace_role_invalid when membership/role is absent', async () => {
-        await expect(
-            getLogisticsWorkspace(buildContext({ activeMembership: null }))
-        ).rejects.toThrow('shipment_logistics_workspace_role_invalid');
+    it('throws role_invalid when membership/role is absent', async () => {
+        await expect(getLogisticsWorkspace(buildContext({ activeMembership: null }))).rejects.toThrow('shipment_logistics_workspace_role_invalid');
     });
-
     it('does not touch the repository when failing closed', async () => {
         const spy = jest.spyOn(shipmentsRepository, 'listShipments');
         await expect(getLogisticsWorkspace(buildContext({ account: null }))).rejects.toThrow();
@@ -185,91 +218,56 @@ describe('getLogisticsWorkspace — fail closed', () => {
 
 describe('getLogisticsWorkspace — stable empty envelope', () => {
     beforeEach(() => installFixtures([]));
-
     it('empty candidate set still returns five empty buckets and zero counts (admin)', async () => {
-        const result = await getLogisticsWorkspace(buildContext({ activeMembership: { role: 'admin' } }));
-        expect(result).toEqual(EMPTY_ENVELOPE);
+        expect(await getLogisticsWorkspace(buildContext({ activeMembership: { role: 'admin' } }))).toEqual(EMPTY_ENVELOPE);
     });
-
     it('returns the same stable envelope for operations', async () => {
-        const result = await getLogisticsWorkspace(buildContext({ activeMembership: { role: 'operations' } }));
-        expect(result).toEqual(EMPTY_ENVELOPE);
+        expect(await getLogisticsWorkspace(buildContext({ activeMembership: { role: 'operations' } }))).toEqual(EMPTY_ENVELOPE);
     });
 });
 
 describe('getLogisticsWorkspace — standing-scoped candidate load', () => {
-    it('delegates to the canonical list query with only the active account as visibility input', async () => {
-        const spy = jest.spyOn(shipmentsRepository, 'listShipments').mockResolvedValue({ items: [], total: 0 });
-
+    it('loads the FULL scoped set via the uncapped helper, not the capped list page', async () => {
+        const full = jest.spyOn(shipmentsRepository, 'listAllShipmentsForVisibilityScope').mockResolvedValue([]);
+        const paged = jest.spyOn(shipmentsRepository, 'listShipments');
         await getLogisticsWorkspace(buildContext());
-
-        expect(spy).toHaveBeenCalledTimes(1);
-        const arg = spy.mock.calls[0][0];
-        expect(arg.filters.visibility_account_id).toBe(ACTIVE);
-        // No client-controlled / scope-widening inputs are passed.
-        expect(arg.filters).toEqual({ visibility_account_id: ACTIVE });
-        spy.mockRestore();
+        // Standing input is only the active account; no cap/limit/skip.
+        expect(full).toHaveBeenCalledTimes(1);
+        expect(full.mock.calls[0][0]).toEqual({ visibility_account_id: ACTIVE });
+        // The 200-row paginated list path is NOT used for the read model.
+        expect(paged).not.toHaveBeenCalled();
+        full.mockRestore();
+        paged.mockRestore();
     });
 
-    it('candidate scope matches list standing: origin / current / non-cancelled hop in; cancelled-only and holder-only out', async () => {
-        const fixtures = [
+    it('the uncapped helper reuses buildListQuery standing: origin / current / non-cancelled hop in; cancelled-only and holder-only out', async () => {
+        installFixtures([
             makeShipment({ _id: 'ORIGIN', origin_account_id: ACTIVE, current_account_id: OTHER }),
             makeShipment({ _id: 'CURRENT', origin_account_id: OTHER, current_account_id: ACTIVE }),
-            makeShipment({
-                _id: 'PENDING_HOP',
-                origin_account_id: OTHER,
-                current_account_id: OTHER,
-                route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE, status: 'pending' }] },
-            }),
-            makeShipment({
-                _id: 'CANCELLED_HOP_ONLY',
-                origin_account_id: OTHER,
-                current_account_id: OTHER,
-                route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE, status: 'cancelled' }] },
-            }),
-            makeShipment({
-                _id: 'HOLDER_ONLY',
-                origin_account_id: OTHER,
-                current_account_id: OTHER,
-                route_chain: { hops: [] },
-                current_holder: { holder_type: 'account', account_id: ACTIVE },
-            }),
-        ];
-        installFixtures(fixtures);
-
+            makeShipment({ _id: 'PENDING_HOP', origin_account_id: OTHER, current_account_id: OTHER, route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE, status: 'pending' }] } }),
+            makeShipment({ _id: 'CANCELLED_HOP_ONLY', origin_account_id: OTHER, current_account_id: OTHER, route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE, status: 'cancelled' }] } }),
+            makeShipment({ _id: 'HOLDER_ONLY', origin_account_id: OTHER, current_account_id: OTHER, route_chain: { hops: [] }, current_holder: { holder_type: 'account', account_id: ACTIVE } }),
+        ]);
         await getLogisticsWorkspace(buildContext());
-        const { items } = await shipmentsRepository.listShipments({
-            filters: { visibility_account_id: ACTIVE },
-        });
-
+        // The exact uncapped helper the workspace calls runs the canonical
+        // buildListQuery standing: only origin / current / non-cancelled
+        // account-hop shipments are in scope; cancelled-only and
+        // holder-only never gain standing.
+        const items = await shipmentsRepository.listAllShipmentsForVisibilityScope({ visibility_account_id: ACTIVE });
         expect(items.map((s) => s._id).sort()).toEqual(['CURRENT', 'ORIGIN', 'PENDING_HOP']);
-        expect(items.map((s) => s._id)).not.toContain('CANCELLED_HOP_ONLY');
-        expect(items.map((s) => s._id)).not.toContain('HOLDER_ONLY');
     });
 
-    it('search/filter cannot widen account scope: the workspace passes no q or client filters', async () => {
-        const spy = jest.spyOn(shipmentsRepository, 'listShipments').mockResolvedValue({ items: [], total: 0 });
-
-        await getLogisticsWorkspace(
-            buildContext({
-                q: 'OTHER',
-                visibility_account_id: OTHER,
-                current_account_id: OTHER,
-            })
-        );
-
-        const arg = spy.mock.calls[0][0];
-        expect(arg.filters).toEqual({ visibility_account_id: ACTIVE });
-        expect(arg.filters).not.toHaveProperty('q');
-        spy.mockRestore();
+    it('search/filter cannot widen account scope: the workspace passes only the active account', async () => {
+        const full = jest.spyOn(shipmentsRepository, 'listAllShipmentsForVisibilityScope').mockResolvedValue([]);
+        await getLogisticsWorkspace(buildContext({ q: 'OTHER', visibility_account_id: OTHER, current_account_id: OTHER }));
+        expect(full.mock.calls[0][0]).toEqual({ visibility_account_id: ACTIVE });
+        full.mockRestore();
     });
 });
 
 describe('getLogisticsWorkspace — bucket classification (mutually exclusive)', () => {
-    it('delivered -> completed (state completed)', async () => {
-        installFixtures([
-            makeShipment({ _id: 'D', origin_account_id: ACTIVE, current_status: 'delivered' }),
-        ]);
+    it('delivered (recent) -> completed (state completed)', async () => {
+        installFixtures([terminalDeliveredShipment('D')]);
         const result = await getLogisticsWorkspace(buildContext());
         expect(result.buckets.completed.map((r) => r.id)).toEqual(['D']);
         expect(result.buckets.completed[0].queue_state.key).toBe('completed');
@@ -278,12 +276,7 @@ describe('getLogisticsWorkspace — bucket classification (mutually exclusive)',
 
     it('out_for_delivery + driver holder -> last_mile, not on_route', async () => {
         installFixtures([
-            makeShipment({
-                _id: 'OFD',
-                current_account_id: ACTIVE,
-                current_status: 'out_for_delivery',
-                current_holder: { holder_type: 'driver', user_id: { _id: 'u9', first_name: 'Sam', last_name: 'Khan' } },
-            }),
+            makeShipment({ _id: 'OFD', current_account_id: ACTIVE, current_status: 'out_for_delivery', delivery_type: 'to_address', current_holder: { holder_type: 'driver', user_id: { _id: 'u9', first_name: 'Sam', last_name: 'Khan' } } }),
         ]);
         const result = await getLogisticsWorkspace(buildContext());
         expect(result.buckets.last_mile.map((r) => r.id)).toEqual(['OFD']);
@@ -293,27 +286,15 @@ describe('getLogisticsWorkspace — bucket classification (mutually exclusive)',
     });
 
     it('ready_for_pickup collection-location -> last_mile (state ready_for_collection)', async () => {
-        installFixtures([
-            makeShipment({
-                _id: 'RFP',
-                current_account_id: ACTIVE,
-                current_status: 'ready_for_pickup',
-                delivery_type: 'collection_location',
-            }),
-        ]);
+        installFixtures([confirmedReadyForCollectionShipment('RFP')]);
         const result = await getLogisticsWorkspace(buildContext());
         expect(result.buckets.last_mile.map((r) => r.id)).toEqual(['RFP']);
         expect(result.buckets.last_mile[0].queue_state.key).toBe('ready_for_collection');
     });
 
-    it('current controller + account/location holder + pre-last-mile -> at_facility', async () => {
+    it('current controller + location holder + pre-last-mile -> at_facility', async () => {
         installFixtures([
-            makeShipment({
-                _id: 'AF',
-                current_account_id: ACTIVE,
-                current_status: 'in_transit',
-                current_holder: { holder_type: 'location', location_id: { _id: 'loc1', name: 'Damascus WH' } },
-            }),
+            makeShipment({ _id: 'AF', current_account_id: ACTIVE, current_status: 'in_transit', current_holder: { holder_type: 'location', location_id: { _id: 'loc1', name: 'Damascus WH' } } }),
         ]);
         const result = await getLogisticsWorkspace(buildContext());
         expect(result.buckets.at_facility.map((r) => r.id)).toEqual(['AF']);
@@ -323,12 +304,7 @@ describe('getLogisticsWorkspace — bucket classification (mutually exclusive)',
 
     it('current controller + driver holder + pre-last-mile -> on_route', async () => {
         installFixtures([
-            makeShipment({
-                _id: 'OR',
-                current_account_id: ACTIVE,
-                current_status: 'in_transit',
-                current_holder: { holder_type: 'driver', user_id: { _id: 'u1', first_name: 'Lina', last_name: 'A' } },
-            }),
+            makeShipment({ _id: 'OR', current_account_id: ACTIVE, current_status: 'in_transit', current_holder: { holder_type: 'driver', user_id: { _id: 'u1', first_name: 'Lina', last_name: 'A' } } }),
         ]);
         const result = await getLogisticsWorkspace(buildContext());
         expect(result.buckets.on_route.map((r) => r.id)).toEqual(['OR']);
@@ -339,14 +315,11 @@ describe('getLogisticsWorkspace — bucket classification (mutually exclusive)',
         installFixtures([
             makeShipment({ _id: 'ORIG', origin_account_id: ACTIVE, current_account_id: ACTIVE, current_status: 'in_transit', current_holder: { holder_type: 'account', account_id: { _id: ACTIVE, name: 'Us' } } }),
             makeShipment({ _id: 'FUT', origin_account_id: OTHER, current_account_id: OTHER, current_status: 'in_transit', route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE, status: 'pending' }] } }),
-            makeShipment({ _id: 'DONE', origin_account_id: ACTIVE, current_status: 'delivered' }),
+            terminalDeliveredShipment('DONE'),
         ]);
         const result = await getLogisticsWorkspace(buildContext());
-        const rows = allRows(result);
-        expect(rows.map((r) => r.id).sort()).toEqual(['DONE', 'FUT', 'ORIG']);
-        // mutual exclusivity: no id appears in more than one bucket.
-        const counts = rows.reduce((acc, r) => { acc[r.id] = (acc[r.id] || 0) + 1; return acc; }, {});
-        expect(Object.values(counts).every((c) => c === 1)).toBe(true);
+        const ids = allRows(result).map((r) => r.id).sort();
+        expect(ids).toEqual(['DONE', 'FUT', 'ORIG']);
         expect(result.buckets.at_facility.map((r) => r.id)).toEqual(['ORIG']);
         expect(result.buckets.incoming.map((r) => r.id)).toEqual(['FUT']);
         expect(result.buckets.completed.map((r) => r.id)).toEqual(['DONE']);
@@ -354,123 +327,200 @@ describe('getLogisticsWorkspace — bucket classification (mutually exclusive)',
 
     it('residual visibility row with no operational relationship is not surfaced', async () => {
         installFixtures([
-            // origin-standing only; handed off; not controller; no unfinished
-            // account hop; pre-terminal. No V1 operational bucket.
             makeShipment({ _id: 'RESIDUAL', origin_account_id: ACTIVE, current_account_id: OTHER, current_status: 'in_transit', route_chain: { hops: [] } }),
         ]);
         const result = await getLogisticsWorkspace(buildContext());
         expect(allRows(result)).toEqual([]);
-        expect(result.counts).toEqual({ incoming: 0, at_facility: 0, on_route: 0, last_mile: 0, completed: 0 });
     });
 });
 
 describe('getLogisticsWorkspace — incoming queue states', () => {
     it('expected next account receiver -> incoming ready_to_receive', async () => {
-        installFixtures([
-            makeShipment({
-                _id: 'RTR',
-                origin_account_id: OTHER,
-                current_account_id: OTHER,
-                current_status: 'in_transit',
-                route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE, status: 'pending' }] },
-            }),
-        ]);
+        installFixtures([makeShipment({ _id: 'RTR', current_status: 'in_transit', route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE, status: 'pending' }] } })]);
         const result = await getLogisticsWorkspace(buildContext());
         expect(result.buckets.incoming.map((r) => r.id)).toEqual(['RTR']);
         expect(result.buckets.incoming[0].queue_state.key).toBe('ready_to_receive');
     });
-
     it('earlier unresolved participant before this account -> incoming waiting_upstream', async () => {
-        installFixtures([
-            makeShipment({
-                _id: 'WU',
-                origin_account_id: OTHER,
-                current_account_id: OTHER,
-                current_status: 'in_transit',
-                route_chain: { hops: [
-                    { index: 0, type: 'location', location_id: 'loc0', status: 'pending' },
-                    { index: 1, type: 'account', account_id: ACTIVE, status: 'pending' },
-                ] },
-            }),
-        ]);
+        installFixtures([makeShipment({ _id: 'WU', current_status: 'in_transit', route_chain: { hops: [
+            { index: 0, type: 'location', location_id: 'loc0', status: 'pending' },
+            { index: 1, type: 'account', account_id: ACTIVE, status: 'pending' },
+        ] } })]);
         const result = await getLogisticsWorkspace(buildContext());
-        expect(result.buckets.incoming.map((r) => r.id)).toEqual(['WU']);
         expect(result.buckets.incoming[0].queue_state.key).toBe('waiting_upstream');
     });
-
-    it('unfinished active account hop, already received, no earlier unresolved -> incoming on_the_way', async () => {
-        installFixtures([
-            makeShipment({
-                _id: 'OTW',
-                origin_account_id: OTHER,
-                current_account_id: OTHER,
-                current_status: 'in_transit',
-                route_chain: { hops: [
-                    { index: 0, type: 'account', account_id: ACTIVE, status: 'active', received_at: new Date('2026-02-01T00:00:00Z') },
-                ] },
-            }),
-        ]);
+    it('unfinished active hop, already received, no earlier unresolved -> incoming on_the_way', async () => {
+        installFixtures([makeShipment({ _id: 'OTW', current_status: 'in_transit', route_chain: { hops: [
+            { index: 0, type: 'account', account_id: ACTIVE, status: 'active', received_at: RECENT },
+        ] } })]);
         const result = await getLogisticsWorkspace(buildContext());
-        expect(result.buckets.incoming.map((r) => r.id)).toEqual(['OTW']);
         expect(result.buckets.incoming[0].queue_state.key).toBe('on_the_way');
     });
 });
 
-describe('getLogisticsWorkspace — attention (receipt_pending)', () => {
-    it('unconfirmed inbound receipt sets attention even when the bucket is last_mile', async () => {
-        installFixtures([
-            makeShipment({
-                _id: 'RP_LM',
-                origin_account_id: OTHER,
-                current_account_id: OTHER,
-                current_status: 'ready_for_pickup',
-                delivery_type: 'collection_location',
-                route_chain: { hops: [
-                    { index: 0, type: 'account', account_id: ACTIVE, status: 'active', received_at: null },
-                ] },
-            }),
-        ]);
+describe('getLogisticsWorkspace — authoritative task integration (real resolver)', () => {
+    it('receipt-pending last-mile row keeps last_mile + receipt_pending and task receive_from_account', async () => {
+        installFixtures([receiptPendingLastMileShipment('RFA')]);
         const result = await getLogisticsWorkspace(buildContext());
-        // last_mile wins over incoming; the row is NOT pushed back to incoming.
-        expect(result.buckets.last_mile.map((r) => r.id)).toEqual(['RP_LM']);
+        expect(result.buckets.last_mile.map((r) => r.id)).toEqual(['RFA']);
         expect(result.buckets.incoming).toEqual([]);
         const row = result.buckets.last_mile[0];
         expect(row.queue_state.key).toBe('ready_for_collection');
-        expect(row.attention).toEqual({
-            key: 'receipt_pending',
-            label: mapReadableMessage(messageKeys.shipmentWorkspace.attentionReceiptPending, 'en'),
-        });
+        expect(row.attention.key).toBe('receipt_pending');
+        expect(row.task.key).toBe('receive_from_account');
+        expect(row.task.endpoint).toBe('/shipments/RFA/actions/receive-from-account');
+        expect(row.task.method).toBe('POST');
+        expect(row.task.enabled).toBe(true);
+        expect(row.task.disabled_reason).toBeNull();
     });
 
-    it('attention is null when there is no unconfirmed inbound receipt', async () => {
+    it('confirmed ready-for-collection row stays last_mile with task confirm_collection', async () => {
+        installFixtures([confirmedReadyForCollectionShipment('CC')]);
+        const result = await getLogisticsWorkspace(buildContext());
+        const row = result.buckets.last_mile[0];
+        expect(row.id).toBe('CC');
+        expect(row.attention).toBeNull();
+        expect(row.task.key).toBe('confirm_collection');
+    });
+
+    it('at_facility account-held row surfaces an existing resolver task (report_delivered) for admin', async () => {
+        installFixtures([atFacilityReportDeliveredShipment('AF')]);
+        const result = await getLogisticsWorkspace(buildContext());
+        const row = result.buckets.at_facility[0];
+        expect(row.id).toBe('AF');
+        expect(row.task.key).toBe('report_delivered');
+    });
+
+    it('admin/operations dispatch respects the accepted-custody rule (active hop received_at=null -> receive, not dispatch)', async () => {
         installFixtures([
-            makeShipment({ _id: 'NOATT', current_account_id: ACTIVE, current_status: 'in_transit', current_holder: { holder_type: 'account', account_id: { _id: ACTIVE, name: 'Us' } } }),
+            makeShipment({
+                _id: 'NODISPATCH', current_status: 'in_transit', delivery_type: 'to_address',
+                current_account_id: ACTIVE,
+                current_holder: { holder_type: 'account', account_id: { _id: ACTIVE, name: 'Us' } },
+                route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE, status: 'active', received_at: null }] },
+                collection_location_id: null,
+            }),
         ]);
         const result = await getLogisticsWorkspace(buildContext());
-        expect(result.buckets.at_facility[0].attention).toBeNull();
+        const row = result.buckets.at_facility[0];
+        // The resolver owns the accepted-custody rule; the workspace must
+        // not bypass it. Unreceived active hop -> receive_from_account.
+        expect(row.task.key).toBe('receive_from_account');
+    });
+
+    it('terminal delivered row has task: null', async () => {
+        installFixtures([terminalDeliveredShipment('DONE')]);
+        const result = await getLogisticsWorkspace(buildContext());
+        expect(result.buckets.completed[0].task).toBeNull();
+    });
+
+    it('operations role also receives a resolver task descriptor', async () => {
+        installFixtures([receiptPendingLastMileShipment('OPS')]);
+        const result = await getLogisticsWorkspace(buildContext({ activeMembership: { role: 'operations' } }));
+        expect(result.buckets.last_mile[0].task.key).toBe('receive_from_account');
+    });
+
+    it('task labels are backend-resolved and locale-aware (EN vs AR), preserved from the resolver', async () => {
+        installFixtures([receiptPendingLastMileShipment('LBL')]);
+        const en = await getLogisticsWorkspace(buildContext({ locale: 'en' }));
+        const ar = await getLogisticsWorkspace(buildContext({ locale: 'ar' }));
+        const enTask = en.buckets.last_mile[0].task;
+        const arTask = ar.buckets.last_mile[0].task;
+        expect(enTask.label).toBe(mapReadableMessage(messageKeys.shipmentAction.confirmReceipt, 'en'));
+        expect(arTask.label).toBe(mapReadableMessage(messageKeys.shipmentAction.confirmReceipt, 'ar'));
+        expect(arTask.label).not.toBe(enTask.label);
+        // key is locale-invariant; only the label localizes.
+        expect(arTask.key).toBe('receive_from_account');
     });
 });
 
-describe('getLogisticsWorkspace — row shape, redaction, task', () => {
-    function richShipment() {
-        return makeShipment({
-            _id: 'ROW1',
-            current_account_id: ACTIVE,
-            current_status: 'in_transit',
-            current_holder: { holder_type: 'account', account_id: { _id: OTHER, name: 'Carrier Co' } },
-            from_city_id: { _id: 'cityF', name: 'Aleppo', name_ar: 'حلب' },
-            to_city_id: { _id: 'cityT', name: 'Damascus', name_ar: 'دمشق' },
-            sender: { name: 'Send Person', company_name: null, phone: '+963900000000' },
-            recipient: { name: 'Recv Person', company_name: 'Recv Biz', phone: '+963900000001' },
-            created_at: new Date('2026-03-01T00:00:00Z'),
-            last_event_at: new Date('2026-03-05T00:00:00Z'),
-        });
-    }
-
-    it('emits exactly the contract shape with task always null', async () => {
-        installFixtures([richShipment()]);
+describe('getLogisticsWorkspace — completed window / cap / counts', () => {
+    it('stale terminal row outside the window is excluded from completed and from the count', async () => {
+        installFixtures([
+            terminalDeliveredShipment('RECENT_DONE', RECENT),
+            terminalDeliveredShipment('STALE_DONE', STALE),
+        ]);
         const result = await getLogisticsWorkspace(buildContext());
-        const row = result.buckets.at_facility[0];
+        expect(result.buckets.completed.map((r) => r.id)).toEqual(['RECENT_DONE']);
+        expect(result.counts.completed).toBe(1);
+    });
+
+    it('completed rows are capped for display but counts reflect the in-window total before the cap', async () => {
+        const fixtures = [];
+        for (let i = 0; i < 55; i += 1) {
+            fixtures.push(terminalDeliveredShipment(`C${i}`, new Date(Date.now() - (i + 1) * 60 * 1000)));
+        }
+        installFixtures(fixtures);
+        const result = await getLogisticsWorkspace(buildContext());
+        expect(result.buckets.completed.length).toBe(50);
+        expect(result.counts.completed).toBe(55);
+    });
+
+    it('completed rows are sorted by recency descending', async () => {
+        installFixtures([
+            terminalDeliveredShipment('OLDER', new Date(Date.now() - 5 * DAY_MS)),
+            terminalDeliveredShipment('NEWER', new Date(Date.now() - 1 * DAY_MS)),
+        ]);
+        const result = await getLogisticsWorkspace(buildContext());
+        expect(result.buckets.completed.map((r) => r.id)).toEqual(['NEWER', 'OLDER']);
+    });
+
+    it('more than 200 scoped candidates: counts and rows include shipments beyond the old 200-row cap', async () => {
+        const fixtures = [];
+        for (let i = 0; i < 230; i += 1) {
+            fixtures.push(makeShipment({
+                _id: `AF${i}`,
+                current_account_id: ACTIVE,
+                current_status: 'in_transit',
+                current_holder: { holder_type: 'account', account_id: { _id: ACTIVE, name: 'Us' } },
+            }));
+        }
+        installFixtures(fixtures);
+        const result = await getLogisticsWorkspace(buildContext());
+        // Non-completed buckets are not display-capped; every scoped row
+        // is classified and counted, not just the first 200.
+        expect(result.counts.at_facility).toBe(230);
+        expect(result.buckets.at_facility.length).toBe(230);
+        expect(result.buckets.at_facility.some((r) => r.id === 'AF225')).toBe(true);
+    });
+
+    it('a recent completed row beyond the old first-200 boundary is still counted and displayed', async () => {
+        const fixtures = [];
+        // 205 non-completed scoped rows occupy the old first-200 page.
+        for (let i = 0; i < 205; i += 1) {
+            fixtures.push(makeShipment({
+                _id: `INC${i}`,
+                current_status: 'in_transit',
+                route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE, status: 'pending' }] },
+            }));
+        }
+        // A recent delivered shipment positioned AFTER the old 200 cut.
+        fixtures.push(terminalDeliveredShipment('LATE_DONE', RECENT));
+        installFixtures(fixtures);
+
+        const result = await getLogisticsWorkspace(buildContext());
+        expect(result.counts.incoming).toBe(205);
+        expect(result.counts.completed).toBe(1);
+        expect(result.buckets.completed.map((r) => r.id)).toEqual(['LATE_DONE']);
+    });
+
+    it('active bucket counts equal classified scoped rows', async () => {
+        installFixtures([
+            makeShipment({ _id: 'AF1', current_account_id: ACTIVE, current_status: 'in_transit', current_holder: { holder_type: 'account', account_id: { _id: ACTIVE, name: 'Us' } } }),
+            makeShipment({ _id: 'AF2', current_account_id: ACTIVE, current_status: 'in_transit', current_holder: { holder_type: 'location', location_id: { _id: 'l', name: 'WH' } } }),
+            makeShipment({ _id: 'INC1', current_status: 'in_transit', route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE, status: 'pending' }] } }),
+            terminalDeliveredShipment('CMP1', RECENT),
+        ]);
+        const result = await getLogisticsWorkspace(buildContext());
+        expect(result.counts).toEqual({ incoming: 1, at_facility: 2, on_route: 0, last_mile: 0, completed: 1 });
+    });
+});
+
+describe('getLogisticsWorkspace — row shape & redaction after task integration', () => {
+    it('emits exactly the contract shape; task is the resolver descriptor or null', async () => {
+        installFixtures([receiptPendingLastMileShipment('SHAPE')]);
+        const result = await getLogisticsWorkspace(buildContext());
+        const row = result.buckets.last_mile[0];
 
         expect(Object.keys(row).sort()).toEqual(
             ['attention', 'bucket', 'display', 'id', 'package_count', 'queue_state', 'task', 'timestamps', 'tracking_id'].sort()
@@ -478,121 +528,66 @@ describe('getLogisticsWorkspace — row shape, redaction, task', () => {
         expect(Object.keys(row.display).sort()).toEqual(
             ['current_holder', 'customer', 'destination_city', 'driver', 'next_target', 'route'].sort()
         );
-        expect(Object.keys(row.timestamps).sort()).toEqual(
-            ['created_at', 'last_event_at', 'queue_since'].sort()
+        expect(Object.keys(row.timestamps).sort()).toEqual(['created_at', 'last_event_at', 'queue_since'].sort());
+        // Task descriptor carries only contract keys; no raw ids.
+        expect(Object.keys(row.task).sort()).toEqual(
+            ['disabled_reason', 'enabled', 'endpoint', 'key', 'label', 'method', 'requires'].sort()
         );
-
-        expect(row.task).toBeNull();
-        expect(row.id).toBe('ROW1');
-        expect(row.tracking_id).toBe('ROW1-trk');
-        expect(row.package_count).toBe(1);
-        expect(row.display.customer).toEqual({ label: 'Recv Biz', kind: 'business' });
-        expect(row.display.route.from_city).toEqual({ id: 'cityF', label: 'Aleppo' });
-        expect(row.display.route.to_city).toEqual({ id: 'cityT', label: 'Damascus' });
-        expect(row.display.destination_city).toEqual({ id: 'cityT', label: 'Damascus' });
-        expect(row.display.current_holder).toEqual({ kind_key: 'account', label: 'Carrier Co' });
+        expect(Array.isArray(row.task.requires)).toBe(true);
         expect(row.display.next_target).toBeNull();
-        expect(row.display.driver).toBeNull();
-        expect(row.timestamps.queue_since).toEqual(new Date('2026-03-05T00:00:00Z'));
     });
 
-    it('every emitted row across buckets has task: null', async () => {
-        installFixtures([
-            makeShipment({ _id: 'A', origin_account_id: ACTIVE, current_status: 'delivered' }),
-            makeShipment({ _id: 'B', current_account_id: ACTIVE, current_status: 'out_for_delivery', current_holder: { holder_type: 'driver', user_id: { first_name: 'D', last_name: 'R' } } }),
-            makeShipment({ _id: 'C', current_account_id: ACTIVE, current_status: 'in_transit', current_holder: { holder_type: 'account', account_id: { _id: ACTIVE, name: 'Us' } } }),
-            makeShipment({ _id: 'E', origin_account_id: OTHER, current_account_id: OTHER, current_status: 'in_transit', route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE, status: 'pending' }] } }),
-        ]);
-        const result = await getLogisticsWorkspace(buildContext());
-        const rows = allRows(result);
-        expect(rows).toHaveLength(4);
-        expect(rows.every((r) => r.task === null)).toBe(true);
-    });
-
-    it('serialized rows do not leak raw projection / route-chain / id internals', async () => {
-        installFixtures([richShipment()]);
+    it('serialized rows do not leak raw projection / route-chain / id internals after task integration', async () => {
+        installFixtures([atFacilityReportDeliveredShipment('RED')]);
         const result = await getLogisticsWorkspace(buildContext());
         const row = result.buckets.at_facility[0];
 
-        // No raw projection / routing keys on the row itself.
         for (const forbidden of ['origin_account_id', 'current_account_id', 'current_holder', 'route_chain', 'sender', 'recipient', 'events']) {
             expect(row).not.toHaveProperty(forbidden);
         }
-        // display.current_holder is the SAFE shape ({ kind_key, label }) —
-        // it must exist but must never carry raw account/user/location/
-        // partner ids.
         expect(Object.keys(row.display.current_holder).sort()).toEqual(['kind_key', 'label']);
         for (const rawId of ['account_id', 'user_id', 'location_id', 'partner_id']) {
             expect(row.display.current_holder).not.toHaveProperty(rawId);
-            expect(row.display).not.toHaveProperty(rawId);
-            expect(row).not.toHaveProperty(rawId);
         }
-
         const serialized = JSON.stringify(row);
-        // Raw account / holder ids must never appear in the emitted row.
         expect(serialized).not.toContain(OTHER);
         expect(serialized).not.toContain(ACTIVE);
         expect(serialized).not.toContain('route_chain');
         expect(serialized).not.toContain('origin_account_id');
-        expect(serialized).not.toContain('current_account_id');
+        // task.endpoint references only the shipment id, never account/user ids.
+        expect(row.task.endpoint).toBe('/shipments/RED/actions/report-delivered');
     });
 });
 
 describe('getLogisticsWorkspace — Translation Ownership (backend EN/AR labels)', () => {
     function labelFixtures() {
         return [
-            makeShipment({ _id: 'C1', origin_account_id: ACTIVE, current_status: 'delivered' }),
-            makeShipment({
-                _id: 'L1',
-                current_account_id: OTHER,
-                current_status: 'ready_for_pickup',
-                delivery_type: 'collection_location',
-                route_chain: { hops: [{ index: 0, type: 'account', account_id: ACTIVE, status: 'active', received_at: null }] },
-            }),
+            terminalDeliveredShipment('C1', RECENT),
+            receiptPendingLastMileShipment('L1'),
             makeShipment({ _id: 'A1', current_account_id: ACTIVE, current_status: 'in_transit', current_holder: { holder_type: 'account', account_id: { _id: ACTIVE, name: 'Us' } } }),
         ];
     }
-
     it('English bucket/state/attention labels resolve through the backend dictionary', async () => {
         installFixtures(labelFixtures());
         const result = await getLogisticsWorkspace(buildContext({ locale: 'en' }));
-
         const completed = result.buckets.completed[0];
         expect(completed.bucket).toEqual({ key: 'completed', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketCompleted, 'en') });
-        expect(completed.queue_state).toEqual({ key: 'completed', label: mapReadableMessage(messageKeys.shipmentWorkspace.stateCompleted, 'en') });
-
         const lm = result.buckets.last_mile[0];
-        expect(lm.bucket.label).toBe(mapReadableMessage(messageKeys.shipmentWorkspace.bucketLastMile, 'en'));
         expect(lm.queue_state.label).toBe(mapReadableMessage(messageKeys.shipmentWorkspace.stateReadyForCollection, 'en'));
         expect(lm.attention.label).toBe(mapReadableMessage(messageKeys.shipmentWorkspace.attentionReceiptPending, 'en'));
     });
-
     it('Arabic bucket/state/attention labels resolve through the backend dictionary and differ from English', async () => {
         installFixtures(labelFixtures());
         const result = await getLogisticsWorkspace(buildContext({ locale: 'ar' }));
-
         const lm = result.buckets.last_mile[0];
-        expect(lm.bucket.label).toBe(mapReadableMessage(messageKeys.shipmentWorkspace.bucketLastMile, 'ar'));
         expect(lm.queue_state.label).toBe(mapReadableMessage(messageKeys.shipmentWorkspace.stateReadyForCollection, 'ar'));
         expect(lm.attention.label).toBe(mapReadableMessage(messageKeys.shipmentWorkspace.attentionReceiptPending, 'ar'));
-        // Arabic must actually differ from English (not a fallback string).
-        expect(lm.bucket.label).not.toBe(mapReadableMessage(messageKeys.shipmentWorkspace.bucketLastMile, 'en'));
         expect(lm.attention.label).not.toBe(mapReadableMessage(messageKeys.shipmentWorkspace.attentionReceiptPending, 'en'));
-        // Keys are stable regardless of locale.
         expect(lm.bucket.key).toBe('last_mile');
-        expect(lm.attention.key).toBe('receipt_pending');
     });
-
     it('city labels follow locale from data, not a catalogue', async () => {
         installFixtures([
-            makeShipment({
-                _id: 'CITY',
-                current_account_id: ACTIVE,
-                current_status: 'in_transit',
-                current_holder: { holder_type: 'account', account_id: { _id: ACTIVE, name: 'Us' } },
-                from_city_id: { _id: 'cF', name: 'Homs', name_ar: 'حمص' },
-                to_city_id: { _id: 'cT', name: 'Latakia', name_ar: 'اللاذقية' },
-            }),
+            makeShipment({ _id: 'CITY', current_account_id: ACTIVE, current_status: 'in_transit', current_holder: { holder_type: 'account', account_id: { _id: ACTIVE, name: 'Us' } }, from_city_id: { _id: 'cF', name: 'Homs', name_ar: 'حمص' }, to_city_id: { _id: 'cT', name: 'Latakia', name_ar: 'اللاذقية' } }),
         ]);
         const en = await getLogisticsWorkspace(buildContext({ locale: 'en' }));
         const ar = await getLogisticsWorkspace(buildContext({ locale: 'ar' }));

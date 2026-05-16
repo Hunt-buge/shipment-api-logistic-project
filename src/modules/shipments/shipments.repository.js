@@ -185,6 +185,27 @@ function buildListQuery(filters = {}) {
     return query;
 }
 
+// Full account-standing scoped read, no skip/limit. Reuses the exact
+// `buildListQuery` visibility contract (origin / current / non-cancelled
+// account route_chain hop; `current_holder.account_id` is never standing)
+// so a derived read model can classify and count the WHOLE scoped set
+// rather than a paginated page. Not a list/pagination surface — there is
+// no skip/limit and no total; callers that need a page use
+// `listShipments`.
+async function listAllShipmentsForVisibilityScope(filters = {}) {
+    const query = buildListQuery(filters);
+
+    return ShipmentsModel.find(query)
+        .sort({ created_at: -1 })
+        .populate('from_city_id', 'name name_ar')
+        .populate('to_city_id', 'name name_ar')
+        .populate('current_holder.account_id', 'name')
+        .populate('current_holder.location_id', 'name name_ar contact_name')
+        .populate('current_holder.partner_id', 'name')
+        .populate('current_holder.user_id', 'first_name last_name')
+        .lean();
+}
+
 async function listShipments({ filters = {}, limit = 20, skip = 0 } = {}) {
     const query = buildListQuery(filters);
 
@@ -382,6 +403,7 @@ module.exports = {
     updateShipmentCurrentAccountId,
     updateShipmentRouteChain,
     listShipments,
+    listAllShipmentsForVisibilityScope,
     listShipmentsHeldByDriver,
     listDriverWorkspaceShipments,
     listShipmentsByIds,

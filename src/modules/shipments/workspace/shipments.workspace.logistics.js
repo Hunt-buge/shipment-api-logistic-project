@@ -5,8 +5,9 @@
 // counts. It does not mutate lifecycle, events, or route_chain, and it
 // never persists queue state.
 //
-// The candidate set is loaded through the canonical list standing query
-// (`shipmentsRepository.listShipments`) so workspace visibility is
+// The candidate set is loaded through the uncapped repository helper
+// `shipmentsRepository.listAllShipmentsForVisibilityScope`, which reuses
+// the canonical `buildListQuery` standing so workspace visibility is
 // identical to `GET /shipments`: origin account, current controlling
 // account, or a non-cancelled account route_chain hop.
 // `current_holder.account_id` is intentionally NOT a visibility source —
@@ -29,13 +30,17 @@ const {
     hasUnconfirmedInboundReceipt,
     getRouteChainHops,
 } = require('../route_chain/shipments.route_chain.custody');
+const {
+    resolveShipmentNextAction,
+} = require('../lifecycle/shipments.service.lifecycle.next_action');
 
 const LOGISTICS_WORKSPACE_ROLES = new Set(['admin', 'operations']);
 
-// Internal cap on the standing-scoped candidate set. The workspace is a
-// single-screen operational view, not a paginated list; this keeps a
-// high-volume account's request bounded without exposing pagination.
-const WORKSPACE_CANDIDATE_LIMIT = 200;
+// Completed is a recent-confidence view, not an archive. Terminal rows
+// older than the window are excluded, and the displayed rows are capped;
+// `counts.completed` still reports the in-window total before the cap.
+const LOGISTICS_WORKSPACE_COMPLETED_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+const LOGISTICS_WORKSPACE_COMPLETED_LIMIT = 50;
 
 // Bucket and queue-state keys are the logistics workspace row contract.
 // This module is their owner. Labels resolve through the backend
@@ -278,12 +283,27 @@ function buildDriverDisplay(shipment) {
     return { label: parts.join(' ') };
 }
 
-function buildWorkspaceRow(shipment, accountIdStr, bucketKey, locale) {
+function buildWorkspaceRow(shipment, accountIdStr, bucketKey, taskActor) {
+    const { account, user, userRoles, activeMembership, locale } = taskActor;
     const stateKey = resolveQueueStateKey(shipment, accountIdStr, bucketKey);
     const receiptPending = hasUnconfirmedInboundReceipt(shipment, accountIdStr);
     const toCity = buildCityRef(shipment.to_city_id, locale);
     const createdAt = shipment.created_at || null;
     const lastEventAt = shipment.last_event_at || null;
+
+    // The single backend-owned action descriptor for the active actor on
+    // this shipment. The resolver owns the cascade, eligibility, and the
+    // localized label/disabled_reason; the workspace passes the active
+    // context through and emits the descriptor verbatim (or null). No
+    // workspace-local task vocabulary, no second eligibility path.
+    const task = resolveShipmentNextAction({
+        shipment,
+        account,
+        user,
+        userRoles,
+        activeMembership,
+        locale,
+    });
 
     return {
         id: String(shipment._id),
@@ -298,8 +318,7 @@ function buildWorkspaceRow(shipment, accountIdStr, bucketKey, locale) {
                 locale
             )
             : null,
-        // This read model exposes no action; `task` is always null.
-        task: null,
+        task: task || null,
         display: {
             customer: buildCustomerDisplay(shipment),
             route: {
@@ -324,10 +343,26 @@ function buildWorkspaceRow(shipment, accountIdStr, bucketKey, locale) {
     };
 }
 
+// Terminal recency for the completed window/sort. There is no separate
+// completion timestamp on the read-model row; `last_event_at` is the
+// delivered/collected event time for a terminal shipment, with
+// `created_at` as the only fallback. Returns epoch ms, or null when
+// neither is a usable date.
+function completedRecencyMs(row) {
+    const raw = row.timestamps.last_event_at || row.timestamps.created_at || null;
+    if (!raw) return null;
+    const ms = new Date(raw).getTime();
+    return Number.isFinite(ms) ? ms : null;
+}
+
+// The whole active-account scoped set is loaded so bucket counts and the
+// in-window completed total reflect every scoped shipment, not a
+// paginated page. Visibility is the canonical `buildListQuery` standing
+// (reused via the repository helper); only the completed DISPLAY list is
+// capped, after classification.
 async function loadStandingScopedCandidates(accountIdStr) {
-    const { items } = await shipmentsRepository.listShipments({
-        filters: { visibility_account_id: accountIdStr },
-        limit: WORKSPACE_CANDIDATE_LIMIT,
+    const items = await shipmentsRepository.listAllShipmentsForVisibilityScope({
+        visibility_account_id: accountIdStr,
     });
     return Array.isArray(items) ? items : [];
 }
@@ -360,14 +395,28 @@ async function getLogisticsWorkspace(context = {}) {
     }
 
     const accountIdStr = String(account._id);
+    const taskActor = { account, user, userRoles: context.userRoles, activeMembership, locale };
     const candidates = await loadStandingScopedCandidates(accountIdStr);
 
     const buckets = buildEmptyBuckets();
     for (const shipment of candidates) {
         const bucketKey = classifyBucket(shipment, accountIdStr);
         if (!bucketKey) continue;
-        buckets[bucketKey].push(buildWorkspaceRow(shipment, accountIdStr, bucketKey, locale));
+        buckets[bucketKey].push(buildWorkspaceRow(shipment, accountIdStr, bucketKey, taskActor));
     }
+
+    // Completed hardening: keep only terminal rows whose recency is inside
+    // the window, most-recent first; the in-window total is the count, the
+    // displayed rows are capped.
+    const cutoff = Date.now() - LOGISTICS_WORKSPACE_COMPLETED_WINDOW_MS;
+    const completedInWindow = buckets[BUCKET.COMPLETED]
+        .filter((row) => {
+            const recency = completedRecencyMs(row);
+            return recency !== null && recency >= cutoff;
+        })
+        .sort((a, b) => completedRecencyMs(b) - completedRecencyMs(a));
+    const completedInWindowCount = completedInWindow.length;
+    buckets[BUCKET.COMPLETED] = completedInWindow.slice(0, LOGISTICS_WORKSPACE_COMPLETED_LIMIT);
 
     return {
         buckets,
@@ -376,7 +425,8 @@ async function getLogisticsWorkspace(context = {}) {
             [BUCKET.AT_FACILITY]: buckets[BUCKET.AT_FACILITY].length,
             [BUCKET.ON_ROUTE]: buckets[BUCKET.ON_ROUTE].length,
             [BUCKET.LAST_MILE]: buckets[BUCKET.LAST_MILE].length,
-            [BUCKET.COMPLETED]: buckets[BUCKET.COMPLETED].length,
+            // Full in-window scoped completed total, before the display cap.
+            [BUCKET.COMPLETED]: completedInWindowCount,
         },
     };
 }

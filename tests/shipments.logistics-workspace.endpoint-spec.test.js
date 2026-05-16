@@ -120,27 +120,44 @@ describe('GET /shipments/workspace/logistics', () => {
         expect(shipmentsService.getShipmentById).not.toHaveBeenCalled();
     });
 
-    it('returns populated buckets/counts from the service result unchanged (no controller classification)', async () => {
+    it('passes through rows WITH task descriptors unchanged (no controller classification or task computation)', async () => {
         setContext('logistics', 'admin');
         const populated = {
             buckets: {
-                incoming: [{ id: 's1', tracking_id: 'T1', task: null, bucket: { key: 'incoming', label: 'Incoming' } }],
+                incoming: [],
                 at_facility: [],
                 on_route: [],
-                last_mile: [{ id: 's2', tracking_id: 'T2', task: null, bucket: { key: 'last_mile', label: 'Last Mile' }, attention: { key: 'receipt_pending', label: 'Receipt pending' } }],
-                completed: [],
+                last_mile: [{
+                    id: 's2',
+                    tracking_id: 'T2',
+                    bucket: { key: 'last_mile', label: 'Last Mile' },
+                    attention: { key: 'receipt_pending', label: 'Receipt pending' },
+                    // Backend-owned resolver descriptor — controller must
+                    // emit it verbatim, never recompute or relabel it.
+                    task: {
+                        key: 'receive_from_account',
+                        label: 'Confirm Receipt',
+                        endpoint: '/shipments/s2/actions/receive-from-account',
+                        method: 'POST',
+                        requires: [],
+                        enabled: true,
+                        disabled_reason: null,
+                    },
+                }],
+                completed: [{ id: 's3', tracking_id: 'T3', task: null, bucket: { key: 'completed', label: 'Completed' } }],
             },
-            counts: { incoming: 1, at_facility: 0, on_route: 0, last_mile: 1, completed: 0 },
+            counts: { incoming: 0, at_facility: 0, on_route: 0, last_mile: 1, completed: 1 },
         };
         shipmentsService.getLogisticsWorkspace.mockResolvedValueOnce(populated);
 
         const response = await request(app).get('/shipments/workspace/logistics');
 
         expect(response.status).toBe(200);
-        // Controller is a pass-through: the body data is byte-for-byte the
-        // service result, proving no row classification happens in the
-        // controller layer.
+        // Controller is a pass-through: body data is byte-for-byte the
+        // service result, including the task descriptor and counts.
         expect(response.body.data).toEqual(populated);
+        expect(response.body.data.buckets.last_mile[0].task.key).toBe('receive_from_account');
+        expect(response.body.data.counts.completed).toBe(1);
     });
 
     it('logistics operations — allowed', async () => {
