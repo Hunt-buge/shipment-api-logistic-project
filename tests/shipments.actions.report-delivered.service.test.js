@@ -195,16 +195,16 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
 
     // V1 collection_location no-reliance escape hatch. After A reports a
     // transfer toward the final collection_location account B, projection
-    // moves status to `ready_for_pickup` (see projection's
+    // moves status to `ready_for_collection` (see projection's
     // applyTransferred). A must STILL be able to use the report_delivered
     // escape hatch from that state — A's ability to report final delivery
     // (e.g., the recipient collected) must not depend on B confirming
     // receipt first. This is the cross-account no-reliance invariant.
-    describe('collection_location escape hatch — A retains report_delivered under ready_for_pickup', () => {
-        it('A admin DOES see report_delivered after projection advances collection_location status to ready_for_pickup', () => {
+    describe('collection_location escape hatch — A retains report_delivered under ready_for_collection', () => {
+        it('A admin DOES see report_delivered after projection advances collection_location status to ready_for_collection', () => {
             const shipment = buildShipment({
                 delivery_type: 'collection_location',
-                current_status: 'ready_for_pickup', // projection-advanced state
+                current_status: 'ready_for_collection', // projection-advanced state
                 current_account_id: HOP_A,
                 current_holder: { holder_type: 'account', account_id: HOP_A },
                 route_chain: {
@@ -282,11 +282,11 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
             expect(action?.key).not.toBe('report_delivered');
         });
 
-        it('unrelated account does NOT see report_delivered for collection_location ready_for_pickup state (no standing → cascade returns null)', () => {
+        it('unrelated account does NOT see report_delivered for collection_location ready_for_collection state (no standing → cascade returns null)', () => {
             const UNRELATED = '507f1f77bcf86cd799439abc';
             const shipment = buildShipment({
                 delivery_type: 'collection_location',
-                current_status: 'ready_for_pickup',
+                current_status: 'ready_for_collection',
                 current_account_id: HOP_A,
                 current_holder: { holder_type: 'account', account_id: HOP_A },
                 route_chain: {
@@ -302,10 +302,10 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
             expect(action).toBeNull();
         });
 
-        it('orchestrator accepts report_delivered for collection_location ready_for_pickup and records a delivered event', async () => {
+        it('orchestrator accepts report_delivered for collection_location ready_for_collection and records a delivered event', async () => {
             const shipment = buildShipment({
                 delivery_type: 'collection_location',
-                current_status: 'ready_for_pickup',
+                current_status: 'ready_for_collection',
                 current_account_id: HOP_A,
                 current_holder: { holder_type: 'account', account_id: HOP_A },
                 route_chain: {

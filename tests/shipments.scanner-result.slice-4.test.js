@@ -329,7 +329,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — confirm_del
         setupTrackingFetch({
             ...buildOutForDeliveryShipment(),
             delivery_type: 'collection_location',
-            current_status: 'ready_for_pickup',
+            current_status: 'ready_for_collection',
             current_holder: { holder_type: 'account', account_id: ACCOUNT_A },
             route_chain: {
                 hops: [{ index: 0, type: 'account', account_id: ACCOUNT_A, status: 'active', received_at: new Date('2026-05-06T00:30:00Z') }],
@@ -839,8 +839,8 @@ describe('resolveScannerAction unit-level Slice 4 dispatch', () => {
         expect(action?.key).toBe('transfer_to_location');
     });
 
-    it('returns null on delivered/ready_for_pickup/returned (not scanner-supported statuses)', () => {
-        for (const current_status of ['delivered', 'ready_for_pickup', 'returned', 'cancelled']) {
+    it('returns null on delivered/ready_for_collection/returned (not scanner-supported statuses)', () => {
+        for (const current_status of ['delivered', 'ready_for_collection', 'returned', 'cancelled']) {
             const shipment = { ...buildInTransitShipment(), current_status };
             expect(call({ shipment })).toBeNull();
         }

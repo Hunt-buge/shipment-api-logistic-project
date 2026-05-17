@@ -928,7 +928,7 @@ describe('isReceiveFromAccountEligible — explicit status allow-set', () => {
 
     // Status guard: returning / delivery_failed / awaiting_pickup must
     // NOT pass receive eligibility — the V1 Path A allow-set is explicit
-    // ({ in_transit, delivered, ready_for_pickup }; the last covers the
+    // ({ in_transit, delivered, ready_for_collection }; the last covers the
     // collection_location post-A-reported-handover state where B still
     // needs Confirm Receipt). `awaiting_pickup` is the first-mile pickup
     // status, so it surfaces the pickup descriptor (never receive); the
@@ -945,14 +945,14 @@ describe('isReceiveFromAccountEligible — explicit status allow-set', () => {
         }
     );
 
-    // ready_for_pickup is now a Path A status (collection_location post-A-
+    // ready_for_collection is now a Path A status (collection_location post-A-
     // reported-handover state). B's active hop with received_at: null
     // remains the receive shape; B's Confirm Receipt is still required
     // to record accepted custody even though status has already
     // advanced.
-    it('ready_for_pickup status DOES pass Path A receive eligibility (collection_location B post-A-reported-handover)', () => {
+    it('ready_for_collection status DOES pass Path A receive eligibility (collection_location B post-A-reported-handover)', () => {
         const action = shipmentsService.resolveShipmentNextAction({
-            shipment: shipmentReadyForReceive('ready_for_pickup'),
+            shipment: shipmentReadyForReceive('ready_for_collection'),
             ...adminContext(HOP_A),
         });
         expect(action).toEqual(expect.objectContaining({
@@ -1447,7 +1447,7 @@ describe('performReceiveFromAccountAction — from_holder defensive override', (
 // =====================================================================
 // V1 collection_location final-handover cascade. After A reports a transfer
 // toward the final collection_location account B, projection auto-advances
-// status to ready_for_pickup. The cascade must:
+// status to ready_for_collection. The cascade must:
 //   - preserve A's report_delivered no-reliance escape hatch (A can
 //     report final delivery / recipient collection even if B has not
 //     yet confirmed receipt)
@@ -1460,11 +1460,11 @@ describe('performReceiveFromAccountAction — from_holder defensive override', (
 describe('resolveShipmentNextAction — collection_location final-handover cascade', () => {
     function buildPickupLocationFinalHandoverShipment(overrides = {}) {
         // Post-A-reported-handover state: projection has advanced status
-        // to ready_for_pickup. B (HOP_A in this fixture) is the final
+        // to ready_for_collection. B (HOP_A in this fixture) is the final
         // account hop, active, received_at: null.
         return buildShipment({
             delivery_type: 'collection_location',
-            current_status: 'ready_for_pickup',
+            current_status: 'ready_for_collection',
             current_account_id: HOP_A,
             current_holder: { holder_type: 'account', account_id: HOP_A },
             route_chain: {
@@ -1474,7 +1474,7 @@ describe('resolveShipmentNextAction — collection_location final-handover casca
         });
     }
 
-    it('A admin (origin) DOES see report_delivered after projection advanced status to ready_for_pickup (no-reliance escape hatch preserved)', () => {
+    it('A admin (origin) DOES see report_delivered after projection advanced status to ready_for_collection (no-reliance escape hatch preserved)', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildPickupLocationFinalHandoverShipment(),
             ...adminContext(ORIGIN_CUSTOMER),
@@ -1550,7 +1550,7 @@ describe('resolveShipmentNextAction — collection_location final-handover casca
         expect(action?.key).not.toBe('report_delivered');
     });
 
-    it('dispatch_to_driver remains BLOCKED for collection_location ready_for_pickup state (collection flow, not last-mile delivery)', () => {
+    it('dispatch_to_driver remains BLOCKED for collection_location ready_for_collection state (collection flow, not last-mile delivery)', () => {
         // Active driver-role context for HOP_A; without the dispatch
         // guard, an admin/driver on HOP_A could otherwise reach the
         // dispatch surface.
@@ -1561,7 +1561,7 @@ describe('resolveShipmentNextAction — collection_location final-handover casca
         expect(action?.key).not.toBe('dispatch_to_driver');
     });
 
-    it('unrelated account does NOT see report_delivered for collection_location ready_for_pickup state', () => {
+    it('unrelated account does NOT see report_delivered for collection_location ready_for_collection state', () => {
         const UNRELATED = '507f1f77bcf86cd799439abc';
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildPickupLocationFinalHandoverShipment(),
@@ -1573,14 +1573,14 @@ describe('resolveShipmentNextAction — collection_location final-handover casca
 });
 
 // V1 corrected collection_location contract — after A's reported handover,
-// projection moves status to ready_for_pickup. The cascade must still
+// projection moves status to ready_for_collection. The cascade must still
 // surface receive_from_account for B (custody confirmation is still
 // required), and the orchestrator must accept the receive submit.
-describe('collection_location B receives under status = ready_for_pickup', () => {
+describe('collection_location B receives under status = ready_for_collection', () => {
     function buildPostReportedHandoverShipment(overrides = {}) {
         return buildShipment({
             delivery_type: 'collection_location',
-            current_status: 'ready_for_pickup', // already advanced by A's reported handover
+            current_status: 'ready_for_collection', // already advanced by A's reported handover
             current_account_id: HOP_A,
             current_holder: { holder_type: 'account', account_id: HOP_A, acquired_at: new Date('2026-05-04T01:00:00Z') },
             route_chain: {
@@ -1590,7 +1590,7 @@ describe('collection_location B receives under status = ready_for_pickup', () =>
         });
     }
 
-    it('B admin sees receive_from_account (Confirm Receipt) under status = ready_for_pickup', () => {
+    it('B admin sees receive_from_account (Confirm Receipt) under status = ready_for_collection', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildPostReportedHandoverShipment(),
             ...adminContext(HOP_A),
@@ -1618,9 +1618,9 @@ describe('collection_location B receives under status = ready_for_pickup', () =>
                     event: { _id: 'evt_b', event_type: 'transferred', confirmation_state: 'confirmed' },
                     projection: {
                         // Projection re-runs the collection_location final-hop
-                        // rule and preserves ready_for_pickup (the rule
+                        // rule and preserves ready_for_collection (the rule
                         // fires regardless of confirmation_state).
-                        current_status: 'ready_for_pickup',
+                        current_status: 'ready_for_collection',
                         current_holder: payload.to_holder,
                         current_account_id: HOP_A,
                         last_event_at: new Date(),
@@ -1638,8 +1638,8 @@ describe('collection_location B receives under status = ready_for_pickup', () =>
         const persistedHops = shipmentsRepository.updateShipmentRouteChain.mock.calls[0][1];
         const hop = persistedHops.find((h) => String(h.account_id) === String(HOP_A));
         expect(hop.received_at).toBeInstanceOf(Date);
-        // Projection preserves ready_for_pickup through B's confirmed receipt.
-        expect(result.projection.current_status).toBe('ready_for_pickup');
+        // Projection preserves ready_for_collection through B's confirmed receipt.
+        expect(result.projection.current_status).toBe('ready_for_collection');
 
         jest.restoreAllMocks();
     });

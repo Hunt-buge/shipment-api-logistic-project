@@ -706,7 +706,7 @@ function hasAcceptedCustodyHistory(shipment, accountId) {
 // not pending downstream work.
 //
 // Used by:
-//   - projection's collection_location auto-transition to ready_for_pickup
+//   - projection's collection_location auto-transition to ready_for_collection
 //   - dispatch_to_driver defensive guard for collection shipments
 function isFinalAccountReceiverByRouteChain(shipment, accountId) {
     const target = toIdString(accountId);

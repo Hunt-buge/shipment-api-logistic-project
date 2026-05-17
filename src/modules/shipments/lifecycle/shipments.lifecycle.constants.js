@@ -25,7 +25,7 @@ const SHIPMENT_STATUSES = Object.freeze([
     'created',
     'awaiting_pickup',
     'in_transit',
-    'ready_for_pickup',
+    'ready_for_collection',
     'out_for_delivery',
     'delivery_failed',
     'delivered',

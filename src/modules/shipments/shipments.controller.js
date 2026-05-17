@@ -761,7 +761,7 @@ function isShipmentContextVisibleToActiveAccount(shipment, account) {
 const SHIPMENT_STATUS_KEYS = {
     created: { key: 'shipment.status.created', messageKey: messageKeys.shipmentView.statusCreated },
     awaiting_pickup: { key: 'shipment.status.awaiting_pickup', messageKey: messageKeys.shipmentView.statusAwaitingPickup },
-    ready_for_pickup: { key: 'shipment.status.ready_for_pickup', messageKey: messageKeys.shipmentView.statusReadyForPickup },
+    ready_for_collection: { key: 'shipment.status.ready_for_collection', messageKey: messageKeys.shipmentView.statusReadyForCollection },
     in_transit: { key: 'shipment.status.in_transit', messageKey: messageKeys.shipmentView.statusInTransit },
     out_for_delivery: { key: 'shipment.status.out_for_delivery', messageKey: messageKeys.shipmentView.statusOutForDelivery },
     delivery_failed: { key: 'shipment.status.delivery_failed', messageKey: messageKeys.shipmentView.statusDeliveryFailed },
@@ -997,7 +997,7 @@ function buildBaseShipmentView(shipment, locale, {
 // user-facing label.
 const PACKAGE_STATUS_KEYS = {
     created: messageKeys.shipmentView.statusCreated,
-    ready_for_pickup: messageKeys.shipmentView.statusReadyForPickup,
+    ready_for_collection: messageKeys.shipmentView.statusReadyForCollection,
     in_transit: messageKeys.shipmentView.statusInTransit,
     out_for_delivery: messageKeys.shipmentView.statusOutForDelivery,
     delivery_failed: messageKeys.shipmentView.statusDeliveryFailed,

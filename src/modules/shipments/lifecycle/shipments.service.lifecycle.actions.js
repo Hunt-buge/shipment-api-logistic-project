@@ -1672,7 +1672,7 @@ async function performConfirmDeliveryAction(shipmentId, payload, context = {}) {
 // whose to_holder is the recipient. Confirmation derives `'reported'`.
 // Symmetric with `performConfirmDeliveryAction` but covers the
 // recipient-collection branch; status-disjoint
-// (out_for_delivery vs ready_for_pickup) and delivery_type-disjoint
+// (out_for_delivery vs ready_for_collection) and delivery_type-disjoint
 // (to_address vs collection_location). No route_chain mutation; no
 // account-responsibility snap. Admin/operations only — driver collection
 // confirmation is not implemented; the role gate at the route handles
@@ -1681,7 +1681,7 @@ async function performConfirmDeliveryAction(shipmentId, payload, context = {}) {
 // Defense-in-depth location ownership: when the shipment carries a
 // collection_location_id, the location must belong to the active account
 // and be active. When current_holder is a location holder (rare under
-// V1 since the ready_for_pickup auto-transition leaves current_holder as
+// V1 since the ready_for_collection auto-transition leaves current_holder as
 // an account holder), the holder location must also belong to the
 // active account. Client cannot supply a location id — there is no body
 // field for it.
@@ -1726,7 +1726,7 @@ async function performConfirmCollectionAction(shipmentId, payload, context = {})
 
     // Defense-in-depth: collection_location_id must belong to the active
     // account and be active. The create-time path enforces this, so a
-    // production shipment in ready_for_pickup with a stale or cross-
+    // production shipment in ready_for_collection with a stale or cross-
     // account collection_location_id is not expected — but the explicit
     // check makes the contract auditable and protects against test
     // fixtures or future create-flow regressions.
@@ -1746,7 +1746,7 @@ async function performConfirmCollectionAction(shipmentId, payload, context = {})
 
     // When current_holder is a location holder, require the holder
     // location to belong to the active account too. Under V1 the
-    // ready_for_pickup auto-transition leaves current_holder as an
+    // ready_for_collection auto-transition leaves current_holder as an
     // account holder (the final receiver), so this branch is rarely
     // hit; it covers any future projection refinement that moves
     // current_holder to a location once the parcel is in the

@@ -224,17 +224,17 @@ function applyTransferred(prev, event, shipment) {
     // V1 collection_location auto-transition. ANY transferred event whose
     // `to_holder` is the final non-cancelled account hop of a
     // collection_location shipment moves status from `in_transit` to
-    // `ready_for_pickup`. Both reported (transfer_to_account /
+    // `ready_for_collection`. Both reported (transfer_to_account /
     // report_handover) and confirmed (receive_from_account) shapes fire
     // the rule:
     //
     //   - A reports a transfer toward the final collection-location account
-    //     → status becomes `ready_for_pickup` immediately. Recipient
+    //     → status becomes `ready_for_collection` immediately. Recipient
     //     collection is the user-facing completion path; the system
     //     must not show `in_transit` while the parcel is at (or being
     //     handed over to) the final collection location.
     //   - B then confirms receipt via `receive_from_account` →
-    //     status remains `ready_for_pickup` (the rule fires again with
+    //     status remains `ready_for_collection` (the rule fires again with
     //     the same final-hop predicate, so there's no downgrade).
     //
     // The transition is gated on PRESERVE_ON_TRANSFERRED so it does
@@ -249,7 +249,7 @@ function applyTransferred(prev, event, shipment) {
         && event.to_holder.account_id
         && isFinalAccountReceiverByRouteChain(shipment, event.to_holder.account_id)
     ) {
-        nextStatus = 'ready_for_pickup';
+        nextStatus = 'ready_for_collection';
     }
 
     // Recipient-collection close-out for the location-holder shape.
@@ -260,7 +260,7 @@ function applyTransferred(prev, event, shipment) {
     // the recipient-collection field `collection_location_id`, NOT to the
     // route-plan's internal location hops — an internal warehouse
     // hop on the route is just another in-transit stop and does not
-    // trigger ready_for_pickup.
+    // trigger ready_for_collection.
     //
     // Gated on PRESERVE_ON_TRANSFERRED for the same reason as the
     // account-holder branch above: do not downgrade out_for_delivery /
@@ -277,7 +277,7 @@ function applyTransferred(prev, event, shipment) {
         && shipment.collection_location_id
         && String(event.to_holder.location_id) === String(shipment.collection_location_id)
     ) {
-        nextStatus = 'ready_for_pickup';
+        nextStatus = 'ready_for_collection';
     }
 
     const next = {

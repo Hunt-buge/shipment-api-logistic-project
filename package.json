@@ -9,6 +9,7 @@
     "dev:reset-shipments": "node scripts/dev-reset-shipments-data.js",
     "migrate:rename-pickup-locations": "node scripts/rename-pickup-locations-collection.js",
     "migrate:created-to-awaiting-pickup": "node scripts/migrate-created-shipments-to-awaiting-pickup.js",
+    "migrate:ready-for-pickup-to-ready-for-collection": "node scripts/migrate-ready-for-pickup-to-ready-for-collection.js",
     "deployment:notes": "cat docs/deployment/pending-actions.md",
     "test": "jest --runInBand",
     "test:watch": "jest --watch"
