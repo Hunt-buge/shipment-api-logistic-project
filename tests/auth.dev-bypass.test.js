@@ -58,6 +58,8 @@ beforeEach(() => {
     jest.resetModules();
     delete process.env.DEV_OTP_BYPASS_ENABLED;
     delete process.env.DEV_OTP_BYPASS_CODE;
+    delete process.env.DEV_APPROVED_OTP_PHONES;
+    delete process.env.DEV_RETURN_OTP_CODE;
     delete process.env.NODE_ENV;
 });
 
@@ -164,6 +166,21 @@ describe('OTP bypass enabled + correct bypass code', () => {
             accessToken: 'access-token',
         });
     });
+
+    it('does not apply the dev OTP phone allowlist to bypass verification', async () => {
+        process.env.DEV_APPROVED_OTP_PHONES = '+963990000000';
+
+        const result = await authService.verifyCode({
+            phone_number: user.phone_number,
+            purpose: 'login',
+            code: BYPASS_CODE,
+        });
+
+        expect(result).toMatchObject({
+            refreshToken: 'refresh-token',
+            accessToken: 'access-token',
+        });
+    });
 });
 
 // ─── Test 3: bypass enabled + wrong code → normal OTP validation applies ─────
@@ -210,6 +227,56 @@ describe('validateDevBypassConfig startup guard', () => {
         const { validateDevBypassConfig } = require('../src/config/devBypass');
 
         expect(() => validateDevBypassConfig()).toThrow('[SECURITY]');
+    });
+
+    it('throws when NODE_ENV=production and the approved OTP phone list is set', () => {
+        process.env.DEV_APPROVED_OTP_PHONES = '+963991234567';
+        process.env.NODE_ENV = 'production';
+
+        jest.resetModules();
+        const { validateDevBypassConfig } = require('../src/config/devBypass');
+
+        expect(() => validateDevBypassConfig()).toThrow('[SECURITY]');
+    });
+
+    it('throws when NODE_ENV=prod and the approved OTP phone list is set', () => {
+        process.env.DEV_APPROVED_OTP_PHONES = '+963991234567';
+        process.env.NODE_ENV = 'prod';
+
+        jest.resetModules();
+        const { validateDevBypassConfig } = require('../src/config/devBypass');
+
+        expect(() => validateDevBypassConfig()).toThrow('[SECURITY]');
+    });
+
+    it('throws when NODE_ENV=production and DEV_RETURN_OTP_CODE=true', () => {
+        process.env.DEV_RETURN_OTP_CODE = 'true';
+        process.env.NODE_ENV = 'production';
+
+        jest.resetModules();
+        const { validateDevBypassConfig } = require('../src/config/devBypass');
+
+        expect(() => validateDevBypassConfig()).toThrow('[SECURITY]');
+    });
+
+    it('throws when NODE_ENV=prod and DEV_RETURN_OTP_CODE=true', () => {
+        process.env.DEV_RETURN_OTP_CODE = 'true';
+        process.env.NODE_ENV = 'prod';
+
+        jest.resetModules();
+        const { validateDevBypassConfig } = require('../src/config/devBypass');
+
+        expect(() => validateDevBypassConfig()).toThrow('[SECURITY]');
+    });
+
+    it('does not throw when NODE_ENV=development and DEV_RETURN_OTP_CODE=true', () => {
+        process.env.DEV_RETURN_OTP_CODE = 'true';
+        process.env.NODE_ENV = 'development';
+
+        jest.resetModules();
+        const { validateDevBypassConfig } = require('../src/config/devBypass');
+
+        expect(() => validateDevBypassConfig()).not.toThrow();
     });
 
     it('does not throw when NODE_ENV=production and bypass is disabled', () => {

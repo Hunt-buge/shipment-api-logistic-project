@@ -1,13 +1,30 @@
 const { body } = require('express-validator');
 
-const { SUPPORTED_OTP_CHANNELS } = require('../otp_requests/otp_requests.service');
-const { SUPPORTED_OTP_PURPOSES } = require('../otp_requests/otp_requests.constants');
+const {
+    SUPPORTED_OTP_CHANNELS,
+    SUPPORTED_OTP_PURPOSES,
+} = require('../otp_requests/otp_requests.constants');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
 
 const requestCodeValidation = [
+    body('phone_number')
+        .isString()
+        .withMessage('validation.phone_number_invalid')
+        .bail()
+        .custom((value) => {
+            const normalized = normalizePhoneNumber(value);
+            return Boolean(normalized && isValidPhoneNumber(normalized));
+        })
+        .withMessage('validation.phone_number_invalid'),
     body('channel')
         .isIn(SUPPORTED_OTP_CHANNELS)
         .withMessage('validation.channel_invalid'),
+    body('purpose')
+        .isString()
+        .withMessage('validation.otp_purpose_invalid')
+        .bail()
+        .isIn(SUPPORTED_OTP_PURPOSES)
+        .withMessage('validation.otp_purpose_invalid'),
 ];
 
 const verifyCodeValidation = [

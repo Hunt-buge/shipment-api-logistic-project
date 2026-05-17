@@ -1,8 +1,7 @@
 const crypto = require('crypto');
 const otpRequestsRepository = require('./otp_requests.repository');
 const { AUTH_CONSTANTS } = require('../../config/constants');
-
-const SUPPORTED_OTP_CHANNELS = ['whatsapp', 'sms'];
+const { SUPPORTED_OTP_CHANNELS } = require('./otp_requests.constants');
 
 
 function generateOtpCode() {
@@ -84,9 +83,13 @@ async function verifyOtp({ phone_number, purpose, code }) {
   return otpRequest;
 }
 
+async function invalidateOtpRequest(id) {
+  return otpRequestsRepository.markOtpAsUsed(id);
+}
+
 module.exports = {
   createOtpRequest,
   hashOtpCode,
-  SUPPORTED_OTP_CHANNELS,
   verifyOtp,
+  invalidateOtpRequest,
 };

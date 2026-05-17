@@ -23,15 +23,38 @@ function isBypassEnabled() {
     return process.env.DEV_OTP_BYPASS_ENABLED === 'true';
 }
 
+function hasDevOtpPhoneAllowlist() {
+    return typeof process.env.DEV_APPROVED_OTP_PHONES === 'string'
+        && process.env.DEV_APPROVED_OTP_PHONES.trim().length > 0;
+}
+
+function isDevReturnOtpCodeEnabled() {
+    return process.env.DEV_RETURN_OTP_CODE === 'true';
+}
+
 /**
  * Called once at server startup.
- * Hard-fails if bypass is enabled in production.
+ * Hard-fails if dev-only OTP controls are enabled in production.
  */
 function validateDevBypassConfig() {
     if (isBypassEnabled() && isProductionEnvironment()) {
         throw new Error(
             '[SECURITY] DEV_OTP_BYPASS_ENABLED=true is set but NODE_ENV is production. ' +
             'This configuration is forbidden. Remove DEV_OTP_BYPASS_ENABLED or set NODE_ENV to a non-production value.'
+        );
+    }
+
+    if (hasDevOtpPhoneAllowlist() && isProductionEnvironment()) {
+        throw new Error(
+            '[SECURITY] DEV_APPROVED_OTP_PHONES is set but NODE_ENV is production. ' +
+            'This configuration is forbidden. Remove DEV_APPROVED_OTP_PHONES or set NODE_ENV to a non-production value.'
+        );
+    }
+
+    if (isDevReturnOtpCodeEnabled() && isProductionEnvironment()) {
+        throw new Error(
+            '[SECURITY] DEV_RETURN_OTP_CODE=true is set but NODE_ENV is production. ' +
+            'This configuration is forbidden. Remove DEV_RETURN_OTP_CODE or set NODE_ENV to a non-production value.'
         );
     }
 }

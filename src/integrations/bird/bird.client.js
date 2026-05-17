@@ -6,6 +6,111 @@ const {
 
 const BIRD_API_BASE_URL = 'https://api.bird.com';
 const OTP_PARAMETER_KEY = 'otp';
+const BIRD_DEBUG_LOG_ENV = 'BIRD_DEBUG_LOG_RESPONSES';
+const PRODUCTION_ENV_VALUES = new Set(['production', 'prod']);
+const REDACTED = '<redacted>';
+
+function isBirdProviderDebugEnabled(env = process.env) {
+  if (env[BIRD_DEBUG_LOG_ENV] !== 'true') {
+    return false;
+  }
+  return !PRODUCTION_ENV_VALUES.has(String(env.NODE_ENV || '').toLowerCase());
+}
+
+function redactSensitiveValue(value, sensitiveValues) {
+  if (typeof value !== 'string') {
+    return value;
+  }
+
+  let redacted = value;
+  for (const sensitiveValue of sensitiveValues) {
+    if (typeof sensitiveValue === 'string' && sensitiveValue.length > 0) {
+      redacted = redacted.split(sensitiveValue).join(REDACTED);
+    }
+  }
+  return redacted;
+}
+
+function redactBirdDebugBody(value, sensitiveValues) {
+  if (Array.isArray(value)) {
+    return value.map((item) => redactBirdDebugBody(item, sensitiveValues));
+  }
+
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, entryValue]) => {
+        if (/authorization|access[_-]?key|secret|token|otp/i.test(key)) {
+          return [key, REDACTED];
+        }
+        return [key, redactBirdDebugBody(entryValue, sensitiveValues)];
+      })
+    );
+  }
+
+  return redactSensitiveValue(value, sensitiveValues);
+}
+
+async function readBirdDebugBody(response) {
+  const source = response && typeof response.clone === 'function'
+    ? response.clone()
+    : response;
+
+  if (!source) {
+    return null;
+  }
+
+  if (typeof source.text === 'function') {
+    const text = await source.text();
+    try {
+      return JSON.parse(text);
+    } catch (err) {
+      return text;
+    }
+  }
+
+  if (typeof source.json === 'function') {
+    return source.json();
+  }
+
+  return null;
+}
+
+async function logBirdProviderDebug({
+  event,
+  response,
+  body,
+  error,
+  accessKey,
+  otpCode,
+  destinationPhone,
+  env,
+  logger,
+}) {
+  if (!isBirdProviderDebugEnabled(env)) {
+    return;
+  }
+
+  const sensitiveValues = [accessKey, otpCode, destinationPhone].filter(Boolean);
+  const entry = {
+    component: 'bird.client',
+    event,
+    status: response && typeof response.status === 'number' ? response.status : null,
+    status_text: response && typeof response.statusText === 'string'
+      ? response.statusText
+      : null,
+    ok: response && typeof response.ok === 'boolean' ? response.ok : null,
+  };
+
+  if (body !== undefined) {
+    entry.body = redactBirdDebugBody(body, sensitiveValues);
+  }
+
+  if (error) {
+    entry.error = redactSensitiveValue(error.message || String(error), sensitiveValues);
+  }
+
+  logger('bird_provider_debug', JSON.stringify(entry));
+}
 
 // Single stable Shanoo-owned send error. `audit_status` tells the service
 // which provider_status to persist:
@@ -80,7 +185,12 @@ function buildTemplate(authOtpConfig, otp_code) {
 // send error otherwise.
 async function sendBirdAuthOtp(
   { config, secrets, destination_phone, otp_code },
-  { fetchImpl = globalThis.fetch, resolveSecretRef } = {}
+  {
+    fetchImpl = globalThis.fetch,
+    resolveSecretRef,
+    env = process.env,
+    logger = console.warn,
+  } = {}
 ) {
   const authOtp = config.message_triggers[BIRD_AUTH_OTP_TRIGGER];
   const accessKey = await resolveAccessKey(
@@ -105,10 +215,35 @@ async function sendBirdAuthOtp(
   try {
     response = await fetchImpl(url, init);
   } catch (err) {
+    await logBirdProviderDebug({
+      event: 'transport_error',
+      error: err,
+      accessKey,
+      otpCode: otp_code,
+      destinationPhone: destination_phone,
+      env,
+      logger,
+    });
     throw sendError('send_failed');
   }
 
   if (!response || response.ok !== true) {
+    let body;
+    try {
+      body = await readBirdDebugBody(response);
+    } catch (err) {
+      body = { body_read_error: err.message || 'body_read_failed' };
+    }
+    await logBirdProviderDebug({
+      event: 'non_2xx_response',
+      response,
+      body,
+      accessKey,
+      otpCode: otp_code,
+      destinationPhone: destination_phone,
+      env,
+      logger,
+    });
     throw sendError('send_failed');
   }
 
@@ -116,6 +251,16 @@ async function sendBirdAuthOtp(
   try {
     payload = await response.json();
   } catch (err) {
+    await logBirdProviderDebug({
+      event: 'invalid_json_response',
+      response,
+      error: err,
+      accessKey,
+      otpCode: otp_code,
+      destinationPhone: destination_phone,
+      env,
+      logger,
+    });
     throw sendError('send_failed');
   }
 
@@ -132,6 +277,16 @@ async function sendBirdAuthOtp(
     providerMessageId.length === 0 ||
     providerStatus !== BIRD_ACCEPTED_MESSAGE_STATUS
   ) {
+    await logBirdProviderDebug({
+      event: 'unexpected_success_payload',
+      response,
+      body: payload,
+      accessKey,
+      otpCode: otp_code,
+      destinationPhone: destination_phone,
+      env,
+      logger,
+    });
     throw sendError('send_failed');
   }
 
