@@ -17,22 +17,26 @@
 //     handed-off shipments where the driver was the `from_holder`) up
 //     to a retention window and per-account cap.
 //
-// Per-shipment `task` carries the workspace UX hint (`type`, `label`,
-// `enabled`, `disabled_reason`). Backend authority for confirm-delivery
-// / handoff actions lives in the per-action eligibility predicates and
-// orchestrators; this descriptor is rendering metadata, not a permission
-// grant. The final-mile / dropoff decision composes
-// `isDriverPickupForDeliveryShape` so workspace, scanner, and detail
-// agree on one rule. Labels and disabled reasons resolve through
-// `mapReadableMessage(messageKeys.shipmentWorkspace.*, locale)`
-// (Translation Ownership Law 2).
+// Per active row `task` is the canonical backend action descriptor for
+// the authenticated driver — the same shape and source detail
+// `next_action` and logistics workspace `task` use:
+//
+//   { key, label, endpoint, method, requires, enabled, disabled_reason }
+//   | null
+//
+// It is produced by `resolveShipmentNextAction` for the driver actor
+// context, so the workspace cannot drift from scanner/detail on what the
+// next action is, its endpoint, or its enabled/disabled state. The
+// workspace owns buckets, display, and attention; it does not own action
+// vocabulary or eligibility. Labels and disabled reasons come from the
+// resolver path via `mapReadableMessage(..., locale)` (Translation
+// Ownership Law 2). Completed rows are read-only history and carry no
+// task.
 
 const shipmentsRepository = require('../shipments.repository');
 const shipmentEventsRepository = require('../events/shipments.events.repository');
 const deliveryRunsRepository = require('../../delivery_runs/delivery_runs.repository');
 const shipmentsReadService = require('../shipments.service.read');
-const { mapReadableMessage } = require('../../../utils/responseMessages');
-const messageKeys = require('../../../config/messageKeys.shared.json');
 const {
     getExpectedRouteReceiverAccountId,
 } = require('../route_chain/shipments.route_chain.custody');
@@ -44,16 +48,21 @@ const {
 const {
     isLiveDeliveryRun,
     formatDeliveryRunEnvelope,
+    buildDriverConfirmDeliveryRunGate,
 } = require('./shipments.service.lifecycle.delivery_runs');
+const {
+    resolveShipmentNextAction,
+} = require('./shipments.service.lifecycle.next_action');
 
 // =====================================================================
-// Task classification + descriptor
+// Active-row task (canonical action descriptor) + display classification
 // =====================================================================
 
-// Single source of truth for "is this driver pickup final-mile delivery?"
-// is `isDriverPickupForDeliveryShape` in the eligibility module —
-// workspace, scanner-label, and start-run fanout all compose it. Any
-// shape that does not satisfy it falls through to `drop_off`.
+// Display-only shape hint for `display.drop_off_target` routing. This is
+// NOT the action: it only decides whether a drop-off target card is
+// rendered and how it is labelled. Action authority is the canonical
+// descriptor from `resolveDriverWorkspaceTask`. Single source of truth
+// for the final-mile predicate stays `isDriverPickupForDeliveryShape`.
 function classifyDriverWorkspaceTask(shipment) {
     if (!shipment) return { type: 'unknown' };
     if (isDriverPickupForDeliveryShape(shipment)) {
@@ -62,69 +71,43 @@ function classifyDriverWorkspaceTask(shipment) {
     return { type: 'drop_off' };
 }
 
-// Workspace UX hint. `enabled` reflects the per-task gate every surface
-// already respects on submit; `disabled_reason` is backend-owned copy
-// resolved through `messageKeys.shipmentWorkspace.*`. The descriptor is
-// rendering metadata only — the orchestrators
-// (`performConfirmDeliveryAction`, `performTransfer*Action`, etc.)
-// remain the authoritative gates.
-function buildWorkspaceTaskDescriptor(shipment, hasActiveRun, locale) {
-    const classification = classifyDriverWorkspaceTask(shipment);
-    const deliverLabel = mapReadableMessage(messageKeys.shipmentWorkspace.taskDeliver, locale);
-    const dropOffLabel = mapReadableMessage(messageKeys.shipmentWorkspace.taskDropOff, locale);
-    if (classification.type === 'deliver') {
-        const status = String(shipment.current_status);
-        if (!hasActiveRun) {
-            return {
-                type: 'deliver',
-                label: deliverLabel,
-                enabled: false,
-                disabled_reason: mapReadableMessage(
-                    messageKeys.shipmentWorkspace.disabledRunRequiredToConfirm,
-                    locale,
-                ),
-            };
-        }
-        if (status === 'out_for_delivery') {
-            return {
-                type: 'deliver',
-                label: deliverLabel,
-                enabled: true,
-                disabled_reason: null,
-            };
-        }
-        // Active run, but the shipment itself is still `in_transit`.
-        // Start Run only fans out at run-create time, so a shipment
-        // picked up after the run was created stays `in_transit` until
-        // its own fanout fires.
-        return {
-            type: 'deliver',
-            label: deliverLabel,
-            enabled: false,
-            disabled_reason: mapReadableMessage(
-                messageKeys.shipmentWorkspace.disabledDeliveryNotStarted,
-                locale,
-            ),
-        };
-    }
-    // Drop-off / handoff shape.
-    if (!hasActiveRun) {
-        return {
-            type: 'drop_off',
-            label: dropOffLabel,
-            enabled: false,
-            disabled_reason: mapReadableMessage(
-                messageKeys.shipmentWorkspace.disabledRunRequiredToDropOff,
-                locale,
-            ),
-        };
-    }
-    return {
-        type: 'drop_off',
-        label: dropOffLabel,
-        enabled: true,
-        disabled_reason: null,
-    };
+// Canonical backend action descriptor for the authenticated driver on an
+// active row. Delegates to the same `resolveShipmentNextAction` cascade
+// detail and logistics workspace use. The confirm-delivery run gate is
+// built from the workspace's already-loaded current run (one active-run
+// lookup per response, not one per row) via the shared pure
+// `buildDriverConfirmDeliveryRunGate`, so run-gated `confirm_delivery`
+// stays identical across scanner/detail/workspace and the response can
+// never tear between the top-level run read and row gating. Returns the
+// normalized descriptor `{ key, label, endpoint, method, requires,
+// enabled, disabled_reason }` or `null` when no action applies. The
+// workspace does not decide eligibility here — the resolver and
+// orchestrators do; this only supplies run-liveness the resolver expects.
+function resolveDriverWorkspaceTask({
+    shipment,
+    account,
+    user,
+    userRoles,
+    activeMembership,
+    currentRun,
+    now,
+    locale,
+}) {
+    const confirmDeliveryDriverRunGate = buildDriverConfirmDeliveryRunGate({
+        run: currentRun,
+        now,
+        locale,
+    });
+
+    return resolveShipmentNextAction({
+        shipment,
+        account,
+        user,
+        userRoles,
+        activeMembership,
+        confirmDeliveryDriverRunGate,
+        locale,
+    });
 }
 
 // =====================================================================
@@ -199,7 +182,17 @@ function buildDropOffTargetDisplay(shipment, refs, locale) {
 // Per-shipment envelopes
 // =====================================================================
 
-async function formatDriverWorkspaceShipment(shipment, hasActiveRun, refs, locale) {
+async function formatDriverWorkspaceShipment(shipment, refs, locale, taskContext) {
+    const task = resolveDriverWorkspaceTask({
+        shipment,
+        account: taskContext.account,
+        user: taskContext.user,
+        userRoles: taskContext.userRoles,
+        activeMembership: taskContext.activeMembership,
+        currentRun: taskContext.currentRun,
+        now: taskContext.now,
+        locale,
+    });
     return {
         id: shipment._id ? String(shipment._id) : null,
         tracking_id: shipment.tracking_id || null,
@@ -215,7 +208,7 @@ async function formatDriverWorkspaceShipment(shipment, hasActiveRun, refs, local
         from_city_id: normalizeCityIdField(shipment.from_city_id),
         to_city_id: normalizeCityIdField(shipment.to_city_id),
         last_event_at: shipment.last_event_at || null,
-        task: buildWorkspaceTaskDescriptor(shipment, hasActiveRun, locale),
+        task,
         display: {
             customer: buildCustomerDisplay(shipment.sender),
             destination_city: buildDestinationCityDisplay(shipment.to_city_id, locale),
@@ -376,7 +369,14 @@ async function getDriverWorkspace(context = {}) {
     const formatted = await Promise.all(
         heldShipments.map(async (shipment) => {
             const refs = await shipmentsReadService.loadShipmentRoutingRefs(shipment);
-            return formatDriverWorkspaceShipment(shipment, isLiveActiveRun, refs, locale);
+            return formatDriverWorkspaceShipment(shipment, refs, locale, {
+                account,
+                user,
+                userRoles,
+                activeMembership,
+                currentRun,
+                now,
+            });
         })
     );
     const completed = await collectDriverWorkspaceCompletedBucket({
