@@ -3,10 +3,12 @@
 Canonical design for third-party integrations: Bird, Hawak, email providers, and
 future external systems.
 
-**Status: forward-looking design. Not yet implemented.** Unlike most docs in this
-folder, the code is *not* yet the source of truth here — this doc defines the
-target. Once Phase 1 lands, the normal rule applies: if code and this doc
-disagree, the code wins and this doc must be updated.
+**Status: implemented and active.** The generic integration substrate, the Bird
+provider (config/secrets/rules validation, OTP send adapter, outbound audit),
+the explicit seed/install path, and the auth OTP wiring are all in the codebase.
+The normal rule applies: code and tests are the source of truth for implemented
+behavior; this document is the canonical intent. If code and this document
+disagree, the code wins and this document must be updated.
 
 Related: authentication mechanics live in [auth.md](auth.md). OTP request/verify
 lives in `src/modules/otp_requests`. Capability resolution for client surfaces is
@@ -190,6 +192,21 @@ Resolution:
 4. If an account row exists with `is_active: true`, merge base config/secrets
    with account overrides and apply account rules.
 
+### Resolver Errors
+
+`integrations.resolver.resolveIntegration({ key, account_id })` fails closed
+with stable Shanoo-owned errors and never returns a partial result:
+
+- `integration_not_configured` — no base integration document for the key.
+- `integration_disabled` — base `integrations.is_active === false`.
+- `integration_blocked_for_account` — `global` scope, account row with
+  `is_active: false`.
+- `integration_not_enabled_for_account` — `account_explicit` scope with no
+  account row or an inactive account row, or no account context at all.
+
+Merge semantics: plain-object overrides deep-merge into the base object; arrays
+and non-plain values replace outright. `rules` come from the account row only.
+
 ---
 
 ## 4. Provider-Owned Shape
@@ -226,10 +243,12 @@ as part of integration work unless that migration is explicitly approved.
 Provider-specific state gets provider-specific collections only when a workflow
 needs durable state. Do not create state collections just for organization.
 
-Examples:
+The implemented Bird provider-state collection is
+`integrations_bird_outbound_messages` (see §6). Additional provider-state
+collections are added only when a provider workflow needs durable state, for
+example a future Hawak integration:
 
 ```
-integrations_bird_delivery_attempts
 integrations_hawak_orders
 integrations_hawak_tracking_events
 ```
@@ -241,47 +260,49 @@ integrations_hawak_tracking_events
 `src/integrations/` is top-level cross-cutting infrastructure, not a domain
 module under `src/modules/`.
 
+Implemented layout:
+
 ```
 src/integrations/
+  integrations.constants.js          # default_scope vocabulary
   integrations.model.js
   integrations_accounts.model.js
   integrations.repository.js
   integrations_accounts.repository.js
-  integrations.resolver.js
+  integrations.resolver.js           # load + merge, no provider validation
+
+  secrets/
+    secretRefs.js                    # approved secret-ref prefixes + guard
 
   bird/
-    bird.config.js          # config/secrets/rules validation
-    bird.service.js         # Shanoo-facing Bird operations
-    bird.client.js          # raw Bird API calls
-    bird.webhooks.js        # Bird callback handling, when needed
-
-  hawak/
-    hawak.config.js
-    hawak.service.js
-    hawak.client.js
-    hawak.webhooks.js
+    bird.constants.js                # Bird-owned vocabulary (single source)
+    bird.config.js                   # config/secrets/rules validation
+    bird.service.js                  # resolve → validate → send → audit
+    bird.client.js                   # raw Bird API call, edge secret resolve
+    bird_outbound_messages.model.js  # provider-owned outbound audit
+    bird_outbound_messages.repository.js
 ```
 
-This folder layout is good architecture: generic integration plumbing stays
-small, and provider-specific code lives beside the provider-specific rules it
-understands.
+A future provider (for example Hawak) would follow the same shape with its own
+`*.config.js`, `*.service.js`, `*.client.js`, and provider-state files. Bird
+webhook/callback handling is deferred (§6) and has no file yet; it would be
+`bird.webhooks.js` when that decision gate opens.
+
+This folder layout is deliberate: generic integration plumbing stays small, and
+provider-specific code lives beside the provider-specific rules it understands.
 
 ---
 
-## 6. Bird Phase 1
+## 6. Bird Integration
 
-Bird Phase 1 should stay narrow:
+Bird is seeded as a `global` integration. Its only use case is auth OTP
+delivery over WhatsApp.
 
-- Add `integrations` and `integrations_accounts`.
-- Seed `bird` as `global`.
-- Store Bird base config in `integrations.config`.
-- Store Bird secret references in `integrations.secrets`.
-- Add Bird-specific config/secrets validation in `src/integrations/bird/`.
-- Store secret references only. Do not store Bird access keys, webhook signing
-  secrets, refresh tokens, or API credentials as plaintext Mongo values.
-- Wire OTP delivery through Bird.
+### 6.1 Config / Secrets / Rules Contract
 
-Approved Bird OTP shape:
+Stored on the base `integrations` document for `key: 'bird'` and validated by
+`src/integrations/bird/bird.config.js` (`validateBirdInstallation`). The
+validator rejects unknown keys and fails closed on missing/blank values.
 
 ```
 config: {
@@ -291,47 +312,131 @@ config: {
       channel_id: '...',
       template: {
         project_id: '...',
-        locale: '...',
-        version: '...'
+        version: '...',
+        locale: '...'
       }
     }
   }
 }
 
 secrets: {
-  access_key_ref: '...'
+  access_key_ref: '...'      // reference only, never a key value
 }
 
-rules: {}
+rules: {}                    // base doc carries no rules; rules live on
+                             // integrations_accounts only
 ```
 
-Bird-backed names are `workspace_id`, `channel_id`, `template.project_id`,
-`template.locale`, `template.version`, and `access_key_ref`. Shanoo-owned names
-approved for this step are `message_triggers`, `auth_otp`, and `is_active`.
+- Bird-backed names: `workspace_id`, `channel_id`, `template.project_id`,
+  `template.version`, `template.locale`, `access_key_ref`.
+- Shanoo-owned names: `message_triggers`, `auth_otp`, `is_active`.
+- `template.project_id`, `template.version`, and `template.locale` are all
+  required by the validator. There are no optional template fields. The seed
+  supplies `version` (`latest` in `.env.example`); a stored Bird config with a
+  missing template field is rejected. Requiring `template.version` is a
+  deliberate Shanoo version-pinning policy: the stored config must always pin a
+  template version explicitly, even though Bird itself may allow an unversioned
+  send.
+- No sender or phone-number config field exists or is added. The WhatsApp
+  sending number is derived from the Bird channel.
+- `secrets.access_key_ref` must be a secret reference using an approved prefix
+  (`env:`, `ssm:`, `secrets-manager:`, `vault:`). Plaintext key values are
+  rejected and never echoed in errors, logs, or snapshots.
 
 Account-specific config may override one approved trigger under
 `config_overrides.message_triggers.<trigger_key>`. `auth_otp` is the only
-approved trigger key right now. Future trigger keys such as shipment creation or
-out-for-delivery require explicit naming approval before implementation.
+approved trigger key. New trigger keys require explicit naming approval before
+implementation.
 
 `auth_otp` is a locked Shanoo system trigger. It may carry the generic
-trigger-rule shape, but it cannot be disabled per account:
+trigger-rule shape but cannot be disabled per account:
 
-- `rules.message_triggers.auth_otp.is_active: true` is allowed but redundant.
-- `rules.message_triggers.auth_otp.is_active: false` is invalid and is rejected
-  by the Bird rules validator.
+- `rules.message_triggers.auth_otp.is_active: true` is accepted but redundant.
+- `rules.message_triggers.auth_otp.is_active: false` is rejected by the Bird
+  rules validator.
 - To stop auth OTP delivery, disable the whole Bird integration with
   `integrations.is_active = false`.
 
-Future non-system trigger keys may reuse the same
-`rules.message_triggers.<trigger_key>.is_active` shape for account-level
-enable/disable, but only after explicit trigger-naming approval.
+### 6.2 Seed / Install Path
 
-Sender or phone-number config fields are forbidden unless a future Bird docs
-audit proves Bird requires them as Shanoo config. Webhook signing keys, delivery
-receipts, outbound audit state, retries, shipment notifications, and email
-fallback are separate decision gates. They should not be forced into the
-generic integration schema.
+`scripts/seed-integrations.js` is the only sanctioned way to install or update
+the base Bird `integrations` document. Runtime code never auto-creates Bird
+config; a missing, inactive, or invalid Bird integration fails closed with a
+controlled Shanoo-owned error before any provider call.
+
+- The seed builds config/secrets from `.env` (`BIRD_WORKSPACE_ID`,
+  `BIRD_AUTH_OTP_CHANNEL_ID`, `BIRD_AUTH_OTP_TEMPLATE_PROJECT_ID`,
+  `BIRD_AUTH_OTP_TEMPLATE_VERSION`, `BIRD_AUTH_OTP_TEMPLATE_LOCALE`,
+  `BIRD_ACCESS_KEY_REF`) and validates it through the same Bird validator —
+  one contract, no second mini-schema.
+- The seed is idempotent (upsert on `key: 'bird'`).
+- The access key value stays outside Mongo. Mongo stores only the secret
+  reference; the value is resolved from the reference at the provider edge
+  inside `bird.client.js`.
+
+### 6.3 Auth OTP Wiring
+
+`auth.service.requestCode` creates and stores the OTP through `otp_requests`,
+then delegates WhatsApp delivery to `bird.service.sendAuthOtp`. There is no
+account context at OTP send time, so `auth_otp` is never account-scoped.
+
+- Only the WhatsApp channel is delivered. `sms` request-code is rejected with
+  `otp_delivery_channel_unavailable` because no SMS delivery provider exists;
+  historical SMS enum/model support is retained for existing records.
+- If Bird delivery fails after OTP creation, the created OTP is invalidated
+  (marked used) and a controlled error is returned without leaking provider
+  detail.
+- `DEV_APPROVED_OTP_PHONES` is a production-forbidden Bird-delivery allowlist.
+  It may apply in any non-production environment. Blank or unset means
+  unrestricted delivery. When set, a WhatsApp number not on the list still
+  creates the OTP and the request still succeeds — only the Bird send is
+  skipped. It does not gate request success, does not affect `verifyCode`, and
+  does not interact with the OTP bypass code. It is forbidden in
+  `production`/`prod` by a startup guard.
+- The raw OTP code is returned in the response only when
+  `DEV_RETURN_OTP_CODE === 'true'` and `NODE_ENV` is exactly `development` or
+  `test`; it is forbidden in `production`/`prod` by a startup guard. Production
+  behavior never returns the raw code.
+
+### 6.4 Outbound Audit Model
+
+Collection `integrations_bird_outbound_messages`, owned by
+`src/integrations/bird/`. It is operational only: it records whether an
+outbound send was attempted/accepted/failed. It is **not** billing, finance,
+pricing, or customer-charging state, and `auth_otp` rows are not aggregated as
+account usage.
+
+| Field | Type | Required | Rule |
+|---|---|---|---|
+| `account_id` | ObjectId \| null | materialized (default null) | Must be `null` for `auth_otp`; validator rejects a non-null value on an `auth_otp` row. |
+| `integration_key` | String | required | Constant `bird`. |
+| `message_trigger` | String | required | Constant `auth_otp`. |
+| `provider_message_id` | String \| null | default null | Bird response `id`; `null` on pre-submit failure. |
+| `provider_status` | String | required | `submit_failed` \| `accepted` \| `send_failed`. |
+| `destination_phone_hash` | String | required | Hash of the E.164 destination; never the raw number or OTP. |
+| `destination_phone_last4` | String | optional | Last 4 digits for support triage. |
+| `channel_id` | String | required | Bird channel used. |
+| `error_code` | String | optional | Shanoo-owned error name only; never a raw payload. |
+| `created_at` / `updated_at` | Date | required | Audit timestamps. |
+
+Indexes: `{ message_trigger: 1, created_at: -1 }`, `{ provider_message_id: 1 }`,
+`{ account_id: 1, created_at: -1 }` (the account index serves future
+account-scoped triggers; for `auth_otp` `account_id` is always `null`).
+
+A send is accepted only when Bird returns a 2xx whose body carries a non-blank
+`id` and `status: "accepted"`. Bird sends must use `template.parameters`, not
+`template.variables`. The access key, the
+`Authorization` header, the OTP code, and raw provider request/response
+payloads are never persisted or logged; failures carry only the stable
+Shanoo-owned error name.
+
+### 6.5 Deferred
+
+Webhook signing keys, delivery-receipt ingestion, status reconciliation,
+retries, outbox behavior, shipment notifications, and email fallback are
+separate decision gates. They are not implemented and must not be forced into
+the generic integration schema. Email fallback in particular requires its own
+provider decision and plan; no email on file means no email fallback.
 
 ---
 
