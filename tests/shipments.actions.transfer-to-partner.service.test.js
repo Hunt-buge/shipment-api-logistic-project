@@ -249,7 +249,13 @@ describe('resolveShipmentNextAction — transfer_to_partner cascade', () => {
             }),
             ...adminContext(ACCOUNT_A),
         });
-        expect(action?.key).toBe('transfer_to_account');
+        // transfer_to_account now requires driver-held custody, so from
+        // this account-held state the corrected next step is
+        // dispatch_to_driver. The invariant under test is unchanged:
+        // transfer_to_partner must stay suppressed behind the earlier
+        // pending account hop (no leapfrog).
+        expect(action?.key).toBe('dispatch_to_driver');
+        expect(action?.key).not.toBe('transfer_to_partner');
     });
 
     // Cancelled account hop earlier in the chain grants no route

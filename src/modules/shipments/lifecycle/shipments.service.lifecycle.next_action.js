@@ -79,8 +79,11 @@ function withAvailabilityDefaults(descriptor) {
 //     `Report Delivered` for current-controller shapes instead of the
 //     driver-facing close vocabulary.
 //   - `transfer_to_account` ranks above `transfer_to_partner` /
-//     `transfer_to_location` / `dispatch_to_driver`: a pending
-//     downstream account hop must be honored first.
+//     `transfer_to_location` / `dispatch_to_driver` only for valid
+//     outbound handoff custody. A pending downstream account hop is
+//     honored by `transfer_to_account` after driver pickup; account-
+//     and location-held pickup-origin states intentionally fall
+//     through to `dispatch_to_driver`.
 //   - `dispatch_to_driver` is gated by `isDispatchPickupHolderState`
 //     (account or location holder only), so it never collides with
 //     the partner-handed or driver-held shapes upstream cascade steps
