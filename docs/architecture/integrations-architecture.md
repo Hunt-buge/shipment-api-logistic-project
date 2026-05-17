@@ -32,9 +32,9 @@ schema. The shared integration layer owns only what is truly universal:
 Everything provider-specific lives inside provider-specific `config`, `secrets`,
 and `rules` objects, validated by that provider's own code.
 
-The first concrete use case is Bird WhatsApp OTP delivery, with email as a
-fallback. That is a messaging use case, not the shape of the whole integration
-architecture.
+The first concrete use case is Bird WhatsApp OTP delivery. Email fallback is a
+separate future decision. Bird OTP is a messaging use case, not the shape of
+the whole integration architecture.
 
 ---
 
@@ -83,15 +83,20 @@ Examples:
 ```
 // Bird
 config: {
-  default_workspace_id,
-  auth_whatsapp_channel_id,
-  shipment_whatsapp_channel_id,
-  auth_sender_number,
-  shipment_sender_number,
+  workspace_id,
+  message_triggers: {
+    auth_otp: {
+      channel_id,
+      template: {
+        project_id,
+        locale,
+        version,
+      },
+    },
+  },
 }
 secrets: {
   access_key_ref,
-  webhook_signing_key_ref,
 }
 
 // Hawak
@@ -191,8 +196,8 @@ Resolution:
 
 The generic integration model does not define provider-specific fields such as:
 
-- Bird workspace IDs, channel IDs, sender numbers, template names, or message
-  rules.
+- Bird workspace IDs, channel IDs, template identifiers, trigger names, or
+  message rules.
 - Hawak merchant IDs, pickup rules, service areas, order payloads, or tracking
   events.
 - Email regions, sender addresses, reply-to addresses, or provider-specific
@@ -275,11 +280,58 @@ Bird Phase 1 should stay narrow:
 - Store secret references only. Do not store Bird access keys, webhook signing
   secrets, refresh tokens, or API credentials as plaintext Mongo values.
 - Wire OTP delivery through Bird.
-- Add email fallback if email provider setup is ready.
 
-Bird messaging rules, shipment-notification controls, delivery receipts,
-webhooks, retries, and outbox behavior are separate Bird/messaging work. They
-should not be forced into the generic integration schema.
+Approved Bird OTP shape:
+
+```
+config: {
+  workspace_id: '...',
+  message_triggers: {
+    auth_otp: {
+      channel_id: '...',
+      template: {
+        project_id: '...',
+        locale: '...',
+        version: '...'
+      }
+    }
+  }
+}
+
+secrets: {
+  access_key_ref: '...'
+}
+
+rules: {}
+```
+
+Bird-backed names are `workspace_id`, `channel_id`, `template.project_id`,
+`template.locale`, `template.version`, and `access_key_ref`. Shanoo-owned names
+approved for this step are `message_triggers`, `auth_otp`, and `is_active`.
+
+Account-specific config may override one approved trigger under
+`config_overrides.message_triggers.<trigger_key>`. `auth_otp` is the only
+approved trigger key right now. Future trigger keys such as shipment creation or
+out-for-delivery require explicit naming approval before implementation.
+
+`auth_otp` is a locked Shanoo system trigger. It may carry the generic
+trigger-rule shape, but it cannot be disabled per account:
+
+- `rules.message_triggers.auth_otp.is_active: true` is allowed but redundant.
+- `rules.message_triggers.auth_otp.is_active: false` is invalid and is rejected
+  by the Bird rules validator.
+- To stop auth OTP delivery, disable the whole Bird integration with
+  `integrations.is_active = false`.
+
+Future non-system trigger keys may reuse the same
+`rules.message_triggers.<trigger_key>.is_active` shape for account-level
+enable/disable, but only after explicit trigger-naming approval.
+
+Sender or phone-number config fields are forbidden unless a future Bird docs
+audit proves Bird requires them as Shanoo config. Webhook signing keys, delivery
+receipts, outbound audit state, retries, shipment notifications, and email
+fallback are separate decision gates. They should not be forced into the
+generic integration schema.
 
 ---
 
