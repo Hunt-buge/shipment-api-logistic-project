@@ -102,7 +102,7 @@ function buildShipmentInPickupState() {
     return {
         _id: SHIPMENT_ID,
         tracking_id: '123456789012',
-        current_status: 'created',
+        current_status: 'awaiting_pickup',
         fulfillment_type: 'private',
         handover_method: 'drop_off',
         origin_account_id: ACTIVE_ACCOUNT,

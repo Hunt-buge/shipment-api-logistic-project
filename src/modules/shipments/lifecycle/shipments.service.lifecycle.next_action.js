@@ -17,6 +17,7 @@ const {
 const {
     hasActiveDriverRoleInAccount,
     isDriverSelfHolder,
+    isAwaitingPickupStatus,
     resolvePickupFromSenderControllingAccount,
     isReceiveFromAccountEligible,
     isReportDeliveredEligible,
@@ -178,7 +179,7 @@ function _resolveShipmentNextAction({
 
 // 1. pickup
 function resolvePickupNextAction({ shipment, account, user, userRoles, role, shipmentId, locale }) {
-    if (shipment.current_status !== 'created') return null;
+    if (!isAwaitingPickupStatus(shipment)) return null;
 
     let controllingAccountId;
     try {

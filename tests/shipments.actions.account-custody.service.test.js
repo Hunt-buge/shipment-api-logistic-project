@@ -89,9 +89,9 @@ beforeEach(() => {
 // custody actions.
 // =====================================================================
 describe('resolveShipmentNextAction — V1 account custody cascade', () => {
-    it('keeps pickup ahead of transfer/receive for created shipments', () => {
+    it('keeps pickup ahead of transfer/receive for awaiting_pickup shipments', () => {
         const shipment = buildShipment({
-            current_status: 'created',
+            current_status: 'awaiting_pickup',
             current_holder: { holder_type: 'account', account_id: ORIGIN_CUSTOMER },
             route_chain: {
                 hops: [
@@ -603,8 +603,8 @@ describe('performTransferToAccountAction', () => {
         ).rejects.toThrow('shipment_transfer_to_account_not_eligible');
     });
 
-    it('rejects when shipment is still in created (pickup must run first)', async () => {
-        setup({ current_status: 'created' });
+    it('rejects when shipment is still in awaiting_pickup (pickup must run first)', async () => {
+        setup({ current_status: 'awaiting_pickup' });
         await expect(
             shipmentsService.performTransferToAccountAction(
                 SHIPMENT_ID,
@@ -917,29 +917,31 @@ describe('isReceiveFromAccountEligible — explicit status allow-set', () => {
         expect(action).toBeNull();
     });
 
-    it('created status → not eligible (pre-pickup phase)', () => {
+    it('awaiting_pickup status → not eligible (pre-pickup phase)', () => {
         const action = shipmentsService.resolveShipmentNextAction({
-            shipment: shipmentReadyForReceive('created'),
+            shipment: shipmentReadyForReceive('awaiting_pickup'),
             ...adminContext(HOP_A),
         });
-        // Created may surface pickup; assert receive specifically does not.
+        // awaiting_pickup may surface pickup; assert receive specifically does not.
         expect(action?.key).not.toBe('receive_from_account');
     });
 
-    // Future-status guard: returning / delivery_failed / awaiting_pickup
-    // must NOT pass receive eligibility — the V1 Path A allow-set is
-    // explicit ({ in_transit, delivered, ready_for_pickup }; the last
-    // covers the collection_location post-A-reported-handover state where
-    // B still needs Confirm Receipt). It was deliberately narrowed away
-    // from a "not created/returned/cancelled" disallow-list.
+    // Status guard: returning / delivery_failed / awaiting_pickup must
+    // NOT pass receive eligibility — the V1 Path A allow-set is explicit
+    // ({ in_transit, delivered, ready_for_pickup }; the last covers the
+    // collection_location post-A-reported-handover state where B still
+    // needs Confirm Receipt). `awaiting_pickup` is the first-mile pickup
+    // status, so it surfaces the pickup descriptor (never receive); the
+    // invariant asserted here is that receive specifically is not
+    // eligible from any of these statuses.
     it.each(['returning', 'delivery_failed', 'awaiting_pickup'])(
-        'unrelated future status %s does NOT pass receive eligibility',
+        'status %s does NOT pass receive eligibility',
         (status) => {
             const action = shipmentsService.resolveShipmentNextAction({
                 shipment: shipmentReadyForReceive(status),
                 ...adminContext(HOP_A),
             });
-            expect(action).toBeNull();
+            expect(action?.key).not.toBe('receive_from_account');
         }
     );
 

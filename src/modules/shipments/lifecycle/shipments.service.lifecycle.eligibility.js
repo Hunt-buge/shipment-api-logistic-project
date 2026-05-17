@@ -92,14 +92,24 @@ function isDriverSelfHolder(shipment, user, userRoles, accountId) {
 // Pickup / intake
 // =====================================================================
 
-// Resolves which account is authorized to pick up a `created`
+// First-mile operational status. A shipment enters the pickup queue as
+// `awaiting_pickup`; `created` is the shipment birth / timeline event,
+// never an operational pickup status. This predicate is the single
+// owner of that status policy — pickup eligibility, the detail
+// next-action resolver, the scanner, and the direct pickup submit path
+// all derive from it so those surfaces cannot diverge.
+function isAwaitingPickupStatus(shipment) {
+    return Boolean(shipment) && shipment.current_status === 'awaiting_pickup';
+}
+
+// Resolves which account is authorized to pick up an `awaiting_pickup`
 // shipment. Throws `shipment_holder_account_mismatch` when neither
 // shape below applies.
 //
 // Default rule: active account == current_holder account.
 //
-// `request_pickup` exception: a `network` shipment in `created` whose
-// current holder is the origin account may be picked up by the
+// `request_pickup` exception: a `network` shipment in `awaiting_pickup`
+// whose current holder is the origin account may be picked up by the
 // expected route receiver — the receiving account collecting from the
 // origin's premises. Standing alone never grants pickup; only the
 // expected receiver hop participates in this exception.
@@ -116,7 +126,7 @@ function resolvePickupFromSenderControllingAccount(shipment, account) {
     const isRequestPickupException =
         shipment.fulfillment_type === 'network'
         && shipment.handover_method === 'request_pickup'
-        && shipment.current_status === 'created'
+        && isAwaitingPickupStatus(shipment)
         && shipment.current_holder?.holder_type === 'account'
         && holderAccountId
         && shipment.origin_account_id
@@ -148,7 +158,7 @@ function resolvePickupFromSenderActionEligibility(shipment, context) {
         return false;
     }
 
-    if (shipment.current_status !== 'created') {
+    if (!isAwaitingPickupStatus(shipment)) {
         return false;
     }
 
@@ -771,6 +781,7 @@ module.exports = {
     isDriverSelfHolder,
 
     // Pickup / intake
+    isAwaitingPickupStatus,
     resolvePickupFromSenderControllingAccount,
     resolvePickupFromSenderActionEligibility,
     isReceiveFromAccountEligible,

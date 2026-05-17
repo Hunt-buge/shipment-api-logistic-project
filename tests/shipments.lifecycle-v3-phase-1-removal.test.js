@@ -124,7 +124,7 @@ describe('shipments — v3 Phase 1 legacy lifecycle removal', () => {
             const ineligibleShipment = {
                 shipment: {
                     _id: SHIPMENT_ID,
-                    current_status: 'created',
+                    current_status: 'awaiting_pickup',
                     handover_method: 'request_pickup',
                     current_holder: {
                         holder_type: 'account',
@@ -173,7 +173,7 @@ describe('shipments — v3 Phase 1 legacy lifecycle removal', () => {
                 {
                     shipment: {
                         _id: SHIPMENT_ID,
-                        current_status: 'created',
+                        current_status: 'awaiting_pickup',
                         origin_account_id: accountId,
                         current_account_id: accountId,
                         route_chain: { hops: [] },

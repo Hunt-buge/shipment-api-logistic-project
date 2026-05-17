@@ -19,6 +19,7 @@ const {
 const {
     hasActiveDriverRoleInAccount,
     isDriverSelfHolder,
+    isAwaitingPickupStatus,
     resolvePickupFromSenderControllingAccount,
     isConfirmDeliveryEligible,
     isTransferToLocationEligible,
@@ -70,7 +71,7 @@ function resolveScannerAction(result, context = {}) {
     if (activeMembership?.role !== 'driver') return null;
 
     const status = shipment.current_status;
-    if (status === 'created') {
+    if (isAwaitingPickupStatus(shipment)) {
         return resolveScannerPickupAction(result, context);
     }
     if (status === 'in_transit') {
@@ -100,8 +101,9 @@ function resolveScannerAction(result, context = {}) {
 // Per-action scanner resolvers (in cascade / status order)
 // =====================================================================
 
-// pickup — driver scans a `created` shipment they are authorized to
-// pick up under the default rule or the request_pickup exception.
+// pickup — driver scans an `awaiting_pickup` shipment they are
+// authorized to pick up under the default rule or the request_pickup
+// exception.
 function resolveScannerPickupAction(result, context) {
     const shipment = result.shipment;
     const account = context.account;
@@ -109,7 +111,7 @@ function resolveScannerPickupAction(result, context) {
     const userRoles = context.userRoles;
     const locale = context.locale;
 
-    if (shipment.current_status !== 'created') return null;
+    if (!isAwaitingPickupStatus(shipment)) return null;
     if (!hasAccountStanding(shipment, account._id)) return null;
 
     let controllingAccountId;

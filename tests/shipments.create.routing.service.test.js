@@ -872,3 +872,35 @@ describe('createShipment — logistics-network service-route compile', () => {
         expect(Object.prototype.hasOwnProperty.call(persisted, 'partner_id')).toBe(false);
     });
 });
+
+describe('createShipment — first-mile operational status', () => {
+    const shipmentEventsRepository = require('../src/modules/shipments/events/shipments.events.repository');
+
+    it('persists current_status: awaiting_pickup for a newly created shipment', async () => {
+        await shipmentsService.createShipment(
+            basePayload(),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics', is_active: true },
+                membership: buildLogisticsMembership(),
+            }
+        );
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.current_status).toBe('awaiting_pickup');
+    });
+
+    it('still appends the created event so the timeline keeps the birth fact', async () => {
+        await shipmentsService.createShipment(
+            basePayload(),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_LOGISTICS_ID, account_type: 'logistics', is_active: true },
+                membership: buildLogisticsMembership(),
+            }
+        );
+        const event = shipmentEventsRepository.createShipmentEvent.mock.calls[0][0];
+        expect(event.event_type).toBe('created');
+        expect(event.sequence_no).toBe(1);
+        expect(event.confirmation_state).toBe('confirmed');
+    });
+});

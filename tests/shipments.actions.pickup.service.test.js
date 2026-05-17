@@ -49,7 +49,7 @@ function buildShipment(overrides = {}) {
     return {
         _id: SHIPMENT_ID,
         tracking_id: '123456789012',
-        current_status: 'created',
+        current_status: 'awaiting_pickup',
         fulfillment_type: 'private',
         handover_method: 'drop_off',
         origin_account_id: ACTIVE_ACCOUNT,
@@ -281,13 +281,15 @@ describe('resolveShipmentNextAction — Phase 1 (pickup-only)', () => {
         expect(result).toBeNull();
     });
 
-    it('returns null for terminal / non-in-transit states (pickup is created-only; dispatch_to_driver legitimately fills the in_transit slot and is asserted in its own suite)', () => {
-        // `in_transit` is intentionally excluded — V1 dispatch_to_driver
-        // fills that slot for the current controlling admin/operations
-        // when the shipment is held by a non-partner holder. Coverage
-        // for that branch lives in
+    it('returns null for created and terminal / non-in-transit states (pickup is awaiting_pickup-only; created is the birth event, not the pickup queue status; dispatch_to_driver fills the in_transit slot and is asserted in its own suite)', () => {
+        // `created` is the shipment birth/timeline event, not an
+        // operational pickup status — pickup surfaces from
+        // `awaiting_pickup` only. `in_transit` is intentionally excluded
+        // — dispatch_to_driver fills that slot for the current
+        // controlling admin/operations when the shipment is held by a
+        // non-partner holder. Coverage for that branch lives in
         // tests/shipments.actions.dispatch-to-driver.service.test.js.
-        for (const status of ['out_for_delivery', 'delivered', 'returned', 'cancelled']) {
+        for (const status of ['created', 'out_for_delivery', 'delivered', 'returned', 'cancelled']) {
             const result = shipmentsService.resolveShipmentNextAction({
                 shipment: buildShipment({ current_status: status }),
                 account: buildAccount(),

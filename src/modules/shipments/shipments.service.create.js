@@ -1101,7 +1101,12 @@ async function createShipment(payload, { created_by, account, membership }) {
                             // partner field is written.
                             route_chain: { hops: context.route_chain_hops || [] },
                             reference_number: effectivePayload.reference_number,
-                            current_status: 'created',
+                            // First-mile operational status: the shipment
+                            // enters the pickup queue as `awaiting_pickup`.
+                            // The `created` event appended below is the
+                            // birth/timeline fact, kept distinct from the
+                            // operational status.
+                            current_status: 'awaiting_pickup',
                             current_holder: currentHolder,
                             active_assignment: null,
                             status_reason_code: null,

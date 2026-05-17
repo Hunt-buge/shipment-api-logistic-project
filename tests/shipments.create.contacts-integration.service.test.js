@@ -438,7 +438,7 @@ describe('shipments.service.createShipment contact integration', () => {
         await shipmentsService.createShipment(buildPayload(), buildContext());
 
         const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
-        expect(persisted.current_status).toBe('created');
+        expect(persisted.current_status).toBe('awaiting_pickup');
         expect(persisted.current_holder).toEqual(
             expect.objectContaining({
                 holder_type: 'account',

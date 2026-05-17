@@ -2189,7 +2189,7 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
 // claim receipt before the shipment is picked up. The canonical
 // eligibility predicate gates Path B on `in_transit`; `created` is
 // excluded across every surface that consumes the resolver.
-describe('GET /shipments/:id/view — receive_from_account Path B requires pickup (in_transit), not created', () => {
+describe('GET /shipments/:id/view — receive_from_account Path B requires pickup (in_transit), not awaiting_pickup', () => {
     const app = buildApp();
 
     function buildPendingReceiverShipment(currentStatus) {
@@ -2236,8 +2236,8 @@ describe('GET /shipments/:id/view — receive_from_account Path B requires picku
         }));
     });
 
-    it('created => next_action is NOT receive_from_account (cannot receive before pickup)', async () => {
-        shipmentsRepository.findById.mockResolvedValue(buildPendingReceiverShipment('created'));
+    it('awaiting_pickup => next_action is NOT receive_from_account (cannot receive before pickup)', async () => {
+        shipmentsRepository.findById.mockResolvedValue(buildPendingReceiverShipment('awaiting_pickup'));
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
         expect(response.status).toBe(200);
         expect(response.body.data.next_action?.key).not.toBe('receive_from_account');

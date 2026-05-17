@@ -52,7 +52,7 @@ jest.mock('../src/modules/shipments/shipments.service', () => {
 
 // Scan / Track Action Parity Slice 2 — `loadDriverConfirmDeliveryRunGate`
 // short-circuits to `null` for any request shape that cannot produce
-// driver `confirm_delivery` (here: status === 'created' and the
+// driver `confirm_delivery` (here: status === 'awaiting_pickup' and the
 // scanner emits a pickup descriptor). Pickup must therefore not depend
 // on `deliveryRunsRepository.findCurrentRunByDriverAccount`.
 //
@@ -125,7 +125,7 @@ function buildShipment(overrides = {}) {
         _id: SHIPMENT_ID,
         tracking_id: TRACKING_ID,
         package_count: 1,
-        current_status: 'created',
+        current_status: 'awaiting_pickup',
         sender: { name: 'Sender', phone: '+963900111222' },
         recipient: { name: 'Recipient', phone: '+963900333444' },
         from_city_id: '507f1f77bcf86cd799439020',
@@ -189,6 +189,17 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — pickup acti
             id: SHIPMENT_ID,
             tracking_id: TRACKING_ID,
         }));
+    });
+
+    it('does NOT surface pickup for a created shipment (created is the birth event, not the pickup queue status)', async () => {
+        setActiveDriverContext();
+        setupTrackingFetch({ current_status: 'created' });
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('shipment_view');
+        expect(response.body.data.action).toBeUndefined();
     });
 
     it('falls back to result_type=shipment_view for a driver of a different account', async () => {

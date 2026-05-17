@@ -23,7 +23,7 @@ function buildRequestPickupShipment(overrides = {}) {
     return {
         fulfillment_type: 'network',
         handover_method: 'request_pickup',
-        current_status: 'created',
+        current_status: 'awaiting_pickup',
         origin_account_id: ORIGIN_ID,
         current_holder: {
             holder_type: 'account',

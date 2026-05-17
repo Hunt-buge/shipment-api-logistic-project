@@ -40,6 +40,7 @@ const {
 } = require('../route_plan/shipments.route_plan.rules');
 const {
     hasActiveDriverRoleInAccount,
+    isAwaitingPickupStatus,
     resolvePickupFromSenderControllingAccount,
     isReceiveFromAccountEligible,
     isTransferToAccountEligible,
@@ -164,7 +165,7 @@ async function performPickupAction(shipmentId, payload, context = {}) {
     if (!hasAccountStanding(shipment, account._id)) {
         throw new Error('shipment_event_no_standing');
     }
-    if (shipment.current_status !== 'created') {
+    if (!isAwaitingPickupStatus(shipment)) {
         throw new Error('shipment_pickup_action_not_eligible');
     }
 
