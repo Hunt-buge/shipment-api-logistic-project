@@ -5,7 +5,7 @@
 // Slice 2 prompt at docs/architecture/slice-2-own-network-collection-prompt.md.
 // This action is the normal in-network terminal step for a logistics
 // account closing its own collection_location shipment after the parcel
-// reaches `ready_for_pickup` — it is NOT an alias / wrapper / reuse of
+// reaches `ready_for_collection` — it is NOT an alias / wrapper / reuse of
 // confirm_delivery / report_delivered / report_handover, and the
 // operator-only POST /shipments/:id/events surface is not widened.
 
@@ -79,7 +79,7 @@ function driverContext(accountId, userId = DRIVER_USER_ID) {
     };
 }
 
-// Collection_location own-network shipment in ready_for_pickup. By the time
+// Collection_location own-network shipment in ready_for_collection. By the time
 // projection reaches this state, A is the controller and the (only) hop
 // has already been activated — see the projection's collection_location
 // auto-transition rule. The current_holder for the V1 happy path is
@@ -87,7 +87,7 @@ function driverContext(accountId, userId = DRIVER_USER_ID) {
 function buildOwnNetworkReadyForPickupShipment(overrides = {}) {
     return {
         _id: SHIPMENT_ID,
-        current_status: 'ready_for_pickup',
+        current_status: 'ready_for_collection',
         delivery_type: 'collection_location',
         origin_account_id: ORIGIN_ACCOUNT,
         current_account_id: ACCOUNT_A,
@@ -115,7 +115,7 @@ beforeEach(() => {
 // Resolver — labels and eligibility shapes
 // =====================================================================
 describe('resolveShipmentNextAction — confirm_collection cascade', () => {
-    it('A admin sees Confirm Collection for own-network collection_location ready_for_pickup', () => {
+    it('A admin sees Confirm Collection for own-network collection_location ready_for_collection', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkReadyForPickupShipment(),
             ...adminContext(ACCOUNT_A),
@@ -141,7 +141,7 @@ describe('resolveShipmentNextAction — confirm_collection cascade', () => {
 
     it('driver receives null for confirm_collection in Slice 2 (driver collection confirmation deferred)', () => {
         // Slice 2 has no Path A / Path B receive eligibility for the
-        // ready_for_pickup state on this shape, so the cascade falls
+        // ready_for_collection state on this shape, so the cascade falls
         // through to confirm_collection — but the driver branch returns
         // null. End-state: null next_action.
         const action = shipmentsService.resolveShipmentNextAction({
@@ -151,7 +151,7 @@ describe('resolveShipmentNextAction — confirm_collection cascade', () => {
         expect(action).toBeNull();
     });
 
-    it('does not surface confirm_collection before ready_for_pickup — created status', () => {
+    it('does not surface confirm_collection before ready_for_collection — created status', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkReadyForPickupShipment({
                 current_status: 'created',
@@ -210,7 +210,7 @@ describe('resolveShipmentNextAction — confirm_collection cascade', () => {
         expect(action?.key).toBe('report_delivered');
     });
 
-    it('does not surface confirm_delivery for collection_location ready_for_pickup (branch-separation regression)', () => {
+    it('does not surface confirm_delivery for collection_location ready_for_collection (branch-separation regression)', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkReadyForPickupShipment(),
             ...adminContext(ACCOUNT_A),
@@ -240,7 +240,7 @@ describe('resolveShipmentNextAction — confirm_collection cascade', () => {
     // Defense-in-depth: even when status / delivery_type / current-control
     // all line up, a pending downstream route_chain hop must block
     // confirm_collection. This shape is structurally not expected once
-    // projection has advanced status to ready_for_pickup, but the
+    // projection has advanced status to ready_for_collection, but the
     // explicit predicate clause is the structural guard.
     it('does not surface confirm_collection when a pending downstream route_chain hop still exists (defense-in-depth)', () => {
         const action = shipmentsService.resolveShipmentNextAction({
@@ -468,7 +468,7 @@ describe('performConfirmCollectionAction', () => {
         ).rejects.toThrow('shipment_confirm_collection_not_eligible');
     });
 
-    it('rejects when status is not ready_for_pickup', async () => {
+    it('rejects when status is not ready_for_collection', async () => {
         setup({
             current_status: 'in_transit',
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID },

@@ -159,7 +159,7 @@ function classifyBucket(shipment, accountIdStr) {
     const status = shipment && shipment.current_status;
 
     if (status === 'delivered') return BUCKET.COMPLETED;
-    if (status === 'out_for_delivery' || status === 'ready_for_pickup') return BUCKET.LAST_MILE;
+    if (status === 'out_for_delivery' || status === 'ready_for_collection') return BUCKET.LAST_MILE;
 
     const isController = hasShipmentCurrentControl(shipment, accountIdStr);
 

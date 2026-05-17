@@ -611,7 +611,7 @@ router.post(
  *       - For `delivery_type === 'collection_location'` shipments where
  *         the to_holder location matches the predetermined
  *         `collection_location_id`, projection moves `current_status` to
- *         `'ready_for_pickup'` so admin/ops surface
+ *         `'ready_for_collection'` so admin/ops surface
  *         `confirm_collection` next.
  *       - `current_holder` is set to
  *         `{ holder_type: 'location', location_id: <derived> }`.
@@ -698,7 +698,7 @@ router.post(
  * @swagger
  * /shipments/{id}/actions/confirm-collection:
  *   post:
- *     summary: Own-network terminal action — current controller closes its own collection-location shipment from ready_for_pickup → delivered
+ *     summary: Own-network terminal action — current controller closes its own collection-location shipment from ready_for_collection → delivered
  *     description: |
  *       Records a `delivered` event whose `to_holder` is `{ holder_type:
  *       'recipient' }`. Confirmation derivation produces `'reported'`
@@ -709,7 +709,7 @@ router.post(
  *       Eligibility:
  *       - Shipment exists and active account has standing.
  *       - Active account === current_account_id.
- *       - `current_status === 'ready_for_pickup'`.
+ *       - `current_status === 'ready_for_collection'`.
  *       - `delivery_type === 'collection_location'`.
  *       - No pending downstream account hop.
  *

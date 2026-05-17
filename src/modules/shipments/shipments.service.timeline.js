@@ -13,7 +13,7 @@ const ADVANCING_CONFIRMATION_STATES = new Set(['reported', 'confirmed']);
 // projection is current-state truth.
 const PROJECTION_PICKED_UP_REACHED = new Set([
     'in_transit',
-    'ready_for_pickup',
+    'ready_for_collection',
     'out_for_delivery',
     'delivery_failed',
     'returning',
@@ -29,7 +29,7 @@ const PROJECTION_OUT_FOR_DELIVERY_REACHED = new Set([
 ]);
 
 const PROJECTION_READY_FOR_COLLECTION_REACHED = new Set([
-    'ready_for_pickup',
+    'ready_for_collection',
 ]);
 
 function isNonCancelledAccountHop(hop) {

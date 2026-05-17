@@ -315,7 +315,7 @@ describe('performTransferToLocationAction', () => {
                 // Mirror the projection rule for collection-location
                 // transfer-to-location: when the to_holder is the
                 // shipment's predetermined collection_location, status moves
-                // to ready_for_pickup. Otherwise keep in_transit.
+                // to ready_for_collection. Otherwise keep in_transit.
                 const isPickupLocationCloseOut =
                     shipment.delivery_type === 'collection_location'
                     && payload?.to_holder?.holder_type === 'location'
@@ -325,7 +325,7 @@ describe('performTransferToLocationAction', () => {
                 return {
                     event: { _id: 'evt_tl', event_type: 'transferred', confirmation_state: recordedConfirmation },
                     projection: {
-                        current_status: isPickupLocationCloseOut ? 'ready_for_pickup' : 'in_transit',
+                        current_status: isPickupLocationCloseOut ? 'ready_for_collection' : 'in_transit',
                         current_holder: payload.to_holder,
                         current_account_id: shipment.current_account_id,
                         last_event_at: new Date(),
@@ -512,7 +512,7 @@ describe('performTransferToLocationAction', () => {
         });
     });
 
-    it('projection moves to ready_for_pickup for a collection_location shipment transferred to its predetermined collection_location_id', async () => {
+    it('projection moves to ready_for_collection for a collection_location shipment transferred to its predetermined collection_location_id', async () => {
         // Default fixture is delivery_type='collection_location' with
         // collection_location_id === LOCATION_ID. transfer_to_location
         // executes that plan, so the projection close-out fires.
@@ -522,7 +522,7 @@ describe('performTransferToLocationAction', () => {
             {},
             adminContext(ACCOUNT_A)
         );
-        expect(result.projection.current_status).toBe('ready_for_pickup');
+        expect(result.projection.current_status).toBe('ready_for_collection');
     });
 
     it('projection sets current_holder to the location holder', async () => {
@@ -968,7 +968,7 @@ describe('exclusion guards', () => {
         // Final-hop active received_at set on a collection_location shipment
         // — the canonical collection shape from the route-chain helper.
         // Status may still read in_transit (stale pre-projection) or
-        // ready_for_pickup (post-projection); the predicate guards
+        // ready_for_collection (post-projection); the predicate guards
         // against both.
         function buildPickupLocationCollectionShipment(overrides = {}) {
             return buildOwnNetworkInTransitShipment({

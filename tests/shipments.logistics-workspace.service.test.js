@@ -129,7 +129,7 @@ function allRows(result) {
 function receiptPendingLastMileShipment(id) {
     return makeShipment({
         _id: id,
-        current_status: 'ready_for_pickup',
+        current_status: 'ready_for_collection',
         delivery_type: 'collection_location',
         origin_account_id: OTHER,
         current_account_id: ACTIVE,
@@ -143,7 +143,7 @@ function receiptPendingLastMileShipment(id) {
 function confirmedReadyForCollectionShipment(id) {
     return makeShipment({
         _id: id,
-        current_status: 'ready_for_pickup',
+        current_status: 'ready_for_collection',
         delivery_type: 'collection_location',
         origin_account_id: ACTIVE,
         current_account_id: ACTIVE,
@@ -285,7 +285,7 @@ describe('getLogisticsWorkspace — bucket classification (mutually exclusive)',
         expect(result.buckets.last_mile[0].display.driver).toEqual({ label: 'Sam Khan' });
     });
 
-    it('ready_for_pickup collection-location -> last_mile (state ready_for_collection)', async () => {
+    it('ready_for_collection collection-location -> last_mile (state ready_for_collection)', async () => {
         installFixtures([confirmedReadyForCollectionShipment('RFP')]);
         const result = await getLogisticsWorkspace(buildContext());
         expect(result.buckets.last_mile.map((r) => r.id)).toEqual(['RFP']);

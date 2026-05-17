@@ -315,7 +315,7 @@ describe('shipments practical flows - logistics to logistics', () => {
 
         await carrierATransfersToCarrierB({ shipmentId, carrierA });
         expect(latestShipment(harness.db, shipmentId)).toEqual(expect.objectContaining({
-            current_status: 'ready_for_pickup',
+            current_status: 'ready_for_collection',
             current_account_id: IDS.carrierB,
         }));
 
@@ -403,7 +403,7 @@ describe('shipments practical flows - logistics to logistics', () => {
 
         const readyForCollection = latestShipment(harness.db, shipmentId);
         expect(readyForCollection).toEqual(expect.objectContaining({
-            current_status: 'ready_for_pickup',
+            current_status: 'ready_for_collection',
             current_account_id: IDS.carrierB,
             current_holder: expect.objectContaining({
                 holder_type: 'account',

@@ -1673,7 +1673,7 @@ describe('performDispatchToDriverAction — active-run dispatch fanout', () => {
 
 // V1 collection_location auto-collection — dispatch_to_driver is for last-
 // mile delivery to an address, NOT for recipient pickup collection. The
-// shipment auto-transitions to ready_for_pickup on final-hop receipt
+// shipment auto-transitions to ready_for_collection on final-hop receipt
 // (see projection rule). The dispatch resolver/orchestrator must
 // therefore NOT surface for the collection shape, and must block
 // defensively even if a stale current_status still reads in_transit.
@@ -1762,7 +1762,7 @@ describe('dispatch_to_driver — collection_location collection state', () => {
         expect(action?.key).not.toBe('transfer_to_location');
     });
 
-    it('collection_location with status already projected as ready_for_pickup never surfaces dispatch_to_driver', () => {
+    it('collection_location with status already projected as ready_for_collection never surfaces dispatch_to_driver', () => {
         // Pre-Slice-2 this returned null; Slice 2 now correctly surfaces
         // confirm_collection for own-network admin/ops on this exact
         // shape. Dispatch_to_driver remains correctly excluded — the
@@ -1770,7 +1770,7 @@ describe('dispatch_to_driver — collection_location collection state', () => {
         // suite is asserting; the cascade can return the right
         // collection action instead.
         const action = shipmentsService.resolveShipmentNextAction({
-            shipment: buildBFinalReceivedShipment({ current_status: 'ready_for_pickup' }),
+            shipment: buildBFinalReceivedShipment({ current_status: 'ready_for_collection' }),
             ...adminContext(ACCOUNT_B),
         });
         expect(action?.key).not.toBe('dispatch_to_driver');

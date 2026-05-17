@@ -13,7 +13,7 @@ describe('shipments.lifecycle.constants — v3 vocabulary', () => {
             'created',
             'awaiting_pickup',
             'in_transit',
-            'ready_for_pickup',
+            'ready_for_collection',
             'out_for_delivery',
             'delivery_failed',
             'delivered',

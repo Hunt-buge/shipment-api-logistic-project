@@ -1098,9 +1098,9 @@ describe('GET /shipments/:id/view — dispatch_to_driver', () => {
 });
 
 // V1 collection_location auto-collection — final-hop received state surfaces
-// status `ready_for_pickup` with the user-facing label "Ready for
+// status `ready_for_collection` with the user-facing label "Ready for
 // Collection" and no next_action (recipient collection is deferred).
-describe('GET /shipments/:id/view — collection_location ready_for_pickup (Ready for Collection)', () => {
+describe('GET /shipments/:id/view — collection_location ready_for_collection (Ready for Collection)', () => {
     const app = buildApp();
 
     function setBAdminContext() {
@@ -1125,7 +1125,7 @@ describe('GET /shipments/:id/view — collection_location ready_for_pickup (Read
             is_cod: false,
             cod_amount: 0,
             fulfillment_type: 'network',
-            current_status: 'ready_for_pickup',
+            current_status: 'ready_for_collection',
             origin_account_id: ACCOUNT_A,
             current_account_id: ACCOUNT_B,
             current_holder: { holder_type: 'account', account_id: ACCOUNT_B, acquired_at: new Date('2026-05-04T01:00:00Z') },
@@ -1154,12 +1154,12 @@ describe('GET /shipments/:id/view — collection_location ready_for_pickup (Read
         }));
     });
 
-    it('returns current_status with key shipment.status.ready_for_pickup and label "Ready for Collection"', async () => {
+    it('returns current_status with key shipment.status.ready_for_collection and label "Ready for Collection"', async () => {
         const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
 
         expect(response.status).toBe(200);
         expect(response.body.data.current_status).toEqual({
-            key: 'shipment.status.ready_for_pickup',
+            key: 'shipment.status.ready_for_collection',
             label: 'Ready for Collection',
         });
     });
@@ -1182,10 +1182,10 @@ describe('GET /shipments/:id/view — collection_location ready_for_pickup (Read
 
 // V1 corrected collection_location final-handover cascade. After A reports a
 // transfer to the final collection-location account, projection moves status
-// to ready_for_pickup and B (the final account) still sees Confirm
+// to ready_for_collection and B (the final account) still sees Confirm
 // Receipt. Pins the end-to-end shape that the original review-correction
 // flagged: status MUST NOT remain in_transit after A's reported handover.
-describe('GET /shipments/:id/view — collection_location B sees Confirm Receipt while status = ready_for_pickup', () => {
+describe('GET /shipments/:id/view — collection_location B sees Confirm Receipt while status = ready_for_collection', () => {
     const app = buildApp();
 
     function setBAdminContext() {
@@ -1199,7 +1199,7 @@ describe('GET /shipments/:id/view — collection_location B sees Confirm Receipt
     function buildPickupLocationPostReportedHandoverShipment() {
         // Post-A-reported-handover state for a collection_location shipment:
         //   - delivery_type: collection_location
-        //   - current_status: ready_for_pickup (set by projection on A's
+        //   - current_status: ready_for_collection (set by projection on A's
         //     reported transfer to final B)
         //   - current_account_id: B (projection moved it)
         //   - route_chain has B active+null (B has not yet confirmed
@@ -1217,7 +1217,7 @@ describe('GET /shipments/:id/view — collection_location B sees Confirm Receipt
             is_cod: false,
             cod_amount: 0,
             fulfillment_type: 'network',
-            current_status: 'ready_for_pickup',
+            current_status: 'ready_for_collection',
             origin_account_id: ACCOUNT_A,
             current_account_id: ACCOUNT_B,
             current_holder: { holder_type: 'account', account_id: ACCOUNT_B, acquired_at: new Date('2026-05-04T01:00:00Z') },
@@ -1251,7 +1251,7 @@ describe('GET /shipments/:id/view — collection_location B sees Confirm Receipt
 
         expect(response.status).toBe(200);
         expect(response.body.data.current_status).toEqual({
-            key: 'shipment.status.ready_for_pickup',
+            key: 'shipment.status.ready_for_collection',
             label: 'Ready for Collection',
         });
     });
@@ -1696,7 +1696,7 @@ describe('GET /shipments/:id/view — confirm_delivery (own-network to_address)'
 });
 
 // Slice 2 own-network terminal action — confirm_collection surfaces in
-// the detail view for the collection_location own-network ready_for_pickup
+// the detail view for the collection_location own-network ready_for_collection
 // shape. Admin/ops only; drivers receive null in this slice.
 // Confirm_delivery never surfaces for this branch.
 describe('GET /shipments/:id/view — confirm_collection (own-network collection_location)', () => {
@@ -1749,7 +1749,7 @@ describe('GET /shipments/:id/view — confirm_collection (own-network collection
             is_cod: false,
             cod_amount: 0,
             fulfillment_type: 'network',
-            current_status: 'ready_for_pickup',
+            current_status: 'ready_for_collection',
             origin_account_id: ACCOUNT_A,
             current_account_id: ACCOUNT_A,
             current_holder: { holder_type: 'account', account_id: ACCOUNT_A, acquired_at: new Date('2026-05-05T01:00:00Z') },
@@ -1871,7 +1871,7 @@ describe('GET /shipments/:id/view — confirm_collection (own-network collection
         expect(response.body.data.next_action?.key).not.toBe('confirm_collection');
     });
 
-    it('collection_location ready_for_pickup never surfaces confirm_delivery (branch separation)', async () => {
+    it('collection_location ready_for_collection never surfaces confirm_delivery (branch separation)', async () => {
         setAccountAAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkReadyForPickupShipment());
 
@@ -1883,10 +1883,10 @@ describe('GET /shipments/:id/view — confirm_collection (own-network collection
 
     // Post-transfer_to_location end state: parcel sits at the
     // shipment's collection_location, current_holder is the location, and
-    // the projection has moved to ready_for_pickup. Admin/ops should
+    // the projection has moved to ready_for_collection. Admin/ops should
     // see confirm_collection; the action must NOT loop back to
     // transfer_to_location, and must NOT degrade to dispatch_to_driver.
-    describe('post transfer_to_location: location-holder + ready_for_pickup', () => {
+    describe('post transfer_to_location: location-holder + ready_for_collection', () => {
         function buildLocationHeldReadyForPickupShipment(overrides = {}) {
             return buildOwnNetworkReadyForPickupShipment({
                 current_holder: {

@@ -369,7 +369,7 @@
         "destinationUnavailable": "shipment.city.destination_unavailable",
         "statusCreated": "shipment.status.created",
         "statusAwaitingPickup": "shipment.status.awaiting_pickup",
-        "statusReadyForPickup": "shipment.status.ready_for_pickup",
+        "statusReadyForCollection": "shipment.status.ready_for_collection",
         "statusInTransit": "shipment.status.in_transit",
         "statusOutForDelivery": "shipment.status.out_for_delivery",
         "statusDeliveryFailed": "shipment.status.delivery_failed",

@@ -227,7 +227,7 @@ describe('resolveShipmentNextAction — confirm_delivery cascade', () => {
         expect(action?.key).not.toBe('confirm_delivery');
     });
 
-    it('does not surface confirm_delivery for delivery_type=collection_location (collection lifecycle uses ready_for_pickup + confirm_collection)', () => {
+    it('does not surface confirm_delivery for delivery_type=collection_location (collection lifecycle uses ready_for_collection + confirm_collection)', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkOutForDeliveryShipment({
                 delivery_type: 'collection_location',
@@ -237,11 +237,11 @@ describe('resolveShipmentNextAction — confirm_delivery cascade', () => {
         expect(action?.key).not.toBe('confirm_delivery');
     });
 
-    it('does not surface confirm_delivery for ready_for_pickup status (collection path is separate)', () => {
+    it('does not surface confirm_delivery for ready_for_collection status (collection path is separate)', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildOwnNetworkOutForDeliveryShipment({
                 delivery_type: 'collection_location',
-                current_status: 'ready_for_pickup',
+                current_status: 'ready_for_collection',
                 current_holder: { holder_type: 'account', account_id: ACCOUNT_A },
             }),
             ...adminContext(ACCOUNT_A),

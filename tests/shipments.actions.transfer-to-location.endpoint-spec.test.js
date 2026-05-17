@@ -102,12 +102,12 @@ describe('POST /shipments/:id/actions/transfer-to-location', () => {
     function mockSuccess(confirmation = 'reported') {
         // transfer_to_location closes out a collection_location shipment to
         // its predetermined collection point — projection moves to
-        // `ready_for_pickup` so admin/ops surface confirm_collection
+        // `ready_for_collection` so admin/ops surface confirm_collection
         // next.
         shipmentsService.performTransferToLocationAction.mockResolvedValue({
             event: { _id: 'evt_tl', event_type: 'transferred', confirmation_state: confirmation },
             projection: {
-                current_status: 'ready_for_pickup',
+                current_status: 'ready_for_collection',
                 current_account_id: ACTIVE_ACCOUNT,
                 current_holder: { holder_type: 'location', location_id: LOCATION_ID, acquired_at: new Date('2026-05-06T02:00:00Z') },
                 last_event_at: new Date('2026-05-06T02:00:00Z'),
@@ -126,7 +126,7 @@ describe('POST /shipments/:id/actions/transfer-to-location', () => {
         expect(response.status).toBe(201);
         expect(response.body.data.event.event_type).toBe('transferred');
         expect(response.body.data.event.confirmation_state).toBe('reported');
-        expect(response.body.data.shipment_projection.current_status).toBe('ready_for_pickup');
+        expect(response.body.data.shipment_projection.current_status).toBe('ready_for_collection');
         expect(response.body.data.shipment_projection.current_holder).toEqual(expect.objectContaining({
             holder_type: 'location',
             location_id: LOCATION_ID,

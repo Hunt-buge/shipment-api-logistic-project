@@ -177,16 +177,16 @@ function resolvePickupFromSenderActionEligibility(shipment, context) {
 // Path A — accepted-custody confirmation: the active account is the
 // current controller and an active hop carries `received_at: null`
 // (post-reported-handover state). Allowed statuses: `in_transit`,
-// `delivered`, `ready_for_pickup` (the last two cover prior-custodian
+// `delivered`, `ready_for_collection` (the last two cover prior-custodian
 // closure shapes that still need the receiver's audit stamp).
 //
 // Path B — pending-receiver no-reliance: the active account is the
 // first non-cancelled pending hop AND no other hop is active. Allowed
 // status: `in_transit` only. A downstream account cannot receive a
 // shipment that has not been picked up yet, so `created` is excluded;
-// `delivered` and `ready_for_pickup` imply a prior reported handover
+// `delivered` and `ready_for_collection` imply a prior reported handover
 // already landed, so only Path A can fire for those.
-const RECEIVE_PATH_A_STATUSES = new Set(['in_transit', 'delivered', 'ready_for_pickup']);
+const RECEIVE_PATH_A_STATUSES = new Set(['in_transit', 'delivered', 'ready_for_collection']);
 const RECEIVE_PATH_B_STATUSES = new Set(['in_transit']);
 
 function isReceiveFromAccountEligible(shipment, accountId) {
@@ -227,14 +227,15 @@ function isFirstPendingRouteHop(shipment, accountId) {
 // Outcome reporting (admin/operations only)
 // =====================================================================
 
-// Status allow-set for report_delivered. `ready_for_pickup` is included
-// so that the prior accepted custodian on a collection_location route
-// can still close after the final-hop auto-transition advances status.
-const REPORT_DELIVERED_ELIGIBLE_STATUSES = new Set(['in_transit', 'ready_for_pickup']);
+// Status allow-set for report_delivered. `ready_for_collection` is
+// included so that the prior accepted custodian on a collection_location
+// route can still close after the final-hop auto-transition advances
+// status.
+const REPORT_DELIVERED_ELIGIBLE_STATUSES = new Set(['in_transit', 'ready_for_collection']);
 
 // Path A — prior accepted custodian closes after a stuck receiver.
 // Final-only: a pending downstream hop forces `report_handover`
-// instead. Status must already be `in_transit` or `ready_for_pickup`;
+// instead. Status must already be `in_transit` or `ready_for_collection`;
 // after a successful submit, status flips to `delivered` and a second
 // call is naturally ineligible.
 function isReportDeliveredEligible(shipment, accountId) {
@@ -538,7 +539,7 @@ function resolveDriverPickupLabelKey(shipment) {
 // =====================================================================
 
 // `confirm_delivery` — own-network to-address terminal step. Status-
-// disjoint with `confirm_collection` (OFD vs ready_for_pickup) and
+// disjoint with `confirm_collection` (OFD vs ready_for_collection) and
 // delivery_type-disjoint, so the cascade never has to choose between
 // them. Pending downstream account hops are explicitly excluded so a
 // misaligned route_chain never surfaces the terminal action
@@ -559,7 +560,7 @@ function isConfirmDeliveryEligible(shipment, accountId) {
 // server-side lookup against the locations repository.
 function isConfirmCollectionEligible(shipment, accountId) {
     if (!shipment || !accountId) return false;
-    if (shipment.current_status !== 'ready_for_pickup') return false;
+    if (shipment.current_status !== 'ready_for_collection') return false;
     if (shipment.delivery_type !== 'collection_location') return false;
     if (!isCurrentControllingAccount(shipment, accountId)) return false;
     if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
