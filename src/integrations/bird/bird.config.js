@@ -1,6 +1,7 @@
 const { isSecretRef } = require('../secrets/secretRefs');
 const {
     BIRD_CONFIG_ROOT_FIELDS,
+    BIRD_AUTH_OTP_TRIGGER,
     BIRD_MESSAGE_TRIGGER_KEYS,
     BIRD_AUTH_OTP_CONFIG_FIELDS,
     BIRD_TEMPLATE_REQUIRED_FIELDS,
@@ -105,14 +106,16 @@ function validateBirdConfig(config) {
 
     rejectUnknownKeys(config.message_triggers, BIRD_MESSAGE_TRIGGER_KEYS, BIRD_CONFIG_INVALID);
 
-    if (config.message_triggers.auth_otp === undefined) {
+    if (config.message_triggers[BIRD_AUTH_OTP_TRIGGER] === undefined) {
         throw new Error(BIRD_CONFIG_INVALID);
     }
 
     return {
         workspace_id: config.workspace_id,
         message_triggers: {
-            auth_otp: validateBirdAuthOtpConfig(config.message_triggers.auth_otp),
+            [BIRD_AUTH_OTP_TRIGGER]: validateBirdAuthOtpConfig(
+                config.message_triggers[BIRD_AUTH_OTP_TRIGGER],
+            ),
         },
     };
 }
@@ -177,13 +180,15 @@ function validateBirdRules(rules) {
 
     rejectUnknownKeys(rules.message_triggers, BIRD_RULES_TRIGGER_KEYS, BIRD_RULES_INVALID);
 
-    if (rules.message_triggers.auth_otp === undefined) {
+    if (rules.message_triggers[BIRD_AUTH_OTP_TRIGGER] === undefined) {
         throw new Error(BIRD_RULES_INVALID);
     }
 
     return {
         message_triggers: {
-            auth_otp: validateBirdAuthOtpRules(rules.message_triggers.auth_otp),
+            [BIRD_AUTH_OTP_TRIGGER]: validateBirdAuthOtpRules(
+                rules.message_triggers[BIRD_AUTH_OTP_TRIGGER],
+            ),
         },
     };
 }
