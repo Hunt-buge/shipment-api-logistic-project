@@ -25,6 +25,7 @@ Default strategy is cutover and cleanup, not long-running compatibility.
 - Migrate persisted data when needed.
 - Update API, portal, mobile, and tests in lockstep where contracts change.
 - Delete old vocabulary and old client-owned lifecycle labels after cutover.
+- Fold the accepted status model back into `shipment-lifecycle-architecture.md` once runtime and tests establish it as current truth.
 - Do not keep normal runtime code that accepts both old and new status names.
 - Do not add frontend translation or prettifying as a substitute for backend-owned lifecycle labels.
 - A one-time migration or recompute path may read old persisted values only to convert them to the canonical model.
@@ -119,6 +120,21 @@ Audit need:
 
 - No separate audit if Stage C defines the API shape. A code-backed builder prompt is enough.
 
+### Stage E: Canonical Architecture Fold-In
+
+Goal: update the canonical shipment lifecycle architecture doc after the runtime cutover is real.
+
+Expected doc changes:
+
+- Update `shipment-lifecycle-architecture.md` so it describes the final status model as current truth.
+- Ensure the doc says `created` is a birth/timeline event, `awaiting_pickup` is first-mile operational status, and `ready_for_collection` is last-mile collection status.
+- Remove or rewrite any architectural wording that still treats `ready_for_pickup` as a live persisted status.
+- Keep the audit and plan docs as historical scaffolding; do not make them the canonical source after the lifecycle doc is updated.
+
+Audit need:
+
+- No separate audit required if Stage A, Stage B, and Stage C reviews already verified the runtime truth. A docs-focused prompt is enough, but it must read current code/tests first and update the architecture doc from the implemented state.
+
 ## 4. Recommended Order
 
 1. Commit the two audit docs and this plan.
@@ -130,6 +146,7 @@ Audit need:
 7. Refresh F2 DisplayValue audit against the new status truth.
 8. Stage C API/client response-contract prompt.
 9. Stage D portal cleanup prompt if not included in Stage C.
+10. Stage E fold-in to `shipment-lifecycle-architecture.md` after runtime/tests are final.
 
 ## 5. Non-Goals
 
@@ -148,3 +165,5 @@ Stage A is ready for a surgical builder prompt once Stage 0 decision 1 is approv
 Stage B is not builder-ready until its focused implementation audit answers migration mechanism and complete cutover scope.
 
 Stage C is not builder-ready until Stage A and Stage B establish the final status vocabulary.
+
+Stage E is not ready until the runtime implementation and client cleanup are complete and reviewed.
