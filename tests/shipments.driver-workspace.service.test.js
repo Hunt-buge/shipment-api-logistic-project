@@ -295,192 +295,104 @@ describe('getDriverWorkspace — bucket assignment', () => {
 });
 
 // =====================================================================
-// Per-shipment task descriptor
+// Per active row `task` — canonical backend action descriptor
 // =====================================================================
-describe('getDriverWorkspace — task descriptors', () => {
-    it('deliver task is enabled only when active run AND status=out_for_delivery', async () => {
-        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
+describe('getDriverWorkspace — canonical action task', () => {
+    const CANONICAL_KEYS = [
+        'key',
+        'label',
+        'endpoint',
+        'method',
+        'requires',
+        'enabled',
+        'disabled_reason',
+    ].sort();
+
+    function singleRow(result) {
+        const rows = [...result.buckets.on_route, ...result.buckets.in_custody];
+        return rows[0];
+    }
+
+    it('final-mile delivery with a live run emits enabled canonical confirm_delivery', async () => {
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveRun());
         shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
             buildHeldShipment({ _id: '507f1f77bcf86cd799439111', current_status: 'out_for_delivery' }),
         ]);
 
         const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
-        const [shipment] = result.buckets.on_route;
-        expect(shipment.task).toEqual({
-            type: 'deliver',
-            label: mapReadableMessage(messageKeys.shipmentWorkspace.taskDeliver),
-            enabled: true,
-            disabled_reason: null,
-        });
+        const { task } = singleRow(result);
+
+        expect(task.key).toBe('confirm_delivery');
+        expect(task.method).toBe('POST');
+        expect(task.endpoint).toBe('/shipments/507f1f77bcf86cd799439111/actions/confirm-delivery');
+        expect(task.requires).toEqual([]);
+        expect(task.enabled).toBe(true);
+        expect(task.disabled_reason).toBeNull();
+        expect(Object.keys(task).sort()).toEqual(CANONICAL_KEYS);
+        expect(task.type).toBeUndefined();
+        expect('screen' in task).toBe(false);
     });
 
-    it('deliver task is disabled (with active run, in_transit) — copy must NOT imply no run exists', async () => {
-        // Regression: when a live run exists and the shipment is sitting
-        // in `on_route`, the disabled-reason previously read "Start
-        // delivery run to begin delivery", which contradicted the bucket
-        // the shipment was rendered in. The gate here is per-shipment
-        // (not yet `out_for_delivery`), so the copy must be
-        // shipment-specific.
-        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
-        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
-            buildHeldShipment({ _id: '507f1f77bcf86cd799439111', current_status: 'in_transit' }),
-        ]);
-
-        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
-        const [shipment] = result.buckets.on_route;
-        expect(shipment.task).toEqual({
-            type: 'deliver',
-            label: mapReadableMessage(messageKeys.shipmentWorkspace.taskDeliver),
-            enabled: false,
-            disabled_reason: mapReadableMessage(messageKeys.shipmentWorkspace.disabledDeliveryNotStarted),
-        });
-        // Must not reuse the "start delivery run" wording reserved for
-        // the no-run state below.
-        expect(shipment.task.disabled_reason).not.toMatch(/start delivery run/i);
-    });
-
-    it('deliver task is disabled (no active run) — start-run copy is the acceptable wording', async () => {
-        // Sibling assertion to the regression above: the no-run case
-        // legitimately points the driver at Start Delivery Run, so
-        // wording that mentions starting a run is correct here.
+    it('driver-held pre-run delivery with no active run emits disabled canonical confirm_delivery with the backend disabled reason', async () => {
         deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(null);
         shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
             buildHeldShipment({ _id: '507f1f77bcf86cd799439111', current_status: 'in_transit' }),
         ]);
 
         const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
-        const [shipment] = result.buckets.in_custody;
-        expect(shipment.task.type).toBe('deliver');
-        expect(shipment.task.enabled).toBe(false);
-        expect(shipment.task.disabled_reason).toMatch(/start delivery run/i);
+        const { task } = singleRow(result);
+
+        expect(task.key).toBe('confirm_delivery');
+        expect(task.enabled).toBe(false);
+        expect(task.disabled_reason).toBe(
+            mapReadableMessage(messageKeys.validation.shipmentConfirmDeliveryRunRequired),
+        );
+        expect(task.type).toBeUndefined();
     });
 
-    it('deliver task is disabled (no active run) — copy says "You must start delivery run to confirm"', async () => {
-        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(null);
-        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
-            buildHeldShipment({ _id: '507f1f77bcf86cd799439111', current_status: 'out_for_delivery' }),
-        ]);
-
-        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
-        const [shipment] = result.buckets.in_custody;
-        expect(shipment.task).toEqual({
-            type: 'deliver',
-            label: mapReadableMessage(messageKeys.shipmentWorkspace.taskDeliver),
-            enabled: false,
-            disabled_reason: mapReadableMessage(messageKeys.shipmentWorkspace.disabledRunRequiredToConfirm),
-        });
-    });
-
-    it('drop_off task — collection_location delivery type is classified as drop_off', async () => {
-        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
+    it('downstream account hop emits canonical transfer_to_account', async () => {
         shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
             buildHeldShipment({
                 _id: '507f1f77bcf86cd799439111',
-                delivery_type: 'collection_location',
                 current_status: 'in_transit',
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null },
+                    ],
+                },
             }),
         ]);
 
         const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
-        const [shipment] = result.buckets.on_route;
-        expect(shipment.task).toEqual({
-            type: 'drop_off',
-            label: mapReadableMessage(messageKeys.shipmentWorkspace.taskDropOff),
-            enabled: true,
-            disabled_reason: null,
-        });
+        const { task } = singleRow(result);
+
+        expect(task.key).toBe('transfer_to_account');
+        expect(task.endpoint).toBe('/shipments/507f1f77bcf86cd799439111/actions/transfer-to-account');
+        expect(task.type).toBeUndefined();
     });
 
-    it('deliver task labels and disabled reasons resolve through the shared message-key dictionary for Arabic (Translation Ownership Law 2)', async () => {
-        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
-        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
-            buildHeldShipment({ _id: '507f1f77bcf86cd799439111', current_status: 'out_for_delivery' }),
-        ]);
-
-        const result = await shipmentsService.getDriverWorkspace({
-            ...driverContext(ACCOUNT_A),
-            locale: 'ar',
-        });
-        const [shipment] = result.buckets.on_route;
-        expect(shipment.task.label).toBe(
-            mapReadableMessage(messageKeys.shipmentWorkspace.taskDeliver, 'ar'),
-        );
-        // Arabic dictionary value must NOT match the English default.
-        expect(shipment.task.label).not.toBe(
-            mapReadableMessage(messageKeys.shipmentWorkspace.taskDeliver),
-        );
-    });
-
-    it('drop_off task label and disabled reason resolve through the shared message-key dictionary for Arabic (Translation Ownership Law 2)', async () => {
-        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(null);
+    it('next pending partner hop emits canonical transfer_to_partner', async () => {
         shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
             buildHeldShipment({
                 _id: '507f1f77bcf86cd799439111',
-                delivery_type: 'collection_location',
                 current_status: 'in_transit',
-            }),
-        ]);
-
-        const result = await shipmentsService.getDriverWorkspace({
-            ...driverContext(ACCOUNT_A),
-            locale: 'ar',
-        });
-        const [shipment] = result.buckets.in_custody;
-        expect(shipment.task.type).toBe('drop_off');
-        expect(shipment.task.label).toBe(
-            mapReadableMessage(messageKeys.shipmentWorkspace.taskDropOff, 'ar'),
-        );
-        expect(shipment.task.disabled_reason).toBe(
-            mapReadableMessage(messageKeys.shipmentWorkspace.disabledRunRequiredToDropOff, 'ar'),
-        );
-        expect(shipment.task.disabled_reason).not.toBe(
-            mapReadableMessage(messageKeys.shipmentWorkspace.disabledRunRequiredToDropOff),
-        );
-    });
-
-    it('drop_off task — typed partner-hop shape is classified as drop_off', async () => {
-        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
-        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
-            buildHeldShipment({
-                _id: '507f1f77bcf86cd799439111',
-                partner_id: null,
                 route_chain: {
                     hops: [
                         { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
                     ],
                 },
-                current_status: 'in_transit',
             }),
         ]);
 
         const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
-        const [shipment] = result.buckets.on_route;
-        expect(shipment.task.type).toBe('drop_off');
-        expect(shipment.task.enabled).toBe(true);
+        const { task } = singleRow(result);
+
+        expect(task.key).toBe('transfer_to_partner');
+        expect(task.endpoint).toBe('/shipments/507f1f77bcf86cd799439111/actions/transfer-to-partner');
+        expect(task.type).toBeUndefined();
     });
 
-    it('drop_off task — pending downstream account hop is classified as drop_off', async () => {
-        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
-        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
-            buildHeldShipment({
-                _id: '507f1f77bcf86cd799439111',
-                route_chain: { hops: [{ index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null }] },
-                current_status: 'in_transit',
-            }),
-        ]);
-
-        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
-        const [shipment] = result.buckets.on_route;
-        expect(shipment.task.type).toBe('drop_off');
-    });
-
-    it('drop_off task — pending downstream typed `location` hop is classified as drop_off (canonical downstream-hop rule)', async () => {
-        // The classifier composes the canonical
-        // `isDriverPickupForDeliveryShape` predicate, which honors
-        // any downstream pending hop type. Without the canonical
-        // rule, the old classifier missed pending downstream
-        // location hops and mis-classified this as `deliver`.
-        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
+    it('next pending location hop emits canonical transfer_to_location', async () => {
         shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
             buildHeldShipment({
                 _id: '507f1f77bcf86cd799439111',
@@ -495,105 +407,105 @@ describe('getDriverWorkspace — task descriptors', () => {
         ]);
 
         const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
-        const [shipment] = result.buckets.on_route;
-        expect(shipment.task.type).toBe('drop_off');
+        const { task } = singleRow(result);
+
+        expect(task.key).toBe('transfer_to_location');
+        expect(task.endpoint).toBe('/shipments/507f1f77bcf86cd799439111/actions/transfer-to-location');
+        expect(task.type).toBeUndefined();
     });
 
-    it('deliver task — admin receipt pending on the current active hop (received_at=null) with no downstream hop classifies as deliver (no-reliance + final-mile)', async () => {
-        // Admin-side `receive_from_account` audit can be pending —
-        // that is NOT a physical-route step. The canonical
-        // predicate ignores `received_at` on the current active
-        // hop and looks only at downstream pending hops; this shape
-        // has none, so the driver's task is final-mile delivery.
-        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
+    it('emits task === null when the canonical resolver returns no action (no fake deliver/drop_off)', async () => {
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveRun());
         shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
             buildHeldShipment({
                 _id: '507f1f77bcf86cd799439111',
-                current_status: 'out_for_delivery',
-                route_chain: {
-                    hops: [
-                        { index: 0, type: 'account', account_id: ACCOUNT_A, status: 'active', received_at: null },
-                    ],
-                },
-            }),
-        ]);
-
-        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
-        const [shipment] = result.buckets.on_route;
-        expect(shipment.task.type).toBe('deliver');
-        expect(shipment.task.enabled).toBe(true);
-    });
-
-    // Linked / on-platform final-hop shape: route-chain hop on the
-    // controlling account with no pending downstream hop, no
-    // off-platform `partner_id`. This is the recipient-delivery
-    // surface that the off-platform partner skip previously hid.
-    it('deliver task — linked/on-platform final-hop route-chain shape classifies as deliver', async () => {
-        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
-        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
-            buildHeldShipment({
-                _id: '507f1f77bcf86cd799439111',
-                current_status: 'in_transit',
-                origin_account_id: ACCOUNT_B,
-                current_account_id: ACCOUNT_A,
-                partner_id: null,
-                route_chain: {
-                    hops: [
-                        {
-                            index: 0,
-                            type: 'account', account_id: ACCOUNT_A,
-                            status: 'active',
-                            received_at: new Date('2026-05-09T00:00:00Z'),
-                        },
-                    ],
-                },
-            }),
-        ]);
-
-        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
-        const [shipment] = result.buckets.on_route;
-        expect(shipment.task.type).toBe('deliver');
-        expect(shipment.display.drop_off_target).toBeNull();
-    });
-
-    it('drop_off task — collection_location_id set is classified as drop_off', async () => {
-        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
-        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
-            buildHeldShipment({
-                _id: '507f1f77bcf86cd799439111',
-                collection_location_id: PICKUP_LOCATION_ID,
+                delivery_type: 'collection_location',
                 current_status: 'in_transit',
             }),
         ]);
 
         const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
-        const [shipment] = result.buckets.on_route;
-        expect(shipment.task.type).toBe('drop_off');
+        const { task } = singleRow(result);
+
+        expect(task).toBeNull();
     });
 
-    it('drop_off task is disabled (no active run) — copy says "You must start delivery run to drop off"', async () => {
-        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(null);
+    it('action label still comes from the backend resolver dictionary for Arabic (Translation Ownership Law 2)', async () => {
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({ _id: '507f1f77bcf86cd799439111', current_status: 'out_for_delivery' }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace({
+            ...driverContext(ACCOUNT_A),
+            locale: 'ar',
+        });
+        const { task } = singleRow(result);
+
+        expect(task.key).toBe('confirm_delivery');
+        expect(task.label).toBe(
+            mapReadableMessage(messageKeys.shipmentAction.confirmDelivery, 'ar'),
+        );
+        expect(task.label).not.toBe(
+            mapReadableMessage(messageKeys.shipmentAction.confirmDelivery),
+        );
+    });
+
+    it('serialized task exposes only the shipment id (in endpoint) — no account/user/location/partner ids', async () => {
         shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
             buildHeldShipment({
                 _id: '507f1f77bcf86cd799439111',
-                partner_id: null,
+                current_status: 'in_transit',
                 route_chain: {
                     hops: [
                         { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
                     ],
                 },
-                current_status: 'in_transit',
             }),
         ]);
 
         const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
-        const [shipment] = result.buckets.in_custody;
-        expect(shipment.task).toEqual({
-            type: 'drop_off',
-            label: mapReadableMessage(messageKeys.shipmentWorkspace.taskDropOff),
-            enabled: false,
-            disabled_reason: mapReadableMessage(messageKeys.shipmentWorkspace.disabledRunRequiredToDropOff),
-        });
+        const { task } = singleRow(result);
+        const serialized = JSON.stringify(task);
+
+        expect(serialized).toContain('507f1f77bcf86cd799439111');
+        expect(serialized).not.toContain(ACCOUNT_A);
+        expect(serialized).not.toContain(ACCOUNT_B);
+        expect(serialized).not.toContain(DRIVER_USER_ID);
+        expect(serialized).not.toContain(PARTNER_ID);
+    });
+
+    it('reads the active delivery run exactly once for a multi-row confirm_delivery response (no per-row N+1)', async () => {
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveRun());
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({ _id: '507f1f77bcf86cd799439111', current_status: 'out_for_delivery' }),
+            buildHeldShipment({ _id: '507f1f77bcf86cd799439222', current_status: 'out_for_delivery' }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+
+        // The avoidable N+1 fix: one active-run lookup per response,
+        // regardless of how many confirm-delivery-shaped rows there are.
+        expect(
+            deliveryRunsRepository.findCurrentRunByDriverAccount,
+        ).toHaveBeenCalledTimes(1);
+
+        expect(result.buckets.on_route).toHaveLength(2);
+        for (const shipment of result.buckets.on_route) {
+            expect(shipment.task.key).toBe('confirm_delivery');
+            expect(shipment.task.enabled).toBe(true);
+            expect(shipment.task.disabled_reason).toBeNull();
+            expect(shipment.task.method).toBe('POST');
+            expect(shipment.task.requires).toEqual([]);
+            expect(shipment.task.type).toBeUndefined();
+            expect('screen' in shipment.task).toBe(false);
+        }
+        expect(result.buckets.on_route[0].task.endpoint).toBe(
+            '/shipments/507f1f77bcf86cd799439111/actions/confirm-delivery',
+        );
+        expect(result.buckets.on_route[1].task.endpoint).toBe(
+            '/shipments/507f1f77bcf86cd799439222/actions/confirm-delivery',
+        );
     });
 });
 
@@ -1015,7 +927,7 @@ describe('getDriverWorkspace — completed bucket', () => {
         // sees the shipment with `current_status === 'out_for_delivery'`
         // and emits a `deliver` task enabled by the run gate — no
         // "delivery has not started for this shipment yet" stuck state.
-        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(buildLiveRun());
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValue(buildLiveRun());
         shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
             buildHeldShipment({
                 _id: '507f1f77bcf86cd799439221',
@@ -1029,12 +941,10 @@ describe('getDriverWorkspace — completed bucket', () => {
         expect(result.buckets.in_custody).toEqual([]);
         expect(result.buckets.on_route).toHaveLength(1);
         const [shipment] = result.buckets.on_route;
-        expect(shipment.task).toEqual({
-            type: 'deliver',
-            label: mapReadableMessage(messageKeys.shipmentWorkspace.taskDeliver),
-            enabled: true,
-            disabled_reason: null,
-        });
+        expect(shipment.task.key).toBe('confirm_delivery');
+        expect(shipment.task.enabled).toBe(true);
+        expect(shipment.task.disabled_reason).toBeNull();
+        expect(shipment.task.type).toBeUndefined();
     });
 
     it('lets repository wiring fail loudly when the events helper rejects (no silent fallback to empty)', async () => {

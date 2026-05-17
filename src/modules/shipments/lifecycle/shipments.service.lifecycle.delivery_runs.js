@@ -112,6 +112,46 @@ function isLiveDeliveryRun(run, now) {
 //     and is the sole authority for the distinct
 //     `shipment_confirm_delivery_run_required` /
 //     `shipment_confirm_delivery_run_expired` errors.
+// Pure run-gate construction. Given an already-loaded current run (or
+// `null`) plus the evaluation instant and locale, returns the
+// confirm-delivery run-gate verdict. No repository read and no actor /
+// shape / eligibility decision — callers that already hold the run
+// (driver workspace) reuse this so the active-run lookup stays one read
+// per response instead of one per confirm-delivery row. Disabled-reason
+// copy comes from the shared validation message keys (Translation
+// Ownership Law 2); it is not duplicated by callers.
+function buildDriverConfirmDeliveryRunGate({ run, now, locale } = {}) {
+    const cutoff = now instanceof Date ? now : new Date();
+    if (!run) {
+        return {
+            live: false,
+            missing: true,
+            expired: false,
+            disabled_reason: mapReadableMessage(
+                messageKeys.validation.shipmentConfirmDeliveryRunRequired,
+                locale,
+            ),
+        };
+    }
+    if (!isLiveDeliveryRun(run, cutoff)) {
+        return {
+            live: false,
+            missing: false,
+            expired: true,
+            disabled_reason: mapReadableMessage(
+                messageKeys.validation.shipmentConfirmDeliveryRunExpired,
+                locale,
+            ),
+        };
+    }
+    return {
+        live: true,
+        missing: false,
+        expired: false,
+        run_id: run._id ? String(run._id) : null,
+    };
+}
+
 async function loadDriverConfirmDeliveryRunGate({
     account,
     user,
@@ -158,34 +198,7 @@ async function loadDriverConfirmDeliveryRunGate({
         driver_user_id: String(user.user_id),
     });
 
-    if (!run) {
-        return {
-            live: false,
-            missing: true,
-            expired: false,
-            disabled_reason: mapReadableMessage(
-                messageKeys.validation.shipmentConfirmDeliveryRunRequired,
-                locale,
-            ),
-        };
-    }
-    if (!isLiveDeliveryRun(run, cutoff)) {
-        return {
-            live: false,
-            missing: false,
-            expired: true,
-            disabled_reason: mapReadableMessage(
-                messageKeys.validation.shipmentConfirmDeliveryRunExpired,
-                locale,
-            ),
-        };
-    }
-    return {
-        live: true,
-        missing: false,
-        expired: false,
-        run_id: run._id ? String(run._id) : null,
-    };
+    return buildDriverConfirmDeliveryRunGate({ run, now: cutoff, locale });
 }
 
 // =====================================================================
@@ -381,6 +394,7 @@ async function performStartDeliveryRunAction(payload, context = {}) {
 
 module.exports = {
     isLiveDeliveryRun,
+    buildDriverConfirmDeliveryRunGate,
     loadDriverConfirmDeliveryRunGate,
     ensureActiveDeliveryRun,
     formatDeliveryRunEnvelope,

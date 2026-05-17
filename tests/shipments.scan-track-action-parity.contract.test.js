@@ -364,15 +364,15 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
                 expect.stringMatching(/start delivery run/i),
             );
 
-            // Workspace: active_run is null; the workspace task
-            // surfaces as Deliver / disabled with the missing-run reason.
+            // Workspace: active_run is null; the workspace task is the
+            // SAME canonical confirm_delivery descriptor scan and detail
+            // emit, disabled with the missing-run reason.
             expect(workspaceResponse.status).toBe(200);
             expect(workspaceResponse.body.data.active_run).toBeNull();
             const workspaceShipment = workspaceResponse.body.data.buckets.in_custody[0];
-            expect(workspaceShipment.task).toEqual(expect.objectContaining({
-                type: 'deliver',
-                enabled: false,
-            }));
+            expect(workspaceShipment.task.key).toBe('confirm_delivery');
+            expect(workspaceShipment.task.enabled).toBe(false);
+            expect(workspaceShipment.task.type).toBeUndefined();
             expect(workspaceShipment.task.disabled_reason).toEqual(
                 expect.stringMatching(/start delivery run/i),
             );
@@ -412,15 +412,18 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
             );
 
             // Workspace: expired counts as no live run; active_run is
-            // null and the task is disabled. Workspace continues to
-            // use its existing copy.
+            // null and the task is the same canonical confirm_delivery
+            // descriptor scan and detail emit, disabled with the
+            // expired-run reason (one resolver path, one copy).
             expect(workspaceResponse.status).toBe(200);
             expect(workspaceResponse.body.data.active_run).toBeNull();
             const workspaceShipment = workspaceResponse.body.data.buckets.in_custody[0];
-            expect(workspaceShipment.task).toEqual(expect.objectContaining({
-                type: 'deliver',
-                enabled: false,
-            }));
+            expect(workspaceShipment.task.key).toBe('confirm_delivery');
+            expect(workspaceShipment.task.enabled).toBe(false);
+            expect(workspaceShipment.task.type).toBeUndefined();
+            expect(workspaceShipment.task.disabled_reason).toEqual(
+                expect.stringMatching(/expired/i),
+            );
 
             // None of the visibility surfaces lazy-end the expired row.
             // Lazy end is owned by `ensureActiveDeliveryRun` (Start Run).
@@ -573,15 +576,15 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
             expect(detailResponse.body.data.next_action.key).toBe('confirm_delivery');
             expect(detailResponse.body.data.next_action.enabled).toBe(true);
 
-            // Workspace: active run wires the on_route bucket; the
-            // task is enabled deliver.
+            // Workspace: active run wires the on_route bucket; the task
+            // is the same canonical enabled confirm_delivery descriptor
+            // scan and detail emit.
             expect(workspaceResponse.status).toBe(200);
             expect(workspaceResponse.body.data.active_run).not.toBeNull();
             const workspaceShipment = workspaceResponse.body.data.buckets.on_route[0];
-            expect(workspaceShipment.task).toEqual(expect.objectContaining({
-                type: 'deliver',
-                enabled: true,
-            }));
+            expect(workspaceShipment.task.key).toBe('confirm_delivery');
+            expect(workspaceShipment.task.enabled).toBe(true);
+            expect(workspaceShipment.task.type).toBeUndefined();
         });
 
         it('Scan, detail, and workspace all expose confirm_delivery after active-run pickup (logistics-account driver)', async () => {

@@ -5,6 +5,9 @@ const { resolveLocale } = require('../../utils/locale');
 const { hasShipmentStanding } = require('./route_chain/shipments.route_chain.custody');
 const { buildShipmentTimeline } = require('./shipments.service.timeline');
 const { HOLDER_TYPES } = require('./lifecycle/shipments.lifecycle.constants');
+const {
+    normalizeActionDescriptor,
+} = require('./lifecycle/shipments.service.lifecycle.action_descriptor');
 
 // Strip Mongoose-populated subdocs / ObjectIds back to plain values for
 // the response. Returned hops carry the per-type target identity:
@@ -618,40 +621,15 @@ async function getShipmentScannerResultByTrackingId(req, res) {
 }
 
 function buildScannerActionEnvelope(action, _locale) {
-    // `requires` aligns the scanner envelope with the detail-view
-    // `next_action` descriptor shape. Both surfaces emit `{ key,
-    // label, endpoint, method, requires }`; the scanner envelope
-    // additionally carries `screen` as scanner-routing metadata (not
-    // action authority). Resolvers that do not advertise required
-    // inputs default to `[]`.
-    const requires = Array.isArray(action.requires) ? action.requires : [];
-
-    // Every scanner envelope carries `enabled` and `disabled_reason`
-    // so the wire shape matches the detail-view `next_action`.
-    // Per-action resolvers may opt in to a disabled variant (today:
-    // driver `confirm_delivery` when the only blocker is a missing
-    // or expired delivery run); for actionable cases the envelope
-    // defaults to `enabled: true`, `disabled_reason: null`. Mobile
-    // renders these fields verbatim and never re-derives availability.
-    const enabled = action.enabled !== undefined ? action.enabled : true;
-    const disabled_reason = action.disabled_reason !== undefined
-        ? action.disabled_reason
-        : null;
-
-    return {
-        key: action.key,
-        // Scanner action resolvers in shipments.service.js already
-        // localize backend-owned labels via `mapReadableMessage`
-        // (Translation Ownership Law 2). The envelope passes the
-        // localized label through verbatim.
-        label: action.label || '',
-        screen: action.screen,
-        method: action.method,
-        endpoint: action.endpoint,
-        requires,
-        enabled,
-        disabled_reason,
-    };
+    // The scanner envelope and the detail-view `next_action` share one
+    // normalization path so their wire shape cannot drift. The scanner
+    // envelope additionally carries `screen` as scanner-routing
+    // metadata (not action authority); detail does not. Scanner action
+    // resolvers already localize backend-owned labels via
+    // `mapReadableMessage` (Translation Ownership Law 2); the
+    // normalizer passes the localized label through verbatim and never
+    // invents one.
+    return normalizeActionDescriptor(action, { includeScannerScreen: true });
 }
 
 function buildScannerActionShipment(result, locale) {
