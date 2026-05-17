@@ -312,8 +312,21 @@ function isReportHandoverEligible(shipment, accountId) {
 // Route handoff (current controller → next route hop)
 // =====================================================================
 
-// Active account is the current controller in `in_transit` and the
-// route has a pending account hop downstream to receive the handoff.
+// Account-to-account handoff. The active account is the current
+// controller in `in_transit`, the route has a pending account hop
+// downstream to receive the handoff, AND the parcel is in actual
+// outbound physical custody — `current_holder.holder_type === 'driver'`.
+//
+// The driver-held requirement is the invariant that keeps an
+// account/location-held parcel from teleporting straight to the next
+// account hop. An account- or location-held shipment (the pickup-origin
+// state, including the post-receipt-before-dispatch shape) is not in a
+// handoff state: the next operational step there is
+// `dispatch_to_driver` to put the parcel in a driver's hands. Only once
+// a driver of the controlling account physically holds it can it be
+// handed onward to the next account. This mirrors
+// `isTransferToPartnerEligible`, which already requires a driver
+// holder for the partner handoff.
 //
 // Accounts that are themselves a route_chain hop must be mid-transit
 // on the CURRENT matching hop (duplicate-account revisits may carry
@@ -339,6 +352,9 @@ function isTransferToAccountEligible(shipment, accountId, { role } = {}) {
     if (!shipment || !accountId) return false;
     if (shipment.current_status !== 'in_transit') return false;
     if (!isCurrentControllingAccount(shipment, accountId)) return false;
+    if (!shipment.current_holder || shipment.current_holder.holder_type !== 'driver') {
+        return false;
+    }
 
     const expectedReceiver = getExpectedRouteReceiverAccountId(shipment);
     if (!expectedReceiver) return false;

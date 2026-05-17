@@ -192,10 +192,16 @@ describe('resolveShipmentNextAction — V1 account custody cascade', () => {
         });
     });
 
-    it('after receipt confirmation (received_at set) admin sees transfer_to_account for the next pending hop', () => {
+    it('after receipt confirmation (received_at set) account-held admin sees dispatch_to_driver, NOT transfer_to_account', () => {
+        // A has confirmed receipt and still has a downstream B hop while
+        // the parcel is account-held. The parcel cannot teleport to the
+        // next account hop: the next operational step is to put it in an
+        // A driver's hands via dispatch_to_driver. transfer_to_account
+        // only becomes available once a driver actually holds it.
         const shipment = buildShipment({
             current_account_id: HOP_A,
             current_holder: { holder_type: 'account', account_id: HOP_A },
+            delivery_type: 'to_address',
             route_chain: {
                 hops: [
                     { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04T00:00:00Z') },
@@ -206,6 +212,48 @@ describe('resolveShipmentNextAction — V1 account custody cascade', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment,
             ...adminContext(HOP_A),
+        });
+        expect(action.key).toBe('dispatch_to_driver');
+        expect(action.key).not.toBe('transfer_to_account');
+        expect(action.key).not.toBe('report_delivered');
+    });
+
+    it('after receipt confirmation (received_at set) account-held driver also sees dispatch_to_driver, NOT transfer_to_account', () => {
+        const shipment = buildShipment({
+            current_account_id: HOP_A,
+            current_holder: { holder_type: 'account', account_id: HOP_A },
+            delivery_type: 'to_address',
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04T00:00:00Z') },
+                    { index: 1, type: 'account', account_id: HOP_B, status: 'pending', received_at: null },
+                ],
+            },
+        });
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...driverContext(HOP_A, { withActiveRole: true }),
+        });
+        expect(action.key).toBe('dispatch_to_driver');
+        expect(action.key).not.toBe('transfer_to_account');
+    });
+
+    it('driver-held after pickup with a pending downstream account hop: driver sees transfer_to_account (valid handoff state)', () => {
+        // Once an A driver physically holds the parcel, the outward
+        // account-to-account handoff is the valid next step.
+        const shipment = buildShipment({
+            current_account_id: HOP_A,
+            current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439055' },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04T00:00:00Z') },
+                    { index: 1, type: 'account', account_id: HOP_B, status: 'pending', received_at: null },
+                ],
+            },
+        });
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment,
+            ...driverContext(HOP_A, { withActiveRole: true }),
         });
         expect(action.key).toBe('transfer_to_account');
     });
@@ -566,11 +614,36 @@ describe('performTransferToAccountAction', () => {
         ).rejects.toThrow('shipment_transfer_to_account_not_eligible');
     });
 
-    it('advances route_chain: receiver pending → active, prior active hop → completed', async () => {
-        // Active account HOP_A is mid-chain with received_at; next is HOP_B.
-        const shipment = buildShipment({
+    it('rejects the account-held after-receipt state with not_eligible (must dispatch to a driver first)', async () => {
+        // A confirmed receipt (hop 0 received_at set), B still pending,
+        // parcel account-held. Direct endpoint must fail closed exactly
+        // like the resolver: transfer_to_account is not yet available.
+        setup({
             current_account_id: HOP_A,
             current_holder: { holder_type: 'account', account_id: HOP_A },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04T00:00:00Z') },
+                    { index: 1, type: 'account', account_id: HOP_B, status: 'pending', received_at: null },
+                ],
+            },
+        });
+        await expect(
+            shipmentsService.performTransferToAccountAction(
+                SHIPMENT_ID,
+                {},
+                adminContext(HOP_A)
+            )
+        ).rejects.toThrow('shipment_transfer_to_account_not_eligible');
+    });
+
+    it('advances route_chain: receiver pending → active, prior active hop → completed', async () => {
+        // Active account HOP_A is mid-chain with received_at; next is
+        // HOP_B. The valid handoff state is driver-held custody — admin
+        // records the A driver's outward account handover.
+        const shipment = buildShipment({
+            current_account_id: HOP_A,
+            current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439055' },
             route_chain: {
                 hops: [
                     { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04') },
@@ -1163,14 +1236,16 @@ describe('resolveShipmentNextAction — report_handover cascade', () => {
         expect(action).toBeNull();
     });
 
-    it('after Path B activation, the originally pending receiver can still surface transfer_to_account', () => {
-        // Post Path B: HOP_A is active+received_at, HOP_B is the next pending.
-        // current_account_id moved to HOP_A. HOP_A admin should see
-        // transfer_to_account (handoff outward).
+    it('after Path B activation, the account-held receiver progresses outward via dispatch_to_driver', () => {
+        // Post Path B: HOP_A is active+received_at, HOP_B is the next
+        // pending, parcel is account-held. The receiver is not stuck —
+        // the outward progression is dispatch_to_driver, not an
+        // account-to-account teleport.
         const shipment = buildShipment({
             current_status: 'in_transit',
             current_account_id: HOP_A,
             current_holder: { holder_type: 'account', account_id: HOP_A },
+            delivery_type: 'to_address',
             route_chain: {
                 hops: [
                     { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04') },
@@ -1182,7 +1257,8 @@ describe('resolveShipmentNextAction — report_handover cascade', () => {
             shipment,
             ...adminContext(HOP_A),
         });
-        expect(action?.key).toBe('transfer_to_account');
+        expect(action?.key).toBe('dispatch_to_driver');
+        expect(action?.key).not.toBe('transfer_to_account');
     });
 });
 
@@ -1191,14 +1267,15 @@ describe('resolveShipmentNextAction — report_handover cascade', () => {
 // =====================================================================
 describe('resolveShipmentNextAction — cascade disambiguation', () => {
     it('normal handoff still returns transfer_to_account (not report_delivered)', () => {
-        // Active account = HOP_A, hop active+received_at, next hop pending.
+        // Normal handoff is driver-held custody (post-pickup). Active
+        // account = HOP_A, own hop active+received_at, next hop pending.
         // HOP_A IS current_account_id, so report_delivered's
-        // accountId !== current_account_id check excludes it. Cascade falls
-        // through to transfer_to_account. Pinned to guard the cascade
-        // ordering against future regressions.
+        // accountId !== current_account_id check excludes it. Cascade
+        // falls through to transfer_to_account. Pinned to guard the
+        // cascade ordering against future regressions.
         const shipment = buildShipment({
             current_account_id: HOP_A,
-            current_holder: { holder_type: 'account', account_id: HOP_A },
+            current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439055' },
             route_chain: {
                 hops: [
                     { index: 0, type: 'account', account_id: HOP_A, status: 'active', received_at: new Date('2026-05-04') },
@@ -1211,13 +1288,14 @@ describe('resolveShipmentNextAction — cascade disambiguation', () => {
             ...adminContext(HOP_A),
         });
         expect(action.key).toBe('transfer_to_account');
+        expect(action.key).not.toBe('report_delivered');
     });
 
     it('same-account revisit still returns transfer_to_account when an earlier duplicate hop is completed', () => {
         const shipment = buildShipment({
             current_status: 'in_transit',
             current_account_id: HOP_A,
-            current_holder: { holder_type: 'account', account_id: HOP_A },
+            current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439055' },
             route_chain: {
                 hops: [
                     { index: 0, type: 'account', account_id: HOP_A, status: 'completed', received_at: new Date('2026-05-04T00:00:00Z') },
@@ -1247,7 +1325,7 @@ describe('performTransferToAccountAction — same-account revisit', () => {
         const shipment = buildShipment({
             current_status: 'in_transit',
             current_account_id: HOP_A,
-            current_holder: { holder_type: 'account', account_id: HOP_A },
+            current_holder: { holder_type: 'driver', user_id: '507f1f77bcf86cd799439055' },
             route_chain: {
                 hops: [
                     { index: 0, type: 'account', account_id: HOP_A, status: 'completed', received_at: new Date('2026-05-04T00:00:00Z') },

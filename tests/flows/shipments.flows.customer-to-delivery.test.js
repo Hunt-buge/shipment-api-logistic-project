@@ -75,6 +75,11 @@ jest.mock('../../src/modules/delivery_runs/delivery_runs.repository', () => ({
 
 const shipmentsService = require('../../src/modules/shipments/shipments.service');
 const { buildShipmentTimeline } = require('../../src/modules/shipments/shipments.service.timeline');
+const {
+    resolveShipmentNextAction,
+} = require('../../src/modules/shipments/lifecycle/shipments.service.lifecycle.next_action');
+const { mapReadableMessage } = require('../../src/utils/responseMessages');
+const messageKeys = require('../../src/config/messageKeys.shared.json');
 const shipmentsRepository = require('../../src/modules/shipments/shipments.repository');
 const shipmentPackagesRepository = require('../../src/modules/shipment_packages/shipment_packages.repository');
 const shipmentEventsRepository = require('../../src/modules/shipments/events/shipments.events.repository');
@@ -194,6 +199,33 @@ function eventTypes(db, shipmentId) {
 
 function latestShipment(db, shipmentId) {
     return clone(db.shipments.get(id(shipmentId)));
+}
+
+// Backend-owned action labels resolved through the same message-key
+// dictionary the resolver uses. Tests assert against the dictionary
+// value, never a hardcoded copy or a client-side transform of the key
+// (Translation Ownership Laws 2, 4, 5).
+const DISPATCH_TO_DRIVER_LABEL = mapReadableMessage(
+    messageKeys.shipmentAction.dispatchToDriver, 'en'
+);
+const DRIVER_PICKUP_FOR_DROPOFF_LABEL = mapReadableMessage(
+    messageKeys.shipmentAction.driverPickupForDropoff, 'en'
+);
+
+// Resolves the production detail/workspace next-action descriptor for
+// `actorContext` against the latest in-memory shipment from the flow
+// harness. This is the same owning resolver
+// (`resolveShipmentNextAction`) the detail and workspace action
+// surfaces call — no test-only decision logic.
+function nextActionFor(harness, shipmentId, actorContext) {
+    return resolveShipmentNextAction({
+        shipment: latestShipment(harness.db, shipmentId),
+        account: actorContext.account,
+        user: actorContext.user,
+        userRoles: actorContext.userRoles,
+        activeMembership: actorContext.activeMembership,
+        locale: 'en',
+    });
 }
 
 function timelineForShipment(harness, shipmentId) {
@@ -814,6 +846,26 @@ describe('shipments practical flows - customer to delivery', () => {
             {},
             driverContext(customer, IDS.customerDriver)
         );
+
+        // Checkpoint 1: customer driver has handed over to logistics A;
+        // A admin has NOT yet confirmed receipt (route hop 0 received_at
+        // is still null). A admin's next action is to confirm receipt.
+        const aAdminBeforeReceipt = nextActionFor(
+            harness, shipmentId, adminContext(carrierA, IDS.carrierAAdmin)
+        );
+        expect(aAdminBeforeReceipt.key).toBe('receive_from_account');
+
+        // Lazy-admin / no-receipt driver pickup is allowed: the A driver
+        // can already pick up custody (no-reliance path). Because
+        // logistics B is downstream, this is a dropoff pickup, so the
+        // backend-owned label is the dropoff label, not the final-mile
+        // delivery label.
+        const aDriverBeforeReceipt = nextActionFor(
+            harness, shipmentId, driverContext(carrierA, IDS.carrierADriver)
+        );
+        expect(aDriverBeforeReceipt.key).toBe('dispatch_to_driver');
+        expect(aDriverBeforeReceipt.label).toBe(DRIVER_PICKUP_FOR_DROPOFF_LABEL);
+
         await shipmentsService.performReceiveFromAccountAction(
             shipmentId,
             {},
@@ -834,6 +886,33 @@ describe('shipments practical flows - customer to delivery', () => {
             expect.objectContaining({ index: 1, type: 'account', account_id: IDS.carrierB, status: 'pending' }),
         ]);
         expect(prePickupAtCarrierA.route_chain.hops[0].received_at).toBeInstanceOf(Date);
+
+        // Checkpoint 2: logistics A admin has just confirmed receipt
+        // (route hop 0 received_at is now stamped) and logistics B is
+        // still a pending downstream hop. The canonical lifecycle
+        // contract is that A admin/ops must now DISPATCH the parcel to
+        // an A driver to carry it onward toward B — not "Report
+        // Handover" (transfer_to_account) account-to-account, and not
+        // close it out as delivered.
+        const aAdminAfterReceipt = nextActionFor(
+            harness, shipmentId, adminContext(carrierA, IDS.carrierAAdmin)
+        );
+        expect(aAdminAfterReceipt.key).toBe('dispatch_to_driver');
+        expect(aAdminAfterReceipt.key).not.toBe('transfer_to_account');
+        expect(aAdminAfterReceipt.key).not.toBe('report_delivered');
+        expect(aAdminAfterReceipt.label).toBe(DISPATCH_TO_DRIVER_LABEL);
+        expect(aAdminAfterReceipt.requires).toEqual(expect.arrayContaining([
+            expect.objectContaining({ key: 'driver_user_id', required: true }),
+        ]));
+
+        // The A driver next action is unchanged by the admin receipt:
+        // still a dispatch-to-driver pickup, still the backend-owned
+        // dropoff label because logistics B is downstream.
+        const aDriverAfterReceipt = nextActionFor(
+            harness, shipmentId, driverContext(carrierA, IDS.carrierADriver)
+        );
+        expect(aDriverAfterReceipt.key).toBe('dispatch_to_driver');
+        expect(aDriverAfterReceipt.label).toBe(DRIVER_PICKUP_FOR_DROPOFF_LABEL);
 
         await shipmentsService.performDispatchToDriverAction(
             shipmentId,
@@ -990,6 +1069,20 @@ describe('shipments practical flows - customer to delivery', () => {
             expect.objectContaining({ index: 0, type: 'account', account_id: IDS.carrierA, status: 'active', received_at: null }),
             expect.objectContaining({ index: 1, type: 'account', account_id: IDS.carrierB, status: 'pending' }),
         ]);
+
+        // Lazy-admin variant: A admin never confirmed receipt (route
+        // hop 0 received_at is null). A admin's next action is to
+        // confirm receipt, while the A driver can already continue the
+        // shipment via the no-reliance dispatch path without waiting for
+        // that admin receipt.
+        const lazyAAdminBeforePickup = nextActionFor(
+            harness, shipmentId, adminContext(carrierA, IDS.carrierAAdmin)
+        );
+        expect(lazyAAdminBeforePickup.key).toBe('receive_from_account');
+        const lazyADriverBeforePickup = nextActionFor(
+            harness, shipmentId, driverContext(carrierA, IDS.carrierADriver)
+        );
+        expect(lazyADriverBeforePickup.key).toBe('dispatch_to_driver');
 
         await shipmentsService.performDispatchToDriverAction(
             shipmentId,

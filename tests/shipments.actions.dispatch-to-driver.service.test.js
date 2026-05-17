@@ -644,7 +644,11 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         );
     });
 
-    it('B admin with B account-held + downstream pending account hop sees transfer_to_account (cascade rank 5 wins over dispatch rank 8)', () => {
+    it('B admin with B account-held (received) + downstream pending account hop sees dispatch_to_driver, NOT transfer_to_account', () => {
+        // transfer_to_account requires driver-held outbound custody. From
+        // the account-held post-receipt state the parcel must first be
+        // dispatched to a B driver; the account-to-account handoff is
+        // not yet available.
         const NEXT_ACCOUNT = '507f1f77bcf86cd799439aaa';
         const shipment = {
             _id: SHIPMENT_ID,
@@ -666,7 +670,8 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
             shipment,
             ...adminContext(ACCOUNT_B),
         });
-        expect(action?.key).toBe('transfer_to_account');
+        expect(action?.key).toBe('dispatch_to_driver');
+        expect(action?.key).not.toBe('transfer_to_account');
     });
 
     it('B admin with B account-held + downstream pending account hop AND received_at=null still sees receive_from_account first (cascade rank 2 wins over dispatch)', () => {
