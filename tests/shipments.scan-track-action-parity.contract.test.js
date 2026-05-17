@@ -102,7 +102,10 @@ function buildApp() {
 const TRACKING_ID = '123456789012';
 const SHIPMENT_ID = '507f1f77bcf86cd799439030';
 const ACCOUNT_A = '507f1f77bcf86cd799439500';
+const ACCOUNT_B = '507f1f77bcf86cd799439501';
 const DRIVER_USER_ID = '507f1f77bcf86cd799439040';
+const OTHER_DRIVER_USER_ID = '507f1f77bcf86cd799439999';
+const PARTNER_ID = '507f1f77bcf86cd799439701';
 
 function setDriverContext({ accountId = ACCOUNT_A, userId = DRIVER_USER_ID } = {}) {
     mockAccountContext = {
@@ -155,6 +158,22 @@ function buildOutForDeliveryShipment() {
             user_id: DRIVER_USER_ID,
             acquired_at: new Date('2026-05-09T01:00:00Z'),
         },
+    };
+}
+
+function buildCrossAccountOriginHandoffShipment() {
+    return {
+        ...buildOutForDeliveryShipment(),
+        current_status: 'in_transit',
+        origin_account_id: ACCOUNT_A,
+        current_account_id: ACCOUNT_B,
+        current_holder: {
+            holder_type: 'partner',
+            partner_id: PARTNER_ID,
+            acquired_at: new Date('2026-05-09T01:00:00Z'),
+        },
+        route_chain: { hops: [] },
+        partner_id: PARTNER_ID,
     };
 }
 
@@ -455,6 +474,94 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
         // no client-side branching on status, holder, route, account, or
         // run state to alter action behavior.
         test.todo('no frontend eligibility inference is allowed (mobile renders backend descriptors verbatim)');
+    });
+
+    describe('F3C — scanner-only actions stay scanner-only', () => {
+        it('take_over_delivery appears only on scanner, not detail next_action or driver workspace task', async () => {
+            setDriverContext({ userId: OTHER_DRIVER_USER_ID });
+            primeReadPaths(buildOutForDeliveryShipment());
+            setNoDeliveryRun();
+
+            const [scanResponse, detailResponse, workspaceResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+                request(app).get('/shipments/driver-workspace'),
+            ]);
+
+            expect(scanResponse.status).toBe(200);
+            expect(scanResponse.body.data.result_type).toBe('action');
+            const takeOverAction = scanResponse.body.data.action;
+            // Exact canonical scanner descriptor: contract keys only
+            // (`key,label,endpoint,method,requires,enabled,disabled_reason`)
+            // plus scanner-only `screen`. No extra/aliased fields.
+            expect(Object.keys(takeOverAction).sort()).toEqual(
+                ['key', 'label', 'screen', 'method', 'endpoint', 'requires', 'enabled', 'disabled_reason'].sort(),
+            );
+            expect(takeOverAction).toEqual({
+                key: 'take_over_delivery',
+                label: 'Take Over Delivery',
+                screen: 'confirm',
+                method: 'POST',
+                endpoint: `/shipments/${SHIPMENT_ID}/actions/take-over-delivery`,
+                requires: [],
+                enabled: true,
+                disabled_reason: null,
+            });
+
+            expect(detailResponse.status).toBe(200);
+            expect(detailResponse.body.data.next_action?.key).not.toBe('take_over_delivery');
+            expect(JSON.stringify(detailResponse.body.data.next_action || null)).not.toContain('take_over_delivery');
+
+            expect(workspaceResponse.status).toBe(200);
+            const workspaceRows = [
+                ...workspaceResponse.body.data.buckets.in_custody,
+                ...workspaceResponse.body.data.buckets.on_route,
+            ];
+            expect(JSON.stringify(workspaceRows.map((row) => row.task))).not.toContain('take_over_delivery');
+        });
+
+        it('origin_last_mile_handoff appears only on scanner, not detail next_action or driver workspace task', async () => {
+            setDriverContext();
+            primeReadPaths(buildCrossAccountOriginHandoffShipment());
+            setNoDeliveryRun();
+
+            const [scanResponse, detailResponse, workspaceResponse] = await Promise.all([
+                request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`),
+                request(app).get(`/shipments/${SHIPMENT_ID}/view`),
+                request(app).get('/shipments/driver-workspace'),
+            ]);
+
+            expect(scanResponse.status).toBe(200);
+            expect(scanResponse.body.data.result_type).toBe('action');
+            const handoffAction = scanResponse.body.data.action;
+            // Exact canonical scanner descriptor: contract keys only
+            // (`key,label,endpoint,method,requires,enabled,disabled_reason`)
+            // plus scanner-only `screen`. No extra/aliased fields.
+            expect(Object.keys(handoffAction).sort()).toEqual(
+                ['key', 'label', 'screen', 'method', 'endpoint', 'requires', 'enabled', 'disabled_reason'].sort(),
+            );
+            expect(handoffAction).toEqual({
+                key: 'origin_last_mile_handoff',
+                label: 'Accept Last-Mile Handoff',
+                screen: 'confirm',
+                method: 'POST',
+                endpoint: `/shipments/${SHIPMENT_ID}/actions/origin-last-mile-handoff`,
+                requires: [],
+                enabled: true,
+                disabled_reason: null,
+            });
+
+            expect(detailResponse.status).toBe(200);
+            expect(detailResponse.body.data.next_action?.key).not.toBe('origin_last_mile_handoff');
+            expect(JSON.stringify(detailResponse.body.data.next_action || null)).not.toContain('origin_last_mile_handoff');
+
+            expect(workspaceResponse.status).toBe(200);
+            const workspaceRows = [
+                ...workspaceResponse.body.data.buckets.in_custody,
+                ...workspaceResponse.body.data.buckets.on_route,
+            ];
+            expect(JSON.stringify(workspaceRows.map((row) => row.task))).not.toContain('origin_last_mile_handoff');
+        });
     });
 
     // Slice 2 (corrected) — disabled `confirm_delivery` descriptor is

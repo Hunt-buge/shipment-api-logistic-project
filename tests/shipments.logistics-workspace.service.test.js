@@ -434,6 +434,72 @@ describe('getLogisticsWorkspace — authoritative task integration (real resolve
     });
 });
 
+// F3C — `take_over_delivery` and `origin_last_mile_handoff` are
+// scanner-only descriptors built solely in
+// shipments.service.lifecycle.scanner.js. The logistics workspace task
+// comes from the REAL `resolveShipmentNextAction` cascade (not mocked,
+// not the scanner resolver), so neither scanner-only key may ever appear
+// as a logistics workspace `task`.
+describe('getLogisticsWorkspace — scanner-only actions never become a logistics task', () => {
+    const SCANNER_ONLY_KEYS = ['take_over_delivery', 'origin_last_mile_handoff'];
+
+    // A driver-held OFD row controlled by ACTIVE: the scanner path would
+    // offer `take_over_delivery` to a different driver. The logistics
+    // workspace surfaces this row (last_mile) with whatever the real
+    // next-action cascade yields — which must not be the scanner-only key.
+    function takeOverScannerShapedShipment(id) {
+        return makeShipment({
+            _id: id,
+            current_account_id: ACTIVE,
+            current_status: 'out_for_delivery',
+            delivery_type: 'to_address',
+            current_holder: { holder_type: 'driver', user_id: { _id: 'drvB', first_name: 'Drv', last_name: 'B' } },
+        });
+    }
+
+    it('no surfaced logistics row emits a scanner-only task key (real resolver, multiple buckets)', async () => {
+        installFixtures([
+            takeOverScannerShapedShipment('TOD'),
+            receiptPendingLastMileShipment('RFA'),
+            confirmedReadyForCollectionShipment('CC'),
+            atFacilityReportDeliveredShipment('AF'),
+            terminalDeliveredShipment('DONE', RECENT),
+        ]);
+
+        const result = await getLogisticsWorkspace(buildContext());
+        const rows = allRows(result);
+
+        // Non-vacuous: the cross-section actually surfaced rows and the
+        // real cascade produced concrete (non-null) task descriptors.
+        expect(rows.length).toBeGreaterThanOrEqual(4);
+        const tasks = rows.map((row) => row.task);
+        expect(tasks.some((task) => task && typeof task.key === 'string')).toBe(true);
+
+        for (const task of tasks) {
+            if (task) {
+                expect(SCANNER_ONLY_KEYS).not.toContain(task.key);
+            }
+        }
+        const serializedTasks = JSON.stringify(tasks);
+        expect(serializedTasks).not.toContain('take_over_delivery');
+        expect(serializedTasks).not.toContain('origin_last_mile_handoff');
+    });
+
+    it('the take_over-shaped OFD row surfaces in last_mile with a non-scanner task or null', async () => {
+        installFixtures([takeOverScannerShapedShipment('TOD')]);
+
+        const result = await getLogisticsWorkspace(buildContext());
+        expect(result.buckets.last_mile.map((r) => r.id)).toEqual(['TOD']);
+
+        const { task } = result.buckets.last_mile[0];
+        if (task) {
+            expect(SCANNER_ONLY_KEYS).not.toContain(task.key);
+        }
+        expect(JSON.stringify(result.buckets.last_mile[0])).not.toContain('take_over_delivery');
+        expect(JSON.stringify(result.buckets.last_mile[0])).not.toContain('origin_last_mile_handoff');
+    });
+});
+
 describe('getLogisticsWorkspace — completed window / cap / counts', () => {
     it('stale terminal row outside the window is excluded from completed and from the count', async () => {
         installFixtures([
