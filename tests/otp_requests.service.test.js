@@ -61,3 +61,20 @@ describe('otp_requests.service createOtpRequest', () => {
         expect(result.otpRequest.channel).toBe('sms');
     });
 });
+
+describe('otp_requests.service invalidateOtpRequest', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
+    it('marks the OTP as used through the repository', async () => {
+        otpRequestsRepository.markOtpAsUsed.mockResolvedValue({
+            _id: 'otp-1',
+            used_at: new Date(),
+        });
+
+        await otpRequestsService.invalidateOtpRequest('otp-1');
+
+        expect(otpRequestsRepository.markOtpAsUsed).toHaveBeenCalledWith('otp-1');
+    });
+});

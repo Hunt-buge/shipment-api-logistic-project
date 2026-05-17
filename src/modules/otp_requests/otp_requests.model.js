@@ -1,6 +1,9 @@
 const mongoose = require('mongoose');
 
-const { SUPPORTED_OTP_PURPOSES } = require('./otp_requests.constants');
+const {
+  SUPPORTED_OTP_PURPOSES,
+  SUPPORTED_OTP_CHANNELS,
+} = require('./otp_requests.constants');
 
 const otpRequestsSchema = new mongoose.Schema(
   {
@@ -16,7 +19,7 @@ const otpRequestsSchema = new mongoose.Schema(
     channel: {
       type: String,
       required: true,
-      enum: ['whatsapp', 'sms'],
+      enum: SUPPORTED_OTP_CHANNELS,
     },
     purpose: {
       type: String,

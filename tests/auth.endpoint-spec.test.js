@@ -57,13 +57,31 @@ const MOCK_ME_RESPONSE = {
 
 describe('Auth endpoint requirements (spec suite)', () => {
     let app;
+    const previousNodeEnv = process.env.NODE_ENV;
+    const previousReturnOtpCode = process.env.DEV_RETURN_OTP_CODE;
 
     beforeEach(() => {
         app = buildApp();
         jest.clearAllMocks();
+        process.env.NODE_ENV = 'test';
+        delete process.env.DEV_RETURN_OTP_CODE;
         authService.requestCode.mockResolvedValue(MOCK_OTP_RESPONSE);
         authService.verifyCode.mockResolvedValue(MOCK_VERIFY_RESPONSE);
         authService.getMe.mockResolvedValue(MOCK_ME_RESPONSE);
+    });
+
+    afterAll(() => {
+        if (previousNodeEnv === undefined) {
+            delete process.env.NODE_ENV;
+        } else {
+            process.env.NODE_ENV = previousNodeEnv;
+        }
+
+        if (previousReturnOtpCode === undefined) {
+            delete process.env.DEV_RETURN_OTP_CODE;
+        } else {
+            process.env.DEV_RETURN_OTP_CODE = previousReturnOtpCode;
+        }
     });
 
     // ─── POST /auth/request-code ──────────────────────────────────────────
@@ -84,6 +102,112 @@ describe('Auth endpoint requirements (spec suite)', () => {
                     purpose: 'login',
                 },
             });
+        });
+
+        it('REQ: returns raw OTP code in dev/test only when DEV_RETURN_OTP_CODE=true', async () => {
+            process.env.DEV_RETURN_OTP_CODE = 'true';
+
+            const testRes = await request(app)
+                .post('/auth/request-code')
+                .send({ phone_number: '+963991234567', channel: 'whatsapp', purpose: 'login' });
+
+            expect(testRes.status).toBe(201);
+            expect(testRes.body.data.code).toBe('123456');
+
+            process.env.NODE_ENV = 'development';
+
+            const devRes = await request(app)
+                .post('/auth/request-code')
+                .send({ phone_number: '+963991234567', channel: 'whatsapp', purpose: 'login' });
+
+            expect(devRes.status).toBe(201);
+            expect(devRes.body.data.code).toBe('123456');
+        });
+
+        it('REQ: does not return raw OTP code when DEV_RETURN_OTP_CODE is unset', async () => {
+            const res = await request(app)
+                .post('/auth/request-code')
+                .send({ phone_number: '+963991234567', channel: 'whatsapp', purpose: 'login' });
+
+            expect(res.status).toBe(201);
+            expect(res.body.data).not.toHaveProperty('code');
+        });
+
+        it('REQ: never returns raw OTP code in production or prod even with DEV_RETURN_OTP_CODE=true', async () => {
+            process.env.DEV_RETURN_OTP_CODE = 'true';
+            process.env.NODE_ENV = 'production';
+
+            const prodRes = await request(app)
+                .post('/auth/request-code')
+                .send({ phone_number: '+963991234567', channel: 'whatsapp', purpose: 'login' });
+
+            expect(prodRes.status).toBe(201);
+            expect(prodRes.body.data).not.toHaveProperty('code');
+
+            process.env.NODE_ENV = 'prod';
+
+            const shortProdRes = await request(app)
+                .post('/auth/request-code')
+                .send({ phone_number: '+963991234567', channel: 'whatsapp', purpose: 'login' });
+
+            expect(shortProdRes.status).toBe(201);
+            expect(shortProdRes.body.data).not.toHaveProperty('code');
+        });
+
+        it('REQ: does not return raw OTP code with DEV_RETURN_OTP_CODE=true when NODE_ENV is unset', async () => {
+            authService.requestCode.mockResolvedValue({ ...MOCK_OTP_RESPONSE, code: 'sentinel-raw-code-xyz' });
+            process.env.DEV_RETURN_OTP_CODE = 'true';
+            delete process.env.NODE_ENV;
+
+            const res = await request(app)
+                .post('/auth/request-code')
+                .send({ phone_number: '+963991234567', channel: 'whatsapp', purpose: 'login' });
+
+            expect(res.status).toBe(201);
+            expect(res.body.data.code).toBeUndefined();
+            expect(JSON.stringify(res.body)).not.toContain('sentinel-raw-code-xyz');
+        });
+
+        it('REQ: does not return raw OTP code with DEV_RETURN_OTP_CODE=true when NODE_ENV=staging', async () => {
+            authService.requestCode.mockResolvedValue({ ...MOCK_OTP_RESPONSE, code: 'sentinel-raw-code-xyz' });
+            process.env.DEV_RETURN_OTP_CODE = 'true';
+            process.env.NODE_ENV = 'staging';
+
+            const res = await request(app)
+                .post('/auth/request-code')
+                .send({ phone_number: '+963991234567', channel: 'whatsapp', purpose: 'login' });
+
+            expect(res.status).toBe(201);
+            expect(res.body.data.code).toBeUndefined();
+            expect(JSON.stringify(res.body)).not.toContain('sentinel-raw-code-xyz');
+        });
+
+        it('REQ: does not return raw OTP code with DEV_RETURN_OTP_CODE=true when NODE_ENV=qa', async () => {
+            authService.requestCode.mockResolvedValue({ ...MOCK_OTP_RESPONSE, code: 'sentinel-raw-code-xyz' });
+            process.env.DEV_RETURN_OTP_CODE = 'true';
+            process.env.NODE_ENV = 'qa';
+
+            const res = await request(app)
+                .post('/auth/request-code')
+                .send({ phone_number: '+963991234567', channel: 'whatsapp', purpose: 'login' });
+
+            expect(res.status).toBe(201);
+            expect(res.body.data.code).toBeUndefined();
+            expect(JSON.stringify(res.body)).not.toContain('sentinel-raw-code-xyz');
+        });
+
+        it('REQ: does not return raw OTP code with DEV_RETURN_OTP_CODE=true when NODE_ENV is a typo', async () => {
+            authService.requestCode.mockResolvedValue({ ...MOCK_OTP_RESPONSE, code: 'sentinel-raw-code-xyz' });
+            process.env.DEV_RETURN_OTP_CODE = 'true';
+            process.env.NODE_ENV = 'developmnt';
+
+            const res = await request(app)
+                .post('/auth/request-code')
+                .send({ phone_number: '+963991234567', channel: 'whatsapp', purpose: 'login' });
+
+            expect(res.status).toBe(201);
+            expect(res.body.data.code).toBeUndefined();
+            expect(JSON.stringify(res.body)).not.toContain('sentinel-raw-code-xyz');
         });
 
         it('REQ: accepts whatsapp channel on request-code success path', async () => {
@@ -137,6 +261,28 @@ describe('Auth endpoint requirements (spec suite)', () => {
             expect(res.status).toBe(500);
         });
 
+        it('REQ: returns controlled 502 when Bird delivery fails', async () => {
+            authService.requestCode.mockRejectedValue(new Error('bird_otp_send_failed'));
+
+            const res = await request(app)
+                .post('/auth/request-code')
+                .send({ phone_number: '+963991234567', channel: 'whatsapp', purpose: 'login' });
+
+            expect(res.status).toBe(502);
+            expect(res.body).toEqual({ message: 'otp_delivery_failed' });
+        });
+
+        it('REQ: returns controlled 400 with no provider details when SMS delivery is unavailable', async () => {
+            authService.requestCode.mockRejectedValue(new Error('otp_delivery_channel_unavailable'));
+
+            const res = await request(app)
+                .post('/auth/request-code')
+                .send({ phone_number: '+963991234567', channel: 'sms', purpose: 'login' });
+
+            expect(res.status).toBe(400);
+            expect(res.body).toEqual({ message: 'otp_delivery_channel_unavailable' });
+        });
+
         it('REQ: rejects voice channel with validation_failed', async () => {
             const res = await request(app)
                 .post('/auth/request-code')
@@ -149,6 +295,78 @@ describe('Auth endpoint requirements (spec suite)', () => {
                     {
                         field: 'channel',
                         message_key: 'validation.channel_invalid',
+                    },
+                ],
+            });
+            expect(authService.requestCode).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects missing phone_number with validation_failed', async () => {
+            const res = await request(app)
+                .post('/auth/request-code')
+                .send({ channel: 'whatsapp', purpose: 'login' });
+
+            expect(res.status).toBe(400);
+            expect(res.body).toMatchObject({
+                message: 'validation_failed',
+                errors: [
+                    {
+                        field: 'phone_number',
+                        message_key: 'validation.phone_number_invalid',
+                    },
+                ],
+            });
+            expect(authService.requestCode).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects invalid phone_number with validation_failed', async () => {
+            const res = await request(app)
+                .post('/auth/request-code')
+                .send({ phone_number: 'not-a-phone', channel: 'whatsapp', purpose: 'login' });
+
+            expect(res.status).toBe(400);
+            expect(res.body).toMatchObject({
+                message: 'validation_failed',
+                errors: [
+                    {
+                        field: 'phone_number',
+                        message_key: 'validation.phone_number_invalid',
+                    },
+                ],
+            });
+            expect(authService.requestCode).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects missing purpose with validation_failed', async () => {
+            const res = await request(app)
+                .post('/auth/request-code')
+                .send({ phone_number: '+963991234567', channel: 'whatsapp' });
+
+            expect(res.status).toBe(400);
+            expect(res.body).toMatchObject({
+                message: 'validation_failed',
+                errors: [
+                    {
+                        field: 'purpose',
+                        message_key: 'validation.otp_purpose_invalid',
+                    },
+                ],
+            });
+            expect(authService.requestCode).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects invalid purpose with validation_failed', async () => {
+            const res = await request(app)
+                .post('/auth/request-code')
+                .send({ phone_number: '+963991234567', channel: 'whatsapp', purpose: 'unknown' });
+
+            expect(res.status).toBe(400);
+            expect(res.body).toMatchObject({
+                message: 'validation_failed',
+                errors: [
+                    {
+                        field: 'purpose',
+                        message_key: 'validation.otp_purpose_invalid',
                     },
                 ],
             });

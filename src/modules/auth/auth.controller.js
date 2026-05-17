@@ -2,6 +2,16 @@ const authService = require('./auth.service');
 const { messageKeys } = require('../../config/messageKeys');
 const { mapReadableMessage } = require('../../utils/responseMessages');
 
+const OTP_CODE_EXPOSURE_ENV_VALUES = new Set(['development', 'test']);
+
+function canExposeOtpCode() {
+    if (process.env.DEV_RETURN_OTP_CODE !== 'true') {
+        return false;
+    }
+
+    return OTP_CODE_EXPOSURE_ENV_VALUES.has((process.env.NODE_ENV || '').toLowerCase());
+}
+
 async function requestCode(req, res) {
     try {
         const { phone_number, channel, purpose } = req.body;
@@ -12,18 +22,56 @@ async function requestCode(req, res) {
             purpose,
         });
 
+        const data = {
+            id: otpRequest._id,
+            phone_number: otpRequest.phone_number,
+            channel: otpRequest.channel,
+            purpose: otpRequest.purpose,
+            expires_at: otpRequest.expires_at,
+        };
+
+        if (canExposeOtpCode()) {
+            data.code = code;
+        }
+
         return res.status(201).json({
             message: 'otp_request_created',
-            data: {
-                id: otpRequest._id,
-                phone_number: otpRequest.phone_number,
-                channel: otpRequest.channel,
-                purpose: otpRequest.purpose,
-                expires_at: otpRequest.expires_at,
-                code, // development only
-            },
+            data,
         });
     } catch (error) {
+        if (error.message === 'otp_delivery_channel_unavailable') {
+            return res.status(400).json({
+                message: 'otp_delivery_channel_unavailable',
+            });
+        }
+
+        if (error.message === 'bird_otp_send_failed') {
+            return res.status(502).json({
+                message: 'otp_delivery_failed',
+            });
+        }
+
+        if (error.message === 'validation.phone_number_invalid') {
+            return res.status(400).json({
+                message_key: 'validation.phone_number_invalid',
+                message: mapReadableMessage('validation.phone_number_invalid'),
+            });
+        }
+
+        if (error.message === 'validation.otp_purpose_invalid') {
+            return res.status(400).json({
+                message_key: 'validation.otp_purpose_invalid',
+                message: mapReadableMessage('validation.otp_purpose_invalid'),
+            });
+        }
+
+        if (error.message === 'validation.channel_invalid') {
+            return res.status(400).json({
+                message_key: 'validation.channel_invalid',
+                message: mapReadableMessage('validation.channel_invalid'),
+            });
+        }
+
         return res.status(500).json({
             message: 'internal_server_error',
             error: error.message,

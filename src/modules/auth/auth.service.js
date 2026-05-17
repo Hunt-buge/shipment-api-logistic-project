@@ -1,20 +1,77 @@
 const otpRequestsService = require('../otp_requests/otp_requests.service');
+const {
+    SUPPORTED_OTP_PURPOSES,
+    SUPPORTED_OTP_CHANNELS,
+    OTP_CHANNEL_WHATSAPP,
+} = require('../otp_requests/otp_requests.constants');
 const usersService = require('../users/users.service');
 const sessionsService = require('../sessions/sessions.service');
 const { generateAccessToken } = require('../../utils/jwt');
 const userRolesService = require('../user_roles/user_roles.service');
 const contactsService = require('../contacts/contacts.service');
 const { isDevBypassAttempt } = require('../../config/devBypass');
+const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
+const { sendAuthOtp } = require('../../integrations/bird/bird.service');
 
-const { SUPPORTED_OTP_CHANNELS } = otpRequestsService;
+function parseDevOtpPhoneAllowlist(env = process.env) {
+    const raw = env.DEV_APPROVED_OTP_PHONES;
+    if (typeof raw !== 'string' || raw.trim().length === 0) {
+        return [];
+    }
 
+    return raw
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .map((item) => normalizePhoneNumber(item) || item);
+}
+
+function isBirdDeliveryAllowed(phone_number, env = process.env) {
+    const allowedPhones = parseDevOtpPhoneAllowlist(env);
+    if (allowedPhones.length === 0) {
+        return true;
+    }
+
+    return allowedPhones.includes(phone_number);
+}
 
 async function requestCode({ phone_number, channel, purpose }) {
-    return otpRequestsService.createOtpRequest({
-        phone_number,
+    if (!SUPPORTED_OTP_CHANNELS.includes(channel)) {
+        throw new Error('validation.channel_invalid');
+    }
+
+    if (!SUPPORTED_OTP_PURPOSES.includes(purpose)) {
+        throw new Error('validation.otp_purpose_invalid');
+    }
+
+    const normalizedPhone = normalizePhoneNumber(phone_number);
+    if (!normalizedPhone || !isValidPhoneNumber(normalizedPhone)) {
+        throw new Error('validation.phone_number_invalid');
+    }
+
+    if (channel !== OTP_CHANNEL_WHATSAPP) {
+        throw new Error('otp_delivery_channel_unavailable');
+    }
+
+    const result = await otpRequestsService.createOtpRequest({
+        phone_number: normalizedPhone,
         channel,
         purpose,
     });
+
+    if (isBirdDeliveryAllowed(result.otpRequest.phone_number)) {
+        try {
+            await sendAuthOtp({
+                destination_phone: result.otpRequest.phone_number,
+                otp_code: result.code,
+            });
+        } catch (error) {
+            await otpRequestsService.invalidateOtpRequest(result.otpRequest._id);
+            throw error;
+        }
+    }
+
+    return result;
 }
 
 async function verifyCode({ phone_number, purpose, code }) {
@@ -31,7 +88,7 @@ async function verifyCode({ phone_number, purpose, code }) {
         console.warn(
             `[DEV OTP BYPASS] Bypass used | phone=${phone_number} | env=${process.env.NODE_ENV || 'undefined'} | time=${new Date().toISOString()}`
         );
-        verifiedOtpRequest = { channel: 'whatsapp' };
+        verifiedOtpRequest = { channel: OTP_CHANNEL_WHATSAPP };
     } else {
         verifiedOtpRequest = await otpRequestsService.verifyOtp({
             phone_number,

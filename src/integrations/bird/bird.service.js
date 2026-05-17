@@ -41,6 +41,8 @@ async function sendAuthOtp(
     createOutboundMessage = defaultCreateOutboundMessage,
     fetchImpl,
     resolveSecretRef,
+    env,
+    logger,
   } = {}
 ) {
   // No account_id: auth_otp is never account-scoped.
@@ -72,7 +74,7 @@ async function sendAuthOtp(
         destination_phone,
         otp_code,
       },
-      { fetchImpl, resolveSecretRef }
+      { fetchImpl, resolveSecretRef, env, logger }
     );
   } catch (err) {
     const audit_status =

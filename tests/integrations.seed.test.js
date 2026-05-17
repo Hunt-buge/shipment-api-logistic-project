@@ -27,6 +27,7 @@ function validEnv(overrides = {}) {
         BIRD_WORKSPACE_ID: 'ws-123',
         BIRD_AUTH_OTP_CHANNEL_ID: 'ch-456',
         BIRD_AUTH_OTP_TEMPLATE_PROJECT_ID: 'proj-789',
+        BIRD_AUTH_OTP_TEMPLATE_VERSION: 'latest',
         BIRD_AUTH_OTP_TEMPLATE_LOCALE: 'en',
         BIRD_ACCESS_KEY_REF: 'ssm:/shanoo/bird/access-key',
         ...overrides,
@@ -38,7 +39,7 @@ beforeEach(() => {
 });
 
 describe('buildBirdIntegrationSeed', () => {
-    it('returns the exact approved Bird document for valid env (version omitted)', () => {
+    it('returns the exact approved Bird document for valid env', () => {
         const seed = buildBirdIntegrationSeed(validEnv());
 
         expect(seed).toEqual({
@@ -53,6 +54,7 @@ describe('buildBirdIntegrationSeed', () => {
                         channel_id: 'ch-456',
                         template: {
                             project_id: 'proj-789',
+                            version: 'latest',
                             locale: 'en',
                         },
                     },
@@ -66,7 +68,7 @@ describe('buildBirdIntegrationSeed', () => {
         expect(seed.default_scope).toBe(DEFAULT_SCOPE_GLOBAL);
     });
 
-    it('includes template.version when BIRD_AUTH_OTP_TEMPLATE_VERSION is present', () => {
+    it('includes the configured template.version', () => {
         const seed = buildBirdIntegrationSeed(
             validEnv({ BIRD_AUTH_OTP_TEMPLATE_VERSION: 'v-1' }),
         );
@@ -75,13 +77,6 @@ describe('buildBirdIntegrationSeed', () => {
             locale: 'en',
             version: 'v-1',
         });
-    });
-
-    it('omits template.version when BIRD_AUTH_OTP_TEMPLATE_VERSION is undefined', () => {
-        const seed = buildBirdIntegrationSeed(validEnv());
-        expect(
-            'version' in seed.config.message_triggers.auth_otp.template,
-        ).toBe(false);
     });
 
     it('does not include a top-level rules field', () => {
@@ -99,6 +94,7 @@ describe('buildBirdIntegrationSeed', () => {
         ['BIRD_WORKSPACE_ID', 'bird_config_invalid'],
         ['BIRD_AUTH_OTP_CHANNEL_ID', 'bird_config_invalid'],
         ['BIRD_AUTH_OTP_TEMPLATE_PROJECT_ID', 'bird_config_invalid'],
+        ['BIRD_AUTH_OTP_TEMPLATE_VERSION', 'bird_config_invalid'],
         ['BIRD_AUTH_OTP_TEMPLATE_LOCALE', 'bird_config_invalid'],
         ['BIRD_ACCESS_KEY_REF', 'bird_secrets_invalid'],
     ])('fails through Bird validation when %s is missing', (key, expectedError) => {
@@ -111,20 +107,13 @@ describe('buildBirdIntegrationSeed', () => {
         ['BIRD_WORKSPACE_ID', 'bird_config_invalid'],
         ['BIRD_AUTH_OTP_CHANNEL_ID', 'bird_config_invalid'],
         ['BIRD_AUTH_OTP_TEMPLATE_PROJECT_ID', 'bird_config_invalid'],
+        ['BIRD_AUTH_OTP_TEMPLATE_VERSION', 'bird_config_invalid'],
         ['BIRD_AUTH_OTP_TEMPLATE_LOCALE', 'bird_config_invalid'],
         ['BIRD_ACCESS_KEY_REF', 'bird_secrets_invalid'],
     ])('fails when %s is blank', (key, expectedError) => {
         expect(() =>
             buildBirdIntegrationSeed(validEnv({ [key]: '   ' })),
         ).toThrow(expectedError);
-    });
-
-    it('fails when the optional template version is provided but blank', () => {
-        expect(() =>
-            buildBirdIntegrationSeed(
-                validEnv({ BIRD_AUTH_OTP_TEMPLATE_VERSION: '' }),
-            ),
-        ).toThrow('bird_config_invalid');
     });
 
     it('rejects a plaintext-looking BIRD_ACCESS_KEY_REF', () => {

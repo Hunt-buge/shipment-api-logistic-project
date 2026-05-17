@@ -27,11 +27,9 @@ const { validateBirdInstallation } = require('../src/integrations/bird/bird.conf
 function buildBirdIntegrationSeed(env = process.env) {
     const template = {
         project_id: env.BIRD_AUTH_OTP_TEMPLATE_PROJECT_ID,
+        version: env.BIRD_AUTH_OTP_TEMPLATE_VERSION,
         locale: env.BIRD_AUTH_OTP_TEMPLATE_LOCALE,
     };
-    if (env.BIRD_AUTH_OTP_TEMPLATE_VERSION !== undefined) {
-        template.version = env.BIRD_AUTH_OTP_TEMPLATE_VERSION;
-    }
 
     const config = {
         workspace_id: env.BIRD_WORKSPACE_ID,

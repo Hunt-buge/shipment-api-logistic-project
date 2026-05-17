@@ -26,28 +26,13 @@ function baseConfig() {
     };
 }
 
-function configWithoutVersion() {
-    const config = baseConfig();
-    delete config.message_triggers.auth_otp.template.version;
-    return config;
-}
-
 function baseSecrets() {
     return { access_key_ref: 'env:BIRD_ACCESS_KEY' };
 }
 
 describe('validateBirdConfig', () => {
     it('passes a valid minimal Bird OTP config', () => {
-        expect(validateBirdConfig(configWithoutVersion())).toEqual(configWithoutVersion());
-    });
-
-    it('passes a valid config with optional template.version', () => {
         expect(validateBirdConfig(baseConfig())).toEqual(baseConfig());
-    });
-
-    it('passes a valid config without template.version', () => {
-        const result = validateBirdConfig(configWithoutVersion());
-        expect(result.message_triggers.auth_otp.template).not.toHaveProperty('version');
     });
 
     it('fails when workspace_id is missing', () => {
@@ -83,6 +68,12 @@ describe('validateBirdConfig', () => {
     it('fails when auth_otp.template.locale is missing', () => {
         const config = baseConfig();
         delete config.message_triggers.auth_otp.template.locale;
+        expect(() => validateBirdConfig(config)).toThrow('bird_config_invalid');
+    });
+
+    it('fails when auth_otp.template.version is missing', () => {
+        const config = baseConfig();
+        delete config.message_triggers.auth_otp.template.version;
         expect(() => validateBirdConfig(config)).toThrow('bird_config_invalid');
     });
 

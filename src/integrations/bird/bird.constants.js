@@ -14,9 +14,9 @@ const BIRD_MESSAGE_TRIGGER_KEYS = Object.freeze([BIRD_AUTH_OTP_TRIGGER]);
 
 const BIRD_AUTH_OTP_CONFIG_FIELDS = Object.freeze(['channel_id', 'template']);
 
-const BIRD_TEMPLATE_REQUIRED_FIELDS = Object.freeze(['project_id', 'locale']);
+const BIRD_TEMPLATE_REQUIRED_FIELDS = Object.freeze(['project_id', 'version', 'locale']);
 
-const BIRD_TEMPLATE_OPTIONAL_FIELDS = Object.freeze(['version']);
+const BIRD_TEMPLATE_OPTIONAL_FIELDS = Object.freeze([]);
 
 const BIRD_SECRET_REF_FIELDS = Object.freeze(['access_key_ref']);
 

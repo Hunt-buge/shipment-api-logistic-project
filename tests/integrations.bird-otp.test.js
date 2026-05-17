@@ -97,7 +97,7 @@ describe('bird.client.sendBirdAuthOtp', () => {
         expect(fetchImpl.mock.calls[0][1].body).not.toContain('variables');
     });
 
-    it('includes template.version only when configured', async () => {
+    it('includes template.version from the validated config', async () => {
         const fetchImpl = okFetch();
         const { config, secrets } = validatedInstallation();
         config.message_triggers.auth_otp.template.version = 'v-9';
@@ -236,10 +236,12 @@ describe('bird.client.sendBirdAuthOtp', () => {
         );
     });
 
-    it('maps a non-2xx provider response to send_failed without leaking key/otp/payload', async () => {
+    it('maps a non-2xx provider response to send_failed without leaking key/otp/sensitive payload', async () => {
+        const logger = jest.fn();
         const fetchImpl = jest.fn().mockResolvedValue({
             ok: false,
             status: 422,
+            statusText: 'Unprocessable Entity',
             json: jest
                 .fn()
                 .mockResolvedValue({ code: 'bad', message: 'nope', secretEcho: ENV_KEY }),
@@ -250,7 +252,11 @@ describe('bird.client.sendBirdAuthOtp', () => {
         try {
             await sendBirdAuthOtp(
                 { config, secrets, destination_phone: DESTINATION, otp_code: OTP },
-                { fetchImpl },
+                {
+                    fetchImpl,
+                    env: { BIRD_DEBUG_LOG_RESPONSES: 'true', NODE_ENV: 'development' },
+                    logger,
+                },
             );
         } catch (err) {
             thrown = err;
@@ -262,6 +268,72 @@ describe('bird.client.sendBirdAuthOtp', () => {
         expect(serialized).not.toContain(ENV_KEY);
         expect(serialized).not.toContain(OTP);
         expect(serialized).not.toContain('secretEcho');
+        expect(logger).toHaveBeenCalledWith(
+            'bird_provider_debug',
+            JSON.stringify({
+                component: 'bird.client',
+                event: 'non_2xx_response',
+                status: 422,
+                status_text: 'Unprocessable Entity',
+                ok: false,
+                body: {
+                    code: 'bad',
+                    message: 'nope',
+                    secretEcho: '<redacted>',
+                },
+            }),
+        );
+        expect(JSON.stringify(logger.mock.calls)).not.toContain(ENV_KEY);
+        expect(JSON.stringify(logger.mock.calls)).not.toContain(OTP);
+        expect(JSON.stringify(logger.mock.calls)).not.toContain(DESTINATION);
+    });
+
+    it('does not emit provider debug logs unless explicitly enabled', async () => {
+        const logger = jest.fn();
+        const fetchImpl = jest.fn().mockResolvedValue({
+            ok: false,
+            status: 401,
+            json: jest.fn().mockResolvedValue({ message: 'unauthorized' }),
+        });
+        const { config, secrets } = validatedInstallation();
+
+        await expect(
+            sendBirdAuthOtp(
+                { config, secrets, destination_phone: DESTINATION, otp_code: OTP },
+                { fetchImpl, logger },
+            ),
+        ).rejects.toMatchObject({
+            message: 'bird_otp_send_failed',
+            audit_status: 'send_failed',
+        });
+
+        expect(logger).not.toHaveBeenCalled();
+    });
+
+    it('does not emit provider debug logs in production even when enabled', async () => {
+        const logger = jest.fn();
+        const fetchImpl = jest.fn().mockResolvedValue({
+            ok: false,
+            status: 401,
+            json: jest.fn().mockResolvedValue({ message: 'unauthorized' }),
+        });
+        const { config, secrets } = validatedInstallation();
+
+        await expect(
+            sendBirdAuthOtp(
+                { config, secrets, destination_phone: DESTINATION, otp_code: OTP },
+                {
+                    fetchImpl,
+                    env: { BIRD_DEBUG_LOG_RESPONSES: 'true', NODE_ENV: 'production' },
+                    logger,
+                },
+            ),
+        ).rejects.toMatchObject({
+            message: 'bird_otp_send_failed',
+            audit_status: 'send_failed',
+        });
+
+        expect(logger).not.toHaveBeenCalled();
     });
 
     it('maps a transport error to send_failed', async () => {
