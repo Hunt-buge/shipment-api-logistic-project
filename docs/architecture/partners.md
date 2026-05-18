@@ -150,46 +150,18 @@ Every generic `/partners` route is scoped to the active account and requires:
 
 `city_id` is shape-validated as a Mongo id when supplied. The partners service does not validate that the destination exists or is active.
 
-### Customer-Create Partner Candidates
-
-`GET /partners/customer-shipment-candidates?from_city_id=<id>&to_city_id=<id>`
-is a customer-create-only partner read path. It uses the same account context
-and admin/operations role gate as the generic `/partners` list.
-
-The endpoint returns active, non-deleted partners owned by the active account
-that may carry a customer-origin shipment for the supplied city pair:
-
-- unlinked/off-platform partners are always included because the system cannot
-  verify their serviceability;
-- linked partners are included only when the linked logistics account has an
-  active `account_coverage` row for `from_city_id` with `can_ship_from: true`
-  and an active row for `to_city_id` with `can_deliver_to: true`.
-
-`partner.city_id` is not shipment serviceability; it remains only the partner's
-stored city tag. Raw coverage rows are not exposed to callers. This endpoint is
-not generic logistics-create partner selection.
+There is no customer-create partner-candidate endpoint. Customer and network shipment routing is selected through `service_route_id`, not through a partner read path; see §9.
 
 ## 7. Partner-Account Linking
 
-A partner may have a `linked_account_id` that points to a real global Shanoo account. Linking associates the local partner record with a global account identity but does not replace the partner record.
+### 7.1 What A Link Means
 
-Current linking API:
+A partner may carry an optional `linked_account_id` that points to a real global Shanoo account. The link only identifies which global logistics account this account-scoped partner organization corresponds to. It:
 
-| Method & path | Purpose | Authorization |
-| --- | --- | --- |
-| `GET /operator/accounts/:accountId/partner-link-candidates` | Find active, non-deleted partner candidates that match admin user phone numbers on the target logistics account. | `authMiddleware` + `requireOperatorAdmin`; no active-account context. |
-| `PATCH /operator/partners/:partnerId/link-account` | Set or clear `linked_account_id`. | `authMiddleware` + `requireOperatorAdmin`; no active-account context. |
-
-Linking rules:
-
-- The target linked account must exist, be active, and have `account_type === 'logistics'`.
-- Candidate matching uses normalized phone numbers from active admin user roles on the target logistics account.
-- Candidate rows are active, non-deleted partners searched globally across owner accounts.
-- Linking mutates only `linked_account_id`.
-- Clearing is done by sending `linked_account_id: null` to the operator route.
-- Generic `PATCH /partners/:id` must not set or clear `linked_account_id`.
-
-Linking does not turn the partner into an account, does not rewrite historical shipment records, does not automatically grant access to either account, and does not automatically create a network relationship.
+- keeps the partner account-scoped; the partner record is not replaced by the linked account;
+- grants no access, roles, or `user_roles` on either account;
+- does not rewrite historical shipment records;
+- does not automatically create a network relationship.
 
 The partner record answers:
 
@@ -203,26 +175,68 @@ The linked account answers:
 Which global Shanoo account does this organization correspond to?
 ```
 
-Both meanings must remain distinct.
+Both meanings remain distinct.
+
+### 7.2 Operator Linking Flow
+
+Linking is an operator-admin onboarding action. The generic account-scoped `/partners` APIs cannot set or clear `linked_account_id` (`partners.validation.js:11-20`, `partners.service.js:221-226`); only the operator routes can.
+
+| Method & path | Purpose | Authorization |
+| --- | --- | --- |
+| `GET /operator/accounts/:accountId/partner-link-candidates` | Find active, non-deleted partner candidates whose normalized phone matches an active admin user on the target logistics account. | `authMiddleware` + `requireOperatorAdmin`; no active-account context (`operator_partner.routes.js:30-37`). |
+| `PATCH /operator/partners/:partnerId/link-account` | Set or clear `linked_account_id`. | `authMiddleware` + `requireOperatorAdmin`; no active-account context (`operator_partner.routes.js:39-46`). |
+
+Rules (`partners.service.js:290-459`):
+
+- The target/linked account must exist, be active, and have `account_type === 'logistics'`.
+- Candidate matching builds a phone index from normalized `phone_number` of active, non-deleted **admin** `user_roles` on the target logistics account; operations/driver roles are not match anchors.
+- Candidate partners are active, non-deleted, and searched globally across all owner accounts; the response carries one row per matched partner with a deterministic `matched_user`.
+- Set the link by sending `linked_account_id: <id>`; clear it by sending `linked_account_id: null`.
+- Re-linking an already-linked partner to a different account is rejected (`partner_relink_forbidden`). Operators must unlink first.
+- Linking mutates `linked_account_id` only on the partner record. It does not turn the partner into an account.
+
+### 7.3 Service-Route Effect
+
+Service routes are the routing setup layer. A service-route template hop targeting a partner is typed `{ type: 'partner', partner_id }` only while that partner is unlinked; a linked partner target is an `account` hop `{ type: 'account', account_id: linked_account_id }`. Service-route setup validation rejects a `partner` hop whose partner has `linked_account_id` set (`service_routes.service.js:204-222`).
+
+Because of that rule, linking converts matching service-route template hops **before** the partner link is written (`partners.service.js:438-458`, `service_routes.service.js:513-586`):
+
+- Conversion is scoped to routes owned by the partner owner account (origin location `account_id === partner.account_id`).
+- Only `partner` hops whose `partner_id` matches are converted from `{ type: 'partner', partner_id }` to `{ type: 'account', account_id: linked_account_id }`; hop index/order and other hops are preserved.
+- Conversion pre-validates every affected route's resulting template for owner duplication and duplicate account hops. A conflict throws `partner_link_service_route_conversion_conflict` before any write, so a conversion conflict makes linking fail before the partner record is mutated.
+
+Unlink clears `linked_account_id` and leaves service-route templates untouched. Account hops produced by an earlier link are **not** reverse-converted; no template provenance survives the hop-type flip (`partners.service.js:399-405`).
 
 ## 8. Historical Records
 
-Historical shipment records must preserve the local partner reference used at the time.
+Historical shipment records must preserve the route-chain and partner references used at the time.
 
 When a partner is later linked to a global account:
 
 - historical shipment records must not be rewritten as if the linked account participated at the time;
 - historical events must remain accurate to how they were recorded;
-- the local partner reference remains valid historical context;
+- the references recorded at the time remain valid historical context;
 - future behavior may use the linked account where product rules allow.
 
 Linking improves future coordination. It does not change historical participation.
 
 ## 9. Interaction With Shipments
 
-Partners may appear in shipment-handling context as account-scoped organization references.
+### 9.1 Shipment Create Boundary
 
-Partner references identify organizations or actors, not physical facilities. When shipment custody is at a known physical facility, shipment lifecycle rules use the location concept separately from the partner concept.
+Shipment create does not accept a direct top-level `partner_id` or `route_chain`; both are forbidden create fields and rejected by request validation (`shipments.validation.js:56-65, 91-96`). Customer and network routing is selected through top-level `service_route_id`; the backend loads and compiles the selected service route server-side into typed `route_chain.hops[]` (`shipments.service.create.js:270-283, 456-648`).
+
+- Account, location, and partner template hops compile into persisted typed `route_chain` hops; a linked partner is always an `account` hop, never a `partner` hop, and a `partner` template hop whose partner is linked is rejected at compile (`shipments.service.create.js:622-639`).
+- The portal customer-create form submits `service_route_id` and never a top-level `partner_id` or `route_chain` (`customer-create-shipment-form.ts:26-27, 351, 394-395`).
+- The portal service-route builder maps an unlinked partner to `{ type: 'partner', partner_id }` and a linked partner to `{ type: 'account', account_id: linked_account_id }` (`service-route-ui.ts:19-20, 159`).
+- Create does not persist a top-level `shipment.partner_id` as a routing field; partner identity appears only on typed route hops and holder/event snapshots (`shipments.service.create.js:821-831`).
+- Only account-backed `route_chain` hops grant account standing during routing; typed `partner` hops and local/off-platform partners do not (`shipments.service.create.js:689-696`).
+
+### 9.2 Shipment Lifecycle Boundary
+
+Partner records may appear in shipment-handling context as account-scoped organization references — as a typed `partner` route-chain hop, or as a `partner` holder/event snapshot where current code supports partner custody.
+
+Partner references identify organizations or actors, not physical facilities. When shipment custody is at a known physical facility, shipment lifecycle rules use the `location` concept separately from the partner concept; a partner does not require a location record, and a partner location, when used, remains a separate `location` concept.
 
 A partner may be used to represent:
 
@@ -232,20 +246,9 @@ A partner may be used to represent:
 - last-mile source organization;
 - shipment-handling organization known by the owning account.
 
-Shipment lifecycle rules and shipment create-time routing rules are governed by [shipment-lifecycle-architecture.md](shipment-lifecycle-architecture.md).
+A partner reference does not itself prove participation, confirmation, dispute, or account-level visibility. An unlinked partner cannot directly confirm or dispute as a participating account. A linked partner enables account-to-account behavior only according to explicit product and lifecycle rules.
 
-For routing:
-
-- when the selected partner is linked to a real Shanoo logistics account, product rules may use that account as an account-backed route-chain hop;
-- when the selected partner is local/off-platform, shipments use `partner_id` and the current Shanoo account remains responsible;
-- `partner_id` does not grant account standing;
-- a local partner can be used as a `partner` holder in reported events;
-- a local partner does not require a location record;
-- a partner location, when used, remains a separate `location` concept.
-
-A partner reference does not itself prove participation, confirmation, dispute, or account-level visibility.
-
-If a partner is not linked to a global account, it cannot directly confirm or dispute as a participating account. If a partner is linked to a global account, account-to-account behavior may become available only according to explicit product and lifecycle rules.
+Route-chain authority, lifecycle predicates, and create-time routing rules are governed by [shipment-lifecycle-architecture.md](shipment-lifecycle-architecture.md). This document describes only the partner boundary.
 
 ## 10. Interaction With Contacts
 
@@ -275,6 +278,8 @@ Those behaviors are not part of the partner identity itself.
 - Linking a partner to an account does not rewrite history.
 - Linking a partner to an account does not replace the partner record.
 - Generic `/partners` routes do not link or unlink global accounts.
+- There is no customer-create partner-candidate endpoint; customer/network routing is selected via `service_route_id`.
+- Shipment create does not accept or persist a top-level `partner_id` or `route_chain`.
 
 ## 13. Update Rules
 
@@ -282,9 +287,7 @@ When partner behavior changes, update this document in the same PR. In particula
 
 - Model or index changes in `partners.model.js` -> update §5.
 - Generic `/partners` route, validation, auth, or response changes -> update §6.
-- Customer-create partner-candidate behavior changes -> update §6 Customer-
-  Create Partner Candidates.
-- Operator partner-linking behavior changes -> update §7.
-- Shipment lifecycle or routing behavior changes involving partners -> update this doc's boundary notes and the canonical shipment lifecycle doc.
+- Operator partner-linking or service-route conversion behavior changes -> update §7.
+- Shipment create or lifecycle behavior changes involving partners -> update §9 and the canonical shipment lifecycle doc.
 
 Do not preserve stale wording for backwards compatibility. Replace it.
