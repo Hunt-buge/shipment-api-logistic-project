@@ -1,8 +1,6 @@
 # Shipments Logistics Workspace Architecture
 
-Status: active architecture direction for the logistics-account shipment workspace.
-
-This document replaces the temporary brainstorm/audit notes for logistics shipment work queues. It defines the product contract and ownership boundaries. A separate implementation plan should break this into code slices.
+Status: active architecture for the logistics-account shipment workspace. This document defines the product contract and ownership boundaries. The behavior it describes is implemented and backend-owned.
 
 ## Purpose
 
@@ -14,28 +12,40 @@ What does this logistics account need to know or do with this shipment?
 
 Raw shipment status is not enough. A status such as `in_transit` can mean a shipment is expected inbound, controlled at a facility, with a driver, on a carrier handoff, or close to customer delivery. The workspace is a backend-derived read model that turns shipment projection, route-chain custody, and next-action authority into operational buckets.
 
-The workspace must be:
+The workspace is:
 
 - stage-aware: rows are grouped by where the shipment is in the operational journey;
 - action-aware: each row exposes the backend-owned next task when one exists;
-- attention-aware: operational debt such as pending receipt can be highlighted without corrupting the stage bucket;
+- attention-aware: operational debt such as pending receipt is highlighted without corrupting the stage bucket;
 - mobile-ready and portal-capable: one semantic response supports mobile cards and portal tables;
-- additive: future context can be added without dumping raw shipment documents.
+- a strict contract: the workspace grows only through explicit API/client contract changes — new row or envelope fields require backend formatter and client validator lockstep in the same release, and the endpoint never becomes a dump of raw shipment documents, events, route-chain internals, or private IDs.
+
+## Runtime Implementation Status
+
+`GET /shipments/workspace/logistics` is the current backend-owned logistics workspace read model. The read model, its row contract, bucket classification, queue states, attention, completed window/cap, redaction, and backend label resolution are implemented and test-backed; this document is the single source of truth for the contract.
+
+Owning code and tests:
+
+- route: `src/modules/shipments/shipments.routes.js`
+- read model: `src/modules/shipments/workspace/shipments.workspace.logistics.js`
+- task authority: `src/modules/shipments/lifecycle/shipments.service.lifecycle.next_action.js`
+- endpoint/route/auth tests: `tests/shipments.logistics-workspace.endpoint-spec.test.js`
+- read-model behavior tests: `tests/shipments.logistics-workspace.service.test.js`
 
 ## Ownership Model
 
-The logistics workspace is a derived read model. It must not add persisted shipment queue fields.
+The logistics workspace is a derived read model. It does not add persisted shipment queue fields, and it does not mutate lifecycle, events, or route_chain.
 
 Backend owns:
 
-- queue membership;
+- queue membership (bucket);
 - queue state;
 - attention markers;
 - task / next action;
 - enabled / disabled reason;
 - workspace and lifecycle labels;
 - redaction and display-safe row shaping;
-- counts and backend-provided filter metadata.
+- counts.
 
 Clients own:
 
@@ -56,97 +66,66 @@ Dynamic data stays data-owned:
 
 ## Endpoint
 
-Canonical V1 endpoint:
+Canonical endpoint:
 
 ```text
 GET /shipments/workspace/logistics
 ```
 
-This endpoint belongs under the shipment router because the workspace is shipment-scoped. Do not introduce a top-level `/workspace/...` router for V1.
+This endpoint belongs under the shipment router because the workspace is shipment-scoped. The route is registered before `/:id` so the literal path is not captured as a shipment ID.
 
-Future route family direction:
-
-```text
-GET /shipments/workspace/logistics
-GET /shipments/workspace/customer
-GET /shipments/workspace/driver
-```
-
-The existing driver endpoint can stay in place until a dedicated route cleanup pass:
+The driver workspace endpoint remains separately registered:
 
 ```text
 GET /shipments/driver-workspace
 ```
 
-Route registration must place `/shipments/workspace/logistics` before `/:id` and `/:id/view` to avoid literal paths being captured as shipment IDs.
+### Access
+
+The route gate requires: authentication, account context, `logistics` account type, the `shipments.view` capability, and an `admin` or `operations` role. Drivers, customer accounts, and operator accounts are 403 at the gate.
+
+The service re-checks these invariants fail-closed because it can be called directly: missing active account or user, a non-`logistics` or inactive account, or a role outside `{admin, operations}` is rejected before any data is read. Service-level rejection maps to `validation.shipment_logistics_workspace_not_eligible` or `validation.shipment_logistics_workspace_role_invalid` (403). The controller is a pass-through: it injects the active account, user, user roles, active membership, and locale, and does not classify rows or compute tasks.
 
 ## Source Data
 
-The V1 workspace must derive membership from existing facts:
+The workspace derives membership from existing facts:
 
 - shipment projection: `current_status`, `current_holder`, `current_account_id`, `origin_account_id`, `last_event_at`;
 - shipment route: `route_chain.hops[]` with typed account / partner / location hops;
 - shipment shape: `delivery_type`, `collection_location_id`, `from_city_id`, `to_city_id`, `package_count`;
-- event history where needed for completed/recent proof;
-- existing next-action resolver for task/actionability.
+- the existing next-action resolver for task/actionability.
 
-No new persisted fields are needed for V1. Do not add fields such as:
-
-```text
-shipment.queue
-shipment.queue_state
-shipment.workspace_state
-shipment.facility_role
-shipment.incoming_state
-```
+No persisted queue fields exist or are added (no `shipment.queue`, `shipment.queue_state`, `shipment.workspace_state`, `shipment.facility_role`, or `shipment.incoming_state`).
 
 ## Scope And Visibility
 
-The logistics workspace must use the same standing boundary as shipment list/detail visibility:
+The workspace uses the same standing boundary as shipment list/detail visibility, reused via the uncapped repository helper `shipmentsRepository.listAllShipmentsForVisibilityScope`, which runs the canonical `buildListQuery` standing:
 
 - origin account;
 - current controlling account;
 - non-cancelled account route-chain hop.
 
-Do not widen visibility through `current_holder.account_id` alone. Holder display can explain who currently has custody, but holder account is not itself standing authority.
+`current_holder.account_id` is intentionally not a visibility source — holding custody is not standing. Client input cannot widen scope: the caller's active account id is the only visibility input (query parameters such as `visibility_account_id`, `account_id`, or `current_account_id` are not forwarded to the service).
 
-The workspace is logistics-account scoped. V1 should be admin/operations-first. Driver participation can be supported only where the existing authorization model and next-action resolver already allow it.
+The whole active-account scoped set is loaded so counts and the in-window completed total reflect every scoped shipment, not a paginated page.
 
 ## Three Axes
 
-The workspace separates three concepts that should not be collapsed.
+The workspace separates three concepts that must not be collapsed.
 
 ### 1. Bucket
 
-Bucket answers:
-
-```text
-Where is this shipment in the operational journey?
-```
-
-Buckets are stage groupings, not to-do lists.
+Bucket answers: where is this shipment in the operational journey? Buckets are stage groupings, not to-do lists, and are mutually exclusive.
 
 ### 2. Task
 
-Task answers:
-
-```text
-What can or must this account do next?
-```
-
-Task comes from the existing `resolveShipmentNextAction` cascade. Do not build a parallel logistics task engine.
+Task answers: what can or must this account do next? Task comes from the existing `resolveShipmentNextAction` cascade. There is no parallel logistics task engine and no reuse of the driver workspace task vocabulary.
 
 A row can be in `last_mile` while its task is still `receive_from_account`. That is correct when projection says the shipment reached customer-facing closeout but the account still owes receipt confirmation.
 
 ### 3. Attention
 
-Attention answers:
-
-```text
-What operational debt or exception should be highlighted across buckets?
-```
-
-Attention is optional row metadata, not a top-level bucket in V1. It supports the "look, these were missed by you" feeling without lying about shipment stage.
+Attention answers: what operational debt should be highlighted across buckets? Attention is optional row metadata, not a top-level bucket. It supports the "these were missed by you" feeling without lying about shipment stage.
 
 Example:
 
@@ -161,7 +140,7 @@ Example:
 
 ## Buckets
 
-V1 top-level buckets:
+Top-level buckets (`BUCKET` in the read model):
 
 ```text
 incoming
@@ -171,100 +150,75 @@ last_mile
 completed
 ```
 
-Use `On Route`, not `With Driver`. The bucket is not every driver-held shipment; it is pre-last-mile operational movement in driver custody. Last-mile driver custody belongs in `last_mile`.
+`on_route` is pre-last-mile operational movement in driver custody, not every driver-held shipment. Last-mile driver custody belongs in `last_mile`.
+
+Classification is mutually exclusive, in this priority order:
+
+```text
+1. completed       current_status === 'delivered'
+2. last_mile       current_status === 'out_for_delivery' OR 'ready_for_collection'
+3. incoming        not current controller, but an unfinished account route-chain hop
+4. at_facility     current controller, holder is not a driver
+5. on_route        current controller, holder is a driver
+```
+
+A shipment for which this account is neither the current controller nor an unfinished route participant (residual visibility only) is not surfaced as a workspace row.
 
 ### Incoming
 
-Meaning: shipments expected to arrive to this logistics account, whether or not receipt can be confirmed right now.
-
-A shipment belongs in `incoming` when this account is an unfinished route participant and the shipment is not already in a later projected stage for this account.
-
-Incoming membership must not require `receive_from_account` to be enabled. Actionability is exposed through `task`; membership is about operational awareness.
-
-Useful queue states:
-
-- `ready_to_receive`: this account can confirm receipt now;
-- `on_the_way`: upstream movement is underway;
-- `waiting_upstream`: an earlier holder/participant must move first.
+Shipments expected to arrive to this account: this account has a pending or active account route-chain hop and is not the current controller. Incoming membership does not require `receive_from_account` to be enabled; actionability is exposed through `task`, membership is about operational awareness.
 
 ### At Facility
 
-Meaning: this logistics account controls the shipment and the shipment is account/location/facility-held, not driver-held, and not in customer-facing last mile.
-
-Examples:
-
-- shipment created by this logistics account and waiting for pickup;
-- account-held shipment waiting for dispatch;
-- location-held shipment waiting for next handoff;
-- shipment controlled by this account after receipt, before final closeout.
+This account is the current controller and the holder is not a driver (account / location / facility / sender / recipient shape), pre-last-mile.
 
 ### On Route
 
-Meaning: this logistics account controls the shipment and one of its drivers has custody for pre-last-mile movement.
-
-Examples:
-
-- pickup run;
-- inter-facility movement;
-- handoff to another logistics account;
-- partner dropoff;
-- collection-location dropoff before the shipment becomes ready for customer collection.
-
-`On Route` excludes customer-facing final closeout. If the shipment is `out_for_delivery`, it belongs in `last_mile`, even though a driver holds it.
+This account is the current controller and a driver holds the shipment, pre-last-mile. `out_for_delivery` is `last_mile` even when a driver holds it.
 
 ### Last Mile
 
-Meaning: customer-facing closeout stage.
-
-Includes:
-
-- `to_address` shipments at `out_for_delivery`;
-- `collection_location` shipments at `ready_for_pickup` / display "Ready for Collection".
-
-Collection-location is last mile once it is ready for recipient collection.
-
-A row can be in `last_mile` while still showing `attention: receipt_pending` and `task: receive_from_account`. Projection owns the stage; next action owns the work debt.
+Customer-facing closeout: `current_status === 'out_for_delivery'` or `current_status === 'ready_for_collection'`. A `last_mile` row can still carry `attention: receipt_pending` and `task: receive_from_account` — projection owns the stage, the next-action resolver owns the work debt.
 
 ### Completed
 
-Meaning: recently delivered or collected shipments for proof and operational confidence.
+Recently delivered shipments for proof and operational confidence. Completed is read-only (`task: null` unless the resolver legitimately yields one). It uses a 14-day window and a 50-row display cap:
 
-Completed is read-only in V1. Use a bounded recent window and cap to protect high-volume accounts. The exact window/cap belongs in the implementation plan.
+- `LOGISTICS_WORKSPACE_COMPLETED_WINDOW_MS` = 14 days; terminal rows older than the window are excluded;
+- `LOGISTICS_WORKSPACE_COMPLETED_LIMIT` = 50 rows displayed, sorted most-recent first;
+- `counts.completed` is the in-window total before the cap, not the displayed row count.
 
-## Bucket Priority
+## Queue State
 
-Buckets should be mutually exclusive in V1.
-
-Recommended classification order:
+`queue_state` (`QUEUE_STATE` in the read model) is a derived DisplayValue, not a shipment status:
 
 ```text
-1. completed
-2. last_mile
-3. incoming
-4. at_facility
-5. on_route
+ready_to_receive
+on_the_way
+waiting_upstream
+at_facility
+on_route
+out_for_delivery
+ready_for_collection
+completed
 ```
 
-Interpretation:
+Resolution:
 
-- terminal/recent rows go to `completed`;
-- customer-facing closeout wins over custody details;
-- incoming wins only before this account is the active controlling stage;
-- facility/on-route split by holder type after ownership/control is established.
+- `completed` bucket -> `completed`;
+- `last_mile` bucket -> `out_for_delivery` or `ready_for_collection` from `current_status`;
+- `incoming` bucket -> `ready_to_receive` (expected receiver or unconfirmed inbound receipt), else `waiting_upstream` (an earlier route participant is still unresolved), else `on_the_way`;
+- `at_facility` bucket -> `at_facility`; `on_route` bucket -> `on_route`.
 
-If a row appears operationally important in another way, use `attention`, `queue_state`, or later filters instead of duplicating the row across buckets.
+## Attention
+
+`attention` (`ATTENTION` in the read model) has one key: `receipt_pending`. It is set when the active account has unconfirmed inbound receipt for the shipment, independent of the bucket the row lands in.
 
 ## Task Source
 
-Tasks must come from the existing detail-view next-action cascade:
+`task` is the descriptor returned by `resolveShipmentNextAction` (lifecycle next-action cascade), emitted verbatim or `null`. The workspace passes the active account, user, user roles, active membership, and locale through; it does not relabel, recompute, or add a workspace-local task. Driver workspace task descriptors and scanner-only descriptors (`take_over_delivery`, `origin_last_mile_handoff`) never appear as a logistics task.
 
-```text
-resolveShipmentNextAction
-```
-
-Do not reuse the current driver workspace `buildWorkspaceTaskDescriptor` for logistics. It is driver-workspace-specific and only understands driver delivery/dropoff tasks. A logistics workspace needs the already-authoritative shipment action cascade.
-
-Task shape should follow the existing next-action descriptor shape where possible:
+Descriptor shape:
 
 ```js
 {
@@ -278,11 +232,7 @@ Task shape should follow the existing next-action descriptor shape where possibl
 }
 ```
 
-`task` may be `null` when no action applies.
-
 ## Response Shape
-
-V1 response shape:
 
 ```js
 {
@@ -303,7 +253,9 @@ V1 response shape:
 }
 ```
 
-V1 row shape:
+Counts are full bucket totals inside the active account scope, not a page size. Non-completed buckets are not display-capped; every classified scoped row is counted and returned.
+
+Row shape:
 
 ```js
 {
@@ -318,9 +270,9 @@ V1 row shape:
     label,
     endpoint,
     method,
+    requires,
     enabled,
-    disabled_reason,
-    requires
+    disabled_reason
   },
   display: {
     customer,
@@ -338,42 +290,24 @@ V1 row shape:
 }
 ```
 
-Rows must be additive. Future fields may be added under semantic names such as:
-
-```js
-context: {
-  route_position,
-  queue_reason,
-  handoff_partner,
-  timing,
-  cod,
-  exceptions
-}
-```
-
-Additive flexibility does not allow raw shipment documents, raw event rows, raw route-chain internals, or private IDs to leak into workspace rows.
+The row shape is a strict API/client contract. Mobile validates every workspace row through exact-key allowlists and rejects any unknown key, so clients cannot safely ignore extra row fields. Adding a new semantic row field is a lockstep change: the backend formatter and the client validators must be updated together in the same release. Raw shipment documents, raw event rows, raw route-chain internals, and private IDs remain forbidden in workspace rows regardless.
 
 ## Display And Redaction
 
-Rows must be display-safe. Do not copy the existing driver workspace row shape blindly because it exposes raw projection internals that are not appropriate for a broader logistics workspace.
+Rows are display-safe. The driver workspace row shape is not copied because it exposes raw projection internals.
 
-Allowed row identifiers:
+Allowed identifiers: shipment `id`, `tracking_id`, and data-owned display IDs the contract explicitly requires (city IDs for client-side filters).
 
-- shipment `id`;
-- `tracking_id`;
-- data-owned display IDs only when the contract explicitly requires them, such as city IDs for filters.
+The row output does not contain:
 
-Do not emit raw internals by default:
-
-- `current_account_id`;
-- `origin_account_id`;
-- raw `current_holder.account_id` / `location_id` / `user_id`;
-- raw route-chain hops;
-- raw sender/recipient objects;
+- `current_account_id` or `origin_account_id`;
+- raw `current_holder` (or its `account_id` / `location_id` / `user_id` / `partner_id`);
+- raw `route_chain`;
+- raw `sender` / `recipient` documents;
 - raw event rows;
-- user IDs or account IDs inside display/context fields.
+- user or account IDs inside display/context fields.
 
-Use display-safe shapes:
+Display-safe shapes:
 
 ```js
 current_holder: { kind_key, label }
@@ -382,105 +316,45 @@ driver: { label } | null
 route: { from_city: { id, label }, to_city: { id, label } }
 ```
 
+`next_target` is currently always `null`: the next expected route receiver is an account id this read path does not populate, and emitting a raw account id is forbidden.
+
 ## Translation Ownership
 
-Workspace queue labels, queue-state labels, attention labels, task labels, and disabled reasons are backend-owned lifecycle/workspace copy.
+Workspace bucket labels, queue-state labels, and attention labels are backend-owned workspace copy under the `messageKeys.shipmentWorkspace.*` family in `src/config/messageKeys.shared.json`, resolved through `mapReadableMessage` in `src/utils/responseMessages.js`. Each is emitted as a DisplayValue `{ key, label }`. Task labels and disabled reasons come from the next-action resolver descriptor and are emitted verbatim.
 
-Required behavior:
+Clients render labels verbatim and may use `key` only for icons, branching, analytics, and tests. They must not title-case keys or translate workspace lifecycle keys. EN/AR resolution is test-backed (`tests/shipments.logistics-workspace.service.test.js`, `tests/shipments.logistics-workspace.endpoint-spec.test.js`).
 
-- define/reuse keys in `messageKeys.shared.json`;
-- resolve through `mapReadableMessage` on the backend;
-- emit DisplayValue `{ key, label }` for queue, queue_state, attention, and status-like fields;
-- do not ask portal or mobile to translate workspace lifecycle keys;
-- do not title-case enum keys on clients.
-
-Frontend-owned UI chrome remains in frontend catalogues:
-
-- tab layout labels if they are purely local chrome;
-- empty/loading states;
-- sort labels;
-- column headers;
-- chip styling copy that is not a backend lifecycle/workspace concept.
-
-Dynamic names remain data-owned and must not be catalogued.
-
-## Filters And Counts
-
-Counts are backend-owned and should represent full bucket totals inside the active account scope, not the count of items on a current page.
-
-V1 can ship without rich filters if needed. Filters can be added later as backend-provided metadata:
-
-```js
-filters: {
-  cities: [],
-  drivers: []
-}
-```
-
-City filters need a product decision before implementation:
-
-- origin city;
-- destination city;
-- current facility city;
-- all city axes with labels.
-
-Driver filters should only expose drivers visible to the active logistics account.
+Dynamic names (customer, account, partner, location, city) remain data-owned and are not catalogued. City labels follow locale by selecting the stored `name` / `name_ar`, not by translation.
 
 ## Mobile And Portal Consumption
 
-The endpoint should be mobile-ready without being mobile-specific.
+Both portal and mobile consume the backend endpoint and do not re-derive queue membership, queue state, or labels from raw shipment status or route-chain fields.
 
-Mobile should be able to render:
+- Portal: `src/features/shipments/lib/logistics-workspace.ts`, `src/features/shipments/components/LogisticsWorkspaceView.tsx`.
+- Mobile: `src/features/shipments/workspace/lib/getLogisticsWorkspace.api.ts`, `src/features/shipments/workspace/lib/logisticsWorkspace.types.ts`, `src/features/shipments/workspace/components/LogisticsWorkspaceView.tsx`.
 
-- bucket tabs/counts;
-- tracking ID;
-- customer/display label;
-- destination city;
-- `queue_state.label`;
-- `attention.label` when present;
-- `task.label`, `enabled`, and `disabled_reason`.
+Clients render bucket tabs/counts, row display fields, `queue_state.label`, `attention.label` when present, and the `task` descriptor verbatim.
 
-Portal should be able to render the same rows in a richer table:
+## Non-Goals
 
-- buckets/counts;
-- columns from `display`;
-- task/action controls;
-- later filters from backend metadata.
-
-Clients must not re-derive queue membership from raw shipment status or route-chain fields once this endpoint exists.
-
-## Non-Goals For V1
-
-Do not include in V1 unless a separate implementation slice explicitly adds it:
+Out of scope for this workspace surface:
 
 - migrating `/shipments/driver-workspace`;
 - customer workspace;
-- top-level `/workspace/...` router;
-- route-chain raw debug view;
-- rich exception engine;
+- a top-level `/workspace/...` router;
+- a route-chain raw debug view;
+- a rich exception engine;
 - driver run-state enrichment;
 - advanced city/driver filters;
 - overlapping buckets;
 - persisted queue fields;
 - frontend-owned lifecycle classification.
 
-## Implementation Guardrails
+## Guardrails
 
-- Register `/shipments/workspace/logistics` before `/:id` routes.
-- Reuse route-chain custody helpers for standing, expected receiver, and route position. Do not hand-roll "first matching hop" logic that bypasses canonical ordering.
-- Reuse `resolveShipmentNextAction` for task/actionability.
-- Keep queue membership independent from actionability.
-- Keep `receive_from_account` as task/attention when appropriate; do not force such rows into `incoming` if projection places them in `last_mile`.
-- Keep queues as a read-model overlay; do not add statuses or mutate lifecycle process code.
-- Add focused tests for visibility/redaction, bucket priority, incoming membership, last-mile receipt-pending cases, queue labels, and client-safe shape.
-
-## Open Decisions For Implementation Plan
-
-These are implementation-plan decisions, not architecture blockers:
-
-1. Completed window and cap.
-2. Exact V1 `queue_state` key set.
-3. Exact V1 `attention` key set beyond `receipt_pending`.
-4. Whether V1 ships filters or defers them.
-5. Pagination strategy per bucket vs global page.
-6. Admin/operations-only V1 vs including driver role in the same endpoint.
+- `/shipments/workspace/logistics` stays registered before `/:id`.
+- Visibility stays the canonical `buildListQuery` standing; `current_holder.account_id` is never standing.
+- Task/actionability stays sourced from `resolveShipmentNextAction`; queue membership stays independent from actionability.
+- The workspace stays a read-model overlay: no statuses added, no lifecycle/event/route_chain mutation, no persisted queue fields.
+- Buckets stay mutually exclusive.
+- Tests cover visibility/redaction, bucket priority, incoming membership, last-mile receipt-pending cases, EN/AR labels, completed window/cap/counts, and client-safe shape.
