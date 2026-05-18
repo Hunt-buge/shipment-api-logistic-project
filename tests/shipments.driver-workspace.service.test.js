@@ -837,11 +837,60 @@ describe('getDriverWorkspace — completed bucket', () => {
         const [shipment] = result.buckets.completed;
         expect(shipment.id).toBe('507f1f77bcf86cd799439021');
         expect(shipment.tracking_id).toBe('TRK-CMP-1');
-        expect(shipment.current_status).toBe('delivered');
+        // Backend-owned lifecycle DisplayValue — never the raw enum.
+        expect(shipment.current_status).toEqual({
+            key: 'shipment.status.delivered',
+            label: 'Delivered',
+        });
         expect(shipment.completed_at).toEqual(completedAt);
         // Completed entries are read-only proof — no task descriptor.
         expect(shipment.task).toBeUndefined();
     });
+
+    it('completed and active rows emit canonical DisplayValue lifecycle shapes with no raw holder fields', async () => {
+        deliveryRunsRepository.findCurrentRunByDriverAccount.mockResolvedValueOnce(null);
+        shipmentsRepository.listDriverWorkspaceShipments.mockResolvedValueOnce([
+            buildHeldShipment({ _id: '507f1f77bcf86cd799439111' }),
+        ]);
+        const completedAt = new Date('2026-05-04T11:00:00.000Z');
+        shipmentEventsRepository.findRecentDriverCompletedShipmentIds.mockResolvedValueOnce([
+            { shipment_id: '507f1f77bcf86cd799439021', completed_at: completedAt },
+        ]);
+        shipmentsRepository.listShipmentsByIds.mockResolvedValueOnce([
+            buildCompletedShipment({
+                _id: '507f1f77bcf86cd799439021',
+                current_holder: { holder_type: 'account', account_id: { _id: ACCOUNT_A, name: 'Lawazim' } },
+            }),
+        ]);
+
+        const result = await shipmentsService.getDriverWorkspace(driverContext(ACCOUNT_A));
+
+        const [active] = result.buckets.in_custody;
+        expect(active.current_status).toEqual({ key: 'shipment.status.in_transit', label: 'In Transit' });
+        expect(active.delivery_type).toEqual({ key: 'shipment.delivery_type.to_address', label: 'To address' });
+        // driver holder, user_id is a bare id (no populated name) → name
+        // falls back to the backend type label; never blank/null.
+        expect(active.current_holder).toEqual({
+            type: { key: 'holder.driver', label: 'Driver' },
+            id: DRIVER_USER_ID,
+            display_name: 'Driver',
+        });
+        expect(Object.keys(active.current_holder).sort()).toEqual(['display_name', 'id', 'type']);
+        for (const leaked of ['holder_type', 'account_id', 'location_id', 'user_id', 'partner_id', 'contact_id']) {
+            expect(active.current_holder).not.toHaveProperty(leaked);
+        }
+
+        const [completed] = result.buckets.completed;
+        expect(completed.current_status).toEqual({ key: 'shipment.status.delivered', label: 'Delivered' });
+        expect(completed.delivery_type).toEqual({ key: 'shipment.delivery_type.to_address', label: 'To address' });
+        // account holder with a populated name → resolved data name.
+        expect(completed.current_holder).toEqual({
+            type: { key: 'holder.account', label: 'Account' },
+            id: ACCOUNT_A,
+            display_name: 'Lawazim',
+        });
+    });
+
 
     it('includes a recent handoff/dropoff (transferred) where this driver handed custody to a partner/location/account', async () => {
         const completedAt = new Date('2026-05-04T11:30:00.000Z');

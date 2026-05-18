@@ -53,6 +53,11 @@ const {
 const {
     resolveShipmentNextAction,
 } = require('./shipments.service.lifecycle.next_action');
+const {
+    formatShipmentStatus,
+    formatDeliveryType,
+    formatListCurrentHolder,
+} = require('../shipments.display_values');
 
 // =====================================================================
 // Active-row task (canonical action descriptor) + display classification
@@ -197,11 +202,16 @@ async function formatDriverWorkspaceShipment(shipment, refs, locale, taskContext
         id: shipment._id ? String(shipment._id) : null,
         tracking_id: shipment.tracking_id || null,
         package_count: shipment.package_count ?? null,
-        current_status: shipment.current_status || null,
-        current_holder: shipment.current_holder || null,
+        current_status: formatShipmentStatus(shipment.current_status, locale),
+        current_holder: formatListCurrentHolder(
+            shipment.current_holder,
+            locale,
+            shipment.sender,
+            shipment.recipient
+        ),
         current_account_id: shipment.current_account_id ? String(shipment.current_account_id) : null,
         origin_account_id: shipment.origin_account_id ? String(shipment.origin_account_id) : null,
-        delivery_type: shipment.delivery_type || null,
+        delivery_type: formatDeliveryType(shipment.delivery_type, locale) ?? null,
         collection_location_id: shipment.collection_location_id ? String(shipment.collection_location_id) : null,
         sender: shipment.sender || null,
         recipient: shipment.recipient || null,
@@ -222,11 +232,16 @@ function formatDriverWorkspaceCompletedShipment({ shipment, refs, locale, comple
         id: shipment._id ? String(shipment._id) : null,
         tracking_id: shipment.tracking_id || null,
         package_count: shipment.package_count ?? null,
-        current_status: shipment.current_status || null,
-        current_holder: shipment.current_holder || null,
+        current_status: formatShipmentStatus(shipment.current_status, locale),
+        current_holder: formatListCurrentHolder(
+            shipment.current_holder,
+            locale,
+            shipment.sender,
+            shipment.recipient
+        ),
         current_account_id: shipment.current_account_id ? String(shipment.current_account_id) : null,
         origin_account_id: shipment.origin_account_id ? String(shipment.origin_account_id) : null,
-        delivery_type: shipment.delivery_type || null,
+        delivery_type: formatDeliveryType(shipment.delivery_type, locale) ?? null,
         collection_location_id: shipment.collection_location_id ? String(shipment.collection_location_id) : null,
         sender: shipment.sender || null,
         recipient: shipment.recipient || null,

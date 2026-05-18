@@ -327,41 +327,47 @@ describe('controller error mapping — planned-account branch is gone', () => {
     });
 });
 
-describe('holder vocabulary — canonical HOLDER_TYPES tie (no controller-local duplicate)', () => {
+describe('holder vocabulary — canonical HOLDER_TYPES tie (single owning module, no duplicate)', () => {
     const fs = require('fs');
     const path = require('path');
     const controllerSource = fs.readFileSync(
         path.join(__dirname, '..', 'src', 'modules', 'shipments', 'shipments.controller.js'),
         'utf8'
     );
+    const displayValuesSource = fs.readFileSync(
+        path.join(__dirname, '..', 'src', 'modules', 'shipments', 'shipments.display_values.js'),
+        'utf8'
+    );
     const { HOLDER_TYPES } = require('../src/modules/shipments/lifecycle/shipments.lifecycle.constants');
 
-    it('no local V3_HOLDER_TYPES duplicate holder list remains in the controller', () => {
+    it('the holder-type vocabulary is owned by shipments.display_values, not duplicated in the controller', () => {
+        // The controller must not re-declare the holder-type vocabulary
+        // or list; it consumes the shared display-values module.
         expect(controllerSource).not.toContain('V3_HOLDER_TYPES');
-        // The controller must not re-declare the holder-type list as a Set
-        // literal; membership is checked against canonical HOLDER_TYPES.
+        expect(controllerSource).not.toContain('const HOLDER_TYPE_KEYS = {');
         expect(controllerSource).not.toMatch(/new Set\(\[\s*'account',\s*'driver',\s*'location',\s*'partner',\s*'sender',\s*'recipient'/);
+        expect(controllerSource).toContain("require('./shipments.display_values')");
     });
 
-    it('controller imports canonical HOLDER_TYPES from lifecycle constants and guards drift', () => {
-        expect(controllerSource).toContain(
+    it('shipments.display_values imports canonical HOLDER_TYPES from lifecycle constants and guards drift', () => {
+        expect(displayValuesSource).toContain(
             "require('./lifecycle/shipments.lifecycle.constants')"
         );
-        expect(controllerSource).toContain('const { HOLDER_TYPES }');
+        expect(displayValuesSource).toContain('const { HOLDER_TYPES }');
         // Drift guard present in both directions (no missing / no extra).
-        expect(controllerSource).toContain('HOLDER_TYPE_KEYS is missing canonical holder type');
-        expect(controllerSource).toContain('is not a canonical HOLDER_TYPES value');
+        expect(displayValuesSource).toContain('HOLDER_TYPE_KEYS is missing canonical holder type');
+        expect(displayValuesSource).toContain('is not a canonical HOLDER_TYPES value');
     });
 
-    it('controller holder display metadata covers exactly canonical HOLDER_TYPES', () => {
-        // Requiring the controller runs the module-load drift guard; a
+    it('shipments.display_values holder metadata covers exactly canonical HOLDER_TYPES', () => {
+        // Requiring the module runs the module-load drift guard; a
         // mismatch would have thrown before this point.
-        const controller = require('../src/modules/shipments/shipments.controller');
-        expect(controller).toBeTruthy();
+        const displayValues = require('../src/modules/shipments/shipments.display_values');
+        expect(displayValues).toBeTruthy();
 
         // Structural proof of exact coverage: the HOLDER_TYPE_KEYS object
         // literal keys equal the canonical HOLDER_TYPES set.
-        const block = controllerSource.match(
+        const block = displayValuesSource.match(
             /const HOLDER_TYPE_KEYS = \{([\s\S]*?)\n\};/
         );
         expect(block).toBeTruthy();
