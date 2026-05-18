@@ -184,7 +184,9 @@ describe('GET /shipments — list contract for the production list view', () => 
         expect(row).toMatchObject({
             id: '507f1f77bcf86cd799439030',
             tracking_id: '123456789012',
-            current_status: 'in_transit',
+            // Backend-owned lifecycle status DisplayValue. The list never
+            // emits the raw enum; the portal renders `.label` verbatim.
+            current_status: { key: 'shipment.status.in_transit', label: 'In Transit' },
             sender: { name: 'Layla Sender', phone: '+963900111222' },
             recipient: { name: 'Omar Recipient', phone: '+963900333444' },
             from_city: { id: '507f1f77bcf86cd799439020', name: 'Damascus', name_ar: 'دمشق' },
@@ -206,6 +208,26 @@ describe('GET /shipments — list contract for the production list view', () => 
             limit: 20,
             total: 1,
             total_pages: 1,
+        });
+    });
+
+    it('emits current_status as a backend DisplayValue and never the raw enum string', async () => {
+        const response = await request(app).get('/shipments');
+        expect(response.status).toBe(200);
+        const { current_status } = response.body.data[0];
+        expect(typeof current_status).toBe('object');
+        expect(current_status).toEqual({ key: 'shipment.status.in_transit', label: 'In Transit' });
+        expect(current_status).not.toBe('in_transit');
+    });
+
+    it('resolves the current_status label from the backend dictionary for the Arabic locale', async () => {
+        const response = await request(app)
+            .get('/shipments')
+            .set('Accept-Language', 'ar');
+        expect(response.status).toBe(200);
+        expect(response.body.data[0].current_status).toEqual({
+            key: 'shipment.status.in_transit',
+            label: 'قيد النقل',
         });
     });
 
