@@ -1366,21 +1366,42 @@ function resolveHolderDisplayName(holder, sender, recipient) {
     }
 }
 
-// Strip populated subdocuments back to plain ObjectId strings so the
-// list response does not leak unrelated fields (and so existing consumers
-// that expect string IDs do not break).
-function flattenHolderRefs(holder) {
+// Canonical list holder shape. The holder type is a backend-owned
+// DisplayValue (same key family as the detail view), one useful id is
+// preserved for future linking/debugging, and the display name is a
+// non-empty data-owned string. An absent or unrecognized holder type
+// yields null so the list never exposes a raw holder enum or scattered
+// holder-id fields.
+function formatListCurrentHolder(holder, locale, sender, recipient) {
     if (!holder) return null;
-    const flat = { ...holder };
-    for (const key of ['account_id', 'location_id', 'partner_id', 'user_id', 'contact_id']) {
-        const value = holder[key];
+
+    const type = formatHolderTypeDisplayValue(holder.holder_type, locale);
+    if (!type) return null;
+
+    const idFieldByHolderType = {
+        account: 'account_id',
+        driver: 'user_id',
+        location: 'location_id',
+        partner: 'partner_id',
+        sender: 'contact_id',
+        recipient: 'contact_id',
+    };
+    const idField = idFieldByHolderType[holder.holder_type] || null;
+    let id = null;
+    if (idField) {
+        const value = holder[idField];
         if (value && typeof value === 'object' && value._id) {
-            flat[key] = String(value._id);
+            id = String(value._id);
         } else if (value) {
-            flat[key] = String(value);
+            id = String(value);
         }
     }
-    return flat;
+
+    const resolvedName = resolveHolderDisplayName(holder, sender, recipient);
+    const trimmedName = typeof resolvedName === 'string' ? resolvedName.trim() : '';
+    const display_name = trimmedName.length > 0 ? trimmedName : type.label;
+
+    return { type, id, display_name };
 }
 
 async function listShipments(req, res) {
@@ -1404,16 +1425,12 @@ async function listShipments(req, res) {
                 tracking_id: shipment.tracking_id,
                 package_count: shipment.package_count,
                 current_status: formatShipmentStatus(shipment.current_status, locale),
-                current_holder: shipment.current_holder
-                    ? {
-                        ...flattenHolderRefs(shipment.current_holder),
-                        display_name: resolveHolderDisplayName(
-                            shipment.current_holder,
-                            shipment.sender,
-                            shipment.recipient
-                        ),
-                    }
-                    : null,
+                current_holder: formatListCurrentHolder(
+                    shipment.current_holder,
+                    locale,
+                    shipment.sender,
+                    shipment.recipient
+                ),
                 active_assignment: shipment.active_assignment || null,
                 fulfillment_type: shipment.fulfillment_type || null,
                 origin_account_id: shipment.origin_account_id || null,
