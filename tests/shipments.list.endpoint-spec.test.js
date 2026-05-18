@@ -191,17 +191,21 @@ describe('GET /shipments — list contract for the production list view', () => 
             recipient: { name: 'Omar Recipient', phone: '+963900333444' },
             from_city: { id: '507f1f77bcf86cd799439020', name: 'Damascus', name_ar: 'دمشق' },
             to_city: { id: '507f1f77bcf86cd799439021', name: 'Aleppo', name_ar: 'حلب' },
+            // Canonical list holder: backend-owned type DisplayValue, one
+            // useful id, and a non-empty data-owned display name. No raw
+            // holder enum, no scattered holder-id fields.
             current_holder: {
-                holder_type: 'location',
-                // Populated holder refs are flattened back to string IDs in
-                // the response body, and the list view receives a single
-                // `display_name` so it never has to render the generic
-                // word "Account" / "Location".
-                account_id: '507f1f77bcf86cd799439099',
-                location_id: '507f1f77bcf86cd799439024',
+                type: { key: 'holder.location', label: 'Location' },
+                id: '507f1f77bcf86cd799439024',
                 display_name: 'Damascus Warehouse',
             },
         });
+        // Redaction: the list holder must not leak the raw holder enum or
+        // scattered holder-specific id fields.
+        expect(Object.keys(row.current_holder).sort()).toEqual(['display_name', 'id', 'type']);
+        for (const leaked of ['holder_type', 'account_id', 'location_id', 'user_id', 'partner_id', 'contact_id']) {
+            expect(row.current_holder).not.toHaveProperty(leaked);
+        }
         expect(row.last_event_at).toBeTruthy();
         expect(response.body.pagination).toEqual({
             page: 1,
@@ -228,6 +232,97 @@ describe('GET /shipments — list contract for the production list view', () => 
         expect(response.body.data[0].current_status).toEqual({
             key: 'shipment.status.in_transit',
             label: 'قيد النقل',
+        });
+    });
+
+    function mockSingleListItem(overrides) {
+        shipmentsService.listShipments.mockResolvedValue({
+            items: [{
+                _id: '507f1f77bcf86cd799439030',
+                tracking_id: '123456789012',
+                package_count: 1,
+                current_status: 'in_transit',
+                active_assignment: null,
+                fulfillment_type: 'network',
+                origin_account_id: '507f1f77bcf86cd799439012',
+                current_account_id: '507f1f77bcf86cd799439088',
+                route_chain: { hops: [] },
+                collection_location_id: null,
+                status_reason_code: null,
+                last_event_at: new Date('2026-01-01T02:00:00.000Z'),
+                sender: { name: 'Layla Sender', phone: '+963900111222', company_name: 'Acme' },
+                recipient: { name: 'Omar Recipient', phone: '+963900333444', company_name: null },
+                from_city_id: { _id: '507f1f77bcf86cd799439020', name: 'Damascus', name_ar: 'دمشق' },
+                to_city_id: { _id: '507f1f77bcf86cd799439021', name: 'Aleppo', name_ar: 'حلب' },
+                created_at: new Date('2026-01-01T00:00:00.000Z'),
+                ...overrides,
+            }],
+            pagination: { page: 1, limit: 20, total: 1, total_pages: 1 },
+        });
+    }
+
+    it('account holder → backend type DisplayValue, account_id as id, account name as display_name', async () => {
+        mockSingleListItem({
+            current_holder: {
+                holder_type: 'account',
+                account_id: { _id: '507f1f77bcf86cd799439099', name: 'Lawazim' },
+            },
+        });
+        const response = await request(app).get('/shipments');
+        expect(response.status).toBe(200);
+        expect(response.body.data[0].current_holder).toEqual({
+            type: { key: 'holder.account', label: 'Account' },
+            id: '507f1f77bcf86cd799439099',
+            display_name: 'Lawazim',
+        });
+    });
+
+    it('driver holder → driver type, user_id as id, full name as display_name', async () => {
+        mockSingleListItem({
+            current_holder: {
+                holder_type: 'driver',
+                user_id: { _id: '507f1f77bcf86cd799439077', first_name: 'Sami', last_name: 'Driver' },
+            },
+        });
+        const response = await request(app).get('/shipments');
+        expect(response.body.data[0].current_holder).toEqual({
+            type: { key: 'holder.driver', label: 'Driver' },
+            id: '507f1f77bcf86cd799439077',
+            display_name: 'Sami Driver',
+        });
+    });
+
+    it('sender holder with no resolvable name → display_name falls back to the backend type label (never blank/null for a valid holder)', async () => {
+        mockSingleListItem({
+            current_holder: { holder_type: 'sender' },
+            sender: { name: null, phone: null, company_name: null },
+        });
+        const response = await request(app).get('/shipments');
+        const holder = response.body.data[0].current_holder;
+        expect(holder.type).toEqual({ key: 'holder.sender', label: 'Sender' });
+        expect(holder.id).toBeNull();
+        expect(holder.display_name).toBe('Sender');
+        expect(holder.display_name).not.toBe('');
+    });
+
+    it('missing holder → current_holder is null', async () => {
+        mockSingleListItem({ current_holder: null });
+        const response = await request(app).get('/shipments');
+        expect(response.body.data[0].current_holder).toBeNull();
+    });
+
+    it('localizes the holder type label from the backend dictionary for the Arabic locale', async () => {
+        mockSingleListItem({
+            current_holder: {
+                holder_type: 'account',
+                account_id: { _id: '507f1f77bcf86cd799439099', name: 'Lawazim' },
+            },
+        });
+        const response = await request(app).get('/shipments').set('Accept-Language', 'ar');
+        expect(response.body.data[0].current_holder).toEqual({
+            type: { key: 'holder.account', label: 'حساب' },
+            id: '507f1f77bcf86cd799439099',
+            display_name: 'Lawazim',
         });
     });
 
