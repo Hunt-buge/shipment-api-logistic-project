@@ -32,6 +32,7 @@ const SERVICE_ROUTE_ERROR_MAP = {
     service_route_template_hop_location_not_found: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopLocationNotFound },
     service_route_template_hop_location_inactive: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopLocationInactive },
     service_route_template_hop_location_account_mismatch: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopLocationAccountMismatch },
+    service_route_template_hop_location_destination_mismatch: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopLocationDestinationMismatch },
     service_route_template_hop_partner_not_found: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopPartnerNotFound },
     service_route_template_hop_partner_inactive: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopPartnerInactive },
     service_route_template_hop_partner_account_mismatch: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopPartnerAccountMismatch },

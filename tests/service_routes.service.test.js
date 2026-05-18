@@ -377,6 +377,73 @@ describe('service_routes.service', () => {
             ).rejects.toThrow('service_route_template_hop_location_account_mismatch');
         });
 
+        it('accepts a location hop whose location.destination_id equals route.destination_city_id', async () => {
+            const payload = {
+                origin_location_id: OWNER_LOCATION,
+                destination_city_id: TO_CITY,
+                hops: [
+                    {
+                        index: 0,
+                        type: 'location',
+                        account_id: TARGET_LOCATION_OWNER,
+                        location_id: TARGET_LOCATION,
+                    },
+                ],
+            };
+            const route = await serviceRoutesService.createRoute(payload, { user_id: ADMIN_USER });
+            expect(route._id).toBe(ROUTE_ID);
+            const stored = serviceRoutesRepository.createRoute.mock.calls[0][0];
+            expect(stored.destination_city_id).toBe(TO_CITY);
+            expect(stored.hops).toEqual([
+                {
+                    index: 0,
+                    type: 'location',
+                    account_id: TARGET_LOCATION_OWNER,
+                    location_id: TARGET_LOCATION,
+                },
+            ]);
+        });
+
+        it('rejects a location hop whose location.destination_id !== route.destination_city_id', async () => {
+            const MISMATCH_LOCATION = '507f1f77bcf86cd799430066';
+            locationsRepository.findById.mockImplementation(async (id) => {
+                if (String(id) === OWNER_LOCATION) {
+                    return {
+                        _id: OWNER_LOCATION,
+                        account_id: OWNER_ACCOUNT,
+                        destination_id: FROM_CITY,
+                        is_active: true,
+                    };
+                }
+                if (String(id) === MISMATCH_LOCATION) {
+                    return {
+                        _id: MISMATCH_LOCATION,
+                        account_id: TARGET_LOCATION_OWNER,
+                        // active + account match, but destination is the
+                        // wrong city for this route.
+                        destination_id: FROM_CITY,
+                        is_active: true,
+                    };
+                }
+                return null;
+            });
+            const payload = {
+                origin_location_id: OWNER_LOCATION,
+                destination_city_id: TO_CITY,
+                hops: [
+                    {
+                        index: 0,
+                        type: 'location',
+                        account_id: TARGET_LOCATION_OWNER,
+                        location_id: MISMATCH_LOCATION,
+                    },
+                ],
+            };
+            await expect(
+                serviceRoutesService.createRoute(payload, { user_id: ADMIN_USER })
+            ).rejects.toThrow('service_route_template_hop_location_destination_mismatch');
+        });
+
         it('rejects a location hop whose account_id is the route owner (owner-duplication guard)', async () => {
             const OWNER_OWN_LOCATION = '507f1f77bcf86cd799430077';
             locationsRepository.findById.mockImplementation(async (id) => {
@@ -618,6 +685,99 @@ describe('service_routes.service', () => {
             const persisted = serviceRoutesRepository.updateById.mock.calls[0][1];
             expect(persisted.hops).toEqual([
                 { index: 0, type: 'partner', partner_id: OFF_PLATFORM_PARTNER },
+            ]);
+        });
+
+        it('rejects an update whose location hop destination_id !== route.destination_city_id', async () => {
+            const MISMATCH_LOCATION = '507f1f77bcf86cd799430067';
+            serviceRoutesRepository.findById.mockResolvedValueOnce(STORED);
+            locationsRepository.findById.mockImplementation(async (id) => {
+                if (String(id) === OWNER_LOCATION) {
+                    return {
+                        _id: OWNER_LOCATION,
+                        account_id: OWNER_ACCOUNT,
+                        destination_id: FROM_CITY,
+                        is_active: true,
+                    };
+                }
+                if (String(id) === MISMATCH_LOCATION) {
+                    return {
+                        _id: MISMATCH_LOCATION,
+                        account_id: TARGET_LOCATION_OWNER,
+                        // active + account match, wrong destination city.
+                        destination_id: FROM_CITY,
+                        is_active: true,
+                    };
+                }
+                return null;
+            });
+            await expect(
+                serviceRoutesService.updateRoute(
+                    {
+                        id: ROUTE_ID,
+                        update: {
+                            hops: [
+                                {
+                                    index: 0,
+                                    type: 'location',
+                                    account_id: TARGET_LOCATION_OWNER,
+                                    location_id: MISMATCH_LOCATION,
+                                },
+                            ],
+                        },
+                    },
+                    { user_id: ADMIN_USER }
+                )
+            ).rejects.toThrow('service_route_template_hop_location_destination_mismatch');
+        });
+
+        it('accepts an update whose location hop destination_id === route.destination_city_id', async () => {
+            serviceRoutesRepository.findById.mockResolvedValueOnce(STORED);
+            await serviceRoutesService.updateRoute(
+                {
+                    id: ROUTE_ID,
+                    update: {
+                        hops: [
+                            {
+                                index: 0,
+                                type: 'location',
+                                account_id: TARGET_LOCATION_OWNER,
+                                location_id: TARGET_LOCATION,
+                            },
+                        ],
+                    },
+                },
+                { user_id: ADMIN_USER }
+            );
+            const persisted = serviceRoutesRepository.updateById.mock.calls[0][1];
+            expect(persisted.hops).toEqual([
+                {
+                    index: 0,
+                    type: 'location',
+                    account_id: TARGET_LOCATION_OWNER,
+                    location_id: TARGET_LOCATION,
+                },
+            ]);
+        });
+
+        it('location-destination invariant does not affect account or partner hops on update', async () => {
+            serviceRoutesRepository.findById.mockResolvedValueOnce(STORED);
+            await serviceRoutesService.updateRoute(
+                {
+                    id: ROUTE_ID,
+                    update: {
+                        hops: [
+                            { index: 0, type: 'account', account_id: TARGET_ACCOUNT },
+                            { index: 1, type: 'partner', partner_id: OFF_PLATFORM_PARTNER },
+                        ],
+                    },
+                },
+                { user_id: ADMIN_USER }
+            );
+            const persisted = serviceRoutesRepository.updateById.mock.calls[0][1];
+            expect(persisted.hops).toEqual([
+                { index: 0, type: 'account', account_id: TARGET_ACCOUNT },
+                { index: 1, type: 'partner', partner_id: OFF_PLATFORM_PARTNER },
             ]);
         });
 

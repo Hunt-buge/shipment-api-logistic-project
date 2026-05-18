@@ -117,6 +117,19 @@ describe('Service routes endpoint requirements (spec suite)', () => {
                 .send({ ...validPayload, hops: [] });
             expect(res.status).toBe(400);
         });
+
+        it('REQ: maps the location-destination mismatch error to 400 + message key', async () => {
+            serviceRoutesService.createRoute.mockRejectedValueOnce(
+                new Error('service_route_template_hop_location_destination_mismatch')
+            );
+            const res = await request(app).post('/service-routes').send(validPayload);
+            expect(res.status).toBe(400);
+            expect(res.body.message_key).toBe(
+                'validation.service_route_template_hop_location_destination_mismatch'
+            );
+            expect(typeof res.body.message).toBe('string');
+            expect(res.body.message.length).toBeGreaterThan(0);
+        });
     });
 
     describe('GET /service-routes', () => {
