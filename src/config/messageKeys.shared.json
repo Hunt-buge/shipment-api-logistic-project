@@ -261,6 +261,7 @@
         "serviceRouteTemplateHopLocationNotFound": "validation.service_route_template_hop_location_not_found",
         "serviceRouteTemplateHopLocationInactive": "validation.service_route_template_hop_location_inactive",
         "serviceRouteTemplateHopLocationAccountMismatch": "validation.service_route_template_hop_location_account_mismatch",
+        "serviceRouteTemplateHopLocationDestinationMismatch": "validation.service_route_template_hop_location_destination_mismatch",
         "serviceRouteTemplateHopPartnerNotFound": "validation.service_route_template_hop_partner_not_found",
         "serviceRouteTemplateHopPartnerInactive": "validation.service_route_template_hop_partner_inactive",
         "serviceRouteTemplateHopPartnerAccountMismatch": "validation.service_route_template_hop_partner_account_mismatch",

@@ -106,7 +106,14 @@ async function assertDestinationCity(destination_city_id) {
 // Validates the template shape (indexes, allowed type+ref combos) and
 // per-hop references. Throws typed errors on the first failure so the
 // controller can map them to message keys.
-async function validateRouteTemplate({ owner_account_id, hops }) {
+async function validateRouteTemplate({ owner_account_id, destination_city_id, hops }) {
+    // Fail closed: the location-hop invariant compares each location's
+    // destination against the route's destination city. If the route's
+    // destination city is unresolvable at validation time, no location
+    // hop can be proven valid, so the whole template is rejected.
+    if (!destination_city_id) {
+        throw new Error('service_route_destination_city_id_required');
+    }
     if (!Array.isArray(hops) || hops.length === 0) {
         throw new Error('service_route_template_empty');
     }
@@ -197,6 +204,14 @@ async function validateRouteTemplate({ owner_account_id, hops }) {
             if (String(location.account_id) !== String(hop.account_id)) {
                 throw new Error('service_route_template_hop_location_account_mismatch');
             }
+            // City invariant: a location hop may only sit on a route
+            // whose destination city matches the location's own
+            // destination city. This keeps a route's plan internally
+            // consistent — every named location must serve the route's
+            // destination.
+            if (String(location.destination_id) !== String(destination_city_id)) {
+                throw new Error('service_route_template_hop_location_destination_mismatch');
+            }
             continue;
         }
 
@@ -265,6 +280,7 @@ async function createRoute(payload, { user_id } = {}) {
     await assertDestinationCity(destination_city_id);
     await validateRouteTemplate({
         owner_account_id: ownerAccount._id,
+        destination_city_id,
         hops,
     });
 
@@ -357,6 +373,10 @@ async function updateRoute({ id, update }, { user_id } = {}) {
         }
         await validateRouteTemplate({
             owner_account_id: ownerAccount._id,
+            // Route destination city is immutable on update (only `hops`
+            // and `is_active` are writable), so the persisted route's
+            // value is the authority for the location-hop city invariant.
+            destination_city_id: route.destination_city_id,
             hops: update.hops,
         });
         persistedUpdate.hops = normalizeTemplateHops(update.hops);
