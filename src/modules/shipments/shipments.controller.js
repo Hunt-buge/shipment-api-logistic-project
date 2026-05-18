@@ -1390,6 +1390,7 @@ async function listShipments(req, res) {
         // the list endpoint to learn whose data to return — the client
         // never controls list visibility.
         const { visibility_account_id: _ignored, ...clientFilters } = req.query;
+        const locale = resolveLocale(req);
         const result = await shipmentsService.listShipments({
             ...clientFilters,
             visibility_account_id: req.account._id,
@@ -1402,7 +1403,7 @@ async function listShipments(req, res) {
                 id: shipment._id,
                 tracking_id: shipment.tracking_id,
                 package_count: shipment.package_count,
-                current_status: shipment.current_status || null,
+                current_status: formatShipmentStatus(shipment.current_status, locale),
                 current_holder: shipment.current_holder
                     ? {
                         ...flattenHolderRefs(shipment.current_holder),
