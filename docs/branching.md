@@ -1,19 +1,35 @@
 # Branching & protection model
 
-This repo uses three long-lived branches:
+This repo uses three long-lived branches, promoted in one direction:
 
-| Branch    | Direct push | Protection                              |
-|-----------|-------------|------------------------------------------|
-| `main`    | ❌ no       | PR required (0 reviewers), no delete, no force |
-| `staging` | ✅ yes      | no delete, no force                      |
-| `dev`     | ✅ yes      | no delete, no force                      |
+```
+dev  ──►  staging  ──►  main
+```
 
-## Flow
+| Branch    | Direct push | Protection                                     | Role                         |
+|-----------|-------------|------------------------------------------------|------------------------------|
+| `dev`     | ✅ yes      | no delete, no force                            | active work + first testing  |
+| `staging` | ✅ yes      | no delete, no force                            | pre-prod validation by others |
+| `main`    | ❌ no       | PR required (0 reviewers), no delete, no force | stable / production          |
 
-- Feature work branches off `main`.
-- Land changes on `main` **only via a Pull Request** — direct pushes are
-  rejected by branch protection.
-- `staging` and `dev` accept direct pushes for integration testing.
-- Merged PR head branches are auto-deleted (repo setting).
+## Promotion flow
 
-_First introduced via the PR-flow test on 2026-05-18._
+1. **Work on `dev`.** Commit and push directly to `dev`. Test there.
+2. **`dev` good → `staging`.** Merge `dev` into `staging`, push `staging`.
+   Someone else validates on `staging`.
+3. **`staging` good → `main`.** Open a Pull Request from `staging` into
+   `main` and merge it. Direct pushes to `main` are rejected by branch
+   protection — the PR is the only path in.
+
+Changes only ever move **upward** (`dev` → `staging` → `main`); nothing is
+committed directly to `main`.
+
+## Notes
+
+- `staging` and `dev` are protected from deletion, so the `staging`→`main`
+  PR head branch survives the merge even though the repo auto-deletes
+  merged PR branches.
+- Keep the three branches reconciled from a shared base so promotions stay
+  clean fast-forwards/merges.
+
+_Promotion model adopted 2026-05-18._
