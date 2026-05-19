@@ -258,6 +258,44 @@ describe('resolveShipmentNextAction — confirm_collection cascade', () => {
     });
 });
 
+// SHA-10 Slice 2 — confirm_collection stays for real location/account
+// collection only. An off-platform partner collection target
+// (`collection_partner_id`) reaches `ready_for_collection` but must NOT
+// become confirm_collection-eligible — it is closed by the controlling
+// account's Report Collection flow (report_delivered Path B).
+describe('confirm_collection excludes off-platform partner collection targets', () => {
+    const COLLECTION_PARTNER = '507f1f77bcf86cd799439777';
+
+    function buildPartnerCollectionReady(overrides = {}) {
+        return buildOwnNetworkReadyForPickupShipment({
+            collection_location_id: null,
+            collection_partner_id: COLLECTION_PARTNER,
+            current_holder: { holder_type: 'partner', partner_id: COLLECTION_PARTNER, acquired_at: new Date('2026-05-05T01:00:00Z') },
+            route_chain: {
+                hops: [{ index: 0, type: 'partner', partner_id: COLLECTION_PARTNER, status: 'active' }],
+            },
+            ...overrides,
+        });
+    }
+
+    it('does NOT surface confirm_collection for a collection_partner shipment at ready_for_collection', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPartnerCollectionReady(),
+            ...adminContext(ACCOUNT_A),
+        });
+        expect(action?.key).not.toBe('confirm_collection');
+    });
+
+    it('orchestrator rejects confirm_collection for a collection_partner shipment (fail-closed)', async () => {
+        shipmentsRepository.findById.mockResolvedValue(buildPartnerCollectionReady());
+        await expect(shipmentsService.performConfirmCollectionAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(ACCOUNT_A),
+        )).rejects.toThrow('shipment_confirm_collection_not_eligible');
+    });
+});
+
 // =====================================================================
 // Orchestrator — performConfirmCollectionAction
 // =====================================================================

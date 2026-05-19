@@ -21,6 +21,7 @@ const {
     hasAnyActiveHop,
     hasActiveUnresolvedHop,
     isCollectionLocationState,
+    getRouteChainHops,
 } = require('../route_chain/shipments.route_chain.custody');
 const {
     ROUTE_HOP_TYPE_PARTNER,
@@ -247,6 +248,40 @@ function isReportDeliveredEligible(shipment, accountId) {
     return true;
 }
 
+// True when the partner hop matching `partnerId` is the route's
+// terminal target: the highest stable hop.index among non-cancelled
+// hops is a `partner` hop for this partner. Behaviorally identical to
+// `isFinalPartnerReceiverByRouteChain` in
+// `events/shipments.events.projection.js`; both layers apply the SAME
+// terminal rule. The owning home for route-chain terminal helpers is
+// route-chain custody; this local predicate stays in lifecycle policy
+// to avoid importing projection into eligibility, and is kept in step
+// with the projection copy by tests in both layers. Account-only
+// helpers (`getExpectedRouteReceiverAccountId`) must NOT be used here:
+// they return null when a later pending hop is location/partner, which
+// would let a non-terminal partner close out.
+function isFinalPartnerReceiverByRouteChain(shipment, partnerId) {
+    const target = partnerId ? String(partnerId) : null;
+    if (!target) return false;
+    const hops = getRouteChainHops(shipment);
+    let terminal = null;
+    let terminalIndex = -Infinity;
+    for (const hop of hops) {
+        if (!hop || hop.status === 'cancelled') continue;
+        const idx = Number.isFinite(Number(hop.index)) ? Number(hop.index) : -Infinity;
+        if (idx > terminalIndex) {
+            terminal = hop;
+            terminalIndex = idx;
+        }
+    }
+    return Boolean(
+        terminal
+        && terminal.type === ROUTE_HOP_TYPE_PARTNER
+        && terminal.partner_id
+        && String(terminal.partner_id) === target,
+    );
+}
+
 // Path B — regular/off-platform partner outcome. Current controller
 // reports the partner's terminal outcome AFTER `transfer_to_partner`
 // has handed physical custody. Disjoint from Path A on
@@ -255,12 +290,33 @@ function isReportDeliveredEligible(shipment, accountId) {
 // account-route flow.
 function isRegularPartnerOutcomeReportEligible(shipment, accountId) {
     if (!shipment || !accountId) return false;
-    if (shipment.current_status !== 'in_transit') return false;
     if (!isCurrentControllingAccount(shipment, accountId)) return false;
     const holder = shipment.current_holder;
     if (!holder || holder.holder_type !== 'partner') return false;
     if (!holder.partner_id) return false;
-    return isPartnerHolderBackedByActiveRouteHop(shipment, holder.partner_id);
+    if (!isPartnerHolderBackedByActiveRouteHop(shipment, holder.partner_id)) return false;
+
+    if (shipment.delivery_type === 'collection_location') {
+        // Off-platform partner collection MUST flow through
+        // transfer_to_partner -> ready_for_collection -> Report
+        // Collection. There is no direct `in_transit` close-out and no
+        // targetless-collection path: the shipment must have
+        // auto-transitioned, the held partner must be exactly the
+        // recipient `collection_partner_id`, AND that partner must be
+        // the route's terminal target. Eligibility enforces terminality
+        // again so malformed ready_for_collection states cannot bypass
+        // the route-chain invariant — never via an account-only route
+        // helper, which a later pending location/partner hop defeats.
+        if (shipment.current_status !== 'ready_for_collection') return false;
+        if (!shipment.collection_partner_id) return false;
+        if (String(holder.partner_id) !== String(shipment.collection_partner_id)) return false;
+        return isFinalPartnerReceiverByRouteChain(shipment, shipment.collection_partner_id);
+    }
+
+    // to_address (and any non-collection delivery_type): the regular /
+    // off-platform partner outcome remains a direct `in_transit`
+    // close-out under the existing standing / controlling / role gates.
+    return shipment.current_status === 'in_transit';
 }
 
 // Path C — current-controller close-out for to-address shipments in
@@ -562,6 +618,13 @@ function isConfirmCollectionEligible(shipment, accountId) {
     if (!shipment || !accountId) return false;
     if (shipment.current_status !== 'ready_for_collection') return false;
     if (shipment.delivery_type !== 'collection_location') return false;
+    // confirm_collection is the close-out for real location/account
+    // collection only. An off-platform partner collection target
+    // (`collection_partner_id`) is closed by the controlling account's
+    // Report Collection flow (report_delivered Path B), never by
+    // confirm_collection — the off-platform partner is a custody point,
+    // not an authenticated actor.
+    if (shipment.collection_partner_id) return false;
     if (!isCurrentControllingAccount(shipment, accountId)) return false;
     if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
     return true;

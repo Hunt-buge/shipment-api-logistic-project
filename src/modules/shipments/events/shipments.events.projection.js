@@ -35,7 +35,11 @@
 // and package fields. The repository persistence layer enforces that
 // allowlist.
 
-const { isFinalAccountReceiverByRouteChain } = require('../route_chain/shipments.route_chain.custody');
+const {
+    isFinalAccountReceiverByRouteChain,
+    getRouteChainHops,
+} = require('../route_chain/shipments.route_chain.custody');
+const { ROUTE_HOP_TYPE_PARTNER } = require('../../service_routes/service_routes.constants');
 
 const PHASE_2B_PROJECTION_FIELDS = Object.freeze([
     'current_status',
@@ -117,6 +121,41 @@ function isAccountHolder(holder) {
 
 function isLocationHolder(holder) {
     return Boolean(holder && holder.holder_type === 'location');
+}
+
+function isPartnerHolder(holder) {
+    return Boolean(holder && holder.holder_type === 'partner');
+}
+
+// True when the partner hop matching `partnerId` is the route's
+// terminal target: the highest stable hop.index among non-cancelled
+// hops is a `partner` hop for this partner. Mirrors the canonical
+// route-chain finality convention (route_chain custody
+// `isFinalAccountReceiverByRouteChain`): "final" is keyed on stable
+// hop.index across ALL hop types, cancelled hops skipped, so an
+// intermediate/non-final partner hop does not qualify. This is the
+// same terminal-target rule the create contract validates, so a
+// shipment accepted with `collection_partner_id` is recognized here.
+function isFinalPartnerReceiverByRouteChain(shipment, partnerId) {
+    const target = partnerId ? String(partnerId) : null;
+    if (!target) return false;
+    const hops = getRouteChainHops(shipment);
+    let terminal = null;
+    let terminalIndex = -Infinity;
+    for (const hop of hops) {
+        if (!hop || hop.status === 'cancelled') continue;
+        const idx = Number.isFinite(Number(hop.index)) ? Number(hop.index) : -Infinity;
+        if (idx > terminalIndex) {
+            terminal = hop;
+            terminalIndex = idx;
+        }
+    }
+    return Boolean(
+        terminal
+        && terminal.type === ROUTE_HOP_TYPE_PARTNER
+        && terminal.partner_id
+        && String(terminal.partner_id) === target,
+    );
 }
 
 function nextLastEventAt(event, prev) {
@@ -276,6 +315,34 @@ function applyTransferred(prev, event, shipment) {
         && event.to_holder.location_id
         && shipment.collection_location_id
         && String(event.to_holder.location_id) === String(shipment.collection_location_id)
+    ) {
+        nextStatus = 'ready_for_collection';
+    }
+
+    // Recipient-collection close-out for the off-platform partner
+    // collection target. When a `transferred` event lands custody at
+    // the partner that is the shipment's recipient `collection_partner_id`
+    // AND that partner is the route's terminal target, the parcel is at
+    // the off-platform collection point and the next step is the
+    // controlling account's Report Collection close-out. The
+    // off-platform partner is a custody point, not an account: account
+    // responsibility stays with the controlling account
+    // (`applyAccountResponsibility` is a no-op for a partner to_holder).
+    // Bound to the recipient field `collection_partner_id`, not to any
+    // matching partner hop, and gated on the terminal-target predicate
+    // so an intermediate partner hop stays in-transit. Gated on
+    // PRESERVE_ON_TRANSFERRED for the same no-downgrade reason as the
+    // account-holder and location-holder branches above.
+    if (
+        !PRESERVE_ON_TRANSFERRED.has(prev.current_status)
+        && shipment
+        && shipment.delivery_type === 'collection_location'
+        && shipment.collection_partner_id
+        && event
+        && isPartnerHolder(event.to_holder)
+        && event.to_holder.partner_id
+        && String(event.to_holder.partner_id) === String(shipment.collection_partner_id)
+        && isFinalPartnerReceiverByRouteChain(shipment, shipment.collection_partner_id)
     ) {
         nextStatus = 'ready_for_collection';
     }

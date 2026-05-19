@@ -344,6 +344,108 @@ describe('resolveShipmentNextAction — report_delivered cascade', () => {
     });
 });
 
+// SHA-10 Slice 2 — off-platform partner collection close-out. After
+// transfer_to_partner to the terminal collection_partner_id partner,
+// projection moves the shipment to `ready_for_collection`. The
+// controlling account closes it out via the SAME report_delivered
+// action/endpoint; next_action flips the label to Report Collected
+// from the backend `reportCollected` message key. The off-platform
+// partner is a custody point, never an actor.
+describe('collection_partner Report Collection close-out (report_delivered Path B at ready_for_collection)', () => {
+    const COLLECTION_PARTNER = '507f1f77bcf86cd799439777';
+
+    function buildPartnerCollectionReady(overrides = {}) {
+        return buildShipment({
+            delivery_type: 'collection_location',
+            collection_partner_id: COLLECTION_PARTNER,
+            current_status: 'ready_for_collection',
+            current_account_id: HOP_A,
+            current_holder: { holder_type: 'partner', partner_id: COLLECTION_PARTNER },
+            route_chain: {
+                hops: [{ index: 0, type: 'partner', partner_id: COLLECTION_PARTNER, status: 'active' }],
+            },
+            ...overrides,
+        });
+    }
+
+    it('controlling account sees Report Collection (report_delivered key, reportCollected label) at ready_for_collection', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPartnerCollectionReady(),
+            ...adminContext(HOP_A),
+        });
+        expect(action?.key).toBe('report_delivered');
+        // Label comes from the backend message-key path, not hardcoded.
+        expect(action?.label).toBe(
+            mapReadableMessage(messageKeys.shipmentAction.reportCollected),
+        );
+        // It is NOT Confirm Collection.
+        expect(action?.key).not.toBe('confirm_collection');
+    });
+
+    it('regular partner outcome at in_transit is unchanged (to_address still report_delivered, not reportCollected)', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPartnerCollectionReady({
+                delivery_type: 'to_address',
+                current_status: 'in_transit',
+            }),
+            ...adminContext(HOP_A),
+        });
+        expect(action?.key).toBe('report_delivered');
+        expect(action?.label).toBe(
+            mapReadableMessage(messageKeys.shipmentAction.reportDelivered),
+        );
+    });
+
+    it('an unrelated account does NOT see report_delivered for the partner collection-ready shipment', () => {
+        const action = shipmentsService.resolveShipmentNextAction({
+            shipment: buildPartnerCollectionReady(),
+            ...adminContext('507f1f77bcf86cd799439abc'),
+        });
+        expect(action).toBeNull();
+    });
+
+    it('orchestrator: controlling account closes out → records a delivered/recipient event', async () => {
+        shipmentsRepository.findById.mockResolvedValue(buildPartnerCollectionReady());
+        const recordSpy = jest
+            .spyOn(shipmentsService, 'recordShipmentEvent')
+            .mockResolvedValue({
+                event: { _id: 'evt_rc', event_type: 'delivered', confirmation_state: 'reported' },
+                projection: {
+                    current_status: 'delivered',
+                    current_holder: { holder_type: 'recipient', acquired_at: new Date() },
+                    current_account_id: HOP_A,
+                    last_event_at: new Date(),
+                },
+            });
+        const result = await shipmentsService.performReportDeliveredAction(
+            SHIPMENT_ID,
+            {},
+            adminContext(HOP_A),
+        );
+        expect(recordSpy).toHaveBeenCalledTimes(1);
+        const [, payload] = recordSpy.mock.calls[0];
+        expect(payload).toEqual(expect.objectContaining({
+            event_type: 'delivered',
+            to_holder: { holder_type: 'recipient' },
+        }));
+        expect(result.projection.current_status).toBe('delivered');
+        jest.restoreAllMocks();
+    });
+
+    it('an account with no standing on the shipment cannot execute the close-out (fail-closed)', async () => {
+        // The off-platform partner is not an account and can never call
+        // the endpoint; the closest representable actor is an unrelated
+        // account, which is rejected fail-closed before eligibility is
+        // even evaluated.
+        shipmentsRepository.findById.mockResolvedValue(buildPartnerCollectionReady());
+        await expect(shipmentsService.performReportDeliveredAction(
+            SHIPMENT_ID,
+            {},
+            adminContext('507f1f77bcf86cd799439abc'),
+        )).rejects.toThrow('shipment_event_no_standing');
+    });
+});
+
 describe('performReportDeliveredAction', () => {
     function setup(shipmentOverrides = {}) {
         const shipment = buildShipment(shipmentOverrides);
@@ -593,9 +695,42 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             expect(action?.label).toBe(mapReadableMessage(messageKeys.shipmentAction.reportDelivered));
         });
 
-        it('collection_location partner-held + admin sees report_delivered with label "Report Collected"', () => {
+        // SHA-10 Slice 2: an off-platform partner collection target must
+        // NOT close out directly from `in_transit`. It must flow through
+        // transfer_to_partner -> ready_for_collection -> Report
+        // Collection. The legacy direct `collection_location` +
+        // partner-held + `in_transit` -> report_delivered path is gone.
+        it('collection_location partner-held + in_transit does NOT surface report_delivered (no legacy direct close-out)', () => {
             const action = shipmentsService.resolveShipmentNextAction({
                 shipment: buildPartnerHeldShipment({ delivery_type: 'collection_location' }),
+                ...adminContext(ORIGIN_CUSTOMER),
+            });
+            expect(action?.key).not.toBe('report_delivered');
+        });
+
+        it('collection_location partner-held + in_transit is not report_delivered for operations either', () => {
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment: buildPartnerHeldShipment({ delivery_type: 'collection_location' }),
+                account: { _id: ORIGIN_CUSTOMER, account_type: 'logistics' },
+                user: { user_id: ADMIN_USER },
+                userRoles: [],
+                activeMembership: { role: 'operations' },
+            });
+            expect(action?.key).not.toBe('report_delivered');
+        });
+
+        // The valid collection close-out: AFTER the projection
+        // terminal-partner auto-transition to `ready_for_collection`,
+        // with the held partner equal to the recipient
+        // `collection_partner_id`, the controlling account sees
+        // report_delivered relabeled "Report Collected".
+        it('collection_location partner-held + ready_for_collection + matching collection_partner_id sees Report Collected', () => {
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment: buildPartnerHeldShipment({
+                    delivery_type: 'collection_location',
+                    current_status: 'ready_for_collection',
+                    collection_partner_id: SLICE_PARTNER_ID,
+                }),
                 ...adminContext(ORIGIN_CUSTOMER),
             });
             expect(action).toEqual({
@@ -609,21 +744,102 @@ describe('Slice 1 — regular partner outcome report (Path B)', () => {
             });
         });
 
-        // Optional coverage from the review: operations actor on the
-        // collection_location partner-held shape gets the same role-aware
-        // treatment as admin and the same `Report Collected` label
-        // override. Pins symmetry between admin and operations on the
-        // collection branch.
-        it('collection_location partner-held + operations sees report_delivered with label "Report Collected"', () => {
+        it('collection_location partner-held + ready_for_collection WITHOUT collection_partner_id is not eligible', () => {
             const action = shipmentsService.resolveShipmentNextAction({
-                shipment: buildPartnerHeldShipment({ delivery_type: 'collection_location' }),
-                account: { _id: ORIGIN_CUSTOMER, account_type: 'logistics' },
-                user: { user_id: ADMIN_USER },
-                userRoles: [],
-                activeMembership: { role: 'operations' },
+                shipment: buildPartnerHeldShipment({
+                    delivery_type: 'collection_location',
+                    current_status: 'ready_for_collection',
+                }),
+                ...adminContext(ORIGIN_CUSTOMER),
             });
-            expect(action?.key).toBe('report_delivered');
-            expect(action?.label).toBe(mapReadableMessage(messageKeys.shipmentAction.reportCollected));
+            expect(action?.key).not.toBe('report_delivered');
+        });
+
+        it('collection_location partner-held + ready_for_collection with NON-matching collection_partner_id is not eligible', () => {
+            const action = shipmentsService.resolveShipmentNextAction({
+                shipment: buildPartnerHeldShipment({
+                    delivery_type: 'collection_location',
+                    current_status: 'ready_for_collection',
+                    collection_partner_id: '507f1f77bcf86cd799439999',
+                }),
+                ...adminContext(ORIGIN_CUSTOMER),
+            });
+            expect(action?.key).not.toBe('report_delivered');
+        });
+
+        // P1: eligibility must defend the terminal-route invariant
+        // itself. A `ready_for_collection` + matching-partner-holder
+        // shape with a later pending hop of ANY type is NOT terminal and
+        // must be rejected at BOTH the next_action and the direct action
+        // execution layers — never trusting create/projection to have
+        // prevented the shape, and never using an account-only route
+        // helper that a later pending location/partner hop defeats.
+        describe('non-terminal partner route is rejected (terminal-route invariant defended)', () => {
+            function malformed(laterHop) {
+                return buildPartnerHeldShipment({
+                    delivery_type: 'collection_location',
+                    current_status: 'ready_for_collection',
+                    collection_partner_id: SLICE_PARTNER_ID,
+                    route_chain: {
+                        hops: [
+                            { index: 0, type: 'partner', partner_id: SLICE_PARTNER_ID, status: 'active', received_at: null },
+                            laterHop,
+                        ],
+                    },
+                });
+            }
+
+            const cases = [
+                ['later pending location hop', { index: 1, type: 'location', account_id: HOP_B, location_id: '507f1f77bcf86cd799439aa1', status: 'pending' }],
+                ['later pending different partner hop', { index: 1, type: 'partner', partner_id: '507f1f77bcf86cd799439aa2', status: 'pending' }],
+                ['later pending account hop', { index: 1, type: 'account', account_id: HOP_B, status: 'pending', received_at: null }],
+            ];
+
+            for (const [name, laterHop] of cases) {
+                it(`next_action does NOT surface report_delivered with a ${name}`, () => {
+                    const action = shipmentsService.resolveShipmentNextAction({
+                        shipment: malformed(laterHop),
+                        ...adminContext(ORIGIN_CUSTOMER),
+                    });
+                    expect(action?.key).not.toBe('report_delivered');
+                });
+
+                it(`direct action execution rejects with a ${name}`, async () => {
+                    shipmentsRepository.findById.mockResolvedValue(malformed(laterHop));
+                    await expect(shipmentsService.performReportDeliveredAction(
+                        SHIPMENT_ID,
+                        {},
+                        adminContext(ORIGIN_CUSTOMER),
+                    )).rejects.toThrow('shipment_report_delivered_not_eligible');
+                });
+            }
+
+            it('the valid terminal partner route still executes the close-out', async () => {
+                shipmentsRepository.findById.mockResolvedValue(buildPartnerHeldShipment({
+                    delivery_type: 'collection_location',
+                    current_status: 'ready_for_collection',
+                    collection_partner_id: SLICE_PARTNER_ID,
+                }));
+                const recordSpy = jest
+                    .spyOn(shipmentsService, 'recordShipmentEvent')
+                    .mockResolvedValue({
+                        event: { _id: 'evt_rc', event_type: 'delivered', confirmation_state: 'reported' },
+                        projection: {
+                            current_status: 'delivered',
+                            current_holder: { holder_type: 'recipient', acquired_at: new Date() },
+                            current_account_id: ORIGIN_CUSTOMER,
+                            last_event_at: new Date(),
+                        },
+                    });
+                const result = await shipmentsService.performReportDeliveredAction(
+                    SHIPMENT_ID,
+                    {},
+                    adminContext(ORIGIN_CUSTOMER),
+                );
+                expect(recordSpy).toHaveBeenCalledTimes(1);
+                expect(result.projection.current_status).toBe('delivered');
+                jest.restoreAllMocks();
+            });
         });
 
         it('driver context after partner handoff returns null (no driver outcome action)', () => {

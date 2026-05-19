@@ -838,6 +838,137 @@ describe('shipments.events.projection.projectShipment — V3 Phase 2B', () => {
         });
     });
 
+    // Off-platform partner collection target. A transferred event whose
+    // `to_holder` is the partner equal to the shipment's recipient
+    // `collection_partner_id`, AND that partner is the route's terminal
+    // target, moves status to `ready_for_collection`. The off-platform
+    // partner is a custody point, not an account: account responsibility
+    // stays with the controlling account. Mirrors the account/location
+    // collection branches.
+    describe('collection_partner transfer-to-partner close-out (Ready for Collection on partner holder)', () => {
+        function buildPartnerCollectionShipment(overrides = {}) {
+            return {
+                ...buildShipment(),
+                delivery_type: 'collection_location',
+                collection_partner_id: PARTNER_ID,
+                current_account_id: HANDOFF_ACCOUNT_ID,
+                current_status: 'in_transit',
+                route_chain: {
+                    hops: [{ index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'active' }],
+                },
+                ...overrides,
+            };
+        }
+
+        function partnerTransferEvents(toHolder, confirmation_state = 'reported') {
+            return [
+                buildEvent({ sequence_no: 1, event_type: 'created', to_holder: ORIGIN_ACCOUNT_HOLDER, created_at: T0 }),
+                buildEvent({ sequence_no: 2, event_type: 'picked_up', to_holder: DRIVER_HOLDER, created_at: T1 }),
+                {
+                    ...buildEvent({
+                        sequence_no: 3,
+                        event_type: 'transferred',
+                        from_holder: DRIVER_HOLDER,
+                        to_holder: toHolder,
+                        created_at: T2,
+                    }),
+                    confirmation_state,
+                },
+            ];
+        }
+
+        it('transferred to the matching terminal collection_partner_id partner → ready_for_collection', () => {
+            const shipment = buildPartnerCollectionShipment();
+            const projection = projectShipment({ shipment, events: partnerTransferEvents(PARTNER_HOLDER) });
+            expect(projection.current_status).toBe('ready_for_collection');
+            expect(projection.current_holder.holder_type).toBe('partner');
+            expect(projection.current_holder.partner_id).toBe(PARTNER_ID);
+            // current_account_id is preserved — a partner holder carries
+            // no account authority.
+            expect(projection.current_account_id).toBe(HANDOFF_ACCOUNT_ID);
+        });
+
+        it('confirmed transferred to the matching terminal partner → ready_for_collection', () => {
+            const shipment = buildPartnerCollectionShipment();
+            const projection = projectShipment({
+                shipment,
+                events: partnerTransferEvents(PARTNER_HOLDER, 'confirmed'),
+            });
+            expect(projection.current_status).toBe('ready_for_collection');
+            expect(projection.current_holder).toMatchObject(PARTNER_HOLDER);
+        });
+
+        it('transferred to a NON-matching partner stays in_transit', () => {
+            const otherPartnerId = '507f1f77bcf86cd799439098';
+            const shipment = buildPartnerCollectionShipment({
+                route_chain: {
+                    hops: [{ index: 0, type: 'partner', partner_id: otherPartnerId, status: 'active' }],
+                },
+            });
+            const projection = projectShipment({
+                shipment,
+                events: partnerTransferEvents({ holder_type: 'partner', partner_id: otherPartnerId }),
+            });
+            expect(projection.current_status).toBe('in_transit');
+            expect(projection.current_holder.partner_id).toBe(otherPartnerId);
+        });
+
+        it('transferred to an intermediate (non-final) partner stays in_transit', () => {
+            const shipment = buildPartnerCollectionShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'active' },
+                        { index: 1, type: 'account', account_id: ROUTE_HOP_ACCOUNT_ID, status: 'pending' },
+                    ],
+                },
+            });
+            const projection = projectShipment({ shipment, events: partnerTransferEvents(PARTNER_HOLDER) });
+            expect(projection.current_status).toBe('in_transit');
+        });
+
+        // Equivalence with the eligibility terminal-partner predicate:
+        // a later pending non-account hop (location or a different
+        // partner) after the active partner also makes it non-terminal,
+        // so projection must NOT advance to ready_for_collection.
+        it('transferred to a partner with a later pending location hop stays in_transit', () => {
+            const shipment = buildPartnerCollectionShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'active' },
+                        { index: 1, type: 'location', account_id: ROUTE_HOP_ACCOUNT_ID, location_id: LOCATION_ID, status: 'pending' },
+                    ],
+                },
+            });
+            const projection = projectShipment({ shipment, events: partnerTransferEvents(PARTNER_HOLDER) });
+            expect(projection.current_status).toBe('in_transit');
+        });
+
+        it('transferred to a partner with a later pending different partner hop stays in_transit', () => {
+            const shipment = buildPartnerCollectionShipment({
+                route_chain: {
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'active' },
+                        { index: 1, type: 'partner', partner_id: '507f1f77bcf86cd799439097', status: 'pending' },
+                    ],
+                },
+            });
+            const projection = projectShipment({ shipment, events: partnerTransferEvents(PARTNER_HOLDER) });
+            expect(projection.current_status).toBe('in_transit');
+        });
+
+        it('to_address transferred to the partner holder stays in_transit (delivery_type gate)', () => {
+            const shipment = buildPartnerCollectionShipment({ delivery_type: 'to_address' });
+            const projection = projectShipment({ shipment, events: partnerTransferEvents(PARTNER_HOLDER) });
+            expect(projection.current_status).toBe('in_transit');
+        });
+
+        it('partner holder with no collection_partner_id set stays in_transit (regular partner outcome unchanged)', () => {
+            const shipment = buildPartnerCollectionShipment({ collection_partner_id: null });
+            const projection = projectShipment({ shipment, events: partnerTransferEvents(PARTNER_HOLDER) });
+            expect(projection.current_status).toBe('in_transit');
+        });
+    });
+
     describe('delivered event', () => {
         it('moves projection to delivered and current_holder = recipient (to_holder)', () => {
             const shipment = buildShipment();

@@ -655,13 +655,13 @@ describe('resolveShipmentNextAction — post-partner-handoff outcome cascade', (
         expect(action?.label).toBe(mapReadableMessage(messageKeys.shipmentAction.reportDelivered));
     });
 
-    it('admin sees label "Report Collected" for collection_location partner-held shipments', () => {
+    it('does not surface report_delivered for collection_location partner-held shipments before ready_for_collection', () => {
         const action = shipmentsService.resolveShipmentNextAction({
             shipment: buildPostHandoverShipment({ delivery_type: 'collection_location' }),
             ...adminContext(ACCOUNT_A),
         });
-        expect(action?.key).toBe('report_delivered');
-        expect(action?.label).toBe(mapReadableMessage(messageKeys.shipmentAction.reportCollected));
+        expect(action?.key).not.toBe('report_delivered');
+        expect(action).toBeNull();
     });
 
     it('driver context returns null after partner handoff (no driver outcome action)', () => {

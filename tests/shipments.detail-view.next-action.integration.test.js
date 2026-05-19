@@ -486,11 +486,37 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
         });
     });
 
-    it('post-handoff collection_location partner shipment surfaces Report Collected (label-only override)', async () => {
+    // SHA-10 Slice 2: an off-platform partner collection target does
+    // NOT close out directly from `in_transit`. The legacy
+    // collection_location + partner-held + in_transit -> Report
+    // Collected next_action is gone; the parcel must first
+    // auto-transition to `ready_for_collection`.
+    it('post-handoff collection_location partner shipment at in_transit does NOT surface report_delivered', async () => {
         setAccountAAdminContext();
         shipmentsRepository.findById.mockResolvedValue({
             ...buildPartnerHandoffShipment(),
             delivery_type: 'collection_location',
+            current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date('2026-05-04T02:00:00Z') },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'active', received_at: null },
+                ],
+            },
+        });
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action?.key).not.toBe('report_delivered');
+    });
+
+    it('collection_location partner shipment at ready_for_collection with matching collection_partner_id surfaces Report Collected', async () => {
+        setAccountAAdminContext();
+        shipmentsRepository.findById.mockResolvedValue({
+            ...buildPartnerHandoffShipment(),
+            delivery_type: 'collection_location',
+            current_status: 'ready_for_collection',
+            collection_partner_id: PARTNER_ID,
             current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date('2026-05-04T02:00:00Z') },
             route_chain: {
                 hops: [
@@ -511,6 +537,28 @@ describe('GET /shipments/:id/view — regular partner handoff (transfer_to_partn
             enabled: true,
             disabled_reason: null,
         });
+    });
+
+    it('collection_location partner at ready_for_collection with a LATER pending location hop does NOT surface report_delivered (non-terminal route defended at the integration layer)', async () => {
+        setAccountAAdminContext();
+        shipmentsRepository.findById.mockResolvedValue({
+            ...buildPartnerHandoffShipment(),
+            delivery_type: 'collection_location',
+            current_status: 'ready_for_collection',
+            collection_partner_id: PARTNER_ID,
+            current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date('2026-05-04T02:00:00Z') },
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'active', received_at: null },
+                    { index: 1, type: 'location', account_id: ACCOUNT_A, location_id: '507f1f77bcf86cd799439aa1', status: 'pending' },
+                ],
+            },
+        });
+
+        const response = await request(app).get(`/shipments/${SHIPMENT_ID}/view`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.next_action?.key).not.toBe('report_delivered');
     });
 
     it('post-outcome-report (status=delivered, holder=recipient) returns next_action: null', async () => {
@@ -2135,7 +2183,12 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
         expect(response.body.data.next_action?.key).toBe('transfer_to_partner');
     });
 
-    it('post-partner-handoff (current_holder=partner, active partner hop) does NOT surface transfer_to_location — partner outcome report owns this state', async () => {
+    it('post-partner-handoff (collection_location, current_holder=partner, in_transit) surfaces neither transfer_to_location nor the legacy direct report_delivered', async () => {
+        // SHA-10 Slice 2: an off-platform partner collection target at
+        // `in_transit` must NOT close out directly. It also must not
+        // loop back to transfer_to_location. The state resolves only
+        // after the projection terminal-partner auto-transition to
+        // `ready_for_collection`.
         setAccountAAdminContext();
         shipmentsRepository.findById.mockResolvedValue(buildOwnNetworkInTransitShipment({
             current_holder: { holder_type: 'partner', partner_id: PARTNER_ID, acquired_at: new Date() },
@@ -2151,7 +2204,7 @@ describe('GET /shipments/:id/view — transfer_to_location (own-location custody
 
         expect(response.status).toBe(200);
         expect(response.body.data.next_action?.key).not.toBe('transfer_to_location');
-        expect(response.body.data.next_action?.key).toBe('report_delivered');
+        expect(response.body.data.next_action?.key).not.toBe('report_delivered');
     });
 
     it('post-transfer location-held shape does NOT loop back to transfer_to_location', async () => {
