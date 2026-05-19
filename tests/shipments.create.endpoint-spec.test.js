@@ -97,6 +97,7 @@ function buildShipmentResponseFixture(overrides = {}) {
         delivery_type: 'to_address',
         handover_method: null,
         collection_location_id: null,
+        collection_partner_id: null,
         package_type_id: '507f1f77bcf86cd799439022',
         package_count: 1,
         is_cod: false,
@@ -211,6 +212,36 @@ describe('POST /shipments — customer + private (routing optional)', () => {
         expect(data.collection_location_id).toBe(COLLECTION_LOCATION_ID);
         expect(data.delivery_type).toBe('collection_location');
         expect(Object.prototype.hasOwnProperty.call(data, 'pickup_location_id')).toBe(false);
+    });
+
+    it('exposes collection_partner_id in the response for a partner collection shipment', async () => {
+        const COLLECTION_PARTNER_ID = '507f1f77bcf86cd799439403';
+        setupCreateMock({
+            delivery_type: 'collection_location',
+            collection_location_id: null,
+            collection_partner_id: COLLECTION_PARTNER_ID,
+        });
+        const response = await request(app).post('/shipments').send(buildPayload({
+            delivery_type: 'collection_location',
+        }));
+        expect(response.status).toBe(201);
+        const data = response.body.data;
+        // The approved nullable field is observable in the same response
+        // contract as its sibling collection_location_id.
+        expect(data.collection_partner_id).toBe(COLLECTION_PARTNER_ID);
+        expect(data.collection_location_id).toBeNull();
+    });
+
+    it('does not silently drop collection_partner_id: it is present as null when unset', async () => {
+        setupCreateMock();
+        const response = await request(app).post('/shipments').send(buildPayload());
+        expect(response.status).toBe(201);
+        const data = response.body.data;
+        expect(Object.prototype.hasOwnProperty.call(data, 'collection_partner_id')).toBe(true);
+        expect(data.collection_partner_id).toBeNull();
+        // Existing sibling behavior is unchanged.
+        expect(Object.prototype.hasOwnProperty.call(data, 'collection_location_id')).toBe(true);
+        expect(data.collection_location_id).toBeNull();
     });
 });
 

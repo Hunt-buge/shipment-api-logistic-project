@@ -476,8 +476,98 @@ async function validateCreateRouting(context, payload) {
         await compileShipmentCreateServiceRoute(context);
     }
 
-    if (payload && payload.collection_location_id) {
-        await validateCreateCollectionLocation(context, payload);
+    await validateCreateCollectionTarget(context, payload);
+}
+
+// Recipient-collection target contract. `delivery_type` is already
+// validated to be a supported enum value before routing runs.
+//
+//   delivery_type === 'collection_location':
+//     exactly one of collection_location_id / collection_partner_id is
+//     required. Neither -> shipment_collection_location_required.
+//     Both -> shipment_collection_target_ambiguous.
+//   delivery_type === 'to_address':
+//     no collection target may be supplied.
+//
+// This is the single owning layer for the target contract and runs
+// from the create service flow, so direct service callers get the same
+// fail-closed rule as the HTTP path.
+async function validateCreateCollectionTarget(context, payload) {
+    const locationId = payload && payload.collection_location_id
+        ? payload.collection_location_id
+        : null;
+    const partnerId = payload && payload.collection_partner_id
+        ? payload.collection_partner_id
+        : null;
+
+    if (payload.delivery_type === 'collection_location') {
+        if (!locationId && !partnerId) {
+            throw new Error('shipment_collection_location_required');
+        }
+        if (locationId && partnerId) {
+            throw new Error('shipment_collection_target_ambiguous');
+        }
+        if (locationId) {
+            await validateCreateCollectionLocation(context, payload);
+            return;
+        }
+        await validateCreateCollectionPartner(context, payload);
+        return;
+    }
+
+    // to_address (the only other supported delivery_type): a collection
+    // target must not be carried.
+    if (locationId || partnerId) {
+        throw new Error('shipment_collection_target_forbidden_for_to_address');
+    }
+}
+
+// collection_partner_id business validation. Fail-closed: the partner
+// must exist, be active, not soft-deleted, be off-platform/unlinked,
+// and be the shipment route's terminal partner target.
+//
+// The terminal target is read from the freshly compiled
+// `context.route_chain_hops`. "Terminal" follows the canonical
+// route-chain convention (see route_chain custody
+// `isFinalAccountReceiverByRouteChain`): the hop with the highest
+// stable `hop.index` among non-cancelled hops is the route's final
+// target. Off-platform partner collection is only valid when that
+// final hop is a `partner` hop for this exact partner. No compiled
+// route, or a non-partner final hop, means there is no terminal
+// partner target — reject rather than search for any matching partner.
+async function validateCreateCollectionPartner(context, payload) {
+    const partner = await partnersRepository.findById(payload.collection_partner_id);
+    if (!partner) {
+        throw new Error('shipment_collection_partner_not_found');
+    }
+    if (partner.is_active !== true) {
+        throw new Error('shipment_collection_partner_inactive');
+    }
+    if (partner.is_deleted === true) {
+        throw new Error('shipment_collection_partner_deleted');
+    }
+    if (partner.linked_account_id) {
+        throw new Error('shipment_collection_partner_linked_forbidden');
+    }
+
+    const hops = Array.isArray(context.route_chain_hops) ? context.route_chain_hops : [];
+    let terminalHop = null;
+    let terminalIndex = -Infinity;
+    for (const hop of hops) {
+        if (!hop || hop.status === 'cancelled') continue;
+        const idx = Number.isFinite(Number(hop.index)) ? Number(hop.index) : -Infinity;
+        if (idx > terminalIndex) {
+            terminalHop = hop;
+            terminalIndex = idx;
+        }
+    }
+    if (
+        !terminalHop
+        || terminalHop.type !== ROUTE_HOP_TYPE_PARTNER
+        || !terminalHop.partner_id
+        || String(terminalHop.partner_id) !== String(payload.collection_partner_id)
+    ) {
+        throw new Error('shipment_collection_partner_not_route_target');
     }
 }
 
@@ -1084,6 +1174,11 @@ async function createShipment(payload, { created_by, account, membership }) {
                             // payload supplied (validator already enforces
                             // shape); local-partner pickup persists null.
                             collection_location_id: effectivePayload.collection_location_id || null,
+                            // Off-platform partner collection target.
+                            // Mutually exclusive with
+                            // collection_location_id; the create target
+                            // contract guarantees at most one is set.
+                            collection_partner_id: effectivePayload.collection_partner_id || null,
                             area: effectivePayload.area,
                             address: effectivePayload.address,
                             package_type_id: effectivePayload.package_type_id,

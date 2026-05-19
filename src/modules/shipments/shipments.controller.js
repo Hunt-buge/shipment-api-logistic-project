@@ -60,6 +60,7 @@ function formatShipment(shipment) {
         delivery_type: shipment.delivery_type,
         handover_method: shipment.handover_method,
         collection_location_id: shipment.collection_location_id,
+        collection_partner_id: shipment.collection_partner_id,
         area: shipment.area,
         address: shipment.address,
         package_type_id: shipment.package_type_id,
@@ -206,6 +207,13 @@ function mapCreateErrors(error) {
         shipment_collection_location_inactive: messageKeys.validation.shipmentCollectionLocationInactive,
         shipment_collection_location_city_mismatch: messageKeys.validation.shipmentCollectionLocationCityMismatch,
         shipment_collection_location_local_partner_forbidden: messageKeys.validation.shipmentCollectionLocationLocalPartnerForbidden,
+        shipment_collection_target_ambiguous: messageKeys.validation.shipmentCollectionTargetAmbiguous,
+        shipment_collection_target_forbidden_for_to_address: messageKeys.validation.shipmentCollectionTargetForbiddenForToAddress,
+        shipment_collection_partner_not_found: messageKeys.validation.shipmentCollectionPartnerNotFound,
+        shipment_collection_partner_inactive: messageKeys.validation.shipmentCollectionPartnerInactive,
+        shipment_collection_partner_deleted: messageKeys.validation.shipmentCollectionPartnerDeleted,
+        shipment_collection_partner_linked_forbidden: messageKeys.validation.shipmentCollectionPartnerLinkedForbidden,
+        shipment_collection_partner_not_route_target: messageKeys.validation.shipmentCollectionPartnerNotRouteTarget,
         // Sender account/location operational error mappings were retired
         // in v3 Phase 1 along with the sender-as-operational-actor model.
         // Sender is now a person snapshot only; the validator rejects

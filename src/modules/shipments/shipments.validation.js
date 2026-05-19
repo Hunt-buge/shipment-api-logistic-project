@@ -57,10 +57,12 @@ const FORBIDDEN_CREATE_FIELDS = [
     // client supply of `route_chain` or top-level `partner_id` is rejected.
     'route_chain',
     'partner_id',
-    // Recipient collection target is `collection_location_id`. The old
-    // top-level field name is retired and explicitly rejected so a
-    // stale client payload surfaces as `shipment_forbidden_field`
-    // rather than being silently routed past the new validator.
+    // Recipient collection targets are `collection_location_id` (real
+    // location) and `collection_partner_id` (terminal off-platform
+    // partner). The old top-level `pickup_location_id` is retired and
+    // explicitly rejected so a stale client payload surfaces as
+    // `shipment_forbidden_field` rather than being silently routed past
+    // the new validator.
     'pickup_location_id',
 ];
 const LEGACY_CREATE_FIELDS = ['logistics_account_id', 'branch_location_id', 'status'];
@@ -256,6 +258,16 @@ const createShipmentValidation = [
         .optional({ nullable: true })
         .isMongoId()
         .withMessage(messageKeys.validation.locationIdInvalid),
+
+    // collection_partner_id is the recipient-collection target when the
+    // collection point is a terminal off-platform partner. The route
+    // layer only checks shape; the required-exactly-one, mutual
+    // exclusion, partner-state, and terminal-route-target rules live in
+    // the create service layer (it must fail closed for direct callers).
+    body('collection_partner_id')
+        .optional({ nullable: true })
+        .isMongoId()
+        .withMessage(messageKeys.validation.partnerIdInvalid),
 
     body('area')
         .if(body('delivery_type').equals('to_address'))

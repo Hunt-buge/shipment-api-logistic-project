@@ -365,6 +365,16 @@ const shipmentsSchema = new mongoose.Schema(
             ref: 'locations',
             default: null,
         },
+        // Recipient collection target when the collection point is a
+        // terminal off-platform partner rather than a real location.
+        // Mutually exclusive with collection_location_id; never holds a
+        // location id. Required-exactly-one-of contract is enforced in
+        // the create service for delivery_type === 'collection_location'.
+        collection_partner_id: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'partners',
+            default: null,
+        },
         area: {
             type: String,
             trim: true,

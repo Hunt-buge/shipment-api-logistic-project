@@ -112,12 +112,19 @@ const arMessages = {
 
     // Recipient collection-location validation — backend-owned copy.
     // Clients render verbatim (Translation Ownership Law 2).
-    'validation.shipment_collection_location_required': 'الحقل collection_location_id مطلوب لشحنات الاستلام من الموقع',
+    'validation.shipment_collection_location_required': 'يجب تحديد وجهة استلام واحدة لشحنات الاستلام: collection_location_id أو collection_partner_id',
     'validation.shipment_collection_location_not_found': 'لم يتم العثور على موقع الاستلام',
     'validation.shipment_collection_location_account_mismatch': 'موقع الاستلام لا يخص حساب التوجيه المختار',
     'validation.shipment_collection_location_inactive': 'موقع الاستلام غير مفعّل',
     'validation.shipment_collection_location_city_mismatch': 'يجب أن تطابق مدينة موقع الاستلام مدينة الوجهة',
     'validation.shipment_collection_location_local_partner_forbidden': 'لا يمكن استخدام collection_location_id مع شريك خارجي دون مسار خدمة مُجمَّع',
+    'validation.shipment_collection_target_ambiguous': 'حدّد وجهة استلام واحدة فقط: collection_location_id أو collection_partner_id وليس كليهما',
+    'validation.shipment_collection_target_forbidden_for_to_address': 'لا يجوز تحديد وجهة استلام لشحنات التوصيل إلى العنوان',
+    'validation.shipment_collection_partner_not_found': 'لم يتم العثور على شريك الاستلام',
+    'validation.shipment_collection_partner_inactive': 'شريك الاستلام غير مفعّل',
+    'validation.shipment_collection_partner_deleted': 'تم حذف شريك الاستلام',
+    'validation.shipment_collection_partner_linked_forbidden': 'يجب أن يكون شريك الاستلام شريكاً خارجياً وليس شريكاً مرتبطاً بحساب داخل المنصة',
+    'validation.shipment_collection_partner_not_route_target': 'يجب أن يكون شريك الاستلام هو وجهة الشريك الخارجي النهائية لمسار الشحنة',
 
     // Service-route setup and availability — backend-owned validation
     // copy. Clients render verbatim (Translation Ownership Law 2).
@@ -337,12 +344,19 @@ function mapReadableMessage(key, locale) {
         'validation.shipment_pickup_driver_invalid': 'Selected driver must belong to the controlling account, have the driver role, and be active',
         'validation.shipment_holder_account_mismatch': 'Active account does not control the shipment holder',
         'validation.shipment_driver_holder_mismatch': 'Shipment is currently held by a different driver',
-        'validation.shipment_collection_location_required': 'collection_location_id is required for collection_location deliveries',
+        'validation.shipment_collection_location_required': 'A collection target is required for collection_location deliveries: provide collection_location_id or collection_partner_id',
         'validation.shipment_collection_location_not_found': 'Collection location was not found',
         'validation.shipment_collection_location_account_mismatch': 'Collection location does not belong to the selected routing account',
         'validation.shipment_collection_location_inactive': 'Collection location is inactive',
         'validation.shipment_collection_location_city_mismatch': 'Collection location city must match to_city_id',
         'validation.shipment_collection_location_local_partner_forbidden': 'collection_location_id cannot be combined with off-platform partner routing without a compiled service-route plan',
+        'validation.shipment_collection_target_ambiguous': 'Provide exactly one collection target: collection_location_id or collection_partner_id, not both',
+        'validation.shipment_collection_target_forbidden_for_to_address': 'A collection target must not be set for to_address deliveries',
+        'validation.shipment_collection_partner_not_found': 'Collection partner was not found',
+        'validation.shipment_collection_partner_inactive': 'Collection partner is inactive',
+        'validation.shipment_collection_partner_deleted': 'Collection partner has been deleted',
+        'validation.shipment_collection_partner_linked_forbidden': 'Collection partner must be an off-platform partner, not a linked on-platform partner',
+        'validation.shipment_collection_partner_not_route_target': 'Collection partner must be the final off-platform partner target of the shipment route',
         'validation.member_default_location_id_invalid': 'default_location_id must be a valid location ID',
         'validation.member_default_location_id_forbidden': 'default_ship_from_city_id is not accepted; send default_location_id instead',
         'validation.member_default_location_required': 'Default location is required for this logistics account member',
