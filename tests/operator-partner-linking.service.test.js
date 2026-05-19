@@ -29,11 +29,36 @@ jest.mock('../src/modules/service_routes/service_routes.service', () => ({
     convertServiceRouteTemplatesForPartnerLink: jest.fn().mockResolvedValue({ converted: [] }),
 }));
 
+// Mongo session mock. `withTransaction(fn)` mirrors the real Mongoose
+// contract: it runs `fn`, propagates any throw (no commit), and returns
+// fn's resolved value on success. The link-only path passes the session
+// into both the route-conversion helper and the partner repo update so
+// a mid-batch failure aborts both writes.
+jest.mock('mongoose', () => {
+    const actual = jest.requireActual('mongoose');
+    return {
+        ...actual,
+        startSession: jest.fn(),
+    };
+});
+
+const mongoose = require('mongoose');
 const partnersService = require('../src/modules/partners/partners.service');
 const partnersRepository = require('../src/modules/partners/partners.repository');
 const accountsRepository = require('../src/modules/accounts/accounts.repository');
 const userRolesRepository = require('../src/modules/user_roles/user_roles.repository');
 const serviceRoutesService = require('../src/modules/service_routes/service_routes.service');
+
+function setupMongoSession() {
+    const session = {
+        endSession: jest.fn().mockResolvedValue(),
+        abortTransaction: jest.fn().mockResolvedValue(),
+        commitTransaction: jest.fn().mockResolvedValue(),
+        withTransaction: jest.fn(async (fn) => fn()),
+    };
+    mongoose.startSession.mockResolvedValue(session);
+    return session;
+}
 
 const TARGET_ACCOUNT_ID = '507f1f77bcf86cd799439010';
 const PARTNER_ID = '507f1f77bcf86cd799439020';
@@ -86,6 +111,7 @@ function buildPartner(overrides = {}) {
 
 beforeEach(() => {
     jest.clearAllMocks();
+    setupMongoSession();
 });
 
 describe('partnersService.findPartnerLinkCandidates', () => {
@@ -357,7 +383,11 @@ describe('partnersService.setPartnerLinkedAccount', () => {
             linkedAccountId: LINKED_ACCOUNT_ID,
         });
 
-        expect(partnersRepository.updateLinkedAccountById).toHaveBeenCalledWith(PARTNER_ID, LINKED_ACCOUNT_ID);
+        expect(partnersRepository.updateLinkedAccountById).toHaveBeenCalledWith(
+            PARTNER_ID,
+            LINKED_ACCOUNT_ID,
+            { session: expect.any(Object) }
+        );
         expect(result.linked_account_id).toBe(LINKED_ACCOUNT_ID);
     });
 
@@ -418,11 +448,13 @@ describe('partnersService.setPartnerLinkedAccount', () => {
                 partner_id: PARTNER_ID,
                 partner_owner_account_id: OWNER_ACCOUNT_OTHER,
                 linked_account_id: LINKED_ACCOUNT_ID,
+                session: expect.any(Object),
             });
         expect(partnersRepository.updateLinkedAccountById).toHaveBeenCalledTimes(1);
         expect(partnersRepository.updateLinkedAccountById).toHaveBeenCalledWith(
             PARTNER_ID,
-            LINKED_ACCOUNT_ID
+            LINKED_ACCOUNT_ID,
+            { session: expect.any(Object) }
         );
         expect(result.linked_account_id).toBe(LINKED_ACCOUNT_ID);
     });
@@ -494,9 +526,20 @@ describe('partnersService.setPartnerLinkedAccount — service-route template con
                 partner_id: PARTNER_ID,
                 partner_owner_account_id: OWNER_ACCOUNT_OTHER,
                 linked_account_id: LINKED_ACCOUNT_ID,
+                session: expect.any(Object),
             });
         expect(partnersRepository.updateLinkedAccountById)
-            .toHaveBeenCalledWith(PARTNER_ID, LINKED_ACCOUNT_ID);
+            .toHaveBeenCalledWith(PARTNER_ID, LINKED_ACCOUNT_ID, {
+                session: expect.any(Object),
+            });
+        // The conversion helper and the partner update receive the SAME
+        // Mongo session instance — atomicity depends on a single
+        // transaction wrapping both writes.
+        const conversionSession = serviceRoutesService
+            .convertServiceRouteTemplatesForPartnerLink.mock.calls[0][0].session;
+        const partnerUpdateSession = partnersRepository
+            .updateLinkedAccountById.mock.calls[0][2].session;
+        expect(conversionSession).toBe(partnerUpdateSession);
         expect(result.linked_account_id).toBe(LINKED_ACCOUNT_ID);
     });
 
@@ -595,6 +638,200 @@ describe('partnersService.setPartnerLinkedAccount — service-route template con
             })
         ).rejects.toThrow('partner_linked_account_invalid');
 
+        expect(serviceRoutesService.convertServiceRouteTemplatesForPartnerLink)
+            .not.toHaveBeenCalled();
+        expect(partnersRepository.updateLinkedAccountById).not.toHaveBeenCalled();
+    });
+});
+
+// Atomic-link guarantee: the partner link write and every affected
+// service-route template rewrite must commit together or not at all.
+// `setPartnerLinkedAccount` opens a Mongo session, calls
+// `withTransaction(fn)`, and runs both the conversion helper and the
+// partner repo update inside `fn`. If `fn` throws (because either a
+// route update failed mid-batch, or the partner repo update failed),
+// `withTransaction` aborts the transaction — no route templates or
+// partner records persist a partial mutation.
+describe('partnersService.setPartnerLinkedAccount — atomic link/conversion across persistence failures', () => {
+    it('aborts the partner-link write when the conversion helper fails after some route writes already executed (route-update failure rollback)', async () => {
+        partnersRepository.findById.mockResolvedValue(buildPartner());
+        accountsRepository.findById.mockResolvedValue({
+            _id: LINKED_ACCOUNT_ID,
+            account_type: 'logistics',
+            is_active: true,
+        });
+        // The conversion helper simulates a partial-batch failure:
+        // route A would have persisted, but route B's update threw.
+        // The real helper propagates the error; the transaction must
+        // abort and the partner-link write must NOT run.
+        const midBatchError = new Error('write_failure_on_route_b');
+        serviceRoutesService.convertServiceRouteTemplatesForPartnerLink
+            .mockRejectedValue(midBatchError);
+
+        await expect(
+            partnersService.setPartnerLinkedAccount({
+                partnerId: PARTNER_ID,
+                linkedAccountId: LINKED_ACCOUNT_ID,
+            })
+        ).rejects.toThrow('write_failure_on_route_b');
+
+        // Partner update must never have been attempted — the
+        // conversion threw inside `withTransaction` so the callback
+        // exits before reaching the partner repo write.
+        expect(partnersRepository.updateLinkedAccountById).not.toHaveBeenCalled();
+        // Conversion was invoked with a session — proving the write
+        // batch was scoped to the link transaction (real Mongo would
+        // roll back any route writes that ran).
+        expect(serviceRoutesService.convertServiceRouteTemplatesForPartnerLink)
+            .toHaveBeenCalledWith(expect.objectContaining({
+                partner_id: PARTNER_ID,
+                partner_owner_account_id: OWNER_ACCOUNT_OTHER,
+                linked_account_id: LINKED_ACCOUNT_ID,
+                session: expect.any(Object),
+            }));
+        // The session was opened and closed — `endSession` always runs
+        // in the `finally` block regardless of abort/commit.
+        const session = await mongoose.startSession.mock.results[0].value;
+        expect(session.withTransaction).toHaveBeenCalledTimes(1);
+        expect(session.endSession).toHaveBeenCalledTimes(1);
+    });
+
+    it('aborts the route conversion when the partner-link write fails (partner-update failure rollback)', async () => {
+        partnersRepository.findById.mockResolvedValue(buildPartner());
+        accountsRepository.findById.mockResolvedValue({
+            _id: LINKED_ACCOUNT_ID,
+            account_type: 'logistics',
+            is_active: true,
+        });
+        // Conversion succeeds (all affected routes would commit).
+        serviceRoutesService.convertServiceRouteTemplatesForPartnerLink.mockResolvedValue({
+            converted: [{ _id: 'route_a' }, { _id: 'route_b' }],
+        });
+        // Partner repo update fails AFTER the conversion call. Real
+        // Mongo would roll back every route write committed in the
+        // same session; the transaction wrapper must propagate the
+        // error to the caller.
+        partnersRepository.updateLinkedAccountById.mockRejectedValue(
+            new Error('partner_link_write_failed')
+        );
+
+        await expect(
+            partnersService.setPartnerLinkedAccount({
+                partnerId: PARTNER_ID,
+                linkedAccountId: LINKED_ACCOUNT_ID,
+            })
+        ).rejects.toThrow('partner_link_write_failed');
+
+        // Both writes ran inside the transaction with the SAME session
+        // — a single transaction context that aborts together.
+        const conversionCall = serviceRoutesService
+            .convertServiceRouteTemplatesForPartnerLink.mock.calls[0][0];
+        const partnerUpdateOptions = partnersRepository
+            .updateLinkedAccountById.mock.calls[0][2];
+        expect(conversionCall.session).toBe(partnerUpdateOptions.session);
+        // The transaction wrapper was invoked exactly once and the
+        // session was closed.
+        const session = await mongoose.startSession.mock.results[0].value;
+        expect(session.withTransaction).toHaveBeenCalledTimes(1);
+        expect(session.endSession).toHaveBeenCalledTimes(1);
+    });
+
+    it('successful link runs conversion then partner update inside a single transaction and ends the session', async () => {
+        partnersRepository.findById.mockResolvedValue(buildPartner());
+        accountsRepository.findById.mockResolvedValue({
+            _id: LINKED_ACCOUNT_ID,
+            account_type: 'logistics',
+            is_active: true,
+        });
+        serviceRoutesService.convertServiceRouteTemplatesForPartnerLink.mockResolvedValue({
+            converted: [{ _id: 'route_a' }],
+        });
+        partnersRepository.updateLinkedAccountById.mockResolvedValue(
+            buildPartner({ linked_account_id: LINKED_ACCOUNT_ID })
+        );
+
+        const result = await partnersService.setPartnerLinkedAccount({
+            partnerId: PARTNER_ID,
+            linkedAccountId: LINKED_ACCOUNT_ID,
+        });
+
+        expect(result.linked_account_id).toBe(LINKED_ACCOUNT_ID);
+        const session = await mongoose.startSession.mock.results[0].value;
+        expect(session.withTransaction).toHaveBeenCalledTimes(1);
+        expect(session.endSession).toHaveBeenCalledTimes(1);
+        // Both writes are scoped to the same session — the link's
+        // single transaction context.
+        const conversionSession = serviceRoutesService
+            .convertServiceRouteTemplatesForPartnerLink.mock.calls[0][0].session;
+        const partnerUpdateSession = partnersRepository
+            .updateLinkedAccountById.mock.calls[0][2].session;
+        expect(conversionSession).toBe(partnerUpdateSession);
+    });
+
+    it('prevalidation failure (zero/multiple branches or conflict) aborts before opening any persistence work', async () => {
+        // The conversion helper throws BEFORE returning, simulating
+        // any prevalidation reject (zero branches, multiple branches,
+        // or owner-duplication conflict). Atomicity here is "no
+        // writes happened" — the transaction wrapper still ran, the
+        // session still closed cleanly.
+        partnersRepository.findById.mockResolvedValue(buildPartner());
+        accountsRepository.findById.mockResolvedValue({
+            _id: LINKED_ACCOUNT_ID,
+            account_type: 'logistics',
+            is_active: true,
+        });
+        serviceRoutesService.convertServiceRouteTemplatesForPartnerLink.mockRejectedValue(
+            new Error('partner_link_service_route_conversion_requires_exact_branch')
+        );
+
+        await expect(
+            partnersService.setPartnerLinkedAccount({
+                partnerId: PARTNER_ID,
+                linkedAccountId: LINKED_ACCOUNT_ID,
+            })
+        ).rejects.toThrow('partner_link_service_route_conversion_requires_exact_branch');
+
+        expect(partnersRepository.updateLinkedAccountById).not.toHaveBeenCalled();
+        const session = await mongoose.startSession.mock.results[0].value;
+        expect(session.endSession).toHaveBeenCalledTimes(1);
+    });
+
+    it('unlink (linkedAccountId=null) skips the transaction entirely — no session opened, conversion helper not called', async () => {
+        partnersRepository.findById.mockResolvedValue(
+            buildPartner({ linked_account_id: LINKED_ACCOUNT_ID })
+        );
+        partnersRepository.updateLinkedAccountById.mockResolvedValue(
+            buildPartner({ linked_account_id: null })
+        );
+
+        await partnersService.setPartnerLinkedAccount({
+            partnerId: PARTNER_ID,
+            linkedAccountId: null,
+        });
+
+        // Unlink is a single partner-record write and must not pay the
+        // cost of a transaction or invoke the conversion helper.
+        expect(mongoose.startSession).not.toHaveBeenCalled();
+        expect(serviceRoutesService.convertServiceRouteTemplatesForPartnerLink)
+            .not.toHaveBeenCalled();
+        // The unlink call goes through the repo without a session arg.
+        expect(partnersRepository.updateLinkedAccountById)
+            .toHaveBeenCalledWith(PARTNER_ID, null);
+    });
+
+    it('relink-to-different-account remains forbidden and never opens a transaction', async () => {
+        partnersRepository.findById.mockResolvedValue(
+            buildPartner({ linked_account_id: '507f1f77bcf86cd799439999' })
+        );
+
+        await expect(
+            partnersService.setPartnerLinkedAccount({
+                partnerId: PARTNER_ID,
+                linkedAccountId: LINKED_ACCOUNT_ID,
+            })
+        ).rejects.toThrow('partner_relink_forbidden');
+
+        expect(mongoose.startSession).not.toHaveBeenCalled();
         expect(serviceRoutesService.convertServiceRouteTemplatesForPartnerLink)
             .not.toHaveBeenCalled();
         expect(partnersRepository.updateLinkedAccountById).not.toHaveBeenCalled();

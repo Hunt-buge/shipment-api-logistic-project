@@ -37,6 +37,8 @@ const SERVICE_ROUTE_ERROR_MAP = {
     service_route_template_hop_partner_inactive: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopPartnerInactive },
     service_route_template_hop_partner_account_mismatch: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopPartnerAccountMismatch },
     service_route_template_hop_partner_linked_forbidden: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopPartnerLinkedForbidden },
+    service_route_template_hop_account_zero_branches_in_destination: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopAccountZeroBranchesInDestination },
+    service_route_template_hop_account_requires_exact_branch: { status: 400, key: messageKeys.validation.serviceRouteTemplateHopAccountRequiresExactBranch },
     service_route_update_payload_invalid: { status: 400, key: messageKeys.validation.serviceRouteUpdatePayloadInvalid },
     service_route_update_field_not_allowed: { status: 400, key: messageKeys.validation.serviceRouteUpdateFieldNotAllowed },
     service_route_from_city_id_required: { status: 400, key: messageKeys.validation.serviceRouteFromCityIdRequired },

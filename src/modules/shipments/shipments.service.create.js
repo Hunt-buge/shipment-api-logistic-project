@@ -738,6 +738,25 @@ async function compileShipmentCreateServiceRoute(context) {
     context.route_chain_hops = compiled;
 }
 
+// Returns the non-cancelled hop with the highest stable `hop.index`.
+// Mirrors the canonical "final route target" rule used by route-chain
+// custody (`isFinalAccountReceiverByRouteChain`) and by the collection
+// partner validator, so collection-location and collection-partner
+// authority agree on which hop is the route's terminal target.
+function getTerminalNonCancelledRouteHop(hops) {
+    let terminalHop = null;
+    let terminalIndex = -Infinity;
+    for (const hop of Array.isArray(hops) ? hops : []) {
+        if (!hop || hop.status === 'cancelled') continue;
+        const idx = Number.isFinite(Number(hop.index)) ? Number(hop.index) : -Infinity;
+        if (idx > terminalIndex) {
+            terminalHop = hop;
+            terminalIndex = idx;
+        }
+    }
+    return terminalHop;
+}
+
 // collection_location_id business validation (see shipment-routing-plan.md
 // recipient-collection rules). Runs only when the create payload supplied
 // a collection_location_id; absence is allowed and validated by other
@@ -748,16 +767,26 @@ async function compileShipmentCreateServiceRoute(context) {
 //   2. The location must be active.
 //   3. The location's destination/city must match payload.to_city_id.
 //      A missing/null location.destination_id rejects.
-//   4. The location must belong to a routing-eligible account:
-//        - If route_chain has non-cancelled account hops: any of those
-//          hop account_ids may own the location.
-//        - Logistics-origin self-handling (no non-cancelled account
-//          hops, on a logistics-context create): the origin account
-//          may own the location.
-//      Customer-origin self-handling is intentionally NOT permitted here:
-//      a customer account never operates as the logistics handler, so
-//      "no usable routing" must reject rather than silently fall back to
-//      the customer origin.
+//   4. Authority for the supplied collection_location_id depends on the
+//      route's terminal non-cancelled hop:
+//      - Terminal `location` hop with `location_id`: the route resolves
+//        an exact pickup branch; `collection_location_id` is valid only
+//        when it equals that terminal hop's `location_id`. A different
+//        branch — even one owned by the same account in the same city —
+//        rejects. Non-terminal `account` hops do NOT back-door an
+//        alternative branch in this case.
+//      - Otherwise (terminal `account` hop, terminal `partner` hop, or
+//        no route): authority is the existing account-backed set —
+//        any non-cancelled `account`-typed hop's `account_id` may own
+//        the location; logistics-origin self-handling (no account hops
+//        at all on a logistics-context create) falls back to the origin
+//        account. Customer-origin self-handling is intentionally NOT
+//        permitted here: a customer account never operates as the
+//        logistics handler.
+//
+// Typed `partner` hops never grant `collection_location_id` authority.
+// Intermediate `location` hops never grant authority — only a terminal
+// `location` hop authorizes, and only its own `location_id`.
 async function validateCreateCollectionLocation(context, payload) {
     const location = await locationsRepository.findById(payload.collection_location_id);
     if (!location) {
@@ -774,15 +803,31 @@ async function validateCreateCollectionLocation(context, payload) {
         throw new Error('shipment_collection_location_city_mismatch');
     }
 
-    // The collection location must belong to a routing-eligible account:
-    // any non-cancelled `account`-typed hop's account, or — for
-    // logistics self-handling (no service route compiled) — the origin
-    // account itself. Typed `location` and `partner` hops do NOT grant
-    // collection-location ownership here (they describe routing targets,
-    // not pickup-collection authority). Customer-origin contexts with
-    // no account hops fall through and reject — a customer account
-    // never operates as the logistics handler.
     const hops = context.route_chain_hops || [];
+    const terminalHop = getTerminalNonCancelledRouteHop(hops);
+
+    // Exact terminal-location route: the route ends at a specific
+    // branch, so the only valid collection_location_id is that exact
+    // branch's location_id. No account-backed fallback is permitted in
+    // this case — an exact terminal branch is the canonical pickup
+    // target.
+    if (
+        terminalHop
+        && terminalHop.type === ROUTE_HOP_TYPE_LOCATION
+        && terminalHop.location_id
+    ) {
+        if (String(payload.collection_location_id) !== String(terminalHop.location_id)) {
+            throw new Error('shipment_collection_location_account_mismatch');
+        }
+        return;
+    }
+
+    // Account-backed authority for routes that do not terminate in a
+    // location hop. Any non-cancelled `account`-typed hop's account_id
+    // may own the location; logistics-origin self-handling (no account
+    // hops at all on a logistics-context create) falls back to the
+    // origin account. Typed `location` and `partner` hops do NOT grant
+    // ownership here.
     const accountBackedHopIds = hops
         .filter((hop) => hop
             && hop.status !== 'cancelled'

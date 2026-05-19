@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const partnersRepository = require('./partners.repository');
 const accountsRepository = require('../accounts/accounts.repository');
 const userRolesRepository = require('../user_roles/user_roles.repository');
@@ -397,9 +398,11 @@ async function setPartnerLinkedAccount({ partnerId, linkedAccountId } = {}) {
     }
 
     // Unlink: clear the partner link and leave service-route templates
-    // untouched. Account hops produced by an earlier link are not
-    // reverse-converted (no template provenance survives once the link
-    // has flipped the hop type).
+    // untouched. Route hops rewritten by an earlier link are not
+    // reverse-converted — the rewritten hops carry no field that
+    // records the original off-platform partner, so the conversion
+    // layer cannot reliably tell which of today's hops once referenced
+    // this partner.
     if (linkedAccountId === null) {
         return await partnersRepository.updateLinkedAccountById(partner._id, null);
     }
@@ -410,13 +413,15 @@ async function setPartnerLinkedAccount({ partnerId, linkedAccountId } = {}) {
     const requestedLinkedAccountId = String(linkedAccountId);
 
     // Re-link to a different account is rejected. Once partner P has
-    // been linked to account A, any service-route template hops that
-    // referenced P are stored as `{ type: 'account', account_id: A }`
-    // with no surviving provenance back to P, so re-pointing those
-    // hops at a different account B would require guessing which
-    // existing account hops "came from" P. Refuse rather than guess.
-    // Operators must unlink first if the intent really is to drop the
-    // link; switching the target account is not a supported operation.
+    // been linked to account A, the service-route conversion layer
+    // rewrites every matching template hop into the form required by
+    // that target — without persisting any field that records the
+    // original partner reference. Re-pointing those rewritten hops at
+    // a different account B would require guessing which of today's
+    // hops once came from P, so the operation refuses rather than
+    // guess. Operators must unlink first if the intent really is to
+    // drop the link; switching the target account is not a supported
+    // operation.
     if (
         existingLinkedAccountId
         && existingLinkedAccountId !== requestedLinkedAccountId
@@ -435,27 +440,43 @@ async function setPartnerLinkedAccount({ partnerId, linkedAccountId } = {}) {
         throw new Error('partner_linked_account_not_logistics');
     }
 
-    // Convert matching service-route template hops from `partner` hops
-    // to `account` hops BEFORE updating the partner link so a conversion
-    // conflict (owner duplication, duplicate account hop in the same
-    // template) leaves both the partner record and the route templates
-    // untouched. The conversion helper pre-validates every affected
-    // route's resulting template and throws
-    // `partner_link_service_route_conversion_conflict` before any
-    // persist call runs.
+    // Atomic link: every affected service-route template rewrite AND
+    // the partner link-only repo write run inside one Mongo
+    // transaction. The conversion helper still pre-validates every
+    // affected route's resulting template and can throw
+    // `partner_link_service_route_conversion_conflict` (or a specific
+    // zero/multiple branch error) BEFORE any write runs. If any
+    // individual route update fails after another route's update has
+    // already executed in the same transaction, or if the partner-link
+    // write itself fails, the transaction aborts and no service-route
+    // template or partner record reflects a partial mutation.
     //
     // Idempotency on same-value relink: when the partner is already
     // linked to the same account, the template's matching partner hops
-    // have already been converted to account hops and the helper finds
-    // zero matching partner hops left. The conversion call is a no-op
-    // and the link write below is also a no-op.
-    await serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({
-        partner_id: partner._id,
-        partner_owner_account_id: partner.account_id,
-        linked_account_id: linkedAccountId,
-    });
-
-    return await partnersRepository.updateLinkedAccountById(partner._id, linkedAccountId);
+    // have already been converted in a prior link, the helper finds
+    // zero matching partner hops left, and the link write is a no-op
+    // overwrite. The transaction still runs (it is cheap) so the call
+    // shape stays uniform.
+    const session = await mongoose.startSession();
+    try {
+        let updatedPartner = null;
+        await session.withTransaction(async () => {
+            await serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({
+                partner_id: partner._id,
+                partner_owner_account_id: partner.account_id,
+                linked_account_id: linkedAccountId,
+                session,
+            });
+            updatedPartner = await partnersRepository.updateLinkedAccountById(
+                partner._id,
+                linkedAccountId,
+                { session }
+            );
+        });
+        return updatedPartner;
+    } finally {
+        await session.endSession();
+    }
 }
 
 module.exports = {

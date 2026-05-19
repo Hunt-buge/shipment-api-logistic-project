@@ -130,6 +130,32 @@ describe('Service routes endpoint requirements (spec suite)', () => {
             expect(typeof res.body.message).toBe('string');
             expect(res.body.message.length).toBeGreaterThan(0);
         });
+
+        it('REQ: maps the terminal-account zero-branches error to 400 + message key', async () => {
+            serviceRoutesService.createRoute.mockRejectedValueOnce(
+                new Error('service_route_template_hop_account_zero_branches_in_destination')
+            );
+            const res = await request(app).post('/service-routes').send(validPayload);
+            expect(res.status).toBe(400);
+            expect(res.body.message_key).toBe(
+                'validation.service_route_template_hop_account_zero_branches_in_destination'
+            );
+            expect(typeof res.body.message).toBe('string');
+            expect(res.body.message.length).toBeGreaterThan(0);
+        });
+
+        it('REQ: maps the terminal-account multiple-branches error to 400 + message key', async () => {
+            serviceRoutesService.createRoute.mockRejectedValueOnce(
+                new Error('service_route_template_hop_account_requires_exact_branch')
+            );
+            const res = await request(app).post('/service-routes').send(validPayload);
+            expect(res.status).toBe(400);
+            expect(res.body.message_key).toBe(
+                'validation.service_route_template_hop_account_requires_exact_branch'
+            );
+            expect(typeof res.body.message).toBe('string');
+            expect(res.body.message.length).toBeGreaterThan(0);
+        });
     });
 
     describe('GET /service-routes', () => {
@@ -147,6 +173,34 @@ describe('Service routes endpoint requirements (spec suite)', () => {
         it('REQ: rejects without account_id', async () => {
             const res = await request(app).get('/service-routes');
             expect(res.status).toBe(400);
+        });
+    });
+
+    describe('PATCH /service-routes/:id (terminal-account branch resolution mapping)', () => {
+        it('REQ: maps the terminal-account zero-branches error to 400 + message key', async () => {
+            serviceRoutesService.updateRoute.mockRejectedValueOnce(
+                new Error('service_route_template_hop_account_zero_branches_in_destination')
+            );
+            const res = await request(app)
+                .patch(`/service-routes/${ROUTE_ID}`)
+                .send({ hops: [{ index: 0, type: 'account', account_id: TARGET_ACCOUNT }] });
+            expect(res.status).toBe(400);
+            expect(res.body.message_key).toBe(
+                'validation.service_route_template_hop_account_zero_branches_in_destination'
+            );
+        });
+
+        it('REQ: maps the terminal-account multiple-branches error to 400 + message key', async () => {
+            serviceRoutesService.updateRoute.mockRejectedValueOnce(
+                new Error('service_route_template_hop_account_requires_exact_branch')
+            );
+            const res = await request(app)
+                .patch(`/service-routes/${ROUTE_ID}`)
+                .send({ hops: [{ index: 0, type: 'account', account_id: TARGET_ACCOUNT }] });
+            expect(res.status).toBe(400);
+            expect(res.body.message_key).toBe(
+                'validation.service_route_template_hop_account_requires_exact_branch'
+            );
         });
     });
 

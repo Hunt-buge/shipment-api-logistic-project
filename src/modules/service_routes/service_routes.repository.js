@@ -35,7 +35,14 @@ async function findByOriginLocation({ origin_location_id, is_active } = {}) {
 // list AND whose template carries at least one partner hop matching
 // `partner_id`. Both active and inactive routes are returned — partner
 // linking converts templates regardless of route active state.
-async function findRoutesWithPartnerHop({ origin_location_ids, partner_id } = {}) {
+//
+// Accepts an optional Mongo `session` so callers can read affected
+// routes inside the same transaction that will rewrite them; absent a
+// session, falls back to the default (non-transactional) read.
+async function findRoutesWithPartnerHop(
+    { origin_location_ids, partner_id } = {},
+    options = {}
+) {
     if (!Array.isArray(origin_location_ids) || origin_location_ids.length === 0) {
         return [];
     }
@@ -45,12 +52,18 @@ async function findRoutesWithPartnerHop({ origin_location_ids, partner_id } = {}
         hops: {
             $elemMatch: { type: ROUTE_HOP_TYPE_PARTNER, partner_id },
         },
-    }).sort({ created_at: 1 });
+    })
+        .sort({ created_at: 1 })
+        .session(options.session || null);
 }
 
-async function updateById(id, update) {
+// Persists a service-route update. Accepts an optional Mongo `session`
+// so partner-link template conversion can batch every affected route's
+// rewrite into a single transaction with the partner-link write.
+async function updateById(id, update, options = {}) {
     return await ServiceRoutesModel.findByIdAndUpdate(id, update, {
         returnDocument: 'after',
+        session: options.session || null,
     });
 }
 

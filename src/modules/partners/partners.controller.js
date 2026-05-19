@@ -17,6 +17,8 @@ const ERROR_MESSAGE_KEY_MAP = {
     partner_link_target_account_not_logistics: messageKeys.validation.partnerLinkTargetAccountNotLogistics,
     partner_relink_forbidden: messageKeys.validation.partnerRelinkForbidden,
     partner_link_service_route_conversion_conflict: messageKeys.validation.partnerLinkServiceRouteConversionConflict,
+    partner_link_service_route_conversion_zero_branches_in_destination: messageKeys.validation.partnerLinkServiceRouteConversionZeroBranchesInDestination,
+    partner_link_service_route_conversion_requires_exact_branch: messageKeys.validation.partnerLinkServiceRouteConversionRequiresExactBranch,
 };
 
 function resolveErrorStatus(error) {

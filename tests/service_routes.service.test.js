@@ -48,6 +48,11 @@ const TARGET_LOCATION = '507f1f77bcf86cd799430006';
 const TARGET_LOCATION_OWNER = '507f1f77bcf86cd799430007';
 const OFF_PLATFORM_PARTNER = '507f1f77bcf86cd799430008';
 const LINKED_PARTNER = '507f1f77bcf86cd799430009';
+// Single-active-branch resolution for `TARGET_ACCOUNT` in `TO_CITY`. The
+// terminal-account-hop rule auto-promotes the persisted hop to a
+// `location` hop carrying this branch when the route's destination city
+// resolves to exactly one active location for the target account.
+const TARGET_ACCOUNT_BRANCH = '507f1f77bcf86cd79943000a';
 const ADMIN_USER = '507f1f77bcf86cd799430010';
 const OPERATOR_USER = '507f1f77bcf86cd799430011';
 const CUSTOMER_USER = '507f1f77bcf86cd799430012';
@@ -140,6 +145,31 @@ function defaultMocks() {
         return null;
     });
 
+    // Default branch-resolution mock: TARGET_ACCOUNT has exactly one
+    // active location in TO_CITY (TARGET_ACCOUNT_BRANCH); every other
+    // (account_id, destination_id) lookup returns an empty array so
+    // tests that depend on zero/multiple branches set their own mocks.
+    locationsRepository.findAll.mockImplementation(async (filter) => {
+        const accountId = filter && filter.account_id ? String(filter.account_id) : null;
+        const destinationId = filter && filter.destination_id ? String(filter.destination_id) : null;
+        if (
+            accountId === TARGET_ACCOUNT
+            && destinationId === TO_CITY
+            && filter.is_active === true
+        ) {
+            return [
+                {
+                    _id: TARGET_ACCOUNT_BRANCH,
+                    account_id: TARGET_ACCOUNT,
+                    destination_id: TO_CITY,
+                    is_active: true,
+                    name: 'Target Branch',
+                },
+            ];
+        }
+        return [];
+    });
+
     partnersRepository.findById.mockImplementation(async (id) => {
         if (String(id) === OFF_PLATFORM_PARTNER) {
             return {
@@ -202,7 +232,7 @@ describe('service_routes.service', () => {
             ],
         });
 
-        it('creates an account-hop route for a logistics admin of the owner account', async () => {
+        it('auto-promotes a terminal account hop to a location hop when the target account has exactly one active destination-city branch', async () => {
             const route = await serviceRoutesService.createRoute(basePayload(), { user_id: ADMIN_USER });
             expect(route._id).toBe(ROUTE_ID);
             const stored = serviceRoutesRepository.createRoute.mock.calls[0][0];
@@ -215,14 +245,171 @@ describe('service_routes.service', () => {
                 })
             );
             expect(stored.hops).toEqual([
-                { index: 0, type: 'account', account_id: TARGET_ACCOUNT },
+                {
+                    index: 0,
+                    type: 'location',
+                    account_id: TARGET_ACCOUNT,
+                    location_id: TARGET_ACCOUNT_BRANCH,
+                },
             ]);
+            // Branch resolution must query the locations repo with the
+            // exact (account_id, destination_id, is_active) filter — no
+            // "first matching" downstream pick is allowed.
+            expect(locationsRepository.findAll).toHaveBeenCalledWith({
+                account_id: TARGET_ACCOUNT,
+                destination_id: TO_CITY,
+                is_active: true,
+            });
         });
 
         it('allows operator-admin to author for any logistics owner account', async () => {
             const route = await serviceRoutesService.createRoute(basePayload(), { user_id: OPERATOR_USER });
             expect(route._id).toBe(ROUTE_ID);
             expect(serviceRoutesRepository.createRoute.mock.calls[0][0].created_by).toBe(OPERATOR_USER);
+        });
+
+        it('rejects a terminal account hop when the target account has zero active destination-city locations', async () => {
+            const ZERO_BRANCH_ACCOUNT = '507f1f77bcf86cd7994300b1';
+            accountsRepository.findById.mockImplementation(async (id) => {
+                if (String(id) === OWNER_ACCOUNT) return { _id: OWNER_ACCOUNT, account_type: 'logistics', is_active: true };
+                if (String(id) === ZERO_BRANCH_ACCOUNT) return { _id: ZERO_BRANCH_ACCOUNT, account_type: 'logistics', is_active: true };
+                return null;
+            });
+            // Default findAll mock returns [] for any account other
+            // than TARGET_ACCOUNT — i.e. zero branches for this account.
+            await expect(
+                serviceRoutesService.createRoute(
+                    {
+                        ...basePayload(),
+                        hops: [{ index: 0, type: 'account', account_id: ZERO_BRANCH_ACCOUNT }],
+                    },
+                    { user_id: ADMIN_USER }
+                )
+            ).rejects.toThrow('service_route_template_hop_account_zero_branches_in_destination');
+            expect(serviceRoutesRepository.createRoute).not.toHaveBeenCalled();
+        });
+
+        it('rejects a terminal account hop when the target account has multiple active destination-city locations (caller must author a location hop)', async () => {
+            const MULTI_BRANCH_ACCOUNT = '507f1f77bcf86cd7994300b2';
+            const MULTI_BRANCH_A = '507f1f77bcf86cd7994300b3';
+            const MULTI_BRANCH_B = '507f1f77bcf86cd7994300b4';
+            accountsRepository.findById.mockImplementation(async (id) => {
+                if (String(id) === OWNER_ACCOUNT) return { _id: OWNER_ACCOUNT, account_type: 'logistics', is_active: true };
+                if (String(id) === MULTI_BRANCH_ACCOUNT) return { _id: MULTI_BRANCH_ACCOUNT, account_type: 'logistics', is_active: true };
+                return null;
+            });
+            locationsRepository.findAll.mockImplementation(async (filter) => {
+                if (
+                    filter && String(filter.account_id) === MULTI_BRANCH_ACCOUNT
+                    && String(filter.destination_id) === TO_CITY
+                    && filter.is_active === true
+                ) {
+                    return [
+                        { _id: MULTI_BRANCH_A, account_id: MULTI_BRANCH_ACCOUNT, destination_id: TO_CITY, is_active: true, name: 'A' },
+                        { _id: MULTI_BRANCH_B, account_id: MULTI_BRANCH_ACCOUNT, destination_id: TO_CITY, is_active: true, name: 'B' },
+                    ];
+                }
+                return [];
+            });
+            await expect(
+                serviceRoutesService.createRoute(
+                    {
+                        ...basePayload(),
+                        hops: [{ index: 0, type: 'account', account_id: MULTI_BRANCH_ACCOUNT }],
+                    },
+                    { user_id: ADMIN_USER }
+                )
+            ).rejects.toThrow('service_route_template_hop_account_requires_exact_branch');
+            expect(serviceRoutesRepository.createRoute).not.toHaveBeenCalled();
+        });
+
+        it('terminal-account branch resolution ignores inactive locations and locations in other destination cities', async () => {
+            const ACCOUNT_X = '507f1f77bcf86cd7994300b5';
+            const X_INACTIVE = '507f1f77bcf86cd7994300b6';
+            const X_WRONG_CITY = '507f1f77bcf86cd7994300b7';
+            const X_ONLY_VALID = '507f1f77bcf86cd7994300b8';
+            accountsRepository.findById.mockImplementation(async (id) => {
+                if (String(id) === OWNER_ACCOUNT) return { _id: OWNER_ACCOUNT, account_type: 'logistics', is_active: true };
+                if (String(id) === ACCOUNT_X) return { _id: ACCOUNT_X, account_type: 'logistics', is_active: true };
+                return null;
+            });
+            // The repo applies the (account_id, destination_id, is_active)
+            // filter at the DB layer; the helper must not see inactive or
+            // wrong-city rows. Returning ONLY the lone matching active
+            // row in the destination city proves the helper relies on
+            // the repo filter, not on a client-side "first matching" walk.
+            locationsRepository.findAll.mockImplementation(async (filter) => {
+                if (
+                    filter && String(filter.account_id) === ACCOUNT_X
+                    && String(filter.destination_id) === TO_CITY
+                    && filter.is_active === true
+                ) {
+                    return [
+                        { _id: X_ONLY_VALID, account_id: ACCOUNT_X, destination_id: TO_CITY, is_active: true, name: 'Only Valid' },
+                    ];
+                }
+                return [];
+            });
+            await serviceRoutesService.createRoute(
+                {
+                    ...basePayload(),
+                    hops: [{ index: 0, type: 'account', account_id: ACCOUNT_X }],
+                },
+                { user_id: ADMIN_USER }
+            );
+            const stored = serviceRoutesRepository.createRoute.mock.calls[0][0];
+            expect(stored.hops).toEqual([
+                { index: 0, type: 'location', account_id: ACCOUNT_X, location_id: X_ONLY_VALID },
+            ]);
+            // The helper does not call findAll without the is_active and
+            // destination_id filters anywhere in the create path.
+            const findAllCalls = locationsRepository.findAll.mock.calls;
+            for (const [filter] of findAllCalls) {
+                if (filter && String(filter.account_id) === ACCOUNT_X) {
+                    expect(filter.is_active).toBe(true);
+                    expect(String(filter.destination_id)).toBe(TO_CITY);
+                }
+            }
+        });
+
+        it('non-terminal account hop is unaffected by the destination-city branch rule', async () => {
+            const NON_TERMINAL_ACCOUNT = '507f1f77bcf86cd7994300b9';
+            accountsRepository.findById.mockImplementation(async (id) => {
+                if (String(id) === OWNER_ACCOUNT) return { _id: OWNER_ACCOUNT, account_type: 'logistics', is_active: true };
+                if (String(id) === NON_TERMINAL_ACCOUNT) return { _id: NON_TERMINAL_ACCOUNT, account_type: 'logistics', is_active: true };
+                if (String(id) === TARGET_LOCATION_OWNER) return { _id: TARGET_LOCATION_OWNER, account_type: 'logistics', is_active: true };
+                return null;
+            });
+            // NON_TERMINAL_ACCOUNT has zero active destination-city
+            // branches; the route still creates because the rule only
+            // applies to the terminal hop.
+            const payload = {
+                origin_location_id: OWNER_LOCATION,
+                destination_city_id: TO_CITY,
+                hops: [
+                    { index: 0, type: 'account', account_id: NON_TERMINAL_ACCOUNT },
+                    {
+                        index: 1,
+                        type: 'location',
+                        account_id: TARGET_LOCATION_OWNER,
+                        location_id: TARGET_LOCATION,
+                    },
+                ],
+            };
+            const route = await serviceRoutesService.createRoute(payload, { user_id: ADMIN_USER });
+            expect(route._id).toBe(ROUTE_ID);
+            const stored = serviceRoutesRepository.createRoute.mock.calls[0][0];
+            expect(stored.hops).toEqual([
+                { index: 0, type: 'account', account_id: NON_TERMINAL_ACCOUNT },
+                { index: 1, type: 'location', account_id: TARGET_LOCATION_OWNER, location_id: TARGET_LOCATION },
+            ]);
+            // Branch resolution must not be invoked for the non-terminal
+            // account hop. The only findAll call against
+            // NON_TERMINAL_ACCOUNT, if any, would prove the rule leaked.
+            const branchCalls = locationsRepository.findAll.mock.calls.filter(
+                ([filter]) => filter && String(filter.account_id) === NON_TERMINAL_ACCOUNT
+            );
+            expect(branchCalls).toHaveLength(0);
         });
 
         it('rejects when the caller is a customer-account admin', async () => {
@@ -816,6 +1003,80 @@ describe('service_routes.service', () => {
             const persisted = serviceRoutesRepository.updateById.mock.calls[0][1];
             expect(persisted).toEqual({ is_active: false });
         });
+
+        it('update path applies the terminal-account branch rule and auto-promotes to a location hop on exactly_one', async () => {
+            serviceRoutesRepository.findById.mockResolvedValueOnce(STORED);
+            await serviceRoutesService.updateRoute(
+                {
+                    id: ROUTE_ID,
+                    update: {
+                        hops: [{ index: 0, type: 'account', account_id: TARGET_ACCOUNT }],
+                    },
+                },
+                { user_id: ADMIN_USER }
+            );
+            const persisted = serviceRoutesRepository.updateById.mock.calls[0][1];
+            expect(persisted.hops).toEqual([
+                { index: 0, type: 'location', account_id: TARGET_ACCOUNT, location_id: TARGET_ACCOUNT_BRANCH },
+            ]);
+        });
+
+        it('update path rejects a terminal account hop with zero active destination-city branches', async () => {
+            const ZERO_BRANCH_ACCOUNT = '507f1f77bcf86cd7994300c1';
+            serviceRoutesRepository.findById.mockResolvedValueOnce(STORED);
+            accountsRepository.findById.mockImplementation(async (id) => {
+                if (String(id) === OWNER_ACCOUNT) return { _id: OWNER_ACCOUNT, account_type: 'logistics', is_active: true };
+                if (String(id) === ZERO_BRANCH_ACCOUNT) return { _id: ZERO_BRANCH_ACCOUNT, account_type: 'logistics', is_active: true };
+                return null;
+            });
+            await expect(
+                serviceRoutesService.updateRoute(
+                    {
+                        id: ROUTE_ID,
+                        update: {
+                            hops: [{ index: 0, type: 'account', account_id: ZERO_BRANCH_ACCOUNT }],
+                        },
+                    },
+                    { user_id: ADMIN_USER }
+                )
+            ).rejects.toThrow('service_route_template_hop_account_zero_branches_in_destination');
+            expect(serviceRoutesRepository.updateById).not.toHaveBeenCalled();
+        });
+
+        it('update path rejects a terminal account hop with multiple active destination-city branches', async () => {
+            const MULTI_BRANCH_ACCOUNT = '507f1f77bcf86cd7994300c2';
+            serviceRoutesRepository.findById.mockResolvedValueOnce(STORED);
+            accountsRepository.findById.mockImplementation(async (id) => {
+                if (String(id) === OWNER_ACCOUNT) return { _id: OWNER_ACCOUNT, account_type: 'logistics', is_active: true };
+                if (String(id) === MULTI_BRANCH_ACCOUNT) return { _id: MULTI_BRANCH_ACCOUNT, account_type: 'logistics', is_active: true };
+                return null;
+            });
+            locationsRepository.findAll.mockImplementation(async (filter) => {
+                if (
+                    filter && String(filter.account_id) === MULTI_BRANCH_ACCOUNT
+                    && String(filter.destination_id) === TO_CITY
+                    && filter.is_active === true
+                ) {
+                    return [
+                        { _id: '507f1f77bcf86cd7994300c3', account_id: MULTI_BRANCH_ACCOUNT, destination_id: TO_CITY, is_active: true, name: 'A' },
+                        { _id: '507f1f77bcf86cd7994300c4', account_id: MULTI_BRANCH_ACCOUNT, destination_id: TO_CITY, is_active: true, name: 'B' },
+                    ];
+                }
+                return [];
+            });
+            await expect(
+                serviceRoutesService.updateRoute(
+                    {
+                        id: ROUTE_ID,
+                        update: {
+                            hops: [{ index: 0, type: 'account', account_id: MULTI_BRANCH_ACCOUNT }],
+                        },
+                    },
+                    { user_id: ADMIN_USER }
+                )
+            ).rejects.toThrow('service_route_template_hop_account_requires_exact_branch');
+            expect(serviceRoutesRepository.updateById).not.toHaveBeenCalled();
+        });
     });
 
     describe('listAvailability', () => {
@@ -1088,23 +1349,64 @@ describe('service_routes.service', () => {
         const ROUTE_INACTIVE = '507f1f77bcf86cd799430037';
         const ROUTE_NO_MATCH = '507f1f77bcf86cd799430038';
         const ROUTE_DEST_CITY = '507f1f77bcf86cd799430039';
+        // Single resolved branches for the new exact-location conversion
+        // contract: the linked account (and, for owner-duplication tests,
+        // the route owner account) each have exactly one active branch
+        // in the route's destination city.
+        const LINKED_ACCOUNT_BRANCH = '507f1f77bcf86cd79943003a';
+        const PARTNER_OWNER_BRANCH = '507f1f77bcf86cd79943003b';
 
         beforeEach(() => {
             // Default: the partner-owner account has two origin
-            // locations. Tests opt into specific routes per the helper
-            // contract.
+            // locations, and both the linked account and the owner
+            // account have exactly one active branch in
+            // ROUTE_DEST_CITY. Tests opt into zero/multiple branch
+            // scenarios per the conversion contract.
             locationsRepository.findAll.mockImplementation(async (filter) => {
-                if (filter && String(filter.account_id) === PARTNER_OWNER_ACCOUNT) {
+                if (!filter) return [];
+                const accountId = filter.account_id ? String(filter.account_id) : null;
+                const destinationId = filter.destination_id ? String(filter.destination_id) : null;
+                if (accountId === PARTNER_OWNER_ACCOUNT && !destinationId) {
                     return [
                         { _id: ORIGIN_LOC_A, account_id: PARTNER_OWNER_ACCOUNT },
                         { _id: ORIGIN_LOC_B, account_id: PARTNER_OWNER_ACCOUNT },
+                    ];
+                }
+                if (
+                    accountId === LINKED_ACCOUNT
+                    && destinationId === ROUTE_DEST_CITY
+                    && filter.is_active === true
+                ) {
+                    return [
+                        {
+                            _id: LINKED_ACCOUNT_BRANCH,
+                            account_id: LINKED_ACCOUNT,
+                            destination_id: ROUTE_DEST_CITY,
+                            is_active: true,
+                            name: 'Linked Branch',
+                        },
+                    ];
+                }
+                if (
+                    accountId === PARTNER_OWNER_ACCOUNT
+                    && destinationId === ROUTE_DEST_CITY
+                    && filter.is_active === true
+                ) {
+                    return [
+                        {
+                            _id: PARTNER_OWNER_BRANCH,
+                            account_id: PARTNER_OWNER_ACCOUNT,
+                            destination_id: ROUTE_DEST_CITY,
+                            is_active: true,
+                            name: 'Owner Branch',
+                        },
                     ];
                 }
                 return [];
             });
         });
 
-        it('rewrites a matching partner hop to an account hop and persists the converted template (active route)', async () => {
+        it('rewrites a matching partner hop to an exact-location hop and persists the converted template (active route)', async () => {
             serviceRoutesRepository.findRoutesWithPartnerHop.mockResolvedValueOnce([
                 {
                     _id: ROUTE_ACTIVE,
@@ -1127,19 +1429,41 @@ describe('service_routes.service', () => {
                 linked_account_id: LINKED_ACCOUNT,
             });
 
-            // Repo finder receives every owner-account origin location id.
+            // Repo finder receives every owner-account origin location id
+            // and the (absent) session options bag — proves the helper
+            // forwards a session reference whenever the caller supplies
+            // one (here `undefined` because this test runs the helper
+            // without the link-orchestration transaction wrapper).
             expect(serviceRoutesRepository.findRoutesWithPartnerHop)
-                .toHaveBeenCalledWith({
-                    origin_location_ids: [ORIGIN_LOC_A, ORIGIN_LOC_B],
-                    partner_id: PARTNER_ID,
-                });
-            // The route's matching partner hop is rewritten as an
-            // account hop with index preserved and partner_id removed.
+                .toHaveBeenCalledWith(
+                    {
+                        origin_location_ids: [ORIGIN_LOC_A, ORIGIN_LOC_B],
+                        partner_id: PARTNER_ID,
+                    },
+                    { session: undefined }
+                );
+            // Branch resolution must query the linked account against
+            // the affected route's destination city with the active
+            // filter — no client-side "first matching" walk.
+            expect(locationsRepository.findAll).toHaveBeenCalledWith({
+                account_id: LINKED_ACCOUNT,
+                destination_id: ROUTE_DEST_CITY,
+                is_active: true,
+            });
+            // The route's matching partner hop is rewritten as a
+            // location hop carrying the linked account's exact branch in
+            // the route's destination city. The bare `account` hop form
+            // is no longer produced by conversion.
             expect(serviceRoutesRepository.updateById).toHaveBeenCalledTimes(1);
             const [updatedId, updatedPayload] = serviceRoutesRepository.updateById.mock.calls[0];
             expect(String(updatedId)).toBe(ROUTE_ACTIVE);
             expect(updatedPayload.hops).toEqual([
-                { index: 0, type: 'account', account_id: LINKED_ACCOUNT },
+                {
+                    index: 0,
+                    type: 'location',
+                    account_id: LINKED_ACCOUNT,
+                    location_id: LINKED_ACCOUNT_BRANCH,
+                },
             ]);
             expect(result.converted).toHaveLength(1);
         });
@@ -1213,8 +1537,125 @@ describe('service_routes.service', () => {
             const [, updatedPayload] = serviceRoutesRepository.updateById.mock.calls[0];
             expect(updatedPayload.hops).toEqual([
                 { index: 0, type: 'account', account_id: OTHER_ACCOUNT_HOP },
-                { index: 1, type: 'account', account_id: LINKED_ACCOUNT },
+                {
+                    index: 1,
+                    type: 'location',
+                    account_id: LINKED_ACCOUNT,
+                    location_id: LINKED_ACCOUNT_BRANCH,
+                },
             ]);
+        });
+
+        it('rejects with partner_link_service_route_conversion_zero_branches_in_destination when the linked account has no active location in an affected route destination city', async () => {
+            const NO_BRANCH_ACCOUNT = '507f1f77bcf86cd79943003c';
+            // Override: linked account has zero branches anywhere; the
+            // default mock returns [] for any unknown account.
+            serviceRoutesRepository.findRoutesWithPartnerHop.mockResolvedValueOnce([
+                {
+                    _id: ROUTE_ACTIVE,
+                    origin_location_id: ORIGIN_LOC_A,
+                    destination_city_id: ROUTE_DEST_CITY,
+                    is_active: true,
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID },
+                    ],
+                },
+            ]);
+
+            await expect(
+                serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({
+                    partner_id: PARTNER_ID,
+                    partner_owner_account_id: PARTNER_OWNER_ACCOUNT,
+                    linked_account_id: NO_BRANCH_ACCOUNT,
+                })
+            ).rejects.toThrow('partner_link_service_route_conversion_zero_branches_in_destination');
+            expect(serviceRoutesRepository.updateById).not.toHaveBeenCalled();
+        });
+
+        it('rejects with partner_link_service_route_conversion_requires_exact_branch when the linked account has multiple active locations in an affected route destination city', async () => {
+            const MULTI_BRANCH_ACCOUNT = '507f1f77bcf86cd79943003d';
+            const MULTI_BRANCH_A = '507f1f77bcf86cd79943003e';
+            const MULTI_BRANCH_B = '507f1f77bcf86cd79943003f';
+            locationsRepository.findAll.mockImplementation(async (filter) => {
+                if (!filter) return [];
+                const accountId = filter.account_id ? String(filter.account_id) : null;
+                const destinationId = filter.destination_id ? String(filter.destination_id) : null;
+                if (accountId === PARTNER_OWNER_ACCOUNT && !destinationId) {
+                    return [
+                        { _id: ORIGIN_LOC_A, account_id: PARTNER_OWNER_ACCOUNT },
+                        { _id: ORIGIN_LOC_B, account_id: PARTNER_OWNER_ACCOUNT },
+                    ];
+                }
+                if (
+                    accountId === MULTI_BRANCH_ACCOUNT
+                    && destinationId === ROUTE_DEST_CITY
+                    && filter.is_active === true
+                ) {
+                    return [
+                        { _id: MULTI_BRANCH_A, account_id: MULTI_BRANCH_ACCOUNT, destination_id: ROUTE_DEST_CITY, is_active: true, name: 'A' },
+                        { _id: MULTI_BRANCH_B, account_id: MULTI_BRANCH_ACCOUNT, destination_id: ROUTE_DEST_CITY, is_active: true, name: 'B' },
+                    ];
+                }
+                return [];
+            });
+            serviceRoutesRepository.findRoutesWithPartnerHop.mockResolvedValueOnce([
+                {
+                    _id: ROUTE_ACTIVE,
+                    origin_location_id: ORIGIN_LOC_A,
+                    destination_city_id: ROUTE_DEST_CITY,
+                    is_active: true,
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID },
+                    ],
+                },
+            ]);
+
+            await expect(
+                serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({
+                    partner_id: PARTNER_ID,
+                    partner_owner_account_id: PARTNER_OWNER_ACCOUNT,
+                    linked_account_id: MULTI_BRANCH_ACCOUNT,
+                })
+            ).rejects.toThrow('partner_link_service_route_conversion_requires_exact_branch');
+            expect(serviceRoutesRepository.updateById).not.toHaveBeenCalled();
+        });
+
+        it('fails atomically before any persist when one of multiple affected routes has zero branches at its destination city', async () => {
+            const OTHER_CITY = '507f1f77bcf86cd799430041';
+            const ROUTE_B = '507f1f77bcf86cd799430042';
+            // Linked account has exactly one branch in ROUTE_DEST_CITY
+            // (the default), but ZERO branches in OTHER_CITY. The second
+            // route — whose destination is OTHER_CITY — must fail the
+            // whole batch before either route's persist call lands.
+            serviceRoutesRepository.findRoutesWithPartnerHop.mockResolvedValueOnce([
+                {
+                    _id: ROUTE_ACTIVE,
+                    origin_location_id: ORIGIN_LOC_A,
+                    destination_city_id: ROUTE_DEST_CITY,
+                    is_active: true,
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID },
+                    ],
+                },
+                {
+                    _id: ROUTE_B,
+                    origin_location_id: ORIGIN_LOC_B,
+                    destination_city_id: OTHER_CITY,
+                    is_active: true,
+                    hops: [
+                        { index: 0, type: 'partner', partner_id: PARTNER_ID },
+                    ],
+                },
+            ]);
+
+            await expect(
+                serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({
+                    partner_id: PARTNER_ID,
+                    partner_owner_account_id: PARTNER_OWNER_ACCOUNT,
+                    linked_account_id: LINKED_ACCOUNT,
+                })
+            ).rejects.toThrow('partner_link_service_route_conversion_zero_branches_in_destination');
+            expect(serviceRoutesRepository.updateById).not.toHaveBeenCalled();
         });
 
         it('skips routes that the repo finder does not return (no matching partner hop on the route)', async () => {
@@ -1343,6 +1784,104 @@ describe('service_routes.service', () => {
             await expect(
                 serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({})
             ).rejects.toThrow('partner_link_service_route_conversion_invalid_args');
+        });
+
+        it('forwards the caller-supplied Mongo session to every route find/update so the conversion batch joins the link transaction', async () => {
+            // Two affected routes — same destination city, so both
+            // resolve to the same exact branch and both persist. The
+            // assertion is "every write carried the session".
+            const ROUTE_TWO = '507f1f77bcf86cd799430043';
+            const fakeSession = { id: 'session#atomic' };
+            serviceRoutesRepository.findRoutesWithPartnerHop.mockResolvedValueOnce([
+                {
+                    _id: ROUTE_ACTIVE,
+                    origin_location_id: ORIGIN_LOC_A,
+                    destination_city_id: ROUTE_DEST_CITY,
+                    is_active: true,
+                    hops: [{ index: 0, type: 'partner', partner_id: PARTNER_ID }],
+                },
+                {
+                    _id: ROUTE_TWO,
+                    origin_location_id: ORIGIN_LOC_B,
+                    destination_city_id: ROUTE_DEST_CITY,
+                    is_active: true,
+                    hops: [{ index: 0, type: 'partner', partner_id: PARTNER_ID }],
+                },
+            ]);
+            serviceRoutesRepository.updateById.mockImplementation(async (id, update) => ({
+                _id: id,
+                ...update,
+            }));
+
+            await serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({
+                partner_id: PARTNER_ID,
+                partner_owner_account_id: PARTNER_OWNER_ACCOUNT,
+                linked_account_id: LINKED_ACCOUNT,
+                session: fakeSession,
+            });
+
+            // The affected-routes read joined the session.
+            expect(serviceRoutesRepository.findRoutesWithPartnerHop)
+                .toHaveBeenCalledWith(
+                    {
+                        origin_location_ids: [ORIGIN_LOC_A, ORIGIN_LOC_B],
+                        partner_id: PARTNER_ID,
+                    },
+                    { session: fakeSession }
+                );
+            // Every persist call joined the same session — atomicity
+            // depends on a single transactional context.
+            expect(serviceRoutesRepository.updateById).toHaveBeenCalledTimes(2);
+            const updateCalls = serviceRoutesRepository.updateById.mock.calls;
+            for (const [, , options] of updateCalls) {
+                expect(options).toEqual({ session: fakeSession });
+            }
+        });
+
+        it('throws mid-batch when one route update fails and does NOT proceed to remaining routes (real transaction would roll back the earlier write)', async () => {
+            // Two affected routes; both pre-validate cleanly. The
+            // first `updateById` succeeds; the second throws. The
+            // helper propagates the throw without invoking any further
+            // writes. A real `withTransaction` wrapping this call
+            // would abort and roll back the first write; the unit
+            // assertion proves the helper does not swallow the error
+            // and does not partially "persist + continue".
+            const ROUTE_TWO = '507f1f77bcf86cd799430044';
+            const fakeSession = { id: 'session#mid-batch' };
+            serviceRoutesRepository.findRoutesWithPartnerHop.mockResolvedValueOnce([
+                {
+                    _id: ROUTE_ACTIVE,
+                    origin_location_id: ORIGIN_LOC_A,
+                    destination_city_id: ROUTE_DEST_CITY,
+                    is_active: true,
+                    hops: [{ index: 0, type: 'partner', partner_id: PARTNER_ID }],
+                },
+                {
+                    _id: ROUTE_TWO,
+                    origin_location_id: ORIGIN_LOC_B,
+                    destination_city_id: ROUTE_DEST_CITY,
+                    is_active: true,
+                    hops: [{ index: 0, type: 'partner', partner_id: PARTNER_ID }],
+                },
+            ]);
+            serviceRoutesRepository.updateById
+                .mockImplementationOnce(async (id, update) => ({ _id: id, ...update }))
+                .mockImplementationOnce(async () => {
+                    throw new Error('write_failure_on_route_two');
+                });
+
+            await expect(
+                serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({
+                    partner_id: PARTNER_ID,
+                    partner_owner_account_id: PARTNER_OWNER_ACCOUNT,
+                    linked_account_id: LINKED_ACCOUNT,
+                    session: fakeSession,
+                })
+            ).rejects.toThrow('write_failure_on_route_two');
+
+            // The first write went through and the second threw — no
+            // further calls. The helper neither retried nor swallowed.
+            expect(serviceRoutesRepository.updateById).toHaveBeenCalledTimes(2);
         });
     });
 });

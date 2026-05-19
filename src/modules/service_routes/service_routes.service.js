@@ -40,6 +40,35 @@ function isLogisticsAccount(account) {
     return Boolean(account) && account.is_active === true && account.account_type === 'logistics';
 }
 
+// Resolves the active destination-city branch count for an account.
+// Returns an explicit shape:
+//   { status: 'zero',        location: null }  — no eligible branch
+//   { status: 'exactly_one', location: <doc> } — single eligible branch
+//   { status: 'multiple',    location: null }  — caller must pick explicitly
+//
+// The locations repository's `findAll` already sorts by name ascending; the
+// `exactly_one` case returns a length-1 array, so no tiebreaker reads a
+// non-canonical pick. The `multiple` case intentionally returns
+// `location: null` so callers cannot quietly select a "first matching"
+// branch.
+async function resolveAccountDestinationBranches({ account_id, destination_city_id }) {
+    if (!account_id || !destination_city_id) {
+        return { status: 'zero', location: null };
+    }
+    const matches = await locationsRepository.findAll({
+        account_id,
+        destination_id: destination_city_id,
+        is_active: true,
+    });
+    if (!Array.isArray(matches) || matches.length === 0) {
+        return { status: 'zero', location: null };
+    }
+    if (matches.length === 1) {
+        return { status: 'exactly_one', location: matches[0] };
+    }
+    return { status: 'multiple', location: null };
+}
+
 // Authority gate. Allows:
 //   - operator-admin (any active admin role on an operator account); OR
 //   - admin/operations role on `target_account_id`.
@@ -106,6 +135,14 @@ async function assertDestinationCity(destination_city_id) {
 // Validates the template shape (indexes, allowed type+ref combos) and
 // per-hop references. Throws typed errors on the first failure so the
 // controller can map them to message keys.
+//
+// Returns `{ hops }` — the resolved/normalized hop list ready for
+// persistence. The list is identical to the input for `location` and
+// `partner` hops; a terminal `account` hop is auto-promoted to a
+// `location` hop when the target account has exactly one active
+// destination-city branch (see resolveAccountDestinationBranches). Zero
+// or multiple branches on a terminal account hop throws so the caller is
+// forced to author an exact branch.
 async function validateRouteTemplate({ owner_account_id, destination_city_id, hops }) {
     // Fail closed: the location-hop invariant compares each location's
     // destination against the route's destination city. If the route's
@@ -141,6 +178,10 @@ async function validateRouteTemplate({ owner_account_id, destination_city_id, ho
     }
 
     const ownerId = String(owner_account_id);
+    // Indexes are sequential 0..N-1 (enforced above), so the terminal
+    // hop is the one whose index === hops.length - 1.
+    const terminalIndex = hops.length - 1;
+    const resolvedHops = [];
 
     for (const hop of hops) {
         if (!ROUTE_HOP_TYPES.includes(hop.type)) {
@@ -176,6 +217,37 @@ async function validateRouteTemplate({ owner_account_id, destination_city_id, ho
             if (!isLogisticsAccount(account)) {
                 throw new Error('service_route_template_hop_account_not_logistics');
             }
+            // Terminal account hop must resolve to an exact destination-city
+            // branch. Non-terminal account hops describe transit standing
+            // and are not subject to the destination-city branch rule.
+            if (hop.index === terminalIndex) {
+                const branch = await resolveAccountDestinationBranches({
+                    account_id: hop.account_id,
+                    destination_city_id,
+                });
+                if (branch.status === 'zero') {
+                    throw new Error('service_route_template_hop_account_zero_branches_in_destination');
+                }
+                if (branch.status === 'multiple') {
+                    throw new Error('service_route_template_hop_account_requires_exact_branch');
+                }
+                // exactly_one: auto-promote the terminal account hop into
+                // a location hop carrying the resolved branch. Persisted
+                // shape uses the existing `location` hop type; no new
+                // field is introduced.
+                resolvedHops.push({
+                    index: hop.index,
+                    type: ROUTE_HOP_TYPE_LOCATION,
+                    account_id: hop.account_id,
+                    location_id: branch.location._id,
+                });
+                continue;
+            }
+            resolvedHops.push({
+                index: hop.index,
+                type: ROUTE_HOP_TYPE_ACCOUNT,
+                account_id: hop.account_id,
+            });
             continue;
         }
 
@@ -212,6 +284,12 @@ async function validateRouteTemplate({ owner_account_id, destination_city_id, ho
             if (String(location.destination_id) !== String(destination_city_id)) {
                 throw new Error('service_route_template_hop_location_destination_mismatch');
             }
+            resolvedHops.push({
+                index: hop.index,
+                type: ROUTE_HOP_TYPE_LOCATION,
+                account_id: hop.account_id,
+                location_id: hop.location_id,
+            });
             continue;
         }
 
@@ -235,9 +313,16 @@ async function validateRouteTemplate({ owner_account_id, destination_city_id, ho
             if (partner.linked_account_id) {
                 throw new Error('service_route_template_hop_partner_linked_forbidden');
             }
+            resolvedHops.push({
+                index: hop.index,
+                type: ROUTE_HOP_TYPE_PARTNER,
+                partner_id: hop.partner_id,
+            });
             continue;
         }
     }
+
+    return { hops: resolvedHops };
 }
 
 function normalizeTemplateHops(hops) {
@@ -278,7 +363,7 @@ async function createRoute(payload, { user_id } = {}) {
         await loadAndAssertLogisticsOriginLocation(origin_location_id);
     await assertRouteAuthority({ user_id, target_account_id: ownerAccount._id });
     await assertDestinationCity(destination_city_id);
-    await validateRouteTemplate({
+    const { hops: resolvedHops } = await validateRouteTemplate({
         owner_account_id: ownerAccount._id,
         destination_city_id,
         hops,
@@ -287,7 +372,7 @@ async function createRoute(payload, { user_id } = {}) {
     return await serviceRoutesRepository.createRoute({
         origin_location_id: originLocation._id,
         destination_city_id,
-        hops: normalizeTemplateHops(hops),
+        hops: resolvedHops,
         is_active: true,
         created_by: user_id,
     });
@@ -371,7 +456,7 @@ async function updateRoute({ id, update }, { user_id } = {}) {
         if (!isLogisticsAccount(ownerAccount)) {
             throw new Error('service_route_origin_location_not_logistics');
         }
-        await validateRouteTemplate({
+        const { hops: resolvedHops } = await validateRouteTemplate({
             owner_account_id: ownerAccount._id,
             // Route destination city is immutable on update (only `hops`
             // and `is_active` are writable), so the persisted route's
@@ -379,7 +464,7 @@ async function updateRoute({ id, update }, { user_id } = {}) {
             destination_city_id: route.destination_city_id,
             hops: update.hops,
         });
-        persistedUpdate.hops = normalizeTemplateHops(update.hops);
+        persistedUpdate.hops = resolvedHops;
     }
     if (Object.prototype.hasOwnProperty.call(update, 'is_active')) {
         if (typeof update.is_active !== 'boolean') {
@@ -510,22 +595,37 @@ async function listAvailability({ from_city_id, to_city_id }) {
 }
 
 // Converts every service-route template hop that references the given
-// `partner_id` from `{ type: 'partner', partner_id }` to
-// `{ type: 'account', account_id: linked_account_id }`. Scope:
+// `partner_id` into an exact `location` hop for the linked account in
+// the affected route's destination city. Scope:
 //
 //   - Only routes owned by the same account that owns the partner
 //     (origin_location.account_id === partner.account_id).
 //   - Only partner hops whose `partner_id` matches.
 //   - Other hop types are untouched. Hop `index`, hop order, route
 //     active state, route owner, origin location, and destination city
-//     are preserved. `partner_id` is removed from the converted hop.
+//     are preserved.
+//
+// Per-route destination-city branch resolution against the linked
+// account:
+//   - zero active branches → throw
+//     `partner_link_service_route_conversion_zero_branches_in_destination`.
+//   - exactly one active branch → rewrite to
+//     `{ type: 'location', account_id: linked_account_id, location_id }`.
+//   - multiple active branches → throw
+//     `partner_link_service_route_conversion_requires_exact_branch`.
 //
 // Atomicity: pre-validates every affected route's converted template
 // against the same template invariants that setup-time validation
-// enforces (no owner duplication, no duplicate account hop in the same
-// template). If any conversion would conflict, this throws
-// `partner_link_service_route_conversion_conflict` BEFORE any write so
-// the caller can leave the partner link untouched.
+// enforces (no owner duplication, no duplicate account-bearing hop in
+// the same template). If any route cannot resolve OR any converted
+// template would conflict, this throws BEFORE any write so the caller's
+// partner_link write never lands on a partial mutation.
+//
+// Optional Mongo `session`: when supplied, the affected-routes read and
+// every template-rewrite `updateById` call run on that session so the
+// caller can pair the batch of route writes with its own partner-link
+// write inside one transaction. A mid-batch failure aborts the whole
+// transaction; no route persists a partial rewrite.
 //
 // Existing `route_chain.hops[]` on already-created shipments are never
 // touched — those are a compiled snapshot owned by the shipments
@@ -534,6 +634,7 @@ async function convertServiceRouteTemplatesForPartnerLink({
     partner_id,
     partner_owner_account_id,
     linked_account_id,
+    session,
 } = {}) {
     if (!partner_id || !partner_owner_account_id || !linked_account_id) {
         throw new Error('partner_link_service_route_conversion_invalid_args');
@@ -545,10 +646,13 @@ async function convertServiceRouteTemplatesForPartnerLink({
         return { converted: [] };
     }
     const originLocationIds = ownerLocations.map((loc) => loc._id);
-    const routes = await serviceRoutesRepository.findRoutesWithPartnerHop({
-        origin_location_ids: originLocationIds,
-        partner_id,
-    });
+    const routes = await serviceRoutesRepository.findRoutesWithPartnerHop(
+        {
+            origin_location_ids: originLocationIds,
+            partner_id,
+        },
+        { session }
+    );
     if (routes.length === 0) {
         return { converted: [] };
     }
@@ -557,32 +661,45 @@ async function convertServiceRouteTemplatesForPartnerLink({
     const ownerIdStr = String(partner_owner_account_id);
     const linkedAccountIdStr = String(linked_account_id);
 
-    // Pre-validate every route's converted template before any
-    // persist call. Build the converted hop list and check for the
-    // two structural conflicts the partner-link contract names:
-    //   (a) converted account hop equals the route owner;
-    //   (b) converted account hop duplicates another account hop in
-    //       the same template.
-    // Any conflict throws BEFORE any persist call runs so the caller's
-    // partner_link write never lands on a partial mutation.
+    // Pre-validate every route's converted template before any persist
+    // call. Each matching partner hop is resolved against the route's
+    // destination city; zero or multiple branches throws the specific
+    // setup-guidance error. Surviving converted templates are then
+    // checked for the two structural conflicts the partner-link
+    // contract names: owner duplication and duplicate account-bearing
+    // hops. Any failure throws BEFORE any persist call runs so the
+    // caller's partner_link write never lands on a partial mutation.
     const pendingUpdates = [];
     for (const route of routes) {
         const sourceHops = Array.isArray(route.hops) ? route.hops : [];
-        const convertedHops = sourceHops.map((hop) => {
+        const convertedHops = [];
+        for (const hop of sourceHops) {
             if (
                 hop
                 && hop.type === ROUTE_HOP_TYPE_PARTNER
                 && hop.partner_id
                 && String(hop.partner_id) === partnerIdStr
             ) {
-                return {
-                    index: hop.index,
-                    type: ROUTE_HOP_TYPE_ACCOUNT,
+                const branch = await resolveAccountDestinationBranches({
                     account_id: linked_account_id,
-                };
+                    destination_city_id: route.destination_city_id,
+                });
+                if (branch.status === 'zero') {
+                    throw new Error('partner_link_service_route_conversion_zero_branches_in_destination');
+                }
+                if (branch.status === 'multiple') {
+                    throw new Error('partner_link_service_route_conversion_requires_exact_branch');
+                }
+                convertedHops.push({
+                    index: hop.index,
+                    type: ROUTE_HOP_TYPE_LOCATION,
+                    account_id: linked_account_id,
+                    location_id: branch.location._id,
+                });
+                continue;
             }
-            return cloneTemplateHopForConversion(hop);
-        });
+            convertedHops.push(cloneTemplateHopForConversion(hop));
+        }
         assertConvertedTemplateInvariants({
             converted_hops: convertedHops,
             owner_account_id: ownerIdStr,
@@ -594,12 +711,16 @@ async function convertServiceRouteTemplatesForPartnerLink({
     // Apply updates. All routes have already been pre-validated;
     // each persist call only normalizes the new hops through the
     // shared emit helper so the persisted shape matches what
-    // `createRoute` and `updateRoute` write.
+    // `createRoute` and `updateRoute` write. Every write runs on the
+    // caller-supplied `session` (when present) so a mid-batch failure
+    // aborts the entire transaction.
     const converted = [];
     for (const { routeId, convertedHops } of pendingUpdates) {
-        const updated = await serviceRoutesRepository.updateById(routeId, {
-            hops: normalizeTemplateHops(convertedHops),
-        });
+        const updated = await serviceRoutesRepository.updateById(
+            routeId,
+            { hops: normalizeTemplateHops(convertedHops) },
+            { session }
+        );
         converted.push(updated);
     }
     return { converted };
@@ -625,9 +746,17 @@ function assertConvertedTemplateInvariants({
     owner_account_id,
     linked_account_id,
 }) {
+    // Both `account` and `location` hops carry `account_id` and
+    // therefore name an account on the template. Treat them
+    // symmetrically for owner-duplication and named-account
+    // duplication checks.
     const seenAccountIds = new Set();
     for (const hop of converted_hops) {
-        if (!hop || hop.type !== ROUTE_HOP_TYPE_ACCOUNT) continue;
+        if (!hop) continue;
+        const isAccountBearing =
+            hop.type === ROUTE_HOP_TYPE_ACCOUNT
+            || hop.type === ROUTE_HOP_TYPE_LOCATION;
+        if (!isAccountBearing) continue;
         const accountIdStr = hop.account_id ? String(hop.account_id) : null;
         if (!accountIdStr) continue;
         if (accountIdStr === owner_account_id) {
@@ -638,13 +767,14 @@ function assertConvertedTemplateInvariants({
         }
         seenAccountIds.add(accountIdStr);
     }
-    // Defensive: the converted hop's account must equal the linked
-    // account being introduced. Any drift here means the caller built
-    // converted hops from stale state and the link must not proceed.
+    // Defensive: every converted partner hop must surface as a
+    // location hop carrying `account_id === linked_account_id`. Any
+    // drift here means the caller built converted hops from stale
+    // state and the link must not proceed.
     const hasConverted = converted_hops.some(
         (hop) =>
             hop
-            && hop.type === ROUTE_HOP_TYPE_ACCOUNT
+            && hop.type === ROUTE_HOP_TYPE_LOCATION
             && hop.account_id
             && String(hop.account_id) === linked_account_id
     );
