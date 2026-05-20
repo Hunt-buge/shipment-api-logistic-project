@@ -12,7 +12,8 @@
     "migrate:ready-for-pickup-to-ready-for-collection": "node scripts/migrate-ready-for-pickup-to-ready-for-collection.js",
     "deployment:notes": "cat docs/deployment/pending-actions.md",
     "test": "jest --runInBand",
-    "test:watch": "jest --watch"
+    "test:watch": "jest --watch",
+    "one-time:wipe-service-routes": "node scripts/wipe-service-routes.js"
   },
   "repository": {
     "type": "git",
