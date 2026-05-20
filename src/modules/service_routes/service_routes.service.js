@@ -258,14 +258,6 @@ async function validateRouteTemplate({ owner_account_id, destination_city_id, ho
             if (!hop.location_id) {
                 throw new Error('service_route_template_hop_location_id_required');
             }
-            // The route owner must not be duplicated inside the template
-            // through any hop that carries account identity. Account
-            // hops already enforce this; the location-hop branch is the
-            // same rule for a hop that names an account by another
-            // route-target shape.
-            if (String(hop.account_id) === ownerId) {
-                throw new Error('service_route_template_owner_account_duplicate');
-            }
             const location = await locationsRepository.findById(hop.location_id);
             if (!location) {
                 throw new Error('service_route_template_hop_location_not_found');

@@ -400,6 +400,63 @@ describe('createShipment — customer-network service-route compile', () => {
         expect(Object.prototype.hasOwnProperty.call(persisted, 'partner_id')).toBe(false);
     });
 
+    it('compiles a customer service route whose terminal location hop is owner-owned (account A, location L_A) into [account A, location L_A]', async () => {
+        const OWNER_OWN_LOCATION_ID = '507f1f77bcf86cd799439034';
+        serviceRoutesRepository.findById.mockResolvedValue({
+            _id: SERVICE_ROUTE_ID,
+            origin_location_id: ROUTE_OWNER_LOCATION_ID,
+            destination_city_id: TO_CITY_ID,
+            is_active: true,
+            hops: [
+                {
+                    index: 0,
+                    type: 'location',
+                    account_id: ROUTE_OWNER_A_ID,
+                    location_id: OWNER_OWN_LOCATION_ID,
+                },
+            ],
+        });
+        locationsRepository.findById.mockImplementation(async (id) => {
+            if (String(id) === ROUTE_OWNER_LOCATION_ID) {
+                return {
+                    _id: ROUTE_OWNER_LOCATION_ID,
+                    account_id: ROUTE_OWNER_A_ID,
+                    destination_id: FROM_CITY_ID,
+                    is_active: true,
+                };
+            }
+            if (String(id) === OWNER_OWN_LOCATION_ID) {
+                return {
+                    _id: OWNER_OWN_LOCATION_ID,
+                    account_id: ROUTE_OWNER_A_ID,
+                    destination_id: TO_CITY_ID,
+                    is_active: true,
+                };
+            }
+            return null;
+        });
+        await shipmentsService.createShipment(
+            customerPayload({ service_route_id: SERVICE_ROUTE_ID }),
+            {
+                created_by: CREATED_BY_USER_ID,
+                account: { _id: ACTIVE_CUSTOMER_ID, account_type: 'customer', is_active: true },
+                membership: { _id: 'm', role: 'admin' },
+            }
+        );
+        const persisted = shipmentsRepository.createShipment.mock.calls[0][0];
+        expect(persisted.route_chain.hops).toEqual([
+            { index: 0, type: 'account', account_id: ROUTE_OWNER_A_ID, status: 'pending' },
+            {
+                index: 1,
+                type: 'location',
+                account_id: ROUTE_OWNER_A_ID,
+                location_id: OWNER_OWN_LOCATION_ID,
+                status: 'pending',
+            },
+        ]);
+        expect(Object.prototype.hasOwnProperty.call(persisted, 'partner_id')).toBe(false);
+    });
+
     it('compiles a customer service route owned by A → partner P into [account A, partner P] (top-level partner_id is not written)', async () => {
         const TARGET_PARTNER_ID = '507f1f77bcf86cd799439044';
         serviceRoutesRepository.findById.mockResolvedValue({
