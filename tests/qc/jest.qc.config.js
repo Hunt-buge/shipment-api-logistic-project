@@ -11,5 +11,6 @@
 module.exports = {
     testEnvironment: 'node',
     rootDir: '../..',
+    setupFiles: ['dotenv/config'],
     testMatch: ['**/tests/qc/**/*.qc.js'],
 };
