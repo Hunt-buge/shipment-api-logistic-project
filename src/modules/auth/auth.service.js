@@ -149,6 +149,26 @@ async function verifyCode({ phone_number, purpose, code }) {
     };
 }
 
+function compareMembershipsForResponse(a, b) {
+    const nameA = a.account && typeof a.account.name === 'string' ? a.account.name : '';
+    const nameB = b.account && typeof b.account.name === 'string' ? b.account.name : '';
+    const nameDiff = nameA.localeCompare(nameB);
+    if (nameDiff !== 0) return nameDiff;
+
+    const idA = a.account && a.account.id ? String(a.account.id) : '';
+    const idB = b.account && b.account.id ? String(b.account.id) : '';
+    return idA.localeCompare(idB);
+}
+
+function isSelectableMembership(membership) {
+    return Boolean(
+        membership &&
+        membership.is_active === true &&
+        membership.account &&
+        membership.account.is_active === true
+    );
+}
+
 async function getMe({ user_id }) {
     const user = await usersService.getUserById(user_id);
 
@@ -156,22 +176,11 @@ async function getMe({ user_id }) {
         throw new Error('user_not_found');
     }
 
-    const accountRolePairs = await userRolesService.getUserAccountsWithRoles(user_id);
+    const memberships = await userRolesService.getUserMemberships(user_id);
+    memberships.sort(compareMembershipsForResponse);
 
-    const accounts = accountRolePairs.map((item) => ({
-        id: item.account._id,
-        name: item.account.name,
-        account_type: item.account.account_type,
-        is_active: item.account.is_active,
-    }));
-
-    const activeAccount = accounts.length === 1 ? accounts[0] : null;
-
-    const roles = activeAccount
-        ? accountRolePairs
-            .filter((item) => String(item.account._id) === String(activeAccount.id))
-            .map((item) => item.role)
-        : [];
+    const selectable = memberships.filter(isSelectableMembership);
+    const active_membership = selectable.length === 1 ? selectable[0] : null;
 
     return {
         user: {
@@ -182,9 +191,8 @@ async function getMe({ user_id }) {
             is_email_verified: user.is_email_verified,
             is_active: user.is_active,
         },
-        accounts,
-        active_account: activeAccount,
-        roles,
+        memberships,
+        active_membership,
     };
 }
 module.exports = {

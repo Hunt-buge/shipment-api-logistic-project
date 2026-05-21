@@ -50,9 +50,29 @@ const MOCK_VERIFY_RESPONSE = {
 };
 
 const MOCK_ME_RESPONSE = {
-    user: { id: 'user-id-123', phone_number: '+963991234567' },
-    accounts: [],
-    active_account: null,
+    user: {
+        id: 'user-id-123',
+        phone_number: '+963991234567',
+        is_phone_verified: true,
+        email: null,
+        is_email_verified: false,
+        is_active: true,
+    },
+    memberships: [
+        {
+            id: 'membership-id-1',
+            account: {
+                id: 'account-id-1',
+                name: 'Acme Logistics',
+                account_type: 'logistics',
+                is_active: true,
+            },
+            role: 'admin',
+            is_active: true,
+            default_location: null,
+        },
+    ],
+    active_membership: null,
 };
 
 describe('Auth endpoint requirements (spec suite)', () => {
@@ -613,6 +633,39 @@ describe('Auth endpoint requirements (spec suite)', () => {
             expect(res.status).toBe(200);
             expect(res.body).toMatchObject({ message: 'me' });
             expect(authService.getMe).toHaveBeenCalledWith({ user_id: 'test-user-id' });
+        });
+
+        it('REQ: emits the membership-first contract: user, memberships, active_membership', async () => {
+            const res = await request(app)
+                .get('/auth/me')
+                .set('Authorization', 'Bearer mock-token');
+
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({
+                message: 'me',
+                data: MOCK_ME_RESPONSE,
+            });
+
+            expect(res.body.data).toHaveProperty('memberships');
+            expect(res.body.data).toHaveProperty('active_membership');
+            expect(Array.isArray(res.body.data.memberships)).toBe(true);
+            expect(res.body.data.memberships[0]).toMatchObject({
+                id: 'membership-id-1',
+                account: { id: 'account-id-1', account_type: 'logistics' },
+                role: 'admin',
+                is_active: true,
+            });
+        });
+
+        it('REQ: response does not expose accounts, active_account, or top-level roles', async () => {
+            const res = await request(app)
+                .get('/auth/me')
+                .set('Authorization', 'Bearer mock-token');
+
+            expect(res.status).toBe(200);
+            expect(res.body.data).not.toHaveProperty('accounts');
+            expect(res.body.data).not.toHaveProperty('active_account');
+            expect(res.body.data).not.toHaveProperty('roles');
         });
     });
 });

@@ -18,8 +18,16 @@ jest.mock('../src/modules/sessions/sessions.service', () => ({
     createSession: jest.fn(),
 }));
 
-jest.mock('../src/modules/user_roles/user_roles.service', () => ({
-    getUserAccountsWithRoles: jest.fn(),
+jest.mock('../src/modules/user_roles/user_roles.service', () => {
+    const actual = jest.requireActual('../src/modules/user_roles/user_roles.service');
+    return {
+        ...actual,
+        getUserAccountsWithRoles: jest.fn(),
+    };
+});
+
+jest.mock('../src/modules/user_roles/user_roles.repository', () => ({
+    findUserRolesByUserId: jest.fn(),
 }));
 
 jest.mock('../src/modules/contacts/contacts.service', () => ({
@@ -30,12 +38,14 @@ jest.mock('../src/utils/jwt', () => ({
     generateAccessToken: jest.fn(),
 }));
 
+const mongoose = require('mongoose');
 const authService = require('../src/modules/auth/auth.service');
 const otpRequestsService = require('../src/modules/otp_requests/otp_requests.service');
 const birdService = require('../src/integrations/bird/bird.service');
 const usersService = require('../src/modules/users/users.service');
 const sessionsService = require('../src/modules/sessions/sessions.service');
 const userRolesService = require('../src/modules/user_roles/user_roles.service');
+const userRolesRepository = require('../src/modules/user_roles/user_roles.repository');
 const { generateAccessToken } = require('../src/utils/jwt');
 const {
     OTP_CHANNEL_WHATSAPP,
@@ -296,5 +306,409 @@ describe('auth.service verifyCode', () => {
         expect(usersService.markPhoneAsVerified).not.toHaveBeenCalled();
         expect(sessionsService.createSession).not.toHaveBeenCalled();
         expect(generateAccessToken).not.toHaveBeenCalled();
+    });
+});
+
+describe('auth.service getMe', () => {
+    const USER = {
+        _id: 'user-1',
+        phone_number: '+963991234567',
+        is_phone_verified: true,
+        email: 'a@example.com',
+        is_email_verified: false,
+        is_active: true,
+    };
+
+    function buildAccount(overrides = {}) {
+        return {
+            _id: 'account-1',
+            name: 'Acme',
+            account_type: 'logistics',
+            is_active: true,
+            ...overrides,
+        };
+    }
+
+    function buildUserRoleRow(overrides = {}) {
+        return {
+            _id: 'ur-1',
+            role: 'admin',
+            is_active: true,
+            account_id: buildAccount(),
+            default_location_id: null,
+            created_at: new Date('2025-01-01T00:00:00.000Z'),
+            ...overrides,
+        };
+    }
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        usersService.getUserById.mockResolvedValue(USER);
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([]);
+    });
+
+    it('throws user_not_found when the user does not exist', async () => {
+        usersService.getUserById.mockResolvedValue(null);
+
+        await expect(authService.getMe({ user_id: 'missing' })).rejects.toThrow('user_not_found');
+    });
+
+    it('returns only user, memberships, and active_membership; no accounts/active_account/roles', async () => {
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([buildUserRoleRow()]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        expect(Object.keys(result).sort()).toEqual(['active_membership', 'memberships', 'user']);
+        expect(result).not.toHaveProperty('accounts');
+        expect(result).not.toHaveProperty('active_account');
+        expect(result).not.toHaveProperty('roles');
+        expect(result.user).toEqual({
+            id: USER._id,
+            phone_number: USER.phone_number,
+            is_phone_verified: USER.is_phone_verified,
+            email: USER.email,
+            is_email_verified: USER.is_email_verified,
+            is_active: USER.is_active,
+        });
+    });
+
+    it('collapses three duplicate role rows on the same account to exactly one membership', async () => {
+        const accountDoc = buildAccount({ _id: 'account-1', name: 'Acme' });
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({ _id: 'ur-driver', role: 'driver', account_id: accountDoc }),
+            buildUserRoleRow({ _id: 'ur-ops', role: 'operations', account_id: accountDoc }),
+            buildUserRoleRow({ _id: 'ur-admin', role: 'admin', account_id: accountDoc }),
+        ]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        expect(result.memberships).toHaveLength(1);
+        expect(result.memberships[0].account.id).toBe('account-1');
+    });
+
+    it('selects role by priority admin > operations > driver on duplicate same-account rows', async () => {
+        const accountDoc = buildAccount({ _id: 'account-1' });
+
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({ _id: 'ur-driver', role: 'driver', account_id: accountDoc }),
+            buildUserRoleRow({ _id: 'ur-ops', role: 'operations', account_id: accountDoc }),
+            buildUserRoleRow({ _id: 'ur-admin', role: 'admin', account_id: accountDoc }),
+        ]);
+        let result = await authService.getMe({ user_id: USER._id });
+        expect(result.memberships[0].role).toBe('admin');
+        expect(result.memberships[0].id).toBe('ur-admin');
+
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({ _id: 'ur-driver', role: 'driver', account_id: accountDoc }),
+            buildUserRoleRow({ _id: 'ur-ops', role: 'operations', account_id: accountDoc }),
+        ]);
+        result = await authService.getMe({ user_id: USER._id });
+        expect(result.memberships[0].role).toBe('operations');
+        expect(result.memberships[0].id).toBe('ur-ops');
+
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({ _id: 'ur-driver', role: 'driver', account_id: accountDoc }),
+        ]);
+        result = await authService.getMe({ user_id: USER._id });
+        expect(result.memberships[0].role).toBe('driver');
+        expect(result.memberships[0].id).toBe('ur-driver');
+    });
+
+    it('tie-breaks same-role duplicates by oldest created_at, then smallest _id', async () => {
+        const accountDoc = buildAccount({ _id: 'account-1' });
+
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({
+                _id: 'ur-newer',
+                role: 'admin',
+                account_id: accountDoc,
+                created_at: new Date('2025-06-01T00:00:00.000Z'),
+            }),
+            buildUserRoleRow({
+                _id: 'ur-older',
+                role: 'admin',
+                account_id: accountDoc,
+                created_at: new Date('2025-01-01T00:00:00.000Z'),
+            }),
+        ]);
+
+        let result = await authService.getMe({ user_id: USER._id });
+        expect(result.memberships[0].id).toBe('ur-older');
+
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({
+                _id: 'ur-bbb',
+                role: 'admin',
+                account_id: accountDoc,
+                created_at: new Date('2025-01-01T00:00:00.000Z'),
+            }),
+            buildUserRoleRow({
+                _id: 'ur-aaa',
+                role: 'admin',
+                account_id: accountDoc,
+                created_at: new Date('2025-01-01T00:00:00.000Z'),
+            }),
+        ]);
+
+        result = await authService.getMe({ user_id: USER._id });
+        expect(result.memberships[0].id).toBe('ur-aaa');
+    });
+
+    it('sets active_membership to the only selectable membership when exactly one exists', async () => {
+        const accountDoc = buildAccount({ _id: 'account-1' });
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({ _id: 'ur-1', role: 'admin', account_id: accountDoc }),
+        ]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        expect(result.active_membership).not.toBeNull();
+        expect(result.active_membership.id).toBe('ur-1');
+        expect(result.active_membership).toBe(result.memberships[0]);
+    });
+
+    it('sets active_membership to null when two selectable memberships exist', async () => {
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({
+                _id: 'ur-1',
+                role: 'admin',
+                account_id: buildAccount({ _id: 'account-1', name: 'Acme' }),
+            }),
+            buildUserRoleRow({
+                _id: 'ur-2',
+                role: 'driver',
+                account_id: buildAccount({ _id: 'account-2', name: 'Beta' }),
+            }),
+        ]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        expect(result.memberships).toHaveLength(2);
+        expect(result.active_membership).toBeNull();
+    });
+
+    it('keeps inactive-account membership in memberships but not selectable for active_membership', async () => {
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({
+                _id: 'ur-active',
+                role: 'admin',
+                account_id: buildAccount({ _id: 'account-active', name: 'Active', is_active: true }),
+            }),
+            buildUserRoleRow({
+                _id: 'ur-inactive',
+                role: 'admin',
+                account_id: buildAccount({ _id: 'account-inactive', name: 'Inactive', is_active: false }),
+            }),
+        ]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        expect(result.memberships).toHaveLength(2);
+        const accountIds = result.memberships.map((m) => m.account.id);
+        expect(accountIds).toEqual(expect.arrayContaining(['account-active', 'account-inactive']));
+        expect(result.active_membership).not.toBeNull();
+        expect(result.active_membership.id).toBe('ur-active');
+    });
+
+    it('keeps inactive membership (is_active=false) in the list but not selectable for active_membership', async () => {
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({
+                _id: 'ur-disabled',
+                role: 'admin',
+                is_active: false,
+                account_id: buildAccount({ _id: 'account-1', is_active: true }),
+            }),
+        ]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        expect(result.memberships).toHaveLength(1);
+        expect(result.memberships[0].is_active).toBe(false);
+        expect(result.active_membership).toBeNull();
+    });
+
+    it('maps default_location with nested destination when both are populated', async () => {
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({
+                default_location_id: {
+                    _id: 'loc-1',
+                    name: 'Damascus HQ',
+                    name_ar: 'دمشق',
+                    is_active: true,
+                    destination_id: {
+                        _id: 'dest-1',
+                        name: 'Damascus',
+                        name_ar: 'دمشق',
+                        type: 'city',
+                        is_active: true,
+                    },
+                },
+            }),
+        ]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        expect(result.memberships[0].default_location).toEqual({
+            id: 'loc-1',
+            name: 'Damascus HQ',
+            name_ar: 'دمشق',
+            is_active: true,
+            destination: {
+                id: 'dest-1',
+                name: 'Damascus',
+                name_ar: 'دمشق',
+                type: 'city',
+                is_active: true,
+            },
+        });
+    });
+
+    it('omits destination from default_location when destination_id is unpopulated', async () => {
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({
+                default_location_id: {
+                    _id: 'loc-1',
+                    name: 'Damascus HQ',
+                    name_ar: 'دمشق',
+                    is_active: true,
+                    destination_id: null,
+                },
+            }),
+        ]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        expect(result.memberships[0].default_location).toEqual({
+            id: 'loc-1',
+            name: 'Damascus HQ',
+            name_ar: 'دمشق',
+            is_active: true,
+        });
+        expect(result.memberships[0].default_location).not.toHaveProperty('destination');
+    });
+
+    it('returns null default_location when the user_role row has none', async () => {
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({ default_location_id: null }),
+        ]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        expect(result.memberships[0].default_location).toBeNull();
+    });
+
+    it('skips rows whose account did not populate (orphan account)', async () => {
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({ _id: 'ur-orphan', account_id: null }),
+            buildUserRoleRow({ _id: 'ur-ok', account_id: buildAccount({ _id: 'account-ok' }) }),
+        ]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        expect(result.memberships).toHaveLength(1);
+        expect(result.memberships[0].id).toBe('ur-ok');
+    });
+
+    it('skips rows whose account_id is an unpopulated Mongoose ObjectId ref', async () => {
+        const unpopulatedAccountId = new mongoose.Types.ObjectId();
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({ _id: 'ur-objectid', account_id: unpopulatedAccountId }),
+            buildUserRoleRow({ _id: 'ur-ok', account_id: buildAccount({ _id: 'account-ok' }) }),
+        ]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        expect(result.memberships).toHaveLength(1);
+        expect(result.memberships[0].id).toBe('ur-ok');
+    });
+
+    it('returns default_location: null when default_location_id is an unpopulated ObjectId', async () => {
+        const unpopulatedLocationId = new mongoose.Types.ObjectId();
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({ default_location_id: unpopulatedLocationId }),
+        ]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        expect(result.memberships).toHaveLength(1);
+        expect(result.memberships[0].default_location).toBeNull();
+    });
+
+    it('omits destination when destination_id on a populated location is an unpopulated ObjectId', async () => {
+        const unpopulatedDestinationId = new mongoose.Types.ObjectId();
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({
+                default_location_id: {
+                    _id: 'loc-1',
+                    name: 'Damascus HQ',
+                    name_ar: 'دمشق',
+                    is_active: true,
+                    destination_id: unpopulatedDestinationId,
+                },
+            }),
+        ]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        expect(result.memberships[0].default_location).toEqual({
+            id: 'loc-1',
+            name: 'Damascus HQ',
+            name_ar: 'دمشق',
+            is_active: true,
+        });
+        expect(result.memberships[0].default_location).not.toHaveProperty('destination');
+    });
+
+    it('omits destination when destination_id is a partial object missing name', async () => {
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({
+                default_location_id: {
+                    _id: 'loc-1',
+                    name: 'Damascus HQ',
+                    name_ar: 'دمشق',
+                    is_active: true,
+                    destination_id: { _id: 'dest-partial', type: 'city' },
+                },
+            }),
+        ]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        expect(result.memberships[0].default_location).toEqual({
+            id: 'loc-1',
+            name: 'Damascus HQ',
+            name_ar: 'دمشق',
+            is_active: true,
+        });
+        expect(result.memberships[0].default_location).not.toHaveProperty('destination');
+    });
+
+    it('orders memberships by account.name then account.id', async () => {
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({
+                _id: 'ur-z',
+                account_id: buildAccount({ _id: 'account-z', name: 'Zeta' }),
+            }),
+            buildUserRoleRow({
+                _id: 'ur-a',
+                account_id: buildAccount({ _id: 'account-a', name: 'Alpha' }),
+            }),
+            buildUserRoleRow({
+                _id: 'ur-m1',
+                account_id: buildAccount({ _id: 'account-m-bbb', name: 'Mid' }),
+            }),
+            buildUserRoleRow({
+                _id: 'ur-m2',
+                account_id: buildAccount({ _id: 'account-m-aaa', name: 'Mid' }),
+            }),
+        ]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        const names = result.memberships.map((m) => m.account.name);
+        const ids = result.memberships.map((m) => m.account.id);
+        expect(names).toEqual(['Alpha', 'Mid', 'Mid', 'Zeta']);
+        expect(ids[1]).toBe('account-m-aaa');
+        expect(ids[2]).toBe('account-m-bbb');
     });
 });
