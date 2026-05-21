@@ -128,6 +128,51 @@ describe('capabilities.service', () => {
         });
     });
 
+    describe('no-role-union regression', () => {
+        // The resolver authority is membership.role (singular). Even if a
+        // caller hands in an object decorated with extra role-shaped fields,
+        // the driver capability set must not pick up admin/operations grants.
+        it('keeps driver capabilities even when the membership object carries extra role-shaped fields', () => {
+            const caps = resolveCapabilities({
+                account: { account_type: 'logistics' },
+                membership: {
+                    role: 'driver',
+                    // Decoys: not part of the contract, must be ignored.
+                    roles: ['admin', 'operations', 'driver'],
+                    extra_role: 'admin',
+                    is_admin: true,
+                },
+            });
+
+            expect(caps).toEqual({
+                'shipments.create': false,
+                'shipments.view': false,
+                'shipments.scan': true,
+                'shipments.track': true,
+                'account.manage': false,
+                'account.members.manage': false,
+                'contacts.manage': false,
+            });
+        });
+
+        it('returns denied capabilities when membership.role is an array (no roles[] support)', () => {
+            const caps = resolveCapabilities({
+                account: { account_type: 'logistics' },
+                membership: { role: ['admin', 'driver'] },
+            });
+
+            expect(caps).toEqual({
+                'shipments.create': false,
+                'shipments.view': false,
+                'shipments.scan': false,
+                'shipments.track': false,
+                'account.manage': false,
+                'account.members.manage': false,
+                'contacts.manage': false,
+            });
+        });
+    });
+
     it('returns all denied capabilities for missing or unknown contexts', () => {
         const expected = {
             'shipments.create': false,

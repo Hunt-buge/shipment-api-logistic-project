@@ -26,13 +26,15 @@ async function requireAccountContext(req, res, next) {
             });
         }
 
-        const activeMembership = userRoles.find(
+        const matchingMemberships = userRoles.filter(
             (ur) => String(ur.account_id?._id || ur.account_id) === String(accountId)
         );
 
-        const hasAccess = Boolean(activeMembership);
-
-        if (!hasAccess) {
+        // One non-deleted membership per (user, account) is the persisted
+        // invariant. Zero rows means the user has no access; more than one
+        // means the data layer is in an unsupported state — fail closed in
+        // both cases rather than silently selecting one row.
+        if (matchingMemberships.length !== 1) {
             return res.status(403).json({
                 message_key: 'account_context.forbidden_account',
                 message: 'You do not have access to this account',
@@ -40,8 +42,8 @@ async function requireAccountContext(req, res, next) {
         }
 
         req.account = account;
-        req.activeMembership = activeMembership;
-        req.userRoles = userRoles; // attach roles so other middleware can reuse them
+        req.activeMembership = matchingMemberships[0];
+        req.userRoles = userRoles;
 
         next();
     } catch (error) {
