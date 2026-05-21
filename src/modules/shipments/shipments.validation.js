@@ -438,12 +438,11 @@ const originLastMileHandoffActionValidation = [
     }),
 ];
 
-// POST /shipments/:id/actions/take-over-delivery. Slice 4 of the
-// Delivery Run lifecycle correction. Driver-only action — body must
-// be empty (the actor is always the authenticated driver; the
-// previous holder is read from `shipment.current_holder` at submit
-// time).
-const takeOverDeliveryActionValidation = [
+// POST /shipments/:id/actions/take-custody. Scanner-only same-account
+// driver-to-driver custody substitution. Driver-only action — body must
+// be empty (the actor is always the authenticated driver; the previous
+// holder is read from `shipment.current_holder` at submit time).
+const takeCustodyActionValidation = [
     param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
     body().custom((value) => {
         if (value === undefined || value === null) return true;
@@ -669,7 +668,7 @@ module.exports = {
     pickupActionValidation,
     accountCustodyActionValidation,
     dispatchToDriverActionValidation,
-    takeOverDeliveryActionValidation,
+    takeCustodyActionValidation,
     originLastMileHandoffActionValidation,
     startDeliveryRunActionValidation,
     transferToLocationActionValidation,

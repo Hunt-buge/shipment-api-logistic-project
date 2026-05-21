@@ -46,7 +46,7 @@ jest.mock('../src/modules/shipments/shipments.service', () => ({
     performReportHandoverAction: jest.fn(),
     performTransferToPartnerAction: jest.fn(),
     performDispatchToDriverAction: jest.fn(),
-    performTakeOverDeliveryAction: jest.fn(),
+    performTakeCustodyAction: jest.fn(),
     performOriginLastMileHandoffAction: jest.fn(),
     performStartDeliveryRunAction: jest.fn(),
 }));

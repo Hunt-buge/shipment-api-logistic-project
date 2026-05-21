@@ -20,6 +20,7 @@ const {
 } = shipmentsLifecycleEvents;
 const {
     loadDriverConfirmDeliveryRunGate,
+    loadPostCustodyConfirmDeliveryDriverRunGate,
     performStartDeliveryRunAction,
 } = shipmentsLifecycleDeliveryRuns;
 const { getDriverWorkspace } = shipmentsLifecycleWorkspace;
@@ -34,7 +35,7 @@ const {
     performReportDeliveredAction,
     performReportHandoverAction,
     performDispatchToDriverAction,
-    performTakeOverDeliveryAction,
+    performTakeCustodyAction,
     performOriginLastMileHandoffAction,
     performConfirmDeliveryAction,
     performConfirmCollectionAction,
@@ -181,6 +182,7 @@ module.exports = {
     recordShipmentEvent,
     resolveShipmentNextAction,
     loadDriverConfirmDeliveryRunGate,
+    loadPostCustodyConfirmDeliveryDriverRunGate,
     performPickupAction,
     performTransferToAccountAction,
     performReceiveFromAccountAction,
@@ -188,7 +190,7 @@ module.exports = {
     performReportHandoverAction,
     performTransferToPartnerAction,
     performDispatchToDriverAction,
-    performTakeOverDeliveryAction,
+    performTakeCustodyAction,
     performOriginLastMileHandoffAction,
     performStartDeliveryRunAction,
     getDriverWorkspace,

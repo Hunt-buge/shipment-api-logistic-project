@@ -1,6 +1,6 @@
-// Slice 4 — POST /shipments/:id/actions/take-over-delivery endpoint
-// wiring + error mapping. Driver-only action: admin/ops are blocked
-// at the route gate. Body must be empty.
+// POST /shipments/:id/actions/take-custody endpoint wiring + error
+// mapping. Driver-only action: admin/ops are blocked at the route gate.
+// Body must be empty.
 
 const express = require('express');
 const request = require('supertest');
@@ -46,7 +46,7 @@ jest.mock('../src/modules/shipments/shipments.service', () => ({
     performReportHandoverAction: jest.fn(),
     performTransferToPartnerAction: jest.fn(),
     performDispatchToDriverAction: jest.fn(),
-    performTakeOverDeliveryAction: jest.fn(),
+    performTakeCustodyAction: jest.fn(),
     performStartDeliveryRunAction: jest.fn(),
 }));
 
@@ -89,11 +89,11 @@ beforeEach(() => {
     jest.clearAllMocks();
 });
 
-describe('POST /shipments/:id/actions/take-over-delivery', () => {
-    it('driver success — empty body returns 201 with a transferred event preserving out_for_delivery', async () => {
+describe('POST /shipments/:id/actions/take-custody', () => {
+    it('driver success — empty body returns 201 with a transferred event preserving status', async () => {
         setDriverContext();
-        shipmentsService.performTakeOverDeliveryAction.mockResolvedValue({
-            event: { _id: 'evt_to', event_type: 'transferred', confirmation_state: 'confirmed' },
+        shipmentsService.performTakeCustodyAction.mockResolvedValue({
+            event: { _id: 'evt_tc', event_type: 'transferred', confirmation_state: 'confirmed' },
             projection: {
                 current_status: 'out_for_delivery',
                 current_account_id: ACTIVE_ACCOUNT,
@@ -103,15 +103,15 @@ describe('POST /shipments/:id/actions/take-over-delivery', () => {
         });
 
         const response = await request(app)
-            .post(`/shipments/${SHIPMENT_ID}/actions/take-over-delivery`)
+            .post(`/shipments/${SHIPMENT_ID}/actions/take-custody`)
             .send({});
 
         expect(response.status).toBe(201);
-        expect(response.body.message_key).toBe('success.shipment_delivery_taken_over');
+        expect(response.body.message_key).toBe('success.shipment_custody_taken');
         expect(response.body.data.event.event_type).toBe('transferred');
         expect(response.body.data.shipment_projection.current_status).toBe('out_for_delivery');
         expect(response.body.data.shipment_projection.current_holder.user_id).toBe(AUTH_DRIVER_USER_ID);
-        expect(shipmentsService.performTakeOverDeliveryAction).toHaveBeenCalledTimes(1);
+        expect(shipmentsService.performTakeCustodyAction).toHaveBeenCalledTimes(1);
     });
 
     it('admin/ops actor is blocked at the route gate (driver-only)', async () => {
@@ -121,66 +121,66 @@ describe('POST /shipments/:id/actions/take-over-delivery', () => {
         mockRoleStatus = 'forbidden';
 
         const response = await request(app)
-            .post(`/shipments/${SHIPMENT_ID}/actions/take-over-delivery`)
+            .post(`/shipments/${SHIPMENT_ID}/actions/take-custody`)
             .send({});
 
         expect(response.status).toBe(403);
-        expect(shipmentsService.performTakeOverDeliveryAction).not.toHaveBeenCalled();
+        expect(shipmentsService.performTakeCustodyAction).not.toHaveBeenCalled();
     });
 
     it('hostile body field is rejected at the validator with shipment_action_field_not_allowed (400)', async () => {
         setDriverContext();
         const response = await request(app)
-            .post(`/shipments/${SHIPMENT_ID}/actions/take-over-delivery`)
+            .post(`/shipments/${SHIPMENT_ID}/actions/take-custody`)
             .send({ driver_user_id: PREVIOUS_DRIVER_USER_ID });
 
         expect(response.status).toBe(400);
         expect(response.body.errors?.[0]?.message_key).toBe(
             'validation.shipment_action_field_not_allowed'
         );
-        expect(shipmentsService.performTakeOverDeliveryAction).not.toHaveBeenCalled();
+        expect(shipmentsService.performTakeCustodyAction).not.toHaveBeenCalled();
     });
 
-    it('shipment_take_over_delivery_role_invalid maps to 403', async () => {
+    it('shipment_take_custody_role_invalid maps to 403', async () => {
         setDriverContext();
-        shipmentsService.performTakeOverDeliveryAction.mockRejectedValueOnce(
-            new Error('shipment_take_over_delivery_role_invalid')
+        shipmentsService.performTakeCustodyAction.mockRejectedValueOnce(
+            new Error('shipment_take_custody_role_invalid')
         );
 
         const response = await request(app)
-            .post(`/shipments/${SHIPMENT_ID}/actions/take-over-delivery`)
+            .post(`/shipments/${SHIPMENT_ID}/actions/take-custody`)
             .send({});
 
         expect(response.status).toBe(403);
         expect(response.body.message_key).toBe(
-            'validation.shipment_take_over_delivery_role_invalid'
+            'validation.shipment_take_custody_role_invalid'
         );
     });
 
-    it('shipment_take_over_delivery_not_eligible maps to 400', async () => {
+    it('shipment_take_custody_not_eligible maps to 400', async () => {
         setDriverContext();
-        shipmentsService.performTakeOverDeliveryAction.mockRejectedValueOnce(
-            new Error('shipment_take_over_delivery_not_eligible')
+        shipmentsService.performTakeCustodyAction.mockRejectedValueOnce(
+            new Error('shipment_take_custody_not_eligible')
         );
 
         const response = await request(app)
-            .post(`/shipments/${SHIPMENT_ID}/actions/take-over-delivery`)
+            .post(`/shipments/${SHIPMENT_ID}/actions/take-custody`)
             .send({});
 
         expect(response.status).toBe(400);
         expect(response.body.message_key).toBe(
-            'validation.shipment_take_over_delivery_not_eligible'
+            'validation.shipment_take_custody_not_eligible'
         );
     });
 
     it('shipment_event_no_standing maps to 403', async () => {
         setDriverContext();
-        shipmentsService.performTakeOverDeliveryAction.mockRejectedValueOnce(
+        shipmentsService.performTakeCustodyAction.mockRejectedValueOnce(
             new Error('shipment_event_no_standing')
         );
 
         const response = await request(app)
-            .post(`/shipments/${SHIPMENT_ID}/actions/take-over-delivery`)
+            .post(`/shipments/${SHIPMENT_ID}/actions/take-custody`)
             .send({});
 
         expect(response.status).toBe(403);
@@ -188,12 +188,12 @@ describe('POST /shipments/:id/actions/take-over-delivery', () => {
 
     it('shipment_not_found maps to 404', async () => {
         setDriverContext();
-        shipmentsService.performTakeOverDeliveryAction.mockRejectedValueOnce(
+        shipmentsService.performTakeCustodyAction.mockRejectedValueOnce(
             new Error('shipment_not_found')
         );
 
         const response = await request(app)
-            .post(`/shipments/${SHIPMENT_ID}/actions/take-over-delivery`)
+            .post(`/shipments/${SHIPMENT_ID}/actions/take-custody`)
             .send({});
 
         expect(response.status).toBe(404);
@@ -201,12 +201,12 @@ describe('POST /shipments/:id/actions/take-over-delivery', () => {
 
     it('shipment_event_sequence_conflict maps to 409', async () => {
         setDriverContext();
-        shipmentsService.performTakeOverDeliveryAction.mockRejectedValueOnce(
+        shipmentsService.performTakeCustodyAction.mockRejectedValueOnce(
             new Error('shipment_event_sequence_conflict')
         );
 
         const response = await request(app)
-            .post(`/shipments/${SHIPMENT_ID}/actions/take-over-delivery`)
+            .post(`/shipments/${SHIPMENT_ID}/actions/take-custody`)
             .send({});
 
         expect(response.status).toBe(409);
@@ -215,10 +215,10 @@ describe('POST /shipments/:id/actions/take-over-delivery', () => {
     it('rejects an invalid shipment id at the validator', async () => {
         setDriverContext();
         const response = await request(app)
-            .post('/shipments/not-an-id/actions/take-over-delivery')
+            .post('/shipments/not-an-id/actions/take-custody')
             .send({});
 
         expect(response.status).toBe(400);
-        expect(shipmentsService.performTakeOverDeliveryAction).not.toHaveBeenCalled();
+        expect(shipmentsService.performTakeCustodyAction).not.toHaveBeenCalled();
     });
 });

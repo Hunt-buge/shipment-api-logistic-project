@@ -17,7 +17,7 @@ const {
     pickupActionValidation,
     accountCustodyActionValidation,
     dispatchToDriverActionValidation,
-    takeOverDeliveryActionValidation,
+    takeCustodyActionValidation,
     originLastMileHandoffActionValidation,
     startDeliveryRunActionValidation,
     transferToLocationActionValidation,
@@ -379,20 +379,21 @@ router.post(
 
 /**
  * @swagger
- * /shipments/{id}/actions/take-over-delivery:
+ * /shipments/{id}/actions/take-custody:
  *   post:
- *     summary: Slice 4 — driver-to-driver custody takeover during recipient-facing delivery
+ *     summary: Scanner-only same-account driver-to-driver custody substitution
  *     description: |
  *       Records a `transferred` event whose `from_holder` is the
  *       previous driver custodian and `to_holder` is the
- *       authenticated driver. Status stays `out_for_delivery`
- *       (preserved by projection's `applyTransferred` /
+ *       authenticated driver. Status is preserved by
+ *       `applyTransferred` (`in_transit` stays `in_transit`;
+ *       `out_for_delivery` stays `out_for_delivery` via
  *       `PRESERVE_ON_TRANSFERRED`); only `current_holder` advances.
  *
  *       Driver-only. Body MUST be empty.
  *
  *       Eligibility:
- *       - `current_status === 'out_for_delivery'`;
+ *       - `current_status` is `in_transit` or `out_for_delivery`;
  *       - `current_holder.holder_type === 'driver'`;
  *       - `current_holder.user_id !== authenticated user`;
  *       - active account === `shipment.current_account_id`;
@@ -401,12 +402,14 @@ router.post(
  *
  *       Does NOT mutate `route_chain`. Does NOT change
  *       `current_account_id` (driver to_holder is non-account, so
- *       projection's `applyAccountResponsibility` is a no-op).
+ *       projection's `applyAccountResponsibility` is a no-op). Does
+ *       NOT execute the post-custody follow-up action; the scanner
+ *       rescans to resolve the next step.
  *
- *       Active-run rule: takeover does NOT require an active
- *       delivery run. After takeover, Confirm Delivery still
- *       requires the new holder to have an active, non-expired
- *       delivery run (Slice 2's gate is unchanged).
+ *       Active-run rule: take_custody does NOT require an active
+ *       delivery run. After custody substitution, Confirm Delivery
+ *       still requires the new holder to have an active, non-expired
+ *       delivery run.
  *
  *       This action surfaces only via the scanner-result endpoint
  *       (mobile preflight). It is intentionally NOT exposed as a
@@ -424,13 +427,13 @@ router.post(
  *             example: {}
  */
 router.post(
-    '/:id/actions/take-over-delivery',
+    '/:id/actions/take-custody',
     authMiddleware,
     requireAccountContext,
     requireAccountRoles(['driver']),
-    takeOverDeliveryActionValidation,
+    takeCustodyActionValidation,
     validateRequest,
-    shipmentsController.performTakeOverDeliveryAction
+    shipmentsController.performTakeCustodyAction
 );
 
 /**
@@ -455,7 +458,7 @@ router.post(
  *         `shipment.origin_account_id`;
  *       - `current_account_id` !== `origin_account_id` (cross-account
  *         reclaim only — same-account driver-to-driver belongs to
- *         `take_over_delivery`);
+ *         `take_custody`);
  *       - current holder is NOT the same authenticated origin driver
  *         (no-op guard);
  *       - no pending downstream account hop;

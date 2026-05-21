@@ -10,7 +10,7 @@
 // `Pick Up For Dropoff`); the legacy `Start Delivery` label is gone.
 // Re-dispatch is blocked when the shipment is already driver-held
 // (driver-to-driver custody movement is not within this action's
-// scope — that is `take_over_delivery`).
+// scope — that is `take_custody`).
 //
 // This file covers ONLY the dispatch_to_driver surface. Pickup, account-
 // custody actions, transfer_to_partner, and report_* live in their own
@@ -146,7 +146,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         // surface for origin admin/ops while the shipment is still
         // account-held (driver-held shipments are blocked by the
         // re-dispatch rule — driver-to-driver custody movement belongs
-        // to Slice 5 `take_over_delivery`).
+        // to `take_custody`).
         const shipment = {
             _id: SHIPMENT_ID,
             current_status: 'in_transit',
@@ -570,7 +570,7 @@ describe('resolveShipmentNextAction — dispatch_to_driver cascade', () => {
         // The driver-held re-dispatch block lives in the shared
         // `isDispatchToDriverEligibleCommon` predicate, so the driver
         // branch inherits it automatically. Driver-to-driver custody
-        // movement is `take_over_delivery`, not dispatch.
+        // movement is `take_custody`, not dispatch.
         const shipment = {
             _id: SHIPMENT_ID,
             current_status: 'in_transit',
@@ -1052,9 +1052,9 @@ describe('performDispatchToDriverAction', () => {
     });
 
     it('admin rejected when current_holder is already a driver (re-dispatch block)', async () => {
-        // Driver-to-driver custody movement is `take_over_delivery`
-        // (Slice 5). Slice 1 must reject admin/ops re-dispatch in this
-        // shape; the orchestrator returns the standard not-eligible key.
+        // Driver-to-driver custody movement is `take_custody`. Admin/ops
+        // re-dispatch is rejected in this shape; the orchestrator returns
+        // the standard not-eligible key.
         setup({
             current_holder: { holder_type: 'driver', user_id: OTHER_DRIVER_USER_ID },
         });

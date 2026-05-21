@@ -51,7 +51,7 @@ const {
     isCurrentControllerReportDeliveredEligible,
     isReportHandoverEligible,
     isDispatchToDriverEligibleCommon,
-    isTakeOverDeliveryEligible,
+    isTakeCustodyEligible,
     isOriginLastMileHandoffEligible,
     isConfirmDeliveryEligible,
     isConfirmCollectionEligible,
@@ -1125,8 +1125,8 @@ async function performReportHandoverAction(shipmentId, payload, context = {}) {
 // Three actions move physical custody to a driver:
 //   - dispatch_to_driver: account/location → driver (admin/ops dispatch
 //     or driver self-pickup);
-//   - take_over_delivery: driver → another driver in the same controlling
-//     account (out_for_delivery only);
+//   - take_custody: driver → another driver in the same controlling
+//     account (scanner-only, in_transit or out_for_delivery);
 //   - origin_last_mile_handoff: origin account driver reclaims custody
 //     from a non-origin current controller (route-chain reclaim).
 
@@ -1152,7 +1152,7 @@ async function performReportHandoverAction(shipmentId, payload, context = {}) {
 //     driver's authority is their active driver role on the controlling
 //     account — the no-reliance rule (no `received_at` dependency).
 //   - re-dispatch is rejected when the shipment is already driver-held;
-//     driver-to-driver custody movement is `take_over_delivery`'s scope.
+//     driver-to-driver custody movement is `take_custody`'s scope.
 //
 // Active-run dispatch fanout mirrors the pickup fanout: when the
 // dispatched driver is the authenticated actor AND they already have a
@@ -1318,22 +1318,27 @@ async function performDispatchToDriverAction(shipmentId, payload, context = {}) 
     );
 }
 
-// POST /shipments/:id/actions/take-over-delivery
+// POST /shipments/:id/actions/take-custody
 //
-// Driver-to-driver custody takeover during the recipient-facing
-// delivery phase. Driver B in the same controlling account scans an
-// `out_for_delivery` shipment held by Driver A and takes physical
-// custody. `current_status` stays `out_for_delivery` (preserved by
-// `applyTransferred`'s `PRESERVE_ON_TRANSFERRED` set); only
-// `current_holder` changes. No route-chain mutation, no
-// account-responsibility snap (driver to_holder is non-account).
+// Scanner-only same-account driver-to-driver custody substitution.
+// Driver B in the current controlling account scans a shipment held by
+// driver A and takes physical custody. `current_status` is preserved by
+// `applyTransferred` (`in_transit` stays `in_transit`;
+// `out_for_delivery` stays `out_for_delivery` via
+// `PRESERVE_ON_TRANSFERRED`); only `current_holder` changes. No
+// route-chain mutation, no account-responsibility snap (driver
+// to_holder is non-account).
 //
-// Takeover does NOT require the actor to have an active delivery run.
-// The confirm-delivery run gate is on `performConfirmDeliveryAction`'s
-// driver branch only and remains untouched — the new holder still needs
-// an active, non-expired delivery run to confirm delivery once they take
-// custody.
-async function performTakeOverDeliveryAction(shipmentId, payload, context = {}) {
+// The submit records exactly one `transferred` event. It does NOT
+// execute the post-custody follow-up action; the scanner UI rescans to
+// resolve the next step.
+//
+// `take_custody` does NOT require the actor to have an active delivery
+// run. The confirm-delivery run gate is on
+// `performConfirmDeliveryAction`'s driver branch only and remains
+// untouched — the new holder still needs an active, non-expired
+// delivery run to confirm delivery once they take custody.
+async function performTakeCustodyAction(shipmentId, payload, context = {}) {
     if (!shipmentId) {
         throw new Error('shipment_event_payload_invalid');
     }
@@ -1356,7 +1361,7 @@ async function performTakeOverDeliveryAction(shipmentId, payload, context = {}) 
 
     const role = activeMembership?.role;
     if (role !== 'driver') {
-        throw new Error('shipment_take_over_delivery_role_invalid');
+        throw new Error('shipment_take_custody_role_invalid');
     }
 
     rejectIfActionPayloadHasFields(payload, 'shipment_action_field_not_allowed');
@@ -1370,13 +1375,8 @@ async function performTakeOverDeliveryAction(shipmentId, payload, context = {}) 
         throw new Error('shipment_event_no_standing');
     }
 
-    if (!isTakeOverDeliveryEligible(shipment, account._id, user.user_id)) {
-        throw new Error('shipment_take_over_delivery_not_eligible');
-    }
-
-    const controllingAccountId = String(account._id);
-    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, controllingAccountId)) {
-        throw new Error('shipment_take_over_delivery_not_eligible');
+    if (!isTakeCustodyEligible(shipment, account._id, user.user_id, userRoles)) {
+        throw new Error('shipment_take_custody_not_eligible');
     }
 
     // Build the v3 event command server-side. `from_holder` is the
@@ -1384,7 +1384,7 @@ async function performTakeOverDeliveryAction(shipmentId, payload, context = {}) 
     // the authenticated driver (the new custodian).
     const fromHolder = buildHolderSnapshotOrThrow(
         shipment.current_holder,
-        'shipment_take_over_delivery_not_eligible'
+        'shipment_take_custody_not_eligible'
     );
     const toHolder = {
         holder_type: 'driver',
@@ -1804,7 +1804,7 @@ module.exports = {
     performReportHandoverAction,
     // Dispatch / driver custody
     performDispatchToDriverAction,
-    performTakeOverDeliveryAction,
+    performTakeCustodyAction,
     performOriginLastMileHandoffAction,
     // Terminal close-out
     performConfirmDeliveryAction,

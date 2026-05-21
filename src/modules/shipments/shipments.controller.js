@@ -579,16 +579,15 @@ async function getShipmentScannerResultByTrackingId(req, res) {
             });
         }
 
-        // Scan / Track Action Parity Slice 2 — pre-fetch the driver
-        // confirm-delivery run gate so the scanner resolver can suppress
-        // a stale Confirm Delivery descriptor when the run is missing or
-        // expired. The helper short-circuits to `null` for any shape
-        // that cannot produce driver `confirm_delivery` (non-driver
-        // actor, non-OFD shipment, non-holder-self driver, etc.) and
-        // skips the delivery-run repository read. Pickup, transfer-to-
-        // location, take-over-delivery, and origin-last-mile-handoff
-        // scanner flows therefore do not depend on
-        // `deliveryRunsRepository.findCurrentRunByDriverAccount`.
+        // Pre-fetch the driver confirm-delivery run gate so the scanner
+        // resolver can suppress a stale Confirm Delivery descriptor when
+        // the run is missing or expired. The helper short-circuits to
+        // `null` for any shape that cannot produce driver
+        // `confirm_delivery` (non-driver actor, non-OFD shipment,
+        // non-holder-self driver, etc.) and skips the delivery-run
+        // repository read. Pickup, transfer-to-location, take-custody,
+        // and origin-last-mile-handoff scanner flows therefore do not
+        // depend on `deliveryRunsRepository.findCurrentRunByDriverAccount`.
         // Locale is threaded through so the helper can localize
         // `disabled_reason` via `mapReadableMessage` (Translation
         // Ownership Law 2).
@@ -601,12 +600,32 @@ async function getShipmentScannerResultByTrackingId(req, res) {
             locale,
         });
 
+        // The post-custody confirm-delivery driver run gate is the same
+        // gate evaluated against an in-memory post-custody shipment copy
+        // (current holder = scanning driver). The scanner's
+        // `take_custody` resolver runs the direct cascade against that
+        // copy; when the post-custody direct resolver could produce
+        // `confirm_delivery`, the per-action resolver needs a gate keyed
+        // on the scanning driver, not on the real (pre-custody) holder.
+        // The helper short-circuits to `null` for non-`take_custody`
+        // shapes so the repo read happens only when needed.
+        const postCustodyConfirmDeliveryDriverRunGate =
+            await shipmentsService.loadPostCustodyConfirmDeliveryDriverRunGate({
+                account: req.account,
+                user: req.user,
+                activeMembership: req.activeMembership,
+                userRoles: req.userRoles,
+                shipment: result.shipment,
+                locale,
+            });
+
         const action = shipmentsService.resolveScannerAction(result, {
             account: req.account,
             user: req.user,
             userRoles: req.userRoles,
             activeMembership: req.activeMembership,
             confirmDeliveryDriverRunGate,
+            postCustodyConfirmDeliveryDriverRunGate,
             // Request locale is threaded so backend-owned action labels
             // (e.g. the driver `dispatch_to_driver` pickup descriptor)
             // resolve through the shared message-key dictionary.
@@ -1795,32 +1814,32 @@ async function performDispatchToDriverAction(req, res) {
     }
 }
 
-// Slice 4 — take_over_delivery handler. Driver-to-driver custody
-// takeover during recipient-facing delivery: the new holder records
-// a `transferred` event whose `to_holder` is the authenticated
-// driver. Status stays `out_for_delivery` (preserved by projection's
-// PRESERVE_ON_TRANSFERRED). Surfaces only via scanner; no broad
-// portal/detail `next_action` exposure.
-const SHIPMENT_TAKE_OVER_DELIVERY_ERROR_KEY_MAP = {
-    shipment_take_over_delivery_not_eligible: messageKeys.validation.shipmentTakeOverDeliveryNotEligible,
-    shipment_take_over_delivery_role_invalid: messageKeys.validation.shipmentTakeOverDeliveryRoleInvalid,
+// take_custody handler. Scanner-only same-account driver-to-driver
+// custody substitution: the scanning driver records a `transferred`
+// event whose `to_holder` is themselves. Status is preserved by
+// projection's `PRESERVE_ON_TRANSFERRED` for `out_for_delivery` and by
+// `applyTransferred`'s base case for `in_transit`. Surfaces only via
+// scanner; no broad portal/detail `next_action` exposure.
+const SHIPMENT_TAKE_CUSTODY_ERROR_KEY_MAP = {
+    shipment_take_custody_not_eligible: messageKeys.validation.shipmentTakeCustodyNotEligible,
+    shipment_take_custody_role_invalid: messageKeys.validation.shipmentTakeCustodyRoleInvalid,
     shipment_action_payload_invalid: messageKeys.validation.shipmentActionPayloadInvalid,
     shipment_action_field_not_allowed: messageKeys.validation.shipmentActionFieldNotAllowed,
 };
 
-function resolveTakeOverDeliveryActionStatus(error) {
+function resolveTakeCustodyActionStatus(error) {
     if (error.message === 'shipment_not_found') return 404;
     if (error.message === 'shipment_event_no_standing') return 403;
-    if (error.message === 'shipment_take_over_delivery_role_invalid') return 403;
+    if (error.message === 'shipment_take_custody_role_invalid') return 403;
     if (error.message === 'shipment_event_sequence_conflict') return 409;
     return 400;
 }
 
-async function performTakeOverDeliveryAction(req, res) {
+async function performTakeCustodyAction(req, res) {
     try {
         const { id } = req.params;
         const initiated_by_user_id = req.user?.user_id;
-        const { event, projection } = await shipmentsService.performTakeOverDeliveryAction(
+        const { event, projection } = await shipmentsService.performTakeCustodyAction(
             id,
             req.body || {},
             {
@@ -1833,18 +1852,18 @@ async function performTakeOverDeliveryAction(req, res) {
         );
 
         return res.status(201).json({
-            message_key: messageKeys.success.shipmentDeliveryTakenOver,
-            message: mapReadableMessage(messageKeys.success.shipmentDeliveryTakenOver),
+            message_key: messageKeys.success.shipmentCustodyTaken,
+            message: mapReadableMessage(messageKeys.success.shipmentCustodyTaken),
             data: {
                 event: formatShipmentEventEnvelope(event),
                 shipment_projection: formatShipmentProjectionEnvelope(projection),
             },
         });
     } catch (error) {
-        const mappedKey = SHIPMENT_TAKE_OVER_DELIVERY_ERROR_KEY_MAP[error.message]
+        const mappedKey = SHIPMENT_TAKE_CUSTODY_ERROR_KEY_MAP[error.message]
             || SHIPMENT_EVENT_ERROR_KEY_MAP[error.message]
             || messageKeys.validation.shipmentOperationFailed;
-        const status = resolveTakeOverDeliveryActionStatus(error);
+        const status = resolveTakeCustodyActionStatus(error);
         return res.status(status).json({
             message_key: mappedKey,
             message: mapReadableMessage(mappedKey),
@@ -2295,7 +2314,7 @@ module.exports = {
     performReportHandoverAction,
     performTransferToPartnerAction,
     performDispatchToDriverAction,
-    performTakeOverDeliveryAction,
+    performTakeCustodyAction,
     performOriginLastMileHandoffAction,
     performStartDeliveryRunAction,
     getDriverWorkspace,

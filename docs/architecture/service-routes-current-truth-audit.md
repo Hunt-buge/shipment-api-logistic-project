@@ -303,11 +303,11 @@ Source: [src/modules/shipments/shipments.service.js](../../src/modules/shipments
 - `getExpectedRouteReceiverAccountId(shipment) === null`.
 - `hasActiveUnresolvedHop(shipment) === false`.
 
-### 3.17 take_over_delivery eligibility
+### 3.17 take_custody eligibility
 
-Source: [src/modules/shipments/shipments.service.js](../../src/modules/shipments/shipments.service.js) `isTakeOverDeliveryEligible` (around line 5007).
+Source: `isTakeCustodyEligible` in [src/modules/shipments/lifecycle/shipments.service.lifecycle.eligibility.js](../../src/modules/shipments/lifecycle/shipments.service.lifecycle.eligibility.js).
 
-Inspects `current_holder` (driver type, different user) and active driver role in the current controlling account. Does not read route_chain shape directly; route-chain consequences come via the cascade's exclusion of `transfer_*` predicates.
+Admits `current_status` in `{'in_transit', 'out_for_delivery'}`, current controller as the active account, current holder as another driver, and an active driver role on the controlling account for the scanning user. Does not read route_chain shape directly; the post-custody eligibility check in the scanner proves that custody substitution would unlock a real follow-up action by re-running the direct cascade against an in-memory post-custody shipment copy.
 
 ### 3.18 Route-chain advancement helpers
 
@@ -357,7 +357,7 @@ Scanner-only action resolvers (all read the same predicates from § 3.7–3.16):
 - `resolveScannerTransferToPartnerAction` (line 2608)
 - `resolveScannerTransferToAccountAction` (line 2648)
 - `resolveScannerDispatchToDriverAction` (line 2696)
-- `resolveScannerTakeOverDeliveryAction` (line 5031)
+- `resolveScannerTakeCustodyAction` — public dispatcher runs the direct resolver first, then this resolver as the substitution probe; descriptor label is dynamically selected by the post-custody direct scanner action
 - `resolveScannerOriginLastMileHandoffAction` (line 5237)
 
 `confirm_collection` is intentionally not exposed via scanner; pickup-location collection is admin/operations detail-view only.
@@ -378,8 +378,8 @@ Cascade order, all sharing the same `descriptor` shape `{ key, label, endpoint, 
 8. `dispatch_to_driver` (admin or driver branch)
 9. `confirm_delivery` (admin OFD path; driver OFD or pre-run disabled descriptor)
 10. `confirm_collection`
-11. `take_over_delivery` (driver-only)
-12. `origin_last_mile_handoff` (driver-only, cross-account reclaim)
+11. `take_custody` (driver-only, scanner-only — surfaces from the public dispatcher's substitution probe, not from the detail cascade)
+12. `origin_last_mile_handoff` (driver-only, cross-account reclaim, scanner-only)
 
 Each branch reads `route_chain.hops[]`, `partner_id`, `pickup_location_id`, `current_holder`, `current_status`, and `delivery_type` per its predicate.
 
@@ -559,7 +559,7 @@ Introducing hops whose `type` field is `'location'` or `'partner'` and whose pri
 - Hop persistence and cloning: `cloneHop` (§ 3.18).
 - Hop iteration in advancement helpers: `applyTransferToAccountAdvance`, `applyReceiveFromAccountAdvance`, `applyReportHandoverAdvance`, `applyOriginReclaimRouteChain` (§ 3.18).
 - Standing predicates: `hasRouteChainStanding`, `hasShipmentStanding`, `findHopForAccount`, `findActiveHopForAccount`, `getExpectedRouteReceiverAccountId`, `isFinalAccountReceiverByRouteChain`, `isFirstPendingRouteHop`, `hasUnconfirmedInboundReceipt`, `hasAcceptedCustodyHistory`, `findReportHandoverDownstreamTarget`, `hasAnyActiveHop`, `hasActiveUnresolvedHop`, `isPickupLocationCollectionState` (§ 3.18, § 3.19).
-- Action eligibility predicates: `isTransferToAccountEligible`, `isReceiveFromAccountEligible`, `isReportHandoverEligible`, `isReportDeliveredEligible`, `isRegularPartnerOutcomeReportEligible`, `isCurrentControllerReportDeliveredEligible`, `isDispatchToDriverEligibleCommon` (+ Admin / Driver), `isTransferToLocationEligible`, `isTransferToPartnerEligible`, `isConfirmDeliveryEligible`, `isConfirmCollectionEligible`, `isOriginLastMileHandoffEligible`, `isTakeOverDeliveryEligible`, `isOffPlatformPartnerShape`, `isDriverHeldPreRunConfirmDeliveryShape` (§ 3.7–3.17).
+- Action eligibility predicates: `isTransferToAccountEligible`, `isReceiveFromAccountEligible`, `isReportHandoverEligible`, `isReportDeliveredEligible`, `isRegularPartnerOutcomeReportEligible`, `isCurrentControllerReportDeliveredEligible`, `isDispatchToDriverEligibleCommon` (+ Admin / Driver), `isTransferToLocationEligible`, `isTransferToPartnerEligible`, `isConfirmDeliveryEligible`, `isConfirmCollectionEligible`, `isOriginLastMileHandoffEligible`, `isTakeCustodyEligible`, `isOffPlatformPartnerShape`, `isDriverHeldPreRunConfirmDeliveryShape` (§ 3.7–3.17).
 - Resolvers: every detail next-action resolver (§ 3.22) and every scanner action resolver (§ 3.21).
 - Projection: `applyAccountResponsibility`, `applyTransferred`, `applyPickedUp`, `applyOutForDelivery`, `applyDelivered`, `applyCreated` (§ 3.20).
 - Driver workspace: `classifyDriverWorkspaceTask`, `buildWorkspaceTaskDescriptor`, `buildDropOffTargetDisplay` (§ 3.23).

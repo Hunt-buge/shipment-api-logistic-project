@@ -259,14 +259,14 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — confirm_del
         });
     });
 
-    it('non-current driver in the SAME controlling account now sees Take Over Delivery (Slice 4)', async () => {
-        // Slice 4 of the Delivery Run lifecycle correction: when a
-        // different active driver in the controlling account scans
-        // an out_for_delivery shipment held by another driver, the
-        // scanner surfaces `take_over_delivery`. The current-holder
-        // driver still sees the existing `confirm_delivery` (test
-        // above) — predicates are mutually exclusive on
-        // `current_holder.user_id === user.user_id`.
+    it('non-current driver in the SAME controlling account sees take_custody with the Take Over Delivery label', async () => {
+        // When a different active driver in the controlling account
+        // scans an out_for_delivery shipment held by another driver,
+        // the scanner runs the post-custody eligibility check; the
+        // post-custody direct resolver yields `confirm_delivery`, which
+        // maps to the Take Over Delivery label. The current-holder
+        // driver still sees the existing `confirm_delivery` directly
+        // (test above) — the direct cascade wins for self-holder.
         setDriverContext({ userId: OTHER_DRIVER_USER_ID });
         setupTrackingFetch(buildOutForDeliveryShipment());
 
@@ -275,21 +275,21 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — confirm_del
         expect(response.status).toBe(200);
         expect(response.body.data.result_type).toBe('action');
         expect(response.body.data.action).toEqual({
-            key: 'take_over_delivery',
-            label: mapReadableMessage(messageKeys.shipmentAction.takeOverDelivery),
+            key: 'take_custody',
+            label: mapReadableMessage(messageKeys.shipmentAction.takeCustodyDelivery),
             screen: 'confirm',
             method: 'POST',
-            endpoint: `/shipments/${SHIPMENT_ID}/actions/take-over-delivery`,
+            endpoint: `/shipments/${SHIPMENT_ID}/actions/take-custody`,
             requires: [],
             enabled: true,
             disabled_reason: null,
         });
     });
 
-    it('foreign-account driver (no active driver role on the controlling account) does NOT see Take Over Delivery', async () => {
+    it('foreign-account driver (no active driver role on the controlling account) does NOT see take_custody', async () => {
         // The driver context is scoped to a DIFFERENT account, not
         // ACCOUNT_A. Scanner falls back to shipment_view because the
-        // takeover predicate's `hasActiveDriverRoleInAccount` clause
+        // take_custody predicate's `hasActiveDriverRoleInAccount` clause
         // fails for the controlling account.
         const FOREIGN_ACCOUNT = '507f1f77bcf86cd799439999';
         setDriverContext({ accountId: FOREIGN_ACCOUNT, userId: OTHER_DRIVER_USER_ID });
@@ -527,15 +527,26 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
         );
     });
 
-    it('falls back to shipment_view for a non-current driver (current_holder.user_id mismatch)', async () => {
+    it('non-current driver in the SAME controlling account now sees take_custody with the Take Over Drop-off label', async () => {
+        // Driver-A holds an in_transit collection_location shape with a
+        // pending location hop. Direct transfer_to_location requires
+        // holder-self and so fails for driver-B. The post-custody
+        // probe puts driver-B as holder; the direct resolver returns
+        // `transfer_to_location`, which maps to Take Over Drop-off.
         setDriverContext({ userId: OTHER_DRIVER_USER_ID });
         setupTrackingFetch(buildInTransitShipment());
 
         const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
 
         expect(response.status).toBe(200);
-        expect(response.body.data.result_type).toBe('shipment_view');
-        expect(response.body.data.action).toBeUndefined();
+        expect(response.body.data.result_type).toBe('action');
+        expect(response.body.data.action.key).toBe('take_custody');
+        expect(response.body.data.action.label).toBe(
+            mapReadableMessage(messageKeys.shipmentAction.takeCustodyDropoff),
+        );
+        expect(response.body.data.action.endpoint).toBe(
+            `/shipments/${SHIPMENT_ID}/actions/take-custody`,
+        );
     });
 
     it('falls back to shipment_view for admin/ops actors', async () => {
@@ -677,23 +688,36 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
     // Negative: a non-holder driver in the same account must not see
     // either Slice 6B descriptor — the resolver gates on
     // current_holder.user_id === actor user.
-    it('non-holder driver on a partner-handoff shape still falls back to shipment_view (Slice 6B negative)', async () => {
+    it('non-holder driver on a partner-handoff shape now sees take_custody with the Take Over Handover label', async () => {
+        // The direct partner-handoff resolver requires holder-self.
+        // The post-custody probe puts driver-B as holder; the direct
+        // resolver returns `transfer_to_partner`, which maps to Take
+        // Over Handover.
         setDriverContext({ userId: OTHER_DRIVER_USER_ID });
         setupTrackingFetch(buildInTransitShipment({
-            partner_id: PARTNER_ID,
+            partner_id: null,
             collection_location_id: null,
             delivery_type: 'to_address',
             current_holder: { holder_type: 'driver', user_id: DRIVER_USER_ID, acquired_at: new Date() },
-            route_chain: { hops: [] },
+            route_chain: {
+                hops: [{ index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' }],
+            },
         }));
 
         const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
         expect(response.status).toBe(200);
-        expect(response.body.data.result_type).toBe('shipment_view');
-        expect(response.body.data.action).toBeUndefined();
+        expect(response.body.data.result_type).toBe('action');
+        expect(response.body.data.action.key).toBe('take_custody');
+        expect(response.body.data.action.label).toBe(
+            mapReadableMessage(messageKeys.shipmentAction.takeCustodyHandover),
+        );
     });
 
-    it('non-holder driver on a downstream account-hop shape still falls back to shipment_view (Slice 6B negative)', async () => {
+    it('non-holder driver on a downstream account-hop shape now sees take_custody with the Take Over Handover label', async () => {
+        // The direct transfer_to_account resolver requires holder-self.
+        // The post-custody probe puts driver-B as holder; the direct
+        // resolver returns `transfer_to_account`, which maps to Take
+        // Over Handover.
         setDriverContext({ userId: OTHER_DRIVER_USER_ID });
         setupTrackingFetch(buildInTransitShipment({
             delivery_type: 'to_address',
@@ -706,8 +730,11 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — transfer_to
 
         const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
         expect(response.status).toBe(200);
-        expect(response.body.data.result_type).toBe('shipment_view');
-        expect(response.body.data.action).toBeUndefined();
+        expect(response.body.data.result_type).toBe('action');
+        expect(response.body.data.action.key).toBe('take_custody');
+        expect(response.body.data.action.label).toBe(
+            mapReadableMessage(messageKeys.shipmentAction.takeCustodyHandover),
+        );
     });
 
     // Slice 6B review fix — current-holder driver WITHOUT an active
@@ -966,10 +993,10 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — origin_last
         expect(response.body.data.action?.key).toBe('confirm_delivery');
     });
 
-    it('preserves take_over_delivery priority for same-controller non-holder driver (Slice 4 wins over Slice 5 when active account = current)', async () => {
+    it('preserves take_custody priority for same-controller non-holder driver (substitution wins when active account = current)', async () => {
         // Active account = ACCOUNT_A (current controller); shipment
-        // is held by a different driver in ACCOUNT_A. Slice 4 takeover
-        // surfaces — Slice 5 origin reclaim would also be predicate-
+        // is held by a different driver in ACCOUNT_A. Same-account
+        // substitution surfaces — origin reclaim is predicate-
         // ineligible here because `current_account_id ===
         // origin_account_id`.
         setDriverContext({ accountId: ACCOUNT_A, userId: OTHER_DRIVER_USER_ID });
@@ -978,7 +1005,7 @@ describe('GET /shipments/by-tracking/:tracking_id/scanner-result — origin_last
         const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
 
         expect(response.status).toBe(200);
-        expect(response.body.data.action?.key).toBe('take_over_delivery');
+        expect(response.body.data.action?.key).toBe('take_custody');
     });
 
     it('preserves transfer_to_location priority for current-holder in_transit driver (Slice 5 ranks below)', async () => {
@@ -1120,18 +1147,30 @@ describe('Slice 2 — non-confirm scanner paths do not depend on the delivery-ru
         expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
     });
 
-    it('take_over_delivery (OFD, holder ≠ self) — gate skips on holder mismatch, repo not called', async () => {
-        // Same controlling account, different driver. Scanner emits
-        // takeover; confirm_delivery would have required holder-self.
+    it('take_custody (in_transit partner-hop, holder ≠ self) — post-custody direct resolver is transfer_to_partner, no run repo call', async () => {
+        // In-transit, driver-A holds, route's next pending step is a
+        // typed partner hop. Driver-B scans from the same controlling
+        // account. The post-custody direct resolver yields
+        // `transfer_to_partner`, which has no run-gate dependency, so
+        // neither the direct gate nor the post-custody gate reads the
+        // delivery-run repository.
         setDriverContext({ userId: OTHER_DRIVER_USER_ID });
-        setupTrackingFetch(buildOutForDeliveryShipment());
+        setupTrackingFetch({
+            ...buildOutForDeliveryShipment(),
+            current_status: 'in_transit',
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'partner', partner_id: PARTNER_ID, status: 'pending' },
+                ],
+            },
+        });
         rejectIfRunRepoCalled();
 
         const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
 
         expect(response.status).toBe(200);
         expect(response.body.data.result_type).toBe('action');
-        expect(response.body.data.action.key).toBe('take_over_delivery');
+        expect(response.body.data.action.key).toBe('take_custody');
         expect(deliveryRunsRepository.findCurrentRunByDriverAccount).not.toHaveBeenCalled();
         expect(deliveryRunsRepository.endRunIfNotEnded).not.toHaveBeenCalled();
     });

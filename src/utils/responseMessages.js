@@ -59,7 +59,9 @@ const arMessages = {
     'shipment.action.transfer_to_location': 'نقل إلى الموقع',
     'shipment.action.drop_at_location': 'تسليم في الموقع',
     'shipment.action.confirm_collection': 'تأكيد الاستلام من المستلم',
-    'shipment.action.take_over_delivery': 'استلام مهمة التسليم',
+    'shipment.action.take_custody_delivery': 'استلام مهمة التسليم',
+    'shipment.action.take_custody_dropoff': 'استلام مهمة التسليم للموقع',
+    'shipment.action.take_custody_handover': 'استلام مهمة التسليم للجهة التالية',
     'shipment.action.accept_last_mile_handoff': 'قبول التسليم النهائي',
 
     // Driver workspace task labels and disabled reasons. Backend-owned
@@ -318,8 +320,8 @@ function mapReadableMessage(key, locale) {
         'validation.shipment_transfer_to_partner_not_eligible': 'Partner handover is not the current available action for this shipment',
         'validation.shipment_transfer_to_partner_role_invalid': 'This account role cannot record a partner handover',
         'validation.shipment_dispatch_to_driver_not_eligible': 'Dispatching a driver is not the current available action for this shipment',
-        'validation.shipment_take_over_delivery_not_eligible': 'Taking over delivery is not the current available action for this shipment',
-        'validation.shipment_take_over_delivery_role_invalid': 'This account role cannot take over delivery',
+        'validation.shipment_take_custody_not_eligible': 'Taking custody is not the current available action for this shipment',
+        'validation.shipment_take_custody_role_invalid': 'This account role cannot take custody of this shipment',
         'validation.shipment_origin_last_mile_handoff_not_eligible': 'Accepting last-mile handoff is not the current available action for this shipment',
         'validation.shipment_origin_last_mile_handoff_role_invalid': 'This account role cannot accept last-mile handoff',
         'validation.shipment_driver_workspace_not_eligible': 'You are not eligible to view the driver workspace',
@@ -461,7 +463,7 @@ function mapReadableMessage(key, locale) {
         'success.shipment_dispatched_to_driver': 'Shipment dispatched to driver successfully',
         'success.shipment_delivered_to_recipient': 'Shipment delivered to recipient successfully',
         'success.shipment_delivery_run_started': 'Delivery run started successfully',
-        'success.shipment_delivery_taken_over': 'Delivery taken over successfully',
+        'success.shipment_custody_taken': 'Custody taken successfully',
         'success.shipment_origin_last_mile_handoff_accepted': 'Last-mile handoff accepted successfully',
         'success.shipments_driver_workspace_fetched': 'Driver workspace fetched successfully',
         'success.shipments_logistics_workspace_fetched': 'Logistics workspace fetched successfully',
@@ -515,7 +517,9 @@ function mapReadableMessage(key, locale) {
         'shipment.action.transfer_to_location': 'Transfer to Location',
         'shipment.action.drop_at_location': 'Drop at Location',
         'shipment.action.confirm_collection': 'Confirm Collection',
-        'shipment.action.take_over_delivery': 'Take Over Delivery',
+        'shipment.action.take_custody_delivery': 'Take Over Delivery',
+        'shipment.action.take_custody_dropoff': 'Take Over Drop-off',
+        'shipment.action.take_custody_handover': 'Take Over Handover',
         'shipment.action.accept_last_mile_handoff': 'Accept Last-Mile Handoff',
 
         // Driver workspace task labels and disabled reasons. Backend-owned

@@ -60,11 +60,11 @@ jest.mock('../src/modules/shipments/shipments.service', () => ({
     getShipmentViewById: jest.fn(),
     listShipments: jest.fn(),
     resolveScannerAction: jest.fn(),
-    // Scan / Track Action Parity Slice 2 — the controller pre-fetches
-    // the driver confirm-delivery run gate before calling
-    // `resolveScannerAction`. This mock returns null (non-driver
+    // The scanner-result controller pre-fetches both run gates before
+    // calling `resolveScannerAction`. Both mocks return null (non-driver
     // default) so existing tests in this file are unaffected.
     loadDriverConfirmDeliveryRunGate: jest.fn().mockResolvedValue(null),
+    loadPostCustodyConfirmDeliveryDriverRunGate: jest.fn().mockResolvedValue(null),
     // Detail-view next_action is out of scope for the city-localization
     // fix; default to null so the view builds. next_action locale
     // behavior is proven in shipments.detail-view.next-action.integration.

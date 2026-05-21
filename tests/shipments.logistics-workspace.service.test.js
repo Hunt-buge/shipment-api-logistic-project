@@ -434,20 +434,20 @@ describe('getLogisticsWorkspace — authoritative task integration (real resolve
     });
 });
 
-// F3C — `take_over_delivery` and `origin_last_mile_handoff` are
-// scanner-only descriptors built solely in
-// shipments.service.lifecycle.scanner.js. The logistics workspace task
-// comes from the REAL `resolveShipmentNextAction` cascade (not mocked,
-// not the scanner resolver), so neither scanner-only key may ever appear
-// as a logistics workspace `task`.
+// `take_custody` and `origin_last_mile_handoff` are scanner-only
+// descriptors built solely in shipments.service.lifecycle.scanner.js.
+// The logistics workspace task comes from the REAL
+// `resolveShipmentNextAction` cascade (not mocked, not the scanner
+// resolver), so neither scanner-only key may ever appear as a
+// logistics workspace `task`.
 describe('getLogisticsWorkspace — scanner-only actions never become a logistics task', () => {
-    const SCANNER_ONLY_KEYS = ['take_over_delivery', 'origin_last_mile_handoff'];
+    const SCANNER_ONLY_KEYS = ['take_custody', 'origin_last_mile_handoff'];
 
     // A driver-held OFD row controlled by ACTIVE: the scanner path would
-    // offer `take_over_delivery` to a different driver. The logistics
+    // offer `take_custody` to a different driver. The logistics
     // workspace surfaces this row (last_mile) with whatever the real
     // next-action cascade yields — which must not be the scanner-only key.
-    function takeOverScannerShapedShipment(id) {
+    function takeCustodyScannerShapedShipment(id) {
         return makeShipment({
             _id: id,
             current_account_id: ACTIVE,
@@ -459,7 +459,7 @@ describe('getLogisticsWorkspace — scanner-only actions never become a logistic
 
     it('no surfaced logistics row emits a scanner-only task key (real resolver, multiple buckets)', async () => {
         installFixtures([
-            takeOverScannerShapedShipment('TOD'),
+            takeCustodyScannerShapedShipment('TOD'),
             receiptPendingLastMileShipment('RFA'),
             confirmedReadyForCollectionShipment('CC'),
             atFacilityReportDeliveredShipment('AF'),
@@ -481,12 +481,12 @@ describe('getLogisticsWorkspace — scanner-only actions never become a logistic
             }
         }
         const serializedTasks = JSON.stringify(tasks);
-        expect(serializedTasks).not.toContain('take_over_delivery');
+        expect(serializedTasks).not.toContain('take_custody');
         expect(serializedTasks).not.toContain('origin_last_mile_handoff');
     });
 
-    it('the take_over-shaped OFD row surfaces in last_mile with a non-scanner task or null', async () => {
-        installFixtures([takeOverScannerShapedShipment('TOD')]);
+    it('the take_custody-shaped OFD row surfaces in last_mile with a non-scanner task or null', async () => {
+        installFixtures([takeCustodyScannerShapedShipment('TOD')]);
 
         const result = await getLogisticsWorkspace(buildContext());
         expect(result.buckets.last_mile.map((r) => r.id)).toEqual(['TOD']);
@@ -495,7 +495,7 @@ describe('getLogisticsWorkspace — scanner-only actions never become a logistic
         if (task) {
             expect(SCANNER_ONLY_KEYS).not.toContain(task.key);
         }
-        expect(JSON.stringify(result.buckets.last_mile[0])).not.toContain('take_over_delivery');
+        expect(JSON.stringify(result.buckets.last_mile[0])).not.toContain('take_custody');
         expect(JSON.stringify(result.buckets.last_mile[0])).not.toContain('origin_last_mile_handoff');
     });
 });

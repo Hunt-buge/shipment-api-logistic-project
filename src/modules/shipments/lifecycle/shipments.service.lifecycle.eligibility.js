@@ -500,7 +500,7 @@ function isTransferToLocationEligible(shipment, accountId) {
 //
 //   - account, location → pickup origin (returns true)
 //   - driver            → already with a driver; redispatch is
-//                         `take_over_delivery`, outbound handoff is
+//                         `take_custody`, outbound handoff is
 //                         `transfer_to_account` / `_to_partner` /
 //                         `_to_location`
 //   - partner           → post-`transfer_to_partner`; outcome
@@ -634,34 +634,50 @@ function isConfirmCollectionEligible(shipment, accountId) {
 // Scanner-only driver actions
 // =====================================================================
 
-// `take_over_delivery` — driver B in the current controlling account
-// scans an OFD shipment held by driver A and takes physical custody.
-// `current_status` stays `out_for_delivery`; only `current_holder`
-// changes.
+// `take_custody` — scanner-only, same-account, driver-to-driver custody
+// substitution. Driver B in the current controlling account scans a
+// shipment held by driver A and takes physical custody. `current_status`
+// is preserved by `applyTransferred` (`in_transit` stays `in_transit`;
+// `out_for_delivery` stays `out_for_delivery` via
+// `PRESERVE_ON_TRANSFERRED`); only `current_holder` changes.
 //
-// Mutual exclusion: when the authenticated driver IS the current
-// holder, takeover must surface as null so the existing
-// `confirm_delivery` scanner descriptor wins.
+// This predicate is intentionally minimal: it admits the shapes where
+// driver-to-driver substitution is structurally meaningful and rejects
+// everything else. It does NOT check whether custody substitution would
+// unlock a real follow-up action; that check lives in the scanner via
+// the post-custody eligibility check (the direct resolver re-runs
+// against an in-memory post-custody shipment copy), and only the four
+// approved post-custody direct scanner actions surface `take_custody`.
 //
-// Takeover does NOT require an active delivery run. The
-// confirm-delivery run gate lives on the driver branch of
-// `performConfirmDeliveryAction`; the new holder still needs an
-// active, non-expired run to confirm delivery once they take custody.
-function isTakeOverDeliveryEligible(shipment, accountId, userId) {
+// `take_custody` does NOT require an active delivery run. The
+// confirm-delivery run gate lives on `performConfirmDeliveryAction`'s
+// driver branch; the new holder still needs an active, non-expired run
+// to confirm delivery once they take custody.
+function isTakeCustodyEligible(shipment, accountId, userId, userRoles) {
     if (!shipment || !accountId || !userId) return false;
-    if (shipment.current_status !== 'out_for_delivery') return false;
+    if (
+        shipment.current_status !== 'in_transit'
+        && shipment.current_status !== 'out_for_delivery'
+    ) {
+        return false;
+    }
     if (!isCurrentControllingAccount(shipment, accountId)) return false;
 
     const holder = shipment.current_holder;
     if (!holder || holder.holder_type !== 'driver') return false;
     if (!holder.user_id) return false;
     if (String(holder.user_id) === String(userId)) return false;
+
+    if (!hasActiveDriverRoleInAccount(userRoles, userId, String(accountId))) {
+        return false;
+    }
+
     return true;
 }
 
 // `origin_last_mile_handoff` — origin-account driver reclaims custody
 // of a to-address shipment whose current controller is a DIFFERENT
-// account. Same-account reclaim is owned by `take_over_delivery`.
+// account. Same-account reclaim is owned by `take_custody`.
 //
 // Authority: `accountId` MUST equal `shipment.origin_account_id` AND
 // must equal the active membership account.
@@ -688,7 +704,7 @@ function isOriginLastMileHandoffEligible(shipment, accountId, userId) {
     if (String(accountId) !== originAccountId) return false;
 
     // Cross-account reclaim only. When origin IS the current controller,
-    // the right surface is `take_over_delivery` (or the existing
+    // the right surface is `take_custody` (or the existing
     // confirm/dispatch/transfer cascade).
     const currentControllerId = shipment.current_account_id ? String(shipment.current_account_id) : null;
     if (currentControllerId && currentControllerId === originAccountId) return false;
@@ -874,7 +890,7 @@ module.exports = {
     isConfirmCollectionEligible,
 
     // Scanner-only driver actions
-    isTakeOverDeliveryEligible,
+    isTakeCustodyEligible,
     isOriginLastMileHandoffEligible,
 
     // Delivery-run / workspace support

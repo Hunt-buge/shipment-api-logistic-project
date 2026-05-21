@@ -1359,7 +1359,7 @@ awaiting_pickup → pickup → in_transit (any non-partner holder)
   `transferred` event. Admin/operations dispatch never triggers
   that fanout. Re-dispatch is rejected when the shipment is already
   driver-held; driver-to-driver custody movement is
-  `take_over_delivery` (OFD only).
+  `take_custody` (scanner-only).
 - `start_delivery_run` (`performStartDeliveryRunAction`) is a
   **route-level driver action** that creates / reuses one active
   delivery run for the authenticated driver in the active account
@@ -1710,8 +1710,8 @@ Anchor: `performDispatchToDriverAction`.
   `to_holder.user_id`); admin/operations dispatching another driver
   derive `'reported'`. See § Confirmation State Derivation.
 - Re-dispatch is rejected when `current_holder.holder_type ===
-  'driver'`. Driver-to-driver custody movement during the OFD phase
-  is `take_over_delivery`, not `dispatch_to_driver`.
+  'driver'`. Driver-to-driver custody movement is `take_custody`,
+  not `dispatch_to_driver`.
 - Driver branch is the **no-reliance** path: a driver who belongs
   to the current controlling account can pick up custody even when
   the active route-chain hop's `received_at` is null. The driver's
@@ -1787,25 +1787,53 @@ Anchors: `performStartDeliveryRunAction`, `ensureActiveDeliveryRun`,
 - Confirmation derivation: driver-as-self → `'confirmed'` per the
   generic rule.
 
-### take_over_delivery
+### take_custody
 
-Anchor: `performTakeOverDeliveryAction` and
-`resolveScannerTakeOverDeliveryAction`.
+Anchor: `performTakeCustodyAction` and
+`resolveScannerTakeCustodyAction`.
 
 - Flow-level meaning: a different active driver in the same
-  controlling account takes physical custody of an `out_for_delivery`
-  shipment from the prior holder driver. Scanner-only — the
-  cascade does not surface this action on shipment detail.
+  controlling account takes physical custody of a shipment from the
+  prior holder driver. Scanner-only — the cascade does not surface
+  this action on shipment detail or in workspace tasks.
+- Eligibility is proven in two parts:
+  - `isTakeCustodyEligible` accepts the structural shape: status is
+    `in_transit` or `out_for_delivery`; active account is the
+    current controlling account; current holder is another driver
+    (not self); scanning user has an active driver role on the
+    controlling account.
+  - A **post-custody eligibility check** in the scanner re-runs the
+    direct cascade against an **in-memory post-custody shipment
+    copy** whose `current_holder` is the scanning driver. The action
+    only surfaces when the **post-custody direct scanner action** is
+    one of the four approved follow-ups (`confirm_delivery`,
+    `transfer_to_location`, `transfer_to_account`,
+    `transfer_to_partner`). Anything else fails closed.
+- Dynamic label is selected by the post-custody direct scanner
+  action and resolved through the shared dictionary:
+  - `confirm_delivery` → `messageKeys.shipmentAction.takeCustodyDelivery`
+    (English: *Take Over Delivery*).
+  - `transfer_to_location` → `messageKeys.shipmentAction.takeCustodyDropoff`
+    (English: *Take Over Drop-off*).
+  - `transfer_to_account` and `transfer_to_partner` →
+    `messageKeys.shipmentAction.takeCustodyHandover`
+    (English: *Take Over Handover*).
+  The wire action `key` is always `take_custody` — the label change
+  is for the user, not for clients to branch on.
 - Recorded event: `event_type: 'transferred'` with `to_holder =
   { holder_type: 'driver', user_id: <new driver> }`. `applyTransferred`
-  preserves `current_status: 'out_for_delivery'` via
-  `PRESERVE_ON_TRANSFERRED` (the prior status is OFD).
+  preserves `current_status` (`out_for_delivery` via
+  `PRESERVE_ON_TRANSFERRED`; `in_transit` via the base case).
   `current_holder` becomes the new driver; `current_account_id`
   is preserved (driver `to_holder` is non-account).
-- Eligibility: actor is an active driver in the current
-  controlling account; shipment is OFD `to_address`; current
-  holder is a different driver in the same account.
-- `route_chain` is not mutated.
+- The submit records **only** the `transferred` event. It does not
+  execute the post-custody follow-up action; the scanner rescans to
+  resolve the next step.
+- `route_chain` is not mutated; no `afterProjectionWrite` hook.
+- `take_custody` does not require an active delivery run. The
+  confirm-delivery run gate stays on `performConfirmDeliveryAction`'s
+  driver branch; the new holder still needs a live, non-expired
+  delivery run before confirming delivery.
 - Confirmation derivation: driver-as-self → `'confirmed'`.
 
 ### origin_last_mile_handoff
@@ -1849,9 +1877,9 @@ Anchor: `performOriginLastMileHandoffAction` and
   the origin account; current holder is not already the same
   driver.
 - The action is mutually exclusive with same-account driver
-  takeover. When `current_account_id === origin_account_id`, normal
-  current-controller surfaces apply; driver-to-driver custody inside
-  that account is `take_over_delivery`.
+  substitution. When `current_account_id === origin_account_id`,
+  normal current-controller surfaces apply; driver-to-driver
+  custody inside that account is `take_custody`.
 - Origin reclaim itself does not require a live delivery run. Once
   custody returns to the origin driver, that driver still needs the
   normal live run gate before `confirm_delivery` can submit.
@@ -2051,7 +2079,7 @@ row says otherwise:
 | `transfer_to_location` | `POST /shipments/:id/actions/transfer-to-location` | admin, operations, driver | `{}` (any field including `location_id` rejected) | `transferred` | `{ holder_type: 'location', location_id: <derived from the next typed location route-chain hop via getExpectedLocationReceiver> }` (server-resolved; ownership + active + hop `account_id` match checked) | **action-local override** — driver always `reported`; admin/operations `confirmed` only when `activeMembership.default_location_id === <derived target location>`, else `reported` (passed via `confirmationStateOverride`) | **none** | **none** (location `to_holder` is non-account) | `isTransferToLocationEligible`; orchestrator `performTransferToLocationAction` | `tests/shipments.actions.transfer-to-location.endpoint-spec.test.js`, `tests/shipments.actions.transfer-to-location.service.test.js` |
 | `dispatch_to_driver` | `POST /shipments/:id/actions/dispatch-to-driver` | admin, operations, driver | admin/ops: `{ driver_user_id }` (required Mongo id); driver: omit `driver_user_id` or supply the authenticated user's id only | **`transferred`**; driver self-pickup with a live run may additionally record `out_for_delivery` | `{ holder_type: 'driver', user_id }` | per generic rule: driver-as-self → `confirmed`; admin/ops dispatching another driver → `reported`; fanout `out_for_delivery` is driver-as-self → `confirmed` | **none** | **none** (driver `to_holder` is non-account; `current_account_id` preserved). Status stays `in_transit` unless the driver self-pickup active-run fanout records `out_for_delivery` immediately after `transferred`. | `isDispatchToDriverEligibleCommon` + `isDispatchToDriverEligibleAdmin` / `isDispatchToDriverEligibleDriver` (driver branch is the no-reliance path; admin/ops branch requires accepted custody on the active hop); re-dispatch is rejected when `current_holder` is already a driver; orchestrator `performDispatchToDriverAction` owns the driver-self active-run fanout and reuses `isStartDeliveryRunShipmentEligible` | `tests/shipments.actions.dispatch-to-driver.service.test.js`, `tests/shipments.actions.dispatch-to-driver.endpoint-spec.test.js` |
 | `start_delivery_run` | `POST /shipments/actions/start-delivery-run` (route-level — no per-shipment id in the path) | driver | `{}` (route-level batch — no per-shipment id in body either) | `out_for_delivery` (one event per eligible held shipment) | `{ holder_type: 'driver', user_id }` (authenticated driver) | per generic rule: driver-as-self → `confirmed` | **none** | **none** (driver `to_holder` is non-account; `current_account_id` preserved per shipment) | `isStartDeliveryRunShipmentEligible` per held shipment (active driver role on controlling account, shipment is `in_transit`, `delivery_type === 'to_address'`, current holder is the authenticated driver, no pending downstream account hop, no partner-handoff shape, no collection-location collection state); orchestrator `performStartDeliveryRunAction` creates / reuses one active run per `(account, driver)` via `ensureActiveDeliveryRun`, fans `out_for_delivery` per eligible shipment, and returns a per-shipment result list (`started` / `skipped` / `error`). See § Delivery Run Subsystem. | `tests/shipments.actions.start-delivery-run.service.test.js`, `tests/shipments.actions.start-delivery-run.endpoint-spec.test.js` |
-| `take_over_delivery` | `POST /shipments/:id/actions/take-over-delivery` | driver | `{}` | `transferred` | `{ holder_type: 'driver', user_id }` (authenticated driver) | per generic rule: driver-as-self → `confirmed` | **none** | **none** (driver `to_holder` is non-account; status stays `out_for_delivery` via `PRESERVE_ON_TRANSFERRED`) | scanner-only resolver `resolveScannerTakeOverDeliveryAction`; orchestrator `performTakeOverDeliveryAction` requires shipment is OFD `to_address`, active account is current controller, current holder is a different driver in the same account, and authenticated user has an active driver role on the controlling account | `tests/shipments.actions.take-over-delivery.service.test.js`, `tests/shipments.actions.take-over-delivery.endpoint-spec.test.js` |
+| `take_custody` | `POST /shipments/:id/actions/take-custody` | driver | `{}` | `transferred` | `{ holder_type: 'driver', user_id }` (authenticated driver) | per generic rule: driver-as-self → `confirmed` | **none** | **none** (driver `to_holder` is non-account; status preserved: `out_for_delivery` via `PRESERVE_ON_TRANSFERRED`, `in_transit` via the base case) | scanner-only resolver `resolveScannerTakeCustodyAction` (runs a post-custody eligibility check against an in-memory post-custody shipment copy and emits the dynamic Take Over Delivery / Drop-off / Handover label by post-custody direct scanner action); orchestrator `performTakeCustodyAction` requires status is `in_transit` or `out_for_delivery`, active account is current controller, current holder is a different driver in the same account, and authenticated user has an active driver role on the controlling account | `tests/shipments.actions.take-custody.service.test.js`, `tests/shipments.actions.take-custody.endpoint-spec.test.js` |
 | `origin_last_mile_handoff` | `POST /shipments/:id/actions/origin-last-mile-handoff` | driver | `{}` | `transferred` | `{ holder_type: 'driver', user_id }` (authenticated origin-account driver) | per generic rule: driver-as-self → `confirmed` | route-chain rule applied via `route_chain/shipments.route_chain.custody.js` (origin reclaim helper) — explicit handling, not silent | **moves to `origin_account_id`** (active account becomes origin); status preserved (in_transit / out_for_delivery via `PRESERVE_ON_TRANSFERRED`) | scanner-only resolver `resolveScannerOriginLastMileHandoffAction`; orchestrator `performOriginLastMileHandoffAction` requires `delivery_type === 'to_address'`, status ∈ `{ in_transit, out_for_delivery }`, active account is `origin_account_id`, authenticated user has an active driver role on `origin_account_id`, current holder is not already the same driver | `tests/shipments.actions.origin-last-mile-handoff.service.test.js`, `tests/shipments.actions.origin-last-mile-handoff.endpoint-spec.test.js` |
 | `confirm_delivery` | `POST /shipments/:id/actions/confirm-delivery` | admin, operations, driver | `{}` | `delivered` | `{ holder_type: 'recipient' }` | always `reported` (delivered rule) | **none** | **none** (recipient `to_holder` is non-account) | `isConfirmDeliveryEligible`; orchestrator `performConfirmDeliveryAction` (driver branch additionally requires authenticated user to match `current_holder.user_id` AND a live, non-expired delivery run for `(active account, authenticated user)` — see § Delivery Run Subsystem) | `tests/shipments.actions.confirm-delivery.service.test.js`, `tests/shipments.actions.confirm-delivery.endpoint-spec.test.js` |
 | `confirm_collection` | `POST /shipments/:id/actions/confirm-collection` | admin, operations | `{}` | `delivered` | `{ holder_type: 'recipient' }` | always `reported` (delivered rule) | **none** | **none** | `isConfirmCollectionEligible`; orchestrator `performConfirmCollectionAction` (additionally checks location ownership/active state when `collection_location_id` is set or the current holder is a location) | `tests/shipments.actions.confirm-collection.service.test.js`, `tests/shipments.actions.confirm-collection.endpoint-spec.test.js` |
@@ -2130,12 +2158,12 @@ The implemented order in `resolveShipmentNextAction` is exactly:
 10. `confirm_collection`
 
 The cascade does **not** include `start_delivery_run`,
-`take_over_delivery`, or `origin_last_mile_handoff`:
+`take_custody`, or `origin_last_mile_handoff`:
 
 - `start_delivery_run` is a **route-level** driver action invoked
   from the driver workspace / route bag, not a per-shipment
   detail-view next action. It surfaces no `next_action` descriptor.
-- `take_over_delivery` and `origin_last_mile_handoff` are
+- `take_custody` and `origin_last_mile_handoff` are
   **scanner-only** driver actions. They do not appear in detail
   `next_action`; they are emitted only by their respective scanner
   resolvers. See § Scanner Contract → Supported Scanner Actions.
@@ -2365,7 +2393,7 @@ localized label through the message-key path.
   actor context — there is no `task.type` on the action descriptor
   (a separate display-only shape hint drives card rendering, never
   action authority).
-- **Scanner-only actions remain scanner-only.** `take_over_delivery`
+- **Scanner-only actions remain scanner-only.** `take_custody`
   and `origin_last_mile_handoff` are emitted only by their scanner
   resolvers and never appear in detail `next_action`.
 - Pinned by `tests/shipments.lifecycle-action-descriptor.test.js`
@@ -2744,7 +2772,7 @@ not which action to allow.
 | `transfer_to_account` (driver) | `current_status === 'in_transit'` | `isTransferToAccountEligible` plus driver self-match (current holder is the authenticated driver, active driver role on the controlling account); in `resolveScannerTransferToAccountAction` | `activeMembership.role === 'driver'` AND active driver role on the controlling account AND `current_holder.user_id` matches authenticated user | empty `{}` (server derives the receiver from `route_chain`) | `/shipments/:id/actions/transfer-to-account` |
 | `transfer_to_location` | `current_status === 'in_transit'` | `isTransferToLocationEligible` (next pending non-cancelled hop is a typed `location` hop via `getExpectedLocationReceiver`, partner/location holder excluded, `transfer_to_partner` not eligible, not in collection-location collection state) | `activeMembership.role === 'driver'` AND active driver role on active account AND `current_holder.user_id` matches authenticated user | empty `{}` (server derives target from the next typed `location` route-chain hop) | `/shipments/:id/actions/transfer-to-location` |
 | `confirm_delivery` | enabled submit shape: `current_status === 'out_for_delivery'`; disabled pre-run visibility shape: driver-held `current_status === 'in_transit'` | Enabled shape uses `isConfirmDeliveryEligible` (`delivery_type === 'to_address'`, active account is current controller, no pending downstream hop). Driver-held `in_transit` visibility applies only to the start-run-eligible delivery shape: to-address, no pickup location, no partner, no pending downstream account hop, current holder is the authenticated driver. Both shapes consult `loadDriverConfirmDeliveryRunGate`; missing or expired run emits a disabled descriptor. | `activeMembership.role === 'driver'` AND active driver role on active account AND `current_holder.user_id` matches authenticated user | empty `{}` | `/shipments/:id/actions/confirm-delivery` |
-| `take_over_delivery` | `current_status === 'out_for_delivery'` | scanner-only driver action: shipment is OFD `to_address`, active account is current controller, current holder is a different driver in the same account, authenticated user has an active driver role on the controlling account; in `resolveScannerTakeOverDeliveryAction` | `activeMembership.role === 'driver'` AND active driver role on the controlling account AND `current_holder.user_id !== authenticated user` | empty `{}` | `/shipments/:id/actions/take-over-delivery` |
+| `take_custody` | `current_status === 'in_transit'` or `'out_for_delivery'` | scanner-only same-account driver-to-driver substitution: `isTakeCustodyEligible` (status admitted, active account is current controller, current holder is another driver, scanning user has an active driver role on the controlling account) AND the **post-custody eligibility check** in the scanner — `resolveScannerActionDirect` against an in-memory post-custody shipment copy returns one of the approved follow-ups (`confirm_delivery`, `transfer_to_location`, `transfer_to_account`, `transfer_to_partner`); in `resolveScannerTakeCustodyAction` | `activeMembership.role === 'driver'` AND active driver role on the controlling account AND `current_holder.user_id !== authenticated user` | empty `{}` | `/shipments/:id/actions/take-custody` |
 | `origin_last_mile_handoff` | `current_status === 'in_transit'` or `'out_for_delivery'` | scanner-only driver action: shipment is `to_address`, authenticated user has an active driver role on `origin_account_id`, active account is the origin account, current holder is not already the same driver, route-chain responsibility is compatible with origin reclaim (`route_chain/shipments.route_chain.custody.js`); in `resolveScannerOriginLastMileHandoffAction` | `activeMembership.role === 'driver'` AND active driver role on `origin_account_id` AND active account is `origin_account_id` | empty `{}` | `/shipments/:id/actions/origin-last-mile-handoff` |
 
 **Pinned by tests.** Coverage spans
@@ -2753,7 +2781,7 @@ not which action to allow.
 [`tests/shipments.scanner-result.dispatch.test.js`](../../tests/shipments.scanner-result.dispatch.test.js)
 (driver `dispatch_to_driver` self-pickup envelope),
 [`tests/shipments.scan-track-action-parity.contract.test.js`](../../tests/shipments.scan-track-action-parity.contract.test.js),
-[`tests/shipments.actions.take-over-delivery.service.test.js`](../../tests/shipments.actions.take-over-delivery.service.test.js),
+[`tests/shipments.actions.take-custody.service.test.js`](../../tests/shipments.actions.take-custody.service.test.js),
 and
 [`tests/shipments.actions.origin-last-mile-handoff.service.test.js`](../../tests/shipments.actions.origin-last-mile-handoff.service.test.js).
 
@@ -3560,7 +3588,8 @@ retained here. Code and tests are authoritative for current behavior.
   deferred behavior, and compatibility boundaries.
 - 2026-05-09 — Folded the landed Delivery Run lifecycle correction
   (corrected `dispatch_to_driver` to record `transferred`;
-  `start_delivery_run`, `take_over_delivery`,
+  `start_delivery_run`, the scanner-only same-account driver
+  substitution action now named `take_custody`,
   `origin_last_mile_handoff`; `report_delivered` Path C), Scan / Track
   Action Parity (shared scanner/detail descriptor shape with
   `requires` / `enabled` / `disabled_reason`; active-run pickup
@@ -3580,3 +3609,18 @@ retained here. Code and tests are authoritative for current behavior.
   and `normalizeActionDescriptor` shared shape are documented; and
   § Service Ownership Model → File Layout reflects current shipment
   module ownership.
+- 2026-05-20 — Unified scanner-only same-account driver-to-driver
+  custody substitution under one canonical action `take_custody`
+  (endpoint `POST /shipments/:id/actions/take-custody`). Admits
+  `in_transit` and `out_for_delivery` shapes. Eligibility is proven by
+  a post-custody eligibility check that re-runs the direct scanner
+  resolver against an in-memory post-custody shipment copy; only the
+  four approved follow-ups (`confirm_delivery`,
+  `transfer_to_location`, `transfer_to_account`,
+  `transfer_to_partner`) surface the action. Dynamic descriptor label
+  is selected by the post-custody direct scanner action — Take Over
+  Delivery, Take Over Drop-off, or Take Over Handover — through the
+  shared message-key dictionary. Submit records exactly one
+  `transferred` event, preserves `current_status` /
+  `current_account_id` / `route_chain`, and does not execute the
+  follow-up action; the scanner rescans to resolve the next step.

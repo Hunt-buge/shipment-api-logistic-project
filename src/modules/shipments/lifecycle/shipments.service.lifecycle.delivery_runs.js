@@ -28,6 +28,7 @@ const {
     isConfirmDeliveryEligible,
     isDriverHeldPreRunConfirmDeliveryShape,
     isStartDeliveryRunShipmentEligible,
+    isTakeCustodyEligible,
 } = require('./shipments.service.lifecycle.eligibility');
 
 // =====================================================================
@@ -90,7 +91,7 @@ function isLiveDeliveryRun(run, now) {
 //       * authenticated user does not have an active driver role on
 //         the active account.
 //     Unrelated scanner/detail flows (pickup, transfer-to-location,
-//     take-over-delivery, origin-last-mile-handoff, admin/ops detail,
+//     take-custody, origin-last-mile-handoff, admin/ops detail,
 //     partner shipments, collection-location delivery, pending downstream
 //     hops, terminal states) never depend on a delivery-run read.
 //   - `{ live: true, missing: false, expired: false, run_id }` when a
@@ -199,6 +200,67 @@ async function loadDriverConfirmDeliveryRunGate({
     });
 
     return buildDriverConfirmDeliveryRunGate({ run, now: cutoff, locale });
+}
+
+// =====================================================================
+// Post-custody confirm-delivery driver run gate (read-only)
+// =====================================================================
+
+// Read-only run gate for the scanner-only `take_custody` substitution
+// probe. The scanner runs the direct resolver against an in-memory
+// post-custody shipment copy (current holder = scanning driver); when
+// the post-custody direct resolver could produce `confirm_delivery`,
+// the per-action resolver needs a run gate keyed on the scanning
+// driver, not on the real (pre-custody) holder.
+//
+// Returns:
+//   - `null` when the shipment is not a `take_custody` candidate for
+//     this actor (status, holder, account, role mismatch). The
+//     scanner-side post-custody probe is suppressed entirely in those
+//     cases by `resolveScannerTakeCustodyAction`; this helper mirrors
+//     the cheap-check skip so we never touch the delivery-run repo
+//     unnecessarily.
+//   - Whatever `loadDriverConfirmDeliveryRunGate` returns against the
+//     post-custody shipment copy. That helper does its own cheap-check
+//     skip (only OFD-eligible and driver-held pre-run shapes consult
+//     the repo), so an in_transit partner-handoff or
+//     downstream-account-hop shape never reads the repo even though
+//     it is `take_custody`-eligible.
+async function loadPostCustodyConfirmDeliveryDriverRunGate({
+    account,
+    user,
+    activeMembership,
+    userRoles,
+    shipment,
+    now,
+    locale,
+} = {}) {
+    if (!activeMembership || activeMembership.role !== 'driver') return null;
+    if (!account || !account._id) return null;
+    if (!user || !user.user_id) return null;
+    if (!shipment) return null;
+
+    if (!isTakeCustodyEligible(shipment, account._id, user.user_id, userRoles)) {
+        return null;
+    }
+
+    const postCustodyShipment = {
+        ...shipment,
+        current_holder: {
+            holder_type: 'driver',
+            user_id: String(user.user_id),
+        },
+    };
+
+    return loadDriverConfirmDeliveryRunGate({
+        account,
+        user,
+        activeMembership,
+        userRoles,
+        shipment: postCustodyShipment,
+        now,
+        locale,
+    });
 }
 
 // =====================================================================
@@ -396,6 +458,7 @@ module.exports = {
     isLiveDeliveryRun,
     buildDriverConfirmDeliveryRunGate,
     loadDriverConfirmDeliveryRunGate,
+    loadPostCustodyConfirmDeliveryDriverRunGate,
     ensureActiveDeliveryRun,
     formatDeliveryRunEnvelope,
     performStartDeliveryRunAction,

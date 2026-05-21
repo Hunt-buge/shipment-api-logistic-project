@@ -216,7 +216,7 @@ Resolution:
 
 ## Task Source
 
-`task` is the descriptor returned by `resolveShipmentNextAction` (lifecycle next-action cascade), emitted verbatim or `null`. The workspace passes the active account, user, user roles, active membership, and locale through; it does not relabel, recompute, or add a workspace-local task. Driver workspace task descriptors and scanner-only descriptors (`take_over_delivery`, `origin_last_mile_handoff`) never appear as a logistics task.
+`task` is the descriptor returned by `resolveShipmentNextAction` (lifecycle next-action cascade), emitted verbatim or `null`. The workspace passes the active account, user, user roles, active membership, and locale through; it does not relabel, recompute, or add a workspace-local task. Driver workspace task descriptors and scanner-only descriptors (`take_custody`, `origin_last_mile_handoff`) never appear as a logistics task.
 
 Descriptor shape:
 

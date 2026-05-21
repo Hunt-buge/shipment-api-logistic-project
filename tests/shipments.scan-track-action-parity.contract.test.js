@@ -477,7 +477,7 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
     });
 
     describe('F3C — scanner-only actions stay scanner-only', () => {
-        it('take_over_delivery appears only on scanner, not detail next_action or driver workspace task', async () => {
+        it('take_custody appears only on scanner, not detail next_action or driver workspace task', async () => {
             setDriverContext({ userId: OTHER_DRIVER_USER_ID });
             primeReadPaths(buildOutForDeliveryShipment());
             setNoDeliveryRun();
@@ -490,34 +490,34 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
 
             expect(scanResponse.status).toBe(200);
             expect(scanResponse.body.data.result_type).toBe('action');
-            const takeOverAction = scanResponse.body.data.action;
+            const takeCustodyAction = scanResponse.body.data.action;
             // Exact canonical scanner descriptor: contract keys only
             // (`key,label,endpoint,method,requires,enabled,disabled_reason`)
             // plus scanner-only `screen`. No extra/aliased fields.
-            expect(Object.keys(takeOverAction).sort()).toEqual(
+            expect(Object.keys(takeCustodyAction).sort()).toEqual(
                 ['key', 'label', 'screen', 'method', 'endpoint', 'requires', 'enabled', 'disabled_reason'].sort(),
             );
-            expect(takeOverAction).toEqual({
-                key: 'take_over_delivery',
+            expect(takeCustodyAction).toEqual({
+                key: 'take_custody',
                 label: 'Take Over Delivery',
                 screen: 'confirm',
                 method: 'POST',
-                endpoint: `/shipments/${SHIPMENT_ID}/actions/take-over-delivery`,
+                endpoint: `/shipments/${SHIPMENT_ID}/actions/take-custody`,
                 requires: [],
                 enabled: true,
                 disabled_reason: null,
             });
 
             expect(detailResponse.status).toBe(200);
-            expect(detailResponse.body.data.next_action?.key).not.toBe('take_over_delivery');
-            expect(JSON.stringify(detailResponse.body.data.next_action || null)).not.toContain('take_over_delivery');
+            expect(detailResponse.body.data.next_action?.key).not.toBe('take_custody');
+            expect(JSON.stringify(detailResponse.body.data.next_action || null)).not.toContain('take_custody');
 
             expect(workspaceResponse.status).toBe(200);
             const workspaceRows = [
                 ...workspaceResponse.body.data.buckets.in_custody,
                 ...workspaceResponse.body.data.buckets.on_route,
             ];
-            expect(JSON.stringify(workspaceRows.map((row) => row.task))).not.toContain('take_over_delivery');
+            expect(JSON.stringify(workspaceRows.map((row) => row.task))).not.toContain('take_custody');
         });
 
         it('origin_last_mile_handoff appears only on scanner, not detail next_action or driver workspace task', async () => {
@@ -575,7 +575,7 @@ describe('Scan / Track Action Parity — Slice 0 contract lock', () => {
         it('wrong holder (different driver, same account) does NOT receive a disabled confirm_delivery descriptor', async () => {
             // Driver scans an OFD shipment held by a DIFFERENT driver
             // in the same controlling account. The cascade should
-            // surface `take_over_delivery` (scanner) /
+            // surface `take_custody` (scanner) /
             // `null` (detail driver branch) — never a disabled
             // confirm_delivery, because the blocker is the holder
             // mismatch, not the run.
