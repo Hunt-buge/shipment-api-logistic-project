@@ -15,8 +15,10 @@
  *   QC_OTP_BYPASS_CODE       dev OTP bypass code accepted by the QC env
  *   QC_OPERATOR_ADMIN_PHONE  phone with exactly one active membership
  *   QC_MULTI_ACCOUNT_PHONE   phone with 2+ selectable memberships
- *   QC_NO_ACCOUNT_PHONE      known user with no active account access
  *   QC_UNKNOWN_PHONE         well-formed phone with no user account
+ *
+ * Optional environment:
+ *   QC_NO_ACCOUNT_PHONE      known user with no active account access
  *
  * The QC env must have DEV_OTP_BYPASS_ENABLED=true and DEV_OTP_BYPASS_CODE
  * set to QC_OTP_BYPASS_CODE, otherwise the verify-code checks cannot run.
@@ -31,7 +33,6 @@ const REQUIRED_ENV_VARS = [
     'QC_OTP_BYPASS_CODE',
     'QC_OPERATOR_ADMIN_PHONE',
     'QC_MULTI_ACCOUNT_PHONE',
-    'QC_NO_ACCOUNT_PHONE',
     'QC_UNKNOWN_PHONE',
 ];
 
@@ -67,7 +68,7 @@ function loadQcConfig() {
         otpBypassCode: process.env.QC_OTP_BYPASS_CODE,
         operatorAdminPhone: process.env.QC_OPERATOR_ADMIN_PHONE.trim(),
         multiAccountPhone: process.env.QC_MULTI_ACCOUNT_PHONE.trim(),
-        noAccountPhone: process.env.QC_NO_ACCOUNT_PHONE.trim(),
+        noAccountPhone: (process.env.QC_NO_ACCOUNT_PHONE || '').trim(),
         unknownPhone: process.env.QC_UNKNOWN_PHONE.trim(),
     };
 }
@@ -153,6 +154,8 @@ function extractAccessToken(verifyResponse) {
 }
 
 describe('SHA-35 — QC: Auth & Login 360 Verification', () => {
+    const maybeItNoAccount = QC.noAccountPhone ? it : it.skip;
+
     // ─── POST /auth/request-code ──────────────────────────────────────────
     describe('POST /auth/request-code', () => {
         it('rejects a malformed phone number with a validation error', async () => {
@@ -216,7 +219,7 @@ describe('SHA-35 — QC: Auth & Login 360 Verification', () => {
             expect(res.body.message_key).toBe('auth.user_not_found');
         });
 
-        it('rejects a known user with no account access via auth.no_account_access', async () => {
+        maybeItNoAccount('rejects a known user with no account access via auth.no_account_access', async () => {
             const res = await verifyCodeWithBypass(QC.noAccountPhone);
 
             expect(res.status).toBe(403);

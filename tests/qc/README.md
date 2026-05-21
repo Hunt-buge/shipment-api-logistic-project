@@ -44,15 +44,20 @@ npx jest --config tests/qc/jest.qc.config.js --runInBand
 
 | Variable | Meaning |
 |---|---|
-| `QC_API_BASE_URL` | Base URL of the QC/staging API. A trailing slash is trimmed automatically. |
+| `QC_API_BASE_URL` | Base URL of the QC API target. A trailing slash is trimmed automatically. |
 | `QC_OTP_BYPASS_CODE` | Dev OTP bypass code accepted by the QC environment. |
 | `QC_OPERATOR_ADMIN_PHONE` | Phone with exactly **one** active, selectable membership. |
 | `QC_MULTI_ACCOUNT_PHONE` | Phone with **two or more** selectable memberships. |
-| `QC_NO_ACCOUNT_PHONE` | Known user with **no** active account access. |
 | `QC_UNKNOWN_PHONE` | Well-formed phone with **no** user account. |
 
 If any variable is missing, the suite fails fast with one clear error before
 making any HTTP request.
+
+### Optional environment variables
+
+| Variable | Meaning |
+|---|---|
+| `QC_NO_ACCOUNT_PHONE` | Known user with **no** active account access. When unset, the `auth.no_account_access` live fixture check is skipped. |
 
 ### Environment preconditions
 
@@ -70,7 +75,6 @@ QC_API_BASE_URL="https://staging.example.com/api" \
 QC_OTP_BYPASS_CODE="..." \
 QC_OPERATOR_ADMIN_PHONE="+9639........" \
 QC_MULTI_ACCOUNT_PHONE="+9639........" \
-QC_NO_ACCOUNT_PHONE="+9639........" \
 QC_UNKNOWN_PHONE="+9639........" \
 npx jest --config tests/qc/jest.qc.config.js --runInBand
 ```
