@@ -411,6 +411,22 @@ function resolveScannerOriginLastMileHandoffAction(result, context) {
 // take_custody — scanner-only same-account custody substitution
 // =====================================================================
 
+// Returns a plain-object shallow copy of the shipment usable as the base
+// for the in-memory post-custody shipment. `shipment` is a read-side
+// value that may be a Mongoose document (real request path) or a plain
+// object (unit-test fixtures); a plain object-spread on a Mongoose
+// document copies internal slots instead of the document's data fields,
+// so the post-custody copy ends up missing `current_status`,
+// `route_chain`, `delivery_type`, and friends and the direct resolver
+// rejects every shape. Calling `toObject()` materializes the document's
+// data first; otherwise we shallow-copy the already-plain object.
+function toPlainScannerShipment(shipment) {
+    if (shipment && typeof shipment.toObject === 'function') {
+        return shipment.toObject();
+    }
+    return { ...shipment };
+}
+
 // Maps the post-custody direct scanner action key to the dynamic
 // `take_custody` label message key. Only the four approved follow-up
 // actions surface custody substitution; anything else fails closed.
@@ -472,13 +488,13 @@ function resolveScannerTakeCustodyAction(result, context = {}) {
     // to the scanning driver. Status, account, route_chain, and every
     // other field stay identical to the real shipment, so the direct
     // resolver evaluates the same shape it would after a real custody
-    // change.
-    const postCustodyShipment = {
-        ...shipment,
-        current_holder: {
-            holder_type: 'driver',
-            user_id: String(user.user_id),
-        },
+    // change. The shipment is materialized to a plain object first
+    // (`toPlainScannerShipment`) so a Mongoose document does not lose
+    // its data fields to internal-slot copying.
+    const postCustodyShipment = toPlainScannerShipment(shipment);
+    postCustodyShipment.current_holder = {
+        holder_type: 'driver',
+        user_id: String(user.user_id),
     };
     const postCustodyResult = { ...result, shipment: postCustodyShipment };
 

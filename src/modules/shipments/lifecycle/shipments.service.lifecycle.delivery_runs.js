@@ -244,12 +244,18 @@ async function loadPostCustodyConfirmDeliveryDriverRunGate({
         return null;
     }
 
-    const postCustodyShipment = {
-        ...shipment,
-        current_holder: {
-            holder_type: 'driver',
-            user_id: String(user.user_id),
-        },
+    // Materialize Mongoose documents to a plain object before applying
+    // the holder swap. Plain object-spread on a Mongoose document copies
+    // internal slots instead of the document's data fields, so the
+    // post-custody copy would lose `current_status`, `route_chain`, etc.
+    // and the downstream `loadDriverConfirmDeliveryRunGate` cheap-checks
+    // would all skip.
+    const postCustodyShipment = shipment && typeof shipment.toObject === 'function'
+        ? shipment.toObject()
+        : { ...shipment };
+    postCustodyShipment.current_holder = {
+        holder_type: 'driver',
+        user_id: String(user.user_id),
     };
 
     return loadDriverConfirmDeliveryRunGate({

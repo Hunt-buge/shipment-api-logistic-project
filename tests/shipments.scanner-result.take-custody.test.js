@@ -466,3 +466,75 @@ describe('GET scanner-result — recursion safety + unsupported follow-ups', () 
         expect(JSON.stringify(response.body)).not.toMatch(/take_custody/);
     });
 });
+
+// Regression: when `getShipmentByTrackingId` returns a Mongoose document,
+// the take_custody scanner resolver must still produce the action. The
+// pre-fix `{ ...shipment }` spread copies internal slots instead of the
+// document's data fields, so the post-custody direct resolver sees an
+// invalid shape (`current_status`, `route_chain`, etc. undefined) and
+// returns null, leaving the scanner stuck at shipment_view. The fix
+// calls `shipment.toObject()` when available before applying the holder
+// swap. The fake document below mirrors Mongoose's surface: data fields
+// are non-enumerable own properties (so a bare spread loses them), and
+// `toObject()` materializes the plain data.
+function makeMongooseLikeDocument(plainData) {
+    const doc = {};
+    for (const [key, value] of Object.entries(plainData)) {
+        Object.defineProperty(doc, key, {
+            value,
+            enumerable: false,
+            configurable: true,
+            writable: true,
+        });
+    }
+    Object.defineProperty(doc, 'toObject', {
+        value: () => ({ ...plainData }),
+        enumerable: false,
+        configurable: true,
+        writable: true,
+    });
+    return doc;
+}
+
+describe('GET scanner-result — Mongoose-document regression for take_custody', () => {
+    it('builds the post-custody shipment from the document data (not the empty spread) and surfaces take_custody for the downstream-account-hop shape', async () => {
+        // In_transit, driver-A held, downstream account hop pending.
+        // Pre-fix this returned `shipment_view` because `{ ...shipment }`
+        // spread on the Mongoose document copied internal slots instead
+        // of the data fields, so the post-custody direct resolver saw
+        // an undefined `current_status` / `route_chain` and rejected.
+        setDriverContext({ accountId: ACCOUNT_A, userId: DRIVER_B });
+        const plain = buildInTransitShipment({
+            route_chain: {
+                hops: [
+                    { index: 0, type: 'account', account_id: ACCOUNT_B, status: 'pending', received_at: null },
+                ],
+            },
+        });
+        setupTrackingFetch(makeMongooseLikeDocument(plain));
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('action');
+        expect(response.body.data.action.key).toBe('take_custody');
+        expect(response.body.data.action.label).toBe(TAKE_OVER_HANDOVER_LABEL_EN);
+        expect(response.body.data.action.endpoint).toBe(
+            `/shipments/${SHIPMENT_ID}/actions/take-custody`,
+        );
+    });
+
+    it('builds the post-custody shipment from the document data for the final-mile pre-run shape and surfaces take_custody (Take Over Delivery)', async () => {
+        setDriverContext({ accountId: ACCOUNT_A, userId: DRIVER_B });
+        const plain = buildInTransitShipment();
+        setupTrackingFetch(makeMongooseLikeDocument(plain));
+        setNoDeliveryRun();
+
+        const response = await request(app).get(`/shipments/by-tracking/${TRACKING_ID}/scanner-result`);
+
+        expect(response.status).toBe(200);
+        expect(response.body.data.result_type).toBe('action');
+        expect(response.body.data.action.key).toBe('take_custody');
+        expect(response.body.data.action.label).toBe(TAKE_OVER_DELIVERY_LABEL_EN);
+    });
+});
