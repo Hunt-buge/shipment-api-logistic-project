@@ -239,10 +239,10 @@ async function addUserToAccount(req, res) {
             });
         }
 
-        if (error.message === 'user_already_has_role_in_account') {
+        if (error.message === 'user_already_member_of_account') {
             return res.status(400).json({
-                message_key: messageKeys.accounts.userAlreadyHasRole,
-                message: mapReadableMessage(messageKeys.accounts.userAlreadyHasRole),
+                message_key: messageKeys.accounts.userAlreadyMemberOfAccount,
+                message: mapReadableMessage(messageKeys.accounts.userAlreadyMemberOfAccount),
             });
         }
 
@@ -324,10 +324,10 @@ async function addUserToCurrentAccount(req, res) {
             });
         }
 
-        if (error.message === 'user_already_has_role_in_account') {
+        if (error.message === 'user_already_member_of_account') {
             return res.status(400).json({
-                message_key: messageKeys.accounts.userAlreadyHasRole,
-                message: mapReadableMessage(messageKeys.accounts.userAlreadyHasRole),
+                message_key: messageKeys.accounts.userAlreadyMemberOfAccount,
+                message: mapReadableMessage(messageKeys.accounts.userAlreadyMemberOfAccount),
             });
         }
 

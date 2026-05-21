@@ -353,7 +353,7 @@
         "serviceRouteAvailabilityFetched": "success.service_route_availability_fetched"
     },
     "accounts": {
-        "userAlreadyHasRole": "account.user_already_has_role",
+        "userAlreadyMemberOfAccount": "account.user_already_member_of_account",
         "lastActiveAdminRequired": "account.last_active_admin_required"
     },
     "accountContext": {

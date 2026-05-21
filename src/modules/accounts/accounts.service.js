@@ -176,16 +176,17 @@ async function addUserToAccount({
     email,
   });
 
-  const existing = await userRolesService.getUserRolesByUserId(user._id);
+  // One non-deleted membership per (user, account). Any existing row —
+  // including a row with a different role or an inactive-but-non-deleted
+  // row — occupies the slot and blocks a second create. Use
+  // editAccountMember to change the role of an existing membership.
+  const existingMembership = await userRolesService.findNonDeletedMembership({
+    user_id: user._id,
+    account_id,
+  });
 
-  const alreadyHasRole = existing.some(
-    (ur) =>
-      String(ur.account_id._id) === String(account_id) &&
-      ur.role === role
-  );
-
-  if (alreadyHasRole) {
-    throw new Error('user_already_has_role_in_account');
+  if (existingMembership) {
+    throw new Error('user_already_member_of_account');
   }
 
   const userRoleInput = {

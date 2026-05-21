@@ -15,7 +15,7 @@ jest.mock('../src/modules/users/users.service', () => ({
 
 jest.mock('../src/modules/user_roles/user_roles.service', () => ({
     createUserRole: jest.fn(),
-    getUserRolesByUserId: jest.fn(),
+    findNonDeletedMembership: jest.fn(),
     getMembersByAccountId: jest.fn(),
     getUserRoleById: jest.fn(),
     updateMemberRole: jest.fn(),
@@ -306,7 +306,7 @@ describe('Accounts service operator role assignment', () => {
             account_type: 'operator',
         });
         usersService.findOrCreateUserByPhoneNumber.mockResolvedValue({ _id: newUserId });
-        userRolesService.getUserRolesByUserId.mockResolvedValue([]);
+        userRolesService.findNonDeletedMembership.mockResolvedValue(null);
         userRolesService.createUserRole.mockImplementation(async (input) => ({
             _id: '69e50ac60f0fe9a7a51c6971',
             ...input,
@@ -398,7 +398,7 @@ describe('Accounts service member create — default_location_id (logistics acco
             account_type: 'logistics',
         });
         usersService.findOrCreateUserByPhoneNumber.mockResolvedValue({ _id: newUserId });
-        userRolesService.getUserRolesByUserId.mockResolvedValue([]);
+        userRolesService.findNonDeletedMembership.mockResolvedValue(null);
         userRolesService.createUserRole.mockImplementation(async (input) => ({
             _id: '69e50ac60f0fe9a7a51c6971',
             ...input,
@@ -641,7 +641,7 @@ describe('Accounts service member create — default_location_id (customer accou
             account_type: 'customer',
         });
         usersService.findOrCreateUserByPhoneNumber.mockResolvedValue({ _id: newUserId });
-        userRolesService.getUserRolesByUserId.mockResolvedValue([]);
+        userRolesService.findNonDeletedMembership.mockResolvedValue(null);
         userRolesService.createUserRole.mockImplementation(async (input) => ({
             _id: '69e50ac60f0fe9a7a51c6971',
             ...input,
@@ -702,7 +702,7 @@ describe('Accounts service member create — default_location_id (operator accou
             account_type: 'operator',
         });
         usersService.findOrCreateUserByPhoneNumber.mockResolvedValue({ _id: newUserId });
-        userRolesService.getUserRolesByUserId.mockResolvedValue([]);
+        userRolesService.findNonDeletedMembership.mockResolvedValue(null);
         userRolesService.createUserRole.mockImplementation(async (input) => ({
             _id: '69e50ac60f0fe9a7a51c6971',
             ...input,
@@ -745,5 +745,142 @@ describe('Accounts service member create — default_location_id (operator accou
             role: 'operations',
             default_location_id: null,
         });
+    });
+});
+
+describe('Accounts service member create — one-membership-per-account invariant', () => {
+    const accountsRepository = require('../src/modules/accounts/accounts.repository');
+    const usersService = require('../src/modules/users/users.service');
+    const accountId = '69e3fe91f104639da44ca2af';
+    const existingUserId = '69e50ac60f0fe9a7a51c6967';
+    const existingMembershipId = '69e50ac60f0fe9a7a51c6900';
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        accountsRepository.findById.mockResolvedValue({
+            _id: accountId,
+            account_type: 'operator',
+        });
+        usersService.findOrCreateUserByPhoneNumber.mockResolvedValue({ _id: existingUserId });
+        userRolesService.createUserRole.mockImplementation(async (input) => ({
+            _id: '69e50ac60f0fe9a7a51c6971',
+            ...input,
+        }));
+    });
+
+    it('rejects when a non-deleted membership with a different role already exists', async () => {
+        userRolesService.findNonDeletedMembership.mockResolvedValue({
+            _id: existingMembershipId,
+            user_id: existingUserId,
+            account_id: accountId,
+            role: 'admin',
+            is_active: true,
+            is_deleted: false,
+        });
+
+        await expect(
+            accountsService.addUserToAccount({
+                account_id: accountId,
+                phone_number: '+963900005601',
+                first_name: 'Ahmad',
+                last_name: 'Ali',
+                role: 'operations',
+            })
+        ).rejects.toThrow('user_already_member_of_account');
+
+        expect(userRolesService.findNonDeletedMembership).toHaveBeenCalledWith({
+            user_id: existingUserId,
+            account_id: accountId,
+        });
+        expect(userRolesService.createUserRole).not.toHaveBeenCalled();
+    });
+
+    it('rejects when a non-deleted membership with the same role already exists', async () => {
+        userRolesService.findNonDeletedMembership.mockResolvedValue({
+            _id: existingMembershipId,
+            user_id: existingUserId,
+            account_id: accountId,
+            role: 'admin',
+            is_active: true,
+            is_deleted: false,
+        });
+
+        await expect(
+            accountsService.addUserToAccount({
+                account_id: accountId,
+                phone_number: '+963900005602',
+                first_name: 'Ahmad',
+                last_name: 'Ali',
+                role: 'admin',
+            })
+        ).rejects.toThrow('user_already_member_of_account');
+
+        expect(userRolesService.createUserRole).not.toHaveBeenCalled();
+    });
+
+    it('rejects when an inactive but non-deleted membership already occupies the slot', async () => {
+        userRolesService.findNonDeletedMembership.mockResolvedValue({
+            _id: existingMembershipId,
+            user_id: existingUserId,
+            account_id: accountId,
+            role: 'driver',
+            is_active: false,
+            is_deleted: false,
+        });
+
+        await expect(
+            accountsService.addUserToAccount({
+                account_id: accountId,
+                phone_number: '+963900005603',
+                first_name: 'Ahmad',
+                last_name: 'Ali',
+                role: 'admin',
+            })
+        ).rejects.toThrow('user_already_member_of_account');
+
+        expect(userRolesService.createUserRole).not.toHaveBeenCalled();
+    });
+
+    it('allows create when only deleted membership rows exist (repository helper returns null)', async () => {
+        userRolesService.findNonDeletedMembership.mockResolvedValue(null);
+
+        const result = await accountsService.addUserToAccount({
+            account_id: accountId,
+            phone_number: '+963900005604',
+            first_name: 'Ahmad',
+            last_name: 'Ali',
+            role: 'admin',
+        });
+
+        expect(userRolesService.findNonDeletedMembership).toHaveBeenCalledWith({
+            user_id: existingUserId,
+            account_id: accountId,
+        });
+        expect(userRolesService.createUserRole).toHaveBeenCalledWith({
+            user_id: existingUserId,
+            account_id: accountId,
+            role: 'admin',
+        });
+        expect(result.user_role.role).toBe('admin');
+    });
+
+    it('uses the singleton-membership helper, not a per-role scan', async () => {
+        userRolesService.findNonDeletedMembership.mockResolvedValue(null);
+
+        await accountsService.addUserToAccount({
+            account_id: accountId,
+            phone_number: '+963900005605',
+            first_name: 'Ahmad',
+            last_name: 'Ali',
+            role: 'operations',
+        });
+
+        expect(userRolesService.findNonDeletedMembership).toHaveBeenCalledTimes(1);
+        expect(userRolesService.findNonDeletedMembership).toHaveBeenCalledWith({
+            user_id: existingUserId,
+            account_id: accountId,
+        });
+        // A per-role scan must not be invoked by addUserToAccount.
+        expect(userRolesService.getUserRolesByUserId).toBeUndefined();
     });
 });

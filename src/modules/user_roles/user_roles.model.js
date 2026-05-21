@@ -40,9 +40,17 @@ const userRolesSchema = new mongoose.Schema(
   }
 );
 
+// One non-deleted membership per (user, account). The partial filter is
+// is_deleted: false so soft-deleted rows do not occupy the slot — the
+// migration backfill canonicalises missing/null is_deleted to false so
+// this index can be built against any environment.
 userRolesSchema.index(
-  { user_id: 1, account_id: 1, role: 1 },
-  { unique: true }
+  { user_id: 1, account_id: 1 },
+  {
+    unique: true,
+    name: 'uniq_user_roles_user_account_non_deleted',
+    partialFilterExpression: { is_deleted: false },
+  }
 );
 
 userRolesSchema.index({ account_id: 1, default_location_id: 1 });

@@ -34,6 +34,18 @@ async function findUserRole({ user_id, account_id, role }) {
   });
 }
 
+// Locate the single non-deleted membership row for a (user_id, account_id)
+// pair regardless of role. Used to enforce the one-membership-per-account
+// invariant on member-create: a user already holding any non-deleted row in
+// the account — active or inactive — occupies the membership slot.
+async function findNonDeletedMembership({ user_id, account_id }) {
+  return UserRolesModel.findOne({
+    user_id,
+    account_id,
+    is_deleted: { $ne: true },
+  });
+}
+
 async function findUserRolesByAccountId(accountId, { includeInactive = true } = {}) {
   const query = {
     account_id: accountId,
@@ -81,6 +93,7 @@ module.exports = {
   createUserRole,
   findUserRolesByUserId,
   findUserRole,
+  findNonDeletedMembership,
   findUserRolesByAccountId,
   findUserRoleById,
   updateUserRoleById,

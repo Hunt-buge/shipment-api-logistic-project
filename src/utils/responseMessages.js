@@ -192,6 +192,7 @@ const arMessages = {
     'success.service_route_availability_fetched': 'تم جلب مسارات الخدمة المتاحة بنجاح',
     'validation.otp_purpose_invalid': 'نوع طلب رمز التحقق غير صالح',
     'validation.otp_code_required': 'رمز التحقق مطلوب',
+    'account.user_already_member_of_account': 'المستخدم عضو بالفعل في هذا الحساب',
 };
 
 function mapReadableMessage(key, locale) {
@@ -217,8 +218,8 @@ function mapReadableMessage(key, locale) {
         'success.otp_request_created': 'OTP request created successfully',
         'success.otp_verified': 'OTP verified successfully',
         'success.me': 'Profile loaded successfully',
-        'account.user_already_has_role':
-            'User already has this role in this account',
+        'account.user_already_member_of_account':
+            'User already belongs to this account',
         'account.last_active_admin_required':
             'At least one active admin must remain in the account',
         'validation.phone_number_invalid': 'Invalid phone number format',

@@ -129,6 +129,14 @@ async function getUserAccountsWithRoles(userId) {
     return accounts;
 }
 
+// Singleton-membership lookup used by member-create to enforce the
+// one-membership-per-account invariant. Returns the single non-deleted row
+// for (user_id, account_id), regardless of role or active flag — an
+// inactive-but-non-deleted membership still occupies the slot.
+async function findNonDeletedMembership({ user_id, account_id }) {
+    return userRolesRepository.findNonDeletedMembership({ user_id, account_id });
+}
+
 // Canonical membership builder. Returns one membership per account for the
 // given user, grouped by populated account id. When duplicate role rows exist
 // for the same (user_id, account_id) pair, the row picked follows
@@ -179,6 +187,7 @@ module.exports = {
     createUserRole,
     getUserRolesByUserId,
     getUserAccountsWithRoles,
+    findNonDeletedMembership,
     getUserMemberships,
     getMembersByAccountId,
     updateMemberRole,

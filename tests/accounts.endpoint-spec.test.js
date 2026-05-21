@@ -790,6 +790,44 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             expect(accountsService.addUserToAccount).not.toHaveBeenCalled();
         });
 
+        it('POST /accounts/users surfaces user_already_member_of_account with the membership message_key', async () => {
+            accountsService.addUserToAccount.mockRejectedValueOnce(
+                new Error('user_already_member_of_account')
+            );
+
+            const response = await request(app)
+                .post('/accounts/users')
+                .send({
+                    first_name: 'Dup',
+                    last_name: 'Member',
+                    phone_number: '+963900005700',
+                    role: 'operations',
+                });
+
+            expect(response.status).toBe(400);
+            expect(response.body.message_key).toBe('account.user_already_member_of_account');
+            expect(response.body.message).toBe('User already belongs to this account');
+        });
+
+        it('POST /accounts/:accountId/members surfaces user_already_member_of_account with the membership message_key', async () => {
+            accountsService.addUserToAccount.mockRejectedValueOnce(
+                new Error('user_already_member_of_account')
+            );
+
+            const response = await request(app)
+                .post('/accounts/69e3fe91f104639da44ca2af/members')
+                .send({
+                    first_name: 'Dup',
+                    last_name: 'Member',
+                    phone_number: '+963900005701',
+                    role: 'admin',
+                });
+
+            expect(response.status).toBe(400);
+            expect(response.body.message_key).toBe('account.user_already_member_of_account');
+            expect(response.body.message).toBe('User already belongs to this account');
+        });
+
         it('POST /accounts/users surfaces the member_default_location_required service error', async () => {
             accountsService.addUserToAccount.mockRejectedValueOnce(
                 new Error('member_default_location_required')
