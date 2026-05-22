@@ -1,6 +1,10 @@
 const express = require('express');
 const authController = require('./auth.controller');
-const { requestCodeValidation, verifyCodeValidation } = require('./auth.validation');
+const {
+    requestCodeValidation,
+    verifyCodeValidation,
+    refreshTokenValidation,
+} = require('./auth.validation');
 const authMiddleware = require('../../middleware/auth.middleware');
 const validateRequest = require('../../middleware/validateRequest');
 
@@ -95,6 +99,82 @@ router.post('/request-code', requestCodeValidation, validateRequest, authControl
  *         description: User not found or no account access
  */
 router.post('/verify-code', verifyCodeValidation, validateRequest, authController.verifyCode);
+
+/**
+ * @swagger
+ * /auth/refresh:
+ *   post:
+ *     summary: Exchange a refresh token for a new access token
+ *     tags: [Auth]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - refresh_token
+ *             properties:
+ *               refresh_token:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: New access token issued
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 message:
+ *                   type: string
+ *                   example: "token_refreshed"
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     tokens:
+ *                       type: object
+ *                       properties:
+ *                         access_token:
+ *                           type: string
+ *       400:
+ *         description: Missing or invalid refresh_token field
+ *       401:
+ *         description: Refresh token is unknown, revoked, or expired
+ */
+router.post('/refresh', refreshTokenValidation, validateRequest, authController.refresh);
+
+/**
+ * @swagger
+ * /auth/logout:
+ *   post:
+ *     summary: Revoke the session for the presented refresh token
+ *     tags: [Auth]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - refresh_token
+ *             properties:
+ *               refresh_token:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Session revoked
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 message:
+ *                   type: string
+ *                   example: "logged_out"
+ *       400:
+ *         description: Missing or invalid refresh_token field
+ */
+router.post('/logout', refreshTokenValidation, validateRequest, authController.logout);
 
 /**
  * @swagger

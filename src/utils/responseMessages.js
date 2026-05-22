@@ -103,8 +103,7 @@ const arMessages = {
     'shipment.city.origin_unavailable': 'المدينة الأصلية غير متاحة',
     'shipment.city.destination_unavailable': 'مدينة الوجهة غير متاحة',
 
-    // Scan / Track Action Parity Slice 2 (corrected) — disabled
-    // `confirm_delivery` reasons. The same keys back the
+    // Disabled `confirm_delivery` reason copy. The same keys back the
     // `performConfirmDeliveryAction` orchestrator's
     // `_run_required` / `_run_expired` errors, so the disabled
     // descriptor copy and the POST-rejection copy share one Arabic
@@ -192,6 +191,8 @@ const arMessages = {
     'success.service_route_availability_fetched': 'تم جلب مسارات الخدمة المتاحة بنجاح',
     'validation.otp_purpose_invalid': 'نوع طلب رمز التحقق غير صالح',
     'validation.otp_code_required': 'رمز التحقق مطلوب',
+    'validation.refresh_token_required': 'رمز التحديث مطلوب',
+    'auth.invalid_or_expired_token': 'انتهت صلاحية جلستك. يرجى تسجيل الدخول مرة أخرى.',
     'account.user_already_member_of_account': 'المستخدم عضو بالفعل في هذا الحساب',
 };
 
@@ -208,6 +209,7 @@ function mapReadableMessage(key, locale) {
         'validation.channel_invalid': 'Invalid OTP channel',
         'validation.otp_purpose_invalid': 'Invalid OTP purpose',
         'validation.otp_code_required': 'OTP code is required',
+        'validation.refresh_token_required': 'Refresh token is required',
 
         'success.account_created': 'Account created successfully',
         'success.accounts_fetched': 'Accounts fetched successfully',
@@ -258,6 +260,7 @@ function mapReadableMessage(key, locale) {
         'success.location_deactivated': 'Location deactivated successfully',
         'auth.otp_max_attempts_reached': 'Too many incorrect attempts. Please request a new code.',
         'auth.invalid_otp_code': 'Incorrect code. Please try again.',
+        'auth.invalid_or_expired_token': 'Your session has expired. Please log in again.',
         'validation.ship_from_city_ids_must_be_array': 'ship_from_city_ids must be an array',
         'validation.ship_from_city_ids_invalid': 'One or more ship_from_city_ids values are invalid',
         'validation.deliver_to_city_ids_must_be_array': 'deliver_to_city_ids must be an array',
@@ -397,8 +400,8 @@ function mapReadableMessage(key, locale) {
         'validation.shipment_event_event_type_required': 'event_type is required',
         'validation.shipment_event_event_type_invalid': 'event_type must be one of: picked_up, transferred, out_for_delivery, delivered',
         'validation.shipment_event_confirmation_state_required': 'confirmation_state is required',
-        'validation.shipment_event_confirmation_state_invalid': 'confirmation_state must be either reported or confirmed in Phase 2A',
-        'validation.shipment_event_corrects_event_id_forbidden': 'corrects_event_id is not supported in Phase 2A',
+        'validation.shipment_event_confirmation_state_invalid': 'confirmation_state must be either reported or confirmed',
+        'validation.shipment_event_corrects_event_id_forbidden': 'corrects_event_id is not supported',
         'validation.shipment_event_from_holder_required': 'from_holder is required',
         'validation.shipment_event_to_holder_required': 'to_holder is required',
         'validation.shipment_event_from_holder_holder_type_invalid': 'from_holder.holder_type is invalid',

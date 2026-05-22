@@ -51,7 +51,17 @@ const verifyCodeValidation = [
         .withMessage('validation.otp_code_required'),
 ];
 
+const refreshTokenValidation = [
+    body('refresh_token')
+        .isString()
+        .withMessage('validation.refresh_token_required')
+        .bail()
+        .notEmpty()
+        .withMessage('validation.refresh_token_required'),
+];
+
 module.exports = {
     requestCodeValidation,
     verifyCodeValidation,
+    refreshTokenValidation,
 };

@@ -1,4 +1,5 @@
 const authService = require('./auth.service');
+const sessionsService = require('../sessions/sessions.service');
 const { messageKeys } = require('../../config/messageKeys');
 const { mapReadableMessage } = require('../../utils/responseMessages');
 
@@ -153,6 +154,52 @@ async function verifyCode(req, res) {
 
 
 
+async function refresh(req, res) {
+    try {
+        const { refresh_token } = req.body;
+
+        const { accessToken } = await sessionsService.refreshAccessToken(refresh_token);
+
+        return res.status(200).json({
+            message: 'token_refreshed',
+            data: {
+                tokens: {
+                    access_token: accessToken,
+                },
+            },
+        });
+    } catch (error) {
+        if (error.message === 'invalid_refresh_token') {
+            return res.status(401).json({
+                message_key: messageKeys.auth.invalidOrExpiredToken,
+                message: mapReadableMessage(messageKeys.auth.invalidOrExpiredToken),
+            });
+        }
+
+        return res.status(500).json({
+            message: 'internal_server_error',
+            error: error.message,
+        });
+    }
+}
+
+async function logout(req, res) {
+    try {
+        const { refresh_token } = req.body;
+
+        await sessionsService.revokeSession(refresh_token);
+
+        return res.status(200).json({
+            message: 'logged_out',
+        });
+    } catch (error) {
+        return res.status(500).json({
+            message: 'internal_server_error',
+            error: error.message,
+        });
+    }
+}
+
 async function getMe(req, res) {
     try {
         const { user_id } = req.user;
@@ -173,5 +220,7 @@ async function getMe(req, res) {
 module.exports = {
     requestCode,
     verifyCode,
+    refresh,
+    logout,
     getMe,
 };

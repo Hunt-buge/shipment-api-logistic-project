@@ -50,6 +50,10 @@ const sessionsSchema = new mongoose.Schema(
   }
 );
 
+sessionsSchema.index({ refresh_token_hash: 1 }, { unique: true });
+sessionsSchema.index({ user_id: 1 });
+sessionsSchema.index({ expires_at: 1 }, { expireAfterSeconds: 0 });
+
 const SessionsModel = mongoose.model('sessions', sessionsSchema);
 
 module.exports = SessionsModel;

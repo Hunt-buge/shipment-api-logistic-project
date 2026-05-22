@@ -7,12 +7,18 @@ jest.mock('../src/modules/auth/auth.service', () => ({
     getMe: jest.fn(),
 }));
 
+jest.mock('../src/modules/sessions/sessions.service', () => ({
+    refreshAccessToken: jest.fn(),
+    revokeSession: jest.fn(),
+}));
+
 jest.mock('../src/middleware/auth.middleware', () => (req, res, next) => {
     req.user = { user_id: 'test-user-id' };
     next();
 });
 
 const authService = require('../src/modules/auth/auth.service');
+const sessionsService = require('../src/modules/sessions/sessions.service');
 const authRoutes = require('../src/modules/auth/auth.routes');
 
 function buildApp() {
@@ -88,6 +94,8 @@ describe('Auth endpoint requirements (spec suite)', () => {
         authService.requestCode.mockResolvedValue(MOCK_OTP_RESPONSE);
         authService.verifyCode.mockResolvedValue(MOCK_VERIFY_RESPONSE);
         authService.getMe.mockResolvedValue(MOCK_ME_RESPONSE);
+        sessionsService.refreshAccessToken.mockResolvedValue({ accessToken: 'mock-access-token' });
+        sessionsService.revokeSession.mockResolvedValue(undefined);
     });
 
     afterAll(() => {
@@ -666,6 +674,145 @@ describe('Auth endpoint requirements (spec suite)', () => {
             expect(res.body.data).not.toHaveProperty('accounts');
             expect(res.body.data).not.toHaveProperty('active_account');
             expect(res.body.data).not.toHaveProperty('roles');
+        });
+    });
+
+    // ─── POST /auth/refresh ───────────────────────────────────────────────
+
+    describe('POST /auth/refresh', () => {
+        it('REQ: returns 200 with a new access token on a valid refresh token', async () => {
+            sessionsService.refreshAccessToken.mockResolvedValue({ accessToken: 'fresh-access-token' });
+
+            const res = await request(app)
+                .post('/auth/refresh')
+                .send({ refresh_token: 'valid-refresh-token' });
+
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({
+                message: 'token_refreshed',
+                data: { tokens: { access_token: 'fresh-access-token' } },
+            });
+            expect(sessionsService.refreshAccessToken).toHaveBeenCalledWith('valid-refresh-token');
+        });
+
+        it('REQ: does not return a refresh token (stable refresh tokens are not rotated)', async () => {
+            sessionsService.refreshAccessToken.mockResolvedValue({ accessToken: 'fresh-access-token' });
+
+            const res = await request(app)
+                .post('/auth/refresh')
+                .send({ refresh_token: 'valid-refresh-token' });
+
+            expect(res.status).toBe(200);
+            expect(res.body.data.tokens).not.toHaveProperty('refresh_token');
+            expect(JSON.stringify(res.body)).not.toContain('refresh_token');
+        });
+
+        it('REQ: returns 401 with auth.invalid_or_expired_token when the refresh token is invalid', async () => {
+            sessionsService.refreshAccessToken.mockRejectedValue(new Error('invalid_refresh_token'));
+
+            const res = await request(app)
+                .post('/auth/refresh')
+                .send({ refresh_token: 'unknown-or-revoked-token' });
+
+            expect(res.status).toBe(401);
+            expect(res.body).toMatchObject({
+                message_key: 'auth.invalid_or_expired_token',
+                message: 'Your session has expired. Please log in again.',
+            });
+        });
+
+        it('REQ: rejects missing refresh_token with validation_failed and does not call the service', async () => {
+            const res = await request(app).post('/auth/refresh').send({});
+
+            expect(res.status).toBe(400);
+            expect(res.body).toMatchObject({
+                message: 'validation_failed',
+                errors: [
+                    { field: 'refresh_token', message_key: 'validation.refresh_token_required' },
+                ],
+            });
+            expect(sessionsService.refreshAccessToken).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects non-string refresh_token with validation_failed and does not call the service', async () => {
+            const res = await request(app)
+                .post('/auth/refresh')
+                .send({ refresh_token: { value: 'token' } });
+
+            expect(res.status).toBe(400);
+            expect(res.body).toMatchObject({
+                message: 'validation_failed',
+                errors: [
+                    { field: 'refresh_token', message_key: 'validation.refresh_token_required' },
+                ],
+            });
+            expect(sessionsService.refreshAccessToken).not.toHaveBeenCalled();
+        });
+    });
+
+    // ─── POST /auth/logout ────────────────────────────────────────────────
+
+    describe('POST /auth/logout', () => {
+        it('REQ: returns 200 logged_out and revokes the presented session', async () => {
+            sessionsService.revokeSession.mockResolvedValue(undefined);
+
+            const res = await request(app)
+                .post('/auth/logout')
+                .send({ refresh_token: 'valid-refresh-token' });
+
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({ message: 'logged_out' });
+            expect(sessionsService.revokeSession).toHaveBeenCalledWith('valid-refresh-token');
+        });
+
+        it('REQ: returns 200 logged_out for an unknown refresh token (idempotent)', async () => {
+            sessionsService.revokeSession.mockResolvedValue(undefined);
+
+            const res = await request(app)
+                .post('/auth/logout')
+                .send({ refresh_token: 'unknown-token' });
+
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({ message: 'logged_out' });
+        });
+
+        it('REQ: returns 200 logged_out for an already-revoked refresh token (idempotent)', async () => {
+            sessionsService.revokeSession.mockResolvedValue(undefined);
+
+            const res = await request(app)
+                .post('/auth/logout')
+                .send({ refresh_token: 'already-revoked-token' });
+
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({ message: 'logged_out' });
+        });
+
+        it('REQ: rejects missing refresh_token with validation_failed and does not call the service', async () => {
+            const res = await request(app).post('/auth/logout').send({});
+
+            expect(res.status).toBe(400);
+            expect(res.body).toMatchObject({
+                message: 'validation_failed',
+                errors: [
+                    { field: 'refresh_token', message_key: 'validation.refresh_token_required' },
+                ],
+            });
+            expect(sessionsService.revokeSession).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects non-string refresh_token with validation_failed and does not call the service', async () => {
+            const res = await request(app)
+                .post('/auth/logout')
+                .send({ refresh_token: 12345 });
+
+            expect(res.status).toBe(400);
+            expect(res.body).toMatchObject({
+                message: 'validation_failed',
+                errors: [
+                    { field: 'refresh_token', message_key: 'validation.refresh_token_required' },
+                ],
+            });
+            expect(sessionsService.revokeSession).not.toHaveBeenCalled();
         });
     });
 });
