@@ -50,6 +50,7 @@ Current limitation:
 - `OTP_MAX_ATTEMPTS = 3`
 - `ACCESS_TOKEN_EXPIRY = process.env.JWT_ACCESS_EXPIRY || '15m'`
 - `SESSION_EXPIRY_DAYS = 30`
+- SHA-36 cutover (deferred): once the Portal and Mobile refresh clients are merged/released, deployed environments set `JWT_ACCESS_EXPIRY=1h` to shorten the access-token lifetime. The executable fallback stays `15m` until then.
 
 ### OTP request flow (`POST /auth/request-code`)
 1. `requestCodeValidation` enforces `channel ∈ SUPPORTED_OTP_CHANNELS` (no validators on `phone_number` or `purpose` yet).

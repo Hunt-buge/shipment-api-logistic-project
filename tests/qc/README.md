@@ -33,11 +33,16 @@ Result comments should include:
 | Suite | Linear issue | Covers |
 |---|---|---|
 | `auth-login.qc.js` | SHA-35 | Auth & Login 360 verification: `request-code`, `verify-code`, `me` |
+| `auth-session.qc.js` | SHA-36 | Auth sessions: `refresh`, `logout`, session revocation |
+
+The QC Jest config matches every `tests/qc/**/*.qc.js`. With more than one
+suite present, always pass the explicit suite path so a run targets exactly
+one suite.
 
 ## Running `auth-login.qc.js` (SHA-35)
 
 ```bash
-npx jest --config tests/qc/jest.qc.config.js --runInBand
+npx jest --config tests/qc/jest.qc.config.js tests/qc/auth-login.qc.js --runInBand
 ```
 
 ### Required environment variables
@@ -76,8 +81,55 @@ QC_OTP_BYPASS_CODE="..." \
 QC_OPERATOR_ADMIN_PHONE="+9639........" \
 QC_MULTI_ACCOUNT_PHONE="+9639........" \
 QC_UNKNOWN_PHONE="+9639........" \
-npx jest --config tests/qc/jest.qc.config.js --runInBand
+npx jest --config tests/qc/jest.qc.config.js tests/qc/auth-login.qc.js --runInBand
 ```
+
+## Running `auth-session.qc.js` (SHA-36)
+
+```bash
+npx jest --config tests/qc/jest.qc.config.js tests/qc/auth-session.qc.js --runInBand
+```
+
+### Required environment variables
+
+| Variable | Meaning |
+|---|---|
+| `QC_API_BASE_URL` | Base URL of the QC API target. A trailing slash is trimmed automatically. |
+| `QC_OTP_BYPASS_CODE` | Dev OTP bypass code accepted by the QC environment. |
+| `QC_OPERATOR_ADMIN_PHONE` | Phone with an active membership, used to mint sessions for the refresh/logout checks. |
+
+If any variable is missing, the suite fails fast with one clear error before
+making any HTTP request. The same environment preconditions as
+`auth-login.qc.js` apply: `DEV_OTP_BYPASS_ENABLED=true`, `DEV_OTP_BYPASS_CODE`
+equal to `QC_OTP_BYPASS_CODE`, and a non-production `NODE_ENV`.
+
+### SHA-36 manual client checks
+
+The Node QC suite covers the API contract only. Portal and Mobile offline /
+recovery behavior is verified manually:
+
+- **Portal — offline preserves the session:** with a valid session, go
+  offline, trigger an authenticated action, confirm the app does not log out
+  or clear stored tokens; go back online and retry, confirm recovery.
+- **Mobile — offline preserves the session:** with a valid session, kill and
+  reopen the app while offline, confirm it does not return to OTP/login; go
+  back online and retry, confirm recovery.
+- **Portal & Mobile — offline logout:** logging out while offline clears the
+  local session and routes to login without trapping the user.
+- **Portal & Mobile — revoked/expired session:** a revoked or expired session
+  triggers exactly one refresh attempt, then routes to login.
+
+### Access-token TTL cutover (deferred)
+
+SHA-36 plans to shorten the access-token lifetime, but the cutover is **not
+performed on this branch**. The executable fallback in `config/constants.js`
+and the documented value in `.env.example` both remain `15m`.
+
+After the API, Portal, and Mobile refresh clients are merged/released,
+deployed environment config should set `JWT_ACCESS_EXPIRY=1h` (dev, staging,
+and production) so access tokens shorten only once clients can refresh them.
+The local `.env` file is not the source of truth for deployed environments
+and must not be committed.
 
 ## Notes
 
