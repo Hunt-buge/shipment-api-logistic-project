@@ -9,6 +9,18 @@ async function findById(id) {
     return await ServiceRoutesModel.findById(id);
 }
 
+// Returns the single route carrying the given canonical identity
+// signature, or null. The unique index on `route_signature` guarantees
+// at most one match. Accepts an optional Mongo `session` so partner-link
+// conversion can run the duplicate-identity check inside the same
+// transaction that will rewrite route templates.
+async function findBySignature(route_signature, options = {}) {
+    if (!route_signature) return null;
+    return await ServiceRoutesModel.findOne({ route_signature }).session(
+        options.session || null
+    );
+}
+
 async function findByOriginLocations({ origin_location_ids, destination_city_id }) {
     if (!Array.isArray(origin_location_ids) || origin_location_ids.length === 0) {
         return [];
@@ -70,6 +82,7 @@ async function updateById(id, update, options = {}) {
 module.exports = {
     createRoute,
     findById,
+    findBySignature,
     findByOriginLocations,
     findByOriginLocation,
     findRoutesWithPartnerHop,

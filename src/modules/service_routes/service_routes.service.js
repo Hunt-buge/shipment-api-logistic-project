@@ -10,6 +10,7 @@ const {
     ROUTE_HOP_TYPE_PARTNER,
     ROUTE_HOP_TYPES,
 } = require('./service_routes.constants');
+const computeRouteSignature = require('./service_routes.signature');
 const {
     SHIPMENT_ROUTE_CHAIN_MAX_HOPS,
 } = require('../shipments/lifecycle/shipments.lifecycle.constants');
@@ -335,6 +336,33 @@ function normalizeTemplateHops(hops) {
     });
 }
 
+// Builds the typed duplicate-route error for a signature collision.
+// An active match is a hard conflict. An inactive match carries the
+// existing route id so the controller can return it and the UI can
+// offer explicit reactivation instead of a silent second route.
+function buildDuplicateError(existingRoute) {
+    if (existingRoute && existingRoute.is_active === true) {
+        return new Error('service_route_duplicate_active');
+    }
+    const error = new Error('service_route_duplicate_inactive');
+    if (existingRoute && existingRoute._id) {
+        error.existing_route_id = existingRoute._id;
+    }
+    return error;
+}
+
+// Fails closed when a route with the same canonical identity already
+// exists. `excludeRouteId` lets `updateRoute` ignore the route being
+// updated so a no-op or self-targeting rewrite is not flagged.
+async function assertNoDuplicateRoute(route_signature, { excludeRouteId } = {}) {
+    const existing = await serviceRoutesRepository.findBySignature(route_signature);
+    if (!existing) return;
+    if (excludeRouteId && String(existing._id) === String(excludeRouteId)) {
+        return;
+    }
+    throw buildDuplicateError(existing);
+}
+
 async function createRoute(payload, { user_id } = {}) {
     if (!isPlainObject(payload)) {
         throw new Error('service_route_payload_invalid');
@@ -361,10 +389,23 @@ async function createRoute(payload, { user_id } = {}) {
         hops,
     });
 
+    // Identity is computed from the persisted canonical shape (resolved
+    // hops, terminal account hops already promoted to location hops),
+    // never the raw payload. A duplicate active route is a hard
+    // conflict; a duplicate inactive route returns its id for explicit
+    // reactivation.
+    const route_signature = computeRouteSignature({
+        origin_location_id: originLocation._id,
+        destination_city_id,
+        hops: resolvedHops,
+    });
+    await assertNoDuplicateRoute(route_signature);
+
     return await serviceRoutesRepository.createRoute({
         origin_location_id: originLocation._id,
         destination_city_id,
         hops: resolvedHops,
+        route_signature,
         is_active: true,
         created_by: user_id,
     });
@@ -456,7 +497,18 @@ async function updateRoute({ id, update }, { user_id } = {}) {
             destination_city_id: route.destination_city_id,
             hops: update.hops,
         });
+        // Recompute identity from the immutable origin/destination plus
+        // the new resolved hops, and reject a rewrite that would make
+        // this route a duplicate of a different route. The route's own
+        // id is excluded so a no-op rewrite is allowed.
+        const route_signature = computeRouteSignature({
+            origin_location_id: route.origin_location_id,
+            destination_city_id: route.destination_city_id,
+            hops: resolvedHops,
+        });
+        await assertNoDuplicateRoute(route_signature, { excludeRouteId: id });
         persistedUpdate.hops = resolvedHops;
+        persistedUpdate.route_signature = route_signature;
     }
     if (Object.prototype.hasOwnProperty.call(update, 'is_active')) {
         if (typeof update.is_active !== 'boolean') {
@@ -659,8 +711,13 @@ async function convertServiceRouteTemplatesForPartnerLink({
     // setup-guidance error. Surviving converted templates are then
     // checked for the two structural conflicts the partner-link
     // contract names: owner duplication and duplicate account-bearing
-    // hops. Any failure throws BEFORE any persist call runs so the
-    // caller's partner_link write never lands on a partial mutation.
+    // hops, and for duplicate route identity — a converted template
+    // must not collide with another route, either inside this batch or
+    // with a different persisted route. Any failure throws BEFORE any
+    // persist call runs so the caller's partner_link write never lands
+    // on a partial mutation.
+    const affectedRouteIds = new Set(routes.map((route) => String(route._id)));
+    const batchSignatures = new Set();
     const pendingUpdates = [];
     for (const route of routes) {
         const sourceHops = Array.isArray(route.hops) ? route.hops : [];
@@ -697,7 +754,28 @@ async function convertServiceRouteTemplatesForPartnerLink({
             owner_account_id: ownerIdStr,
             linked_account_id: linkedAccountIdStr,
         });
-        pendingUpdates.push({ routeId: route._id, convertedHops });
+
+        // Identity collision check. The converted template must not
+        // duplicate another route. Two affected routes converging on
+        // the same identity, or a converted template matching a route
+        // outside this batch, both fail the link before any write.
+        const route_signature = computeRouteSignature({
+            origin_location_id: route.origin_location_id,
+            destination_city_id: route.destination_city_id,
+            hops: convertedHops,
+        });
+        if (batchSignatures.has(route_signature)) {
+            throw new Error('partner_link_service_route_conversion_conflict');
+        }
+        const existing = await serviceRoutesRepository.findBySignature(
+            route_signature,
+            { session }
+        );
+        if (existing && !affectedRouteIds.has(String(existing._id))) {
+            throw new Error('partner_link_service_route_conversion_conflict');
+        }
+        batchSignatures.add(route_signature);
+        pendingUpdates.push({ routeId: route._id, convertedHops, route_signature });
     }
 
     // Apply updates. All routes have already been pre-validated;
@@ -707,10 +785,13 @@ async function convertServiceRouteTemplatesForPartnerLink({
     // caller-supplied `session` (when present) so a mid-batch failure
     // aborts the entire transaction.
     const converted = [];
-    for (const { routeId, convertedHops } of pendingUpdates) {
+    for (const { routeId, convertedHops, route_signature } of pendingUpdates) {
         const updated = await serviceRoutesRepository.updateById(
             routeId,
-            { hops: normalizeTemplateHops(convertedHops) },
+            {
+                hops: normalizeTemplateHops(convertedHops),
+                route_signature,
+            },
             { session }
         );
         converted.push(updated);

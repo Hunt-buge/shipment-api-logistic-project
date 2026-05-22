@@ -156,6 +156,40 @@ describe('Service routes endpoint requirements (spec suite)', () => {
             expect(typeof res.body.message).toBe('string');
             expect(res.body.message.length).toBeGreaterThan(0);
         });
+
+        it('REQ: maps a duplicate-active conflict to 409 + message key', async () => {
+            serviceRoutesService.createRoute.mockRejectedValueOnce(
+                new Error('service_route_duplicate_active')
+            );
+            const res = await request(app).post('/service-routes').send(validPayload);
+            expect(res.status).toBe(409);
+            expect(res.body.message_key).toBe('validation.service_route_duplicate_active');
+            expect(typeof res.body.message).toBe('string');
+            expect(res.body.message.length).toBeGreaterThan(0);
+        });
+
+        it('REQ: maps a duplicate-inactive conflict to 409 + message key + existing route id', async () => {
+            const EXISTING = '507f1f77bcf86cd7994300ee';
+            const error = new Error('service_route_duplicate_inactive');
+            error.existing_route_id = EXISTING;
+            serviceRoutesService.createRoute.mockRejectedValueOnce(error);
+            const res = await request(app).post('/service-routes').send(validPayload);
+            expect(res.status).toBe(409);
+            expect(res.body.message_key).toBe('validation.service_route_duplicate_inactive');
+            expect(res.body.data).toEqual({ existing_route_id: EXISTING });
+            expect(typeof res.body.message).toBe('string');
+            expect(res.body.message.length).toBeGreaterThan(0);
+        });
+
+        it('REQ: maps a Mongo unique-index duplicate-key race to a 409 duplicate conflict', async () => {
+            const mongoError = new Error('E11000 duplicate key error');
+            mongoError.code = 11000;
+            serviceRoutesService.createRoute.mockRejectedValueOnce(mongoError);
+            const res = await request(app).post('/service-routes').send(validPayload);
+            expect(res.status).toBe(409);
+            expect(res.body.message_key).toBe('validation.service_route_duplicate_active');
+            expect(res.body.message).not.toMatch(/E11000/);
+        });
     });
 
     describe('GET /service-routes', () => {

@@ -1,6 +1,7 @@
 jest.mock('../src/modules/service_routes/service_routes.repository', () => ({
     createRoute: jest.fn(),
     findById: jest.fn(),
+    findBySignature: jest.fn(),
     findByOriginLocations: jest.fn(),
     findByOriginLocation: jest.fn(),
     findRoutesWithPartnerHop: jest.fn(),
@@ -201,6 +202,8 @@ function defaultMocks() {
         updated_at: new Date('2026-05-12T00:00:00Z'),
     }));
     serviceRoutesRepository.findById.mockResolvedValue(null);
+    // No duplicate route exists by default; duplicate tests opt in.
+    serviceRoutesRepository.findBySignature.mockResolvedValue(null);
     serviceRoutesRepository.findByOriginLocations.mockResolvedValue([]);
     serviceRoutesRepository.findByOriginLocation.mockResolvedValue([]);
     serviceRoutesRepository.updateById.mockImplementation(async (id, update) => ({
@@ -941,6 +944,99 @@ describe('service_routes.service', () => {
             ).rejects.toThrow('service_route_template_too_long');
         });
 
+        it('persists a route_signature on successful create', async () => {
+            await serviceRoutesService.createRoute(basePayload(), { user_id: ADMIN_USER });
+            const stored = serviceRoutesRepository.createRoute.mock.calls[0][0];
+            expect(typeof stored.route_signature).toBe('string');
+            expect(stored.route_signature.length).toBeGreaterThan(0);
+        });
+
+        it('rejects creating a route identical to an existing active route', async () => {
+            serviceRoutesRepository.findBySignature.mockResolvedValueOnce({
+                _id: '507f1f77bcf86cd7994300e1',
+                is_active: true,
+            });
+            await expect(
+                serviceRoutesService.createRoute(basePayload(), { user_id: ADMIN_USER })
+            ).rejects.toThrow('service_route_duplicate_active');
+            expect(serviceRoutesRepository.createRoute).not.toHaveBeenCalled();
+        });
+
+        it('rejects creating a route identical to an existing inactive route and carries the existing route id', async () => {
+            const EXISTING_INACTIVE = '507f1f77bcf86cd7994300e2';
+            serviceRoutesRepository.findBySignature.mockResolvedValueOnce({
+                _id: EXISTING_INACTIVE,
+                is_active: false,
+            });
+            let thrown;
+            try {
+                await serviceRoutesService.createRoute(basePayload(), { user_id: ADMIN_USER });
+            } catch (error) {
+                thrown = error;
+            }
+            expect(thrown).toBeDefined();
+            expect(thrown.message).toBe('service_route_duplicate_inactive');
+            expect(String(thrown.existing_route_id)).toBe(EXISTING_INACTIVE);
+            expect(serviceRoutesRepository.createRoute).not.toHaveBeenCalled();
+        });
+
+        it('detects a duplicate from canonical normalized hops, not the raw payload (terminal account hop and explicit location hop are the same identity)', async () => {
+            // A terminal `account` hop for TARGET_ACCOUNT auto-promotes
+            // to a `location` hop carrying TARGET_ACCOUNT_BRANCH. An
+            // explicit `location` hop naming the same account+branch
+            // persists the identical canonical shape — so duplicate
+            // detection must derive the same signature for both.
+            locationsRepository.findById.mockImplementation(async (id) => {
+                if (String(id) === OWNER_LOCATION) {
+                    return {
+                        _id: OWNER_LOCATION,
+                        account_id: OWNER_ACCOUNT,
+                        destination_id: FROM_CITY,
+                        is_active: true,
+                    };
+                }
+                if (String(id) === TARGET_ACCOUNT_BRANCH) {
+                    return {
+                        _id: TARGET_ACCOUNT_BRANCH,
+                        account_id: TARGET_ACCOUNT,
+                        destination_id: TO_CITY,
+                        is_active: true,
+                    };
+                }
+                return null;
+            });
+
+            await serviceRoutesService.createRoute(
+                {
+                    origin_location_id: OWNER_LOCATION,
+                    destination_city_id: TO_CITY,
+                    hops: [{ index: 0, type: 'account', account_id: TARGET_ACCOUNT }],
+                },
+                { user_id: ADMIN_USER }
+            );
+            const signatureFromAccountHop = serviceRoutesRepository.findBySignature.mock.calls[0][0];
+
+            await serviceRoutesService.createRoute(
+                {
+                    origin_location_id: OWNER_LOCATION,
+                    destination_city_id: TO_CITY,
+                    hops: [
+                        {
+                            index: 0,
+                            type: 'location',
+                            account_id: TARGET_ACCOUNT,
+                            location_id: TARGET_ACCOUNT_BRANCH,
+                        },
+                    ],
+                },
+                { user_id: ADMIN_USER }
+            );
+            const signatureFromLocationHop = serviceRoutesRepository.findBySignature.mock.calls[1][0];
+
+            expect(typeof signatureFromAccountHop).toBe('string');
+            expect(signatureFromAccountHop).toBe(signatureFromLocationHop);
+        });
+
     });
 
     describe('listRoutesForAccount', () => {
@@ -1247,6 +1343,98 @@ describe('service_routes.service', () => {
                 )
             ).rejects.toThrow('service_route_template_hop_account_requires_exact_branch');
             expect(serviceRoutesRepository.updateById).not.toHaveBeenCalled();
+        });
+
+        it('persists a recomputed route_signature when hops change', async () => {
+            serviceRoutesRepository.findById.mockResolvedValueOnce(STORED);
+            await serviceRoutesService.updateRoute(
+                {
+                    id: ROUTE_ID,
+                    update: {
+                        hops: [{ index: 0, type: 'partner', partner_id: OFF_PLATFORM_PARTNER }],
+                    },
+                },
+                { user_id: ADMIN_USER }
+            );
+            const persisted = serviceRoutesRepository.updateById.mock.calls[0][1];
+            expect(typeof persisted.route_signature).toBe('string');
+            expect(persisted.route_signature.length).toBeGreaterThan(0);
+        });
+
+        it('rejects changing hops to match another active route', async () => {
+            serviceRoutesRepository.findById.mockResolvedValueOnce(STORED);
+            serviceRoutesRepository.findBySignature.mockResolvedValueOnce({
+                _id: '507f1f77bcf86cd7994300e3',
+                is_active: true,
+            });
+            await expect(
+                serviceRoutesService.updateRoute(
+                    {
+                        id: ROUTE_ID,
+                        update: {
+                            hops: [{ index: 0, type: 'partner', partner_id: OFF_PLATFORM_PARTNER }],
+                        },
+                    },
+                    { user_id: ADMIN_USER }
+                )
+            ).rejects.toThrow('service_route_duplicate_active');
+            expect(serviceRoutesRepository.updateById).not.toHaveBeenCalled();
+        });
+
+        it('rejects changing hops to match another inactive route and carries the existing route id', async () => {
+            const EXISTING_INACTIVE = '507f1f77bcf86cd7994300e4';
+            serviceRoutesRepository.findById.mockResolvedValueOnce(STORED);
+            serviceRoutesRepository.findBySignature.mockResolvedValueOnce({
+                _id: EXISTING_INACTIVE,
+                is_active: false,
+            });
+            let thrown;
+            try {
+                await serviceRoutesService.updateRoute(
+                    {
+                        id: ROUTE_ID,
+                        update: {
+                            hops: [{ index: 0, type: 'partner', partner_id: OFF_PLATFORM_PARTNER }],
+                        },
+                    },
+                    { user_id: ADMIN_USER }
+                );
+            } catch (error) {
+                thrown = error;
+            }
+            expect(thrown).toBeDefined();
+            expect(thrown.message).toBe('service_route_duplicate_inactive');
+            expect(String(thrown.existing_route_id)).toBe(EXISTING_INACTIVE);
+            expect(serviceRoutesRepository.updateById).not.toHaveBeenCalled();
+        });
+
+        it('allows an hops update whose only signature match is the route being updated (self-exclusion)', async () => {
+            serviceRoutesRepository.findById.mockResolvedValueOnce(STORED);
+            serviceRoutesRepository.findBySignature.mockResolvedValueOnce({
+                _id: ROUTE_ID,
+                is_active: true,
+            });
+            await serviceRoutesService.updateRoute(
+                {
+                    id: ROUTE_ID,
+                    update: {
+                        hops: [{ index: 0, type: 'partner', partner_id: OFF_PLATFORM_PARTNER }],
+                    },
+                },
+                { user_id: ADMIN_USER }
+            );
+            expect(serviceRoutesRepository.updateById).toHaveBeenCalledTimes(1);
+        });
+
+        it('reactivates a route through is_active without recomputing the signature or checking duplicates', async () => {
+            serviceRoutesRepository.findById.mockResolvedValueOnce({ ...STORED, is_active: false });
+            await serviceRoutesService.updateRoute(
+                { id: ROUTE_ID, update: { is_active: true } },
+                { user_id: ADMIN_USER }
+            );
+            const persisted = serviceRoutesRepository.updateById.mock.calls[0][1];
+            expect(persisted).toEqual({ is_active: true });
+            expect(serviceRoutesRepository.findBySignature).not.toHaveBeenCalled();
         });
     });
 
@@ -1672,11 +1860,12 @@ describe('service_routes.service', () => {
             });
 
             expect(serviceRoutesRepository.updateById).toHaveBeenCalledTimes(2);
-            // The persist call only ships `hops`; `is_active` is never
-            // mentioned and therefore not modified by updateById.
+            // The persist call ships `hops` and the recomputed
+            // `route_signature`; `is_active` is never mentioned and
+            // therefore not modified by updateById.
             const updateCalls = serviceRoutesRepository.updateById.mock.calls;
             for (const [, update] of updateCalls) {
-                expect(Object.keys(update)).toEqual(['hops']);
+                expect(Object.keys(update).sort()).toEqual(['hops', 'route_signature']);
             }
             expect(result.converted).toHaveLength(2);
         });
@@ -2054,5 +2243,383 @@ describe('service_routes.service', () => {
             // further calls. The helper neither retried nor swallowed.
             expect(serviceRoutesRepository.updateById).toHaveBeenCalledTimes(2);
         });
+
+        it('persists the recomputed route_signature on every converted route', async () => {
+            serviceRoutesRepository.findRoutesWithPartnerHop.mockResolvedValueOnce([
+                {
+                    _id: ROUTE_ACTIVE,
+                    origin_location_id: ORIGIN_LOC_A,
+                    destination_city_id: ROUTE_DEST_CITY,
+                    is_active: true,
+                    hops: [{ index: 0, type: 'partner', partner_id: PARTNER_ID }],
+                },
+            ]);
+            serviceRoutesRepository.updateById.mockImplementation(async (id, update) => ({
+                _id: id,
+                ...update,
+            }));
+
+            await serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({
+                partner_id: PARTNER_ID,
+                partner_owner_account_id: PARTNER_OWNER_ACCOUNT,
+                linked_account_id: LINKED_ACCOUNT,
+            });
+
+            const [, updatePayload] = serviceRoutesRepository.updateById.mock.calls[0];
+            expect(updatePayload.hops).toBeDefined();
+            expect(typeof updatePayload.route_signature).toBe('string');
+            expect(updatePayload.route_signature.length).toBeGreaterThan(0);
+        });
+
+        it('fails before any persist when a converted route would collide with a different existing route', async () => {
+            serviceRoutesRepository.findRoutesWithPartnerHop.mockResolvedValueOnce([
+                {
+                    _id: ROUTE_ACTIVE,
+                    origin_location_id: ORIGIN_LOC_A,
+                    destination_city_id: ROUTE_DEST_CITY,
+                    is_active: true,
+                    hops: [{ index: 0, type: 'partner', partner_id: PARTNER_ID }],
+                },
+            ]);
+            // A different, unrelated route already carries the identity
+            // the converted template would take.
+            serviceRoutesRepository.findBySignature.mockResolvedValueOnce({
+                _id: '507f1f77bcf86cd7994300e9',
+                is_active: true,
+            });
+
+            await expect(
+                serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({
+                    partner_id: PARTNER_ID,
+                    partner_owner_account_id: PARTNER_OWNER_ACCOUNT,
+                    linked_account_id: LINKED_ACCOUNT,
+                })
+            ).rejects.toThrow('partner_link_service_route_conversion_conflict');
+            expect(serviceRoutesRepository.updateById).not.toHaveBeenCalled();
+        });
+
+        it('does not treat an affected route as its own cross-route collision', async () => {
+            // findBySignature resolves to one of the routes being
+            // converted in this same batch — that is the route's own
+            // (pre-conversion) row, not a foreign collision.
+            serviceRoutesRepository.findRoutesWithPartnerHop.mockResolvedValueOnce([
+                {
+                    _id: ROUTE_ACTIVE,
+                    origin_location_id: ORIGIN_LOC_A,
+                    destination_city_id: ROUTE_DEST_CITY,
+                    is_active: true,
+                    hops: [{ index: 0, type: 'partner', partner_id: PARTNER_ID }],
+                },
+            ]);
+            serviceRoutesRepository.findBySignature.mockResolvedValueOnce({
+                _id: ROUTE_ACTIVE,
+                is_active: true,
+            });
+            serviceRoutesRepository.updateById.mockImplementation(async (id, update) => ({
+                _id: id,
+                ...update,
+            }));
+
+            const result = await serviceRoutesService.convertServiceRouteTemplatesForPartnerLink({
+                partner_id: PARTNER_ID,
+                partner_owner_account_id: PARTNER_OWNER_ACCOUNT,
+                linked_account_id: LINKED_ACCOUNT,
+            });
+            expect(result.converted).toHaveLength(1);
+            expect(serviceRoutesRepository.updateById).toHaveBeenCalledTimes(1);
+        });
+    });
+});
+
+// Canonical route-signature helper. The signature is the persisted route
+// identity: `origin_location_id + destination_city_id + canonical hops`.
+// It is the single authority duplicate detection and the cleanup script
+// both rely on, so it must be deterministic and must change whenever any
+// identity-bearing field changes.
+describe('computeRouteSignature', () => {
+    const computeRouteSignature = require('../src/modules/service_routes/service_routes.signature');
+
+    const ORIGIN = '507f1f77bcf86cd799430002';
+    const DEST = '507f1f77bcf86cd799430004';
+    const ACCOUNT = '507f1f77bcf86cd799430005';
+    const LOCATION = '507f1f77bcf86cd799430006';
+    const PARTNER = '507f1f77bcf86cd799430008';
+
+    it('is deterministic for identical canonical input', () => {
+        const input = {
+            origin_location_id: ORIGIN,
+            destination_city_id: DEST,
+            hops: [{ index: 0, type: 'account', account_id: ACCOUNT }],
+        };
+        expect(computeRouteSignature(input)).toBe(computeRouteSignature(input));
+    });
+
+    it('treats string and ObjectId-like id values as equal', () => {
+        const asString = computeRouteSignature({
+            origin_location_id: ORIGIN,
+            destination_city_id: DEST,
+            hops: [{ index: 0, type: 'location', account_id: ACCOUNT, location_id: LOCATION }],
+        });
+        const asObjectLike = computeRouteSignature({
+            origin_location_id: { toString: () => ORIGIN },
+            destination_city_id: { toString: () => DEST },
+            hops: [
+                {
+                    index: 0,
+                    type: 'location',
+                    account_id: { toString: () => ACCOUNT },
+                    location_id: { toString: () => LOCATION },
+                },
+            ],
+        });
+        expect(asString).toBe(asObjectLike);
+    });
+
+    it('orders hops by index regardless of input order', () => {
+        const ordered = computeRouteSignature({
+            origin_location_id: ORIGIN,
+            destination_city_id: DEST,
+            hops: [
+                { index: 0, type: 'account', account_id: ACCOUNT },
+                { index: 1, type: 'partner', partner_id: PARTNER },
+            ],
+        });
+        const shuffled = computeRouteSignature({
+            origin_location_id: ORIGIN,
+            destination_city_id: DEST,
+            hops: [
+                { index: 1, type: 'partner', partner_id: PARTNER },
+                { index: 0, type: 'account', account_id: ACCOUNT },
+            ],
+        });
+        expect(ordered).toBe(shuffled);
+    });
+
+    it('changes when the origin location changes', () => {
+        const base = {
+            origin_location_id: ORIGIN,
+            destination_city_id: DEST,
+            hops: [{ index: 0, type: 'account', account_id: ACCOUNT }],
+        };
+        expect(computeRouteSignature(base)).not.toBe(
+            computeRouteSignature({ ...base, origin_location_id: '507f1f77bcf86cd7994300ff' })
+        );
+    });
+
+    it('changes when the destination city changes', () => {
+        const base = {
+            origin_location_id: ORIGIN,
+            destination_city_id: DEST,
+            hops: [{ index: 0, type: 'account', account_id: ACCOUNT }],
+        };
+        expect(computeRouteSignature(base)).not.toBe(
+            computeRouteSignature({ ...base, destination_city_id: '507f1f77bcf86cd7994300fe' })
+        );
+    });
+
+    it('changes when a hop target changes', () => {
+        const base = {
+            origin_location_id: ORIGIN,
+            destination_city_id: DEST,
+            hops: [{ index: 0, type: 'account', account_id: ACCOUNT }],
+        };
+        expect(computeRouteSignature(base)).not.toBe(
+            computeRouteSignature({
+                ...base,
+                hops: [{ index: 0, type: 'account', account_id: '507f1f77bcf86cd7994300fd' }],
+            })
+        );
+    });
+
+    it('distinguishes an account hop from a location hop that names the same account', () => {
+        const accountHop = computeRouteSignature({
+            origin_location_id: ORIGIN,
+            destination_city_id: DEST,
+            hops: [{ index: 0, type: 'account', account_id: ACCOUNT }],
+        });
+        const locationHop = computeRouteSignature({
+            origin_location_id: ORIGIN,
+            destination_city_id: DEST,
+            hops: [{ index: 0, type: 'location', account_id: ACCOUNT, location_id: LOCATION }],
+        });
+        expect(accountHop).not.toBe(locationHop);
+    });
+
+    it('throws when origin_location_id is missing', () => {
+        expect(() =>
+            computeRouteSignature({
+                destination_city_id: DEST,
+                hops: [{ index: 0, type: 'account', account_id: ACCOUNT }],
+            })
+        ).toThrow('service_route_signature_invalid');
+    });
+
+    it('throws when destination_city_id is missing', () => {
+        expect(() =>
+            computeRouteSignature({
+                origin_location_id: ORIGIN,
+                hops: [{ index: 0, type: 'account', account_id: ACCOUNT }],
+            })
+        ).toThrow('service_route_signature_invalid');
+    });
+
+    it('throws when hops are empty', () => {
+        expect(() =>
+            computeRouteSignature({
+                origin_location_id: ORIGIN,
+                destination_city_id: DEST,
+                hops: [],
+            })
+        ).toThrow('service_route_signature_invalid');
+    });
+
+    it('throws when hops is not an array', () => {
+        expect(() =>
+            computeRouteSignature({
+                origin_location_id: ORIGIN,
+                destination_city_id: DEST,
+                hops: { index: 0, type: 'account', account_id: ACCOUNT },
+            })
+        ).toThrow('service_route_signature_invalid');
+    });
+
+    it('throws when a hop is not an object', () => {
+        expect(() =>
+            computeRouteSignature({
+                origin_location_id: ORIGIN,
+                destination_city_id: DEST,
+                hops: ['account'],
+            })
+        ).toThrow('service_route_signature_invalid');
+    });
+
+    it('throws when a hop index is not a non-negative integer', () => {
+        expect(() =>
+            computeRouteSignature({
+                origin_location_id: ORIGIN,
+                destination_city_id: DEST,
+                hops: [{ index: -1, type: 'account', account_id: ACCOUNT }],
+            })
+        ).toThrow('service_route_signature_invalid');
+    });
+
+    it('throws when an account hop is missing account_id (no empty-token signing)', () => {
+        expect(() =>
+            computeRouteSignature({
+                origin_location_id: ORIGIN,
+                destination_city_id: DEST,
+                hops: [{ index: 0, type: 'account' }],
+            })
+        ).toThrow('service_route_signature_invalid');
+    });
+
+    it('throws when a location hop is missing account_id', () => {
+        expect(() =>
+            computeRouteSignature({
+                origin_location_id: ORIGIN,
+                destination_city_id: DEST,
+                hops: [{ index: 0, type: 'location', location_id: LOCATION }],
+            })
+        ).toThrow('service_route_signature_invalid');
+    });
+
+    it('throws when a location hop is missing location_id', () => {
+        expect(() =>
+            computeRouteSignature({
+                origin_location_id: ORIGIN,
+                destination_city_id: DEST,
+                hops: [{ index: 0, type: 'location', account_id: ACCOUNT }],
+            })
+        ).toThrow('service_route_signature_invalid');
+    });
+
+    it('throws when a partner hop is missing partner_id', () => {
+        expect(() =>
+            computeRouteSignature({
+                origin_location_id: ORIGIN,
+                destination_city_id: DEST,
+                hops: [{ index: 0, type: 'partner' }],
+            })
+        ).toThrow('service_route_signature_invalid');
+    });
+
+    it('throws when a hop type is unsupported', () => {
+        expect(() =>
+            computeRouteSignature({
+                origin_location_id: ORIGIN,
+                destination_city_id: DEST,
+                hops: [{ index: 0, type: 'driver', account_id: ACCOUNT }],
+            })
+        ).toThrow('service_route_signature_invalid');
+    });
+
+    it('throws when a hop type is missing', () => {
+        expect(() =>
+            computeRouteSignature({
+                origin_location_id: ORIGIN,
+                destination_city_id: DEST,
+                hops: [{ index: 0, account_id: ACCOUNT }],
+            })
+        ).toThrow('service_route_signature_invalid');
+    });
+
+    it('throws when hop indexes are duplicated', () => {
+        expect(() =>
+            computeRouteSignature({
+                origin_location_id: ORIGIN,
+                destination_city_id: DEST,
+                hops: [
+                    { index: 0, type: 'account', account_id: ACCOUNT },
+                    { index: 0, type: 'partner', partner_id: PARTNER },
+                ],
+            })
+        ).toThrow('service_route_signature_invalid');
+    });
+
+    it('throws when hop indexes have a gap (not contiguous 0..N-1)', () => {
+        expect(() =>
+            computeRouteSignature({
+                origin_location_id: ORIGIN,
+                destination_city_id: DEST,
+                hops: [
+                    { index: 0, type: 'account', account_id: ACCOUNT },
+                    { index: 2, type: 'partner', partner_id: PARTNER },
+                ],
+            })
+        ).toThrow('service_route_signature_invalid');
+    });
+
+    it('throws when hop indexes do not start at 0', () => {
+        expect(() =>
+            computeRouteSignature({
+                origin_location_id: ORIGIN,
+                destination_city_id: DEST,
+                hops: [{ index: 1, type: 'account', account_id: ACCOUNT }],
+            })
+        ).toThrow('service_route_signature_invalid');
+    });
+
+    it('accepts a canonical 0..N-1 index set supplied out of array order and signs it deterministically', () => {
+        // Persisted arrays are not guaranteed to be stored in index
+        // order. A canonical index set (exactly 0..N-1, unique) is
+        // accepted and signed by index order — out-of-order input is
+        // not a malformed shape, only incidental ordering.
+        const inOrder = computeRouteSignature({
+            origin_location_id: ORIGIN,
+            destination_city_id: DEST,
+            hops: [
+                { index: 0, type: 'account', account_id: ACCOUNT },
+                { index: 1, type: 'partner', partner_id: PARTNER },
+            ],
+        });
+        const outOfOrder = computeRouteSignature({
+            origin_location_id: ORIGIN,
+            destination_city_id: DEST,
+            hops: [
+                { index: 1, type: 'partner', partner_id: PARTNER },
+                { index: 0, type: 'account', account_id: ACCOUNT },
+            ],
+        });
+        expect(inOrder).toBe(outOfOrder);
     });
 });

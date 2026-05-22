@@ -60,6 +60,17 @@ const serviceRoutesSchema = new mongoose.Schema(
             required: true,
             default: true,
         },
+        // Canonical route-identity signature: a deterministic string
+        // derived from `origin_location_id + destination_city_id +
+        // canonical hops` by `service_routes.signature`. The unique
+        // index below makes it the persisted duplicate-route guard.
+        // `is_active` is route state, not identity, so it is not part
+        // of the signature: a route identity is unique across active
+        // and inactive rows together.
+        route_signature: {
+            type: String,
+            required: true,
+        },
         created_by: {
             type: mongoose.Schema.Types.ObjectId,
             ref: 'users',
@@ -86,6 +97,13 @@ serviceRoutesSchema.index({
 // Management read path: list/active routes anchored at a given origin
 // location.
 serviceRoutesSchema.index({ origin_location_id: 1, is_active: 1 });
+
+// Duplicate-route guard. One route identity may exist at most once,
+// across active and inactive rows together. This is the race-safe
+// backstop behind the service-layer duplicate preflight; existing rows
+// must be backfilled with `route_signature` before this index is
+// relied on (see scripts/dedupe-service-routes.js).
+serviceRoutesSchema.index({ route_signature: 1 }, { unique: true });
 
 const ServiceRoutesModel = mongoose.model('service_routes', serviceRoutesSchema);
 

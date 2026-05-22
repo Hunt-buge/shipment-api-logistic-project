@@ -279,6 +279,8 @@
         "serviceRouteTemplateHopAccountRequiresExactBranch": "validation.service_route_template_hop_account_requires_exact_branch",
         "serviceRouteFromCityIdRequired": "validation.service_route_from_city_id_required",
         "serviceRouteToCityIdRequired": "validation.service_route_to_city_id_required",
+        "serviceRouteDuplicateActive": "validation.service_route_duplicate_active",
+        "serviceRouteDuplicateInactive": "validation.service_route_duplicate_inactive",
         "shipmentServiceRouteRequired": "validation.shipment_service_route_required",
         "shipmentServiceRouteIdInvalid": "validation.shipment_service_route_id_invalid",
         "shipmentServiceRouteNotFound": "validation.shipment_service_route_not_found",

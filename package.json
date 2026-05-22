@@ -13,7 +13,8 @@
     "deployment:notes": "cat docs/deployment/pending-actions.md",
     "test": "jest --runInBand",
     "test:watch": "jest --watch",
-    "one-time:wipe-service-routes": "node scripts/wipe-service-routes.js"
+    "one-time:wipe-service-routes": "node scripts/wipe-service-routes.js",
+    "one-time:dedupe-service-routes": "node scripts/dedupe-service-routes.js"
   },
   "repository": {
     "type": "git",

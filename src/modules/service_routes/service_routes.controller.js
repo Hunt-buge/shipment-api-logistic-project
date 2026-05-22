@@ -1,6 +1,7 @@
 const serviceRoutesService = require('./service_routes.service');
 const { messageKeys } = require('../../config/messageKeys');
 const { mapReadableMessage } = require('../../utils/responseMessages');
+const { resolveLocale } = require('../../utils/locale');
 
 const SERVICE_ROUTE_ERROR_MAP = {
     service_route_forbidden: { status: 403, key: messageKeys.auth.forbidden },
@@ -43,6 +44,8 @@ const SERVICE_ROUTE_ERROR_MAP = {
     service_route_update_field_not_allowed: { status: 400, key: messageKeys.validation.serviceRouteUpdateFieldNotAllowed },
     service_route_from_city_id_required: { status: 400, key: messageKeys.validation.serviceRouteFromCityIdRequired },
     service_route_to_city_id_required: { status: 400, key: messageKeys.validation.serviceRouteToCityIdRequired },
+    service_route_duplicate_active: { status: 409, key: messageKeys.validation.serviceRouteDuplicateActive },
+    service_route_duplicate_inactive: { status: 409, key: messageKeys.validation.serviceRouteDuplicateInactive },
 };
 
 function mapHop(hop) {
@@ -68,13 +71,37 @@ function mapRoute(route) {
     };
 }
 
-function handleError(res, error) {
+function handleError(req, res, error) {
+    const locale = resolveLocale(req);
+
+    // A Mongo unique-index violation on `route_signature` means a
+    // concurrent writer won the race after this request's duplicate
+    // preflight passed. Surface it as a typed duplicate conflict
+    // instead of leaking the raw E11000 driver error.
+    if (error && error.code === 11000) {
+        const key = messageKeys.validation.serviceRouteDuplicateActive;
+        return res.status(409).json({
+            message_key: key,
+            message: mapReadableMessage(key, locale),
+        });
+    }
+
     const mapped = SERVICE_ROUTE_ERROR_MAP[error && error.message];
     if (mapped) {
-        return res.status(mapped.status).json({
+        const body = {
             message_key: mapped.key,
-            message: mapReadableMessage(mapped.key),
-        });
+            message: mapReadableMessage(mapped.key, locale),
+        };
+        // The duplicate-inactive conflict carries the existing route id
+        // so the client can offer explicit reactivation rather than a
+        // silent second route.
+        if (
+            error.message === 'service_route_duplicate_inactive'
+            && error.existing_route_id
+        ) {
+            body.data = { existing_route_id: error.existing_route_id };
+        }
+        return res.status(mapped.status).json(body);
     }
     return res.status(400).json({
         message: (error && error.message) || 'service_route_operation_failed',
@@ -91,7 +118,7 @@ async function createServiceRoute(req, res) {
             data: mapRoute(route),
         });
     } catch (error) {
-        return handleError(res, error);
+        return handleError(req, res, error);
     }
 }
 
@@ -106,7 +133,7 @@ async function listServiceRoutes(req, res) {
             data: rows.map(mapRoute),
         });
     } catch (error) {
-        return handleError(res, error);
+        return handleError(req, res, error);
     }
 }
 
@@ -121,7 +148,7 @@ async function getServiceRouteById(req, res) {
             data: mapRoute(route),
         });
     } catch (error) {
-        return handleError(res, error);
+        return handleError(req, res, error);
     }
 }
 
@@ -136,7 +163,7 @@ async function updateServiceRoute(req, res) {
             data: mapRoute(route),
         });
     } catch (error) {
-        return handleError(res, error);
+        return handleError(req, res, error);
     }
 }
 
@@ -151,7 +178,7 @@ async function deactivateServiceRoute(req, res) {
             data: mapRoute(route),
         });
     } catch (error) {
-        return handleError(res, error);
+        return handleError(req, res, error);
     }
 }
 
@@ -165,7 +192,7 @@ async function listAvailability(req, res) {
             data: options,
         });
     } catch (error) {
-        return handleError(res, error);
+        return handleError(req, res, error);
     }
 }
 

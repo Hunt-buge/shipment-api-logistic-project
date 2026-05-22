@@ -64,6 +64,8 @@ Implement these API changes as one coherent core cut, not as independently shipp
   - `destination_city_id`
   - `hops[]` route template
   - `is_active`
+  - `route_signature` — canonical route-identity string; see
+    [Duplicate Route Prevention](#duplicate-route-prevention).
 - Route template hop shape:
   - `{ index, type: "account", account_id }`
   - `{ index, type: "location", account_id, location_id }`
@@ -205,10 +207,95 @@ All route/lifecycle readers must be converted in the same API core cut before ty
   - route template target unavailable;
   - route origin mismatch;
   - cross-account service-route consumption forbidden;
-  - compiled route too long.
+  - compiled route too long;
+  - duplicate active service route (`service_route_duplicate_active`);
+  - duplicate inactive service route (`service_route_duplicate_inactive`).
 - If any user-facing label changes from pickup/branch wording to collection wording, add or update message keys and prove locale resolution in tests.
 - Backend-owned action labels and disabled reasons must continue to come from `messageKeys.shared.json` + `mapReadableMessage`.
 - Dynamic account, partner, location, city, contact, and address names remain data-owned values, not catalogue strings.
+
+## Duplicate Route Prevention
+
+A service route exists at most once per identity. Duplicate routes create
+redundant availability/setup entries and have no operational meaning.
+
+### Route identity
+
+- A route's identity is `origin_location_id + destination_city_id +
+  canonical normalized hops`.
+- `is_active` is route state, not identity: an identity is unique across
+  active and inactive rows together.
+- Identity is computed from the persisted canonical hop shape — the hops
+  returned by `validateRouteTemplate`, with terminal `account` hops
+  already promoted to `location` hops — never from the raw request
+  payload. Two payloads that normalize to the same persisted shape are
+  the same identity.
+- `src/modules/service_routes/service_routes.signature.js` owns the
+  identity definition. The service layer and the cleanup script both
+  compute identity through it; the algorithm is not duplicated.
+
+### Persisted contract
+
+- `route_signature` is a required string field on the `service_routes`
+  collection.
+- The collection carries a unique index `{ route_signature: 1 }`. It is
+  unique across active and inactive rows together and is the race-safe
+  backstop behind the service-layer duplicate preflight.
+- Existing rows must be deduplicated and backfilled with `route_signature`
+  before the unique index is relied on (see [Deployment cleanup](#deployment-cleanup)).
+  There is no runtime compatibility mode for rows missing a signature.
+
+### API behavior
+
+- Create and update compute the signature from the persisted canonical
+  shape and preflight for an existing route with the same identity.
+- An identical **active** route rejects with `service_route_duplicate_active`
+  (HTTP 409).
+- An identical **inactive** route rejects with
+  `service_route_duplicate_inactive` (HTTP 409); the response carries
+  `data.existing_route_id` so the client can offer explicit reactivation.
+- Update self-excludes the route being updated, so a no-op or
+  self-targeting rewrite is not flagged.
+- An `is_active`-only update (reactivation) does not recompute identity
+  or run a duplicate check — the unique identity already guarantees no
+  active twin exists. Reactivation stays explicit through the existing
+  `PATCH /service-routes/:id` path with `{ "is_active": true }`. There is
+  no separate reactivation endpoint and no silent reactivation.
+- A Mongo unique-index violation (a lost preflight race) is mapped to a
+  typed 409 duplicate conflict; the raw `E11000` error is never returned.
+
+### Partner-link conversion
+
+- Partner-link template conversion recomputes `route_signature` for every
+  rewritten route and persists it alongside the converted `hops`.
+- Before any write, the conversion fails closed if a converted template
+  would collide with another route — either another route inside the same
+  conversion batch or a different persisted route. The link fails with
+  `partner_link_service_route_conversion_conflict` and no route is
+  partially mutated.
+
+### Deployment cleanup
+
+- `scripts/dedupe-service-routes.js` (npm: `one-time:dedupe-service-routes`)
+  is a one-time cleanup run before the unique index is relied on.
+- Dry-run by default; `--apply` is required before any delete or update.
+- It computes signatures only for canonical route rows. A row is
+  canonical when it satisfies the route identity contract — origin,
+  destination, and a hop list of well-formed typed hops whose `index`
+  values are stable, unique, and exactly contiguous `0..N-1`. Duplicate
+  or gapped hop indexes make a row invalid.
+- The script fails closed on rows it cannot sign. Any unsignable row is
+  reported as invalid (route id + reason). Invalid rows are never grouped
+  with each other, never backfilled, and never deleted.
+- If any invalid row exists the run stops before grouping, backfill, or
+  delete — in both dry-run and `--apply` — and exits non-zero so a
+  deployment step cannot miss it. Invalid rows must be fixed or removed
+  manually, then the script re-run.
+- For each duplicate identity group of valid rows it keeps the oldest
+  active route, or the oldest inactive route when the group has no
+  active route, and removes the rest.
+- It backfills `route_signature` on every kept row whose stored value is
+  missing or stale.
 
 ## Implementation Slices
 
@@ -283,6 +370,8 @@ Data contract:
   - `destination_city_id`
   - `hops[]`
   - `is_active`
+  - `route_signature` — required string; canonical route identity (see
+    [Duplicate Route Prevention](#duplicate-route-prevention)).
   - timestamps / created metadata following existing module conventions.
 - Template hop shapes:
   - `{ index, type: "account", account_id }`
