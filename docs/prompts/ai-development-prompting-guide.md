@@ -22,7 +22,7 @@ Before writing a builder, reviewer, fix, final-verification, or git-steward
 prompt:
 
 - read this guide first;
-- require every builder, reviewer, fix, and final-verification prompt to include `docs/architecture/implementation-laws.md` as the first always-read contract;
+- require every builder, reviewer, fix, and final-verification prompt to include `docs/prompts/implementation-laws.md` as the first always-read contract;
 - do not require builders to read this prompting guide unless the task is about prompt-writing, process docs, or this guide itself;
 - inspect the Project Laws trigger list in § 8 and state which law sets apply;
 - if no law set applies, say so explicitly in your own notes before drafting;
@@ -379,7 +379,7 @@ Before drafting a prompt, check this trigger list. Routing differs by area:
 
 **Shipment lifecycle & action surfaces — route to the canonical lifecycle doc.**
 Prompts that touch any of the following must instruct the agent to read
-[`shipment-lifecycle-architecture.md`](shipment-lifecycle-architecture.md)
+[`shipment-lifecycle-architecture.md`](../architecture/shipment-lifecycle-architecture.md)
 first and treat it as the contract; do not paste lifecycle-specific laws
 into the prompt:
 
@@ -424,7 +424,7 @@ so the agent reads it before forming an implementation plan.
 
 ##### Translation Ownership Laws
 
-Source: `docs/architecture/implementation-laws.md` § 2 — Translation Ownership Laws.
+Source: `docs/prompts/implementation-laws.md` § 2 — Translation Ownership Laws.
 
 1. Backend-owned lifecycle concepts must not be translated in portal or mobile.
 2. Any backend-emitted user-facing lifecycle label must come from `messageKeys.shared.json` and `mapReadableMessage`.
@@ -463,10 +463,10 @@ This is a <surgical/focused/broad> task. Do not broaden scope.
 
 Project Law preflight (prompter-completed; do not ask the agent to read this prompting guide):
 - Applicable law sets: <none | list law set names>.
-- Law source the agent must read: `docs/architecture/implementation-laws.md`.
+- Law source the agent must read: `docs/prompts/implementation-laws.md`.
 
 Project Laws (include only when the task touches a registered area; quote the
-registered law set from `docs/architecture/implementation-laws.md` verbatim):
+registered law set from `docs/prompts/implementation-laws.md` verbatim):
 - <law>
 - <law>
 
@@ -481,7 +481,7 @@ Git workflow first:
 8. Do not commit or push unless explicitly requested.
 
 Read first, in order:
-1. `docs/architecture/implementation-laws.md`
+1. `docs/prompts/implementation-laws.md`
 2. <authoritative task-specific doc>
 3. <audit/plan/current diff>
 
@@ -562,15 +562,15 @@ Review <phase/task> in <repo>.
 
 Project Law preflight (prompter-completed; do not ask the agent to read this prompting guide):
 - Applicable law sets: <none | list law set names>.
-- Law source the agent must read: `docs/architecture/implementation-laws.md`.
+- Law source the agent must read: `docs/prompts/implementation-laws.md`.
 
 Project Laws (include only when the task touches a registered area; quote the
-registered law set from `docs/architecture/implementation-laws.md` verbatim — the reviewer must check every law explicitly):
+registered law set from `docs/prompts/implementation-laws.md` verbatim — the reviewer must check every law explicitly):
 - <law>
 - <law>
 
 Read first:
-1. `docs/architecture/implementation-laws.md`
+1. `docs/prompts/implementation-laws.md`
 2. <authoritative task-specific docs>
 3. Builder final response
 4. Current git diff
@@ -636,10 +636,10 @@ Fix only the accepted review findings for <phase/task>.
 
 Project Law preflight (prompter-completed; do not ask the agent to read this prompting guide):
 - Applicable law sets: <none | list law set names>.
-- Law source the agent must read: `docs/architecture/implementation-laws.md`.
+- Law source the agent must read: `docs/prompts/implementation-laws.md`.
 
 Project Laws (include only when the original task touches a registered area;
-quote the registered law set from `docs/architecture/implementation-laws.md` verbatim — fixes must
+quote the registered law set from `docs/prompts/implementation-laws.md` verbatim — fixes must
 not silently relax a law to make a finding go away):
 - <law>
 - <law>
@@ -654,7 +654,7 @@ Git workflow first:
 - Do not commit or push unless explicitly requested.
 
 Read first:
-1. `docs/architecture/implementation-laws.md`
+1. `docs/prompts/implementation-laws.md`
 2. Review findings
 3. Current git diff
 4. Relevant docs
@@ -710,14 +710,14 @@ Do not push.
 
 Project Law preflight (prompter-completed; do not ask the agent to read this prompting guide):
 - Applicable law sets: <none | list law set names>.
-- Law source the agent must read: `docs/architecture/implementation-laws.md`.
+- Law source the agent must read: `docs/prompts/implementation-laws.md`.
 
 Project Laws (include every applicable law set verbatim):
 - <law>
 - <law>
 
 Read first:
-1. `docs/architecture/implementation-laws.md`
+1. `docs/prompts/implementation-laws.md`
 2. Original review findings
 3. Fix builder report
 4. Current diff

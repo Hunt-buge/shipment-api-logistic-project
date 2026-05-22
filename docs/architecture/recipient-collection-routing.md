@@ -5,7 +5,7 @@ Status: planning/design note for SHA-9 and SHA-10.
 This document is the compact code-backed reference for recipient collection
 routing work. It is intentionally not a canonical "implemented behavior" doc
 yet. Builders and reviewers for SHA-9 and SHA-10 should read this after
-`docs/architecture/implementation-laws.md` and before drafting prompts or
+`docs/prompts/implementation-laws.md` and before drafting prompts or
 editing code.
 
 Once the work lands, fold the durable current truth into the canonical shipment
@@ -17,7 +17,7 @@ note.
 Use this order when planning or reviewing implementation:
 
 1. Current code and tests.
-2. `docs/architecture/implementation-laws.md`.
+2. `docs/prompts/implementation-laws.md`.
 3. This note for approved product decisions and code anchors.
 4. Canonical architecture docs only where they match current code.
 5. Linear issues for execution sequencing, not proof.
@@ -664,7 +664,7 @@ Builders must verify:
 
 Every builder/reviewer/fix/final-verification prompt for SHA-9 or SHA-10 must:
 
-1. Read `docs/architecture/implementation-laws.md` first.
+1. Read `docs/prompts/implementation-laws.md` first.
 2. Read this note second.
 3. Verify current code anchors instead of trusting this note blindly.
 4. State applicable Implementation Laws.

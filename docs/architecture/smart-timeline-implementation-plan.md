@@ -8,7 +8,7 @@ This plan slices the smart timeline build so the architecture can land without d
 
 Read first:
 
-1. `docs/architecture/implementation-laws.md`
+1. `docs/prompts/implementation-laws.md`
 2. `docs/architecture/smart-timeline-architecture.md`
 3. `docs/architecture/shipment-lifecycle-architecture.md`
 4. current shipment read/detail/timeline code
