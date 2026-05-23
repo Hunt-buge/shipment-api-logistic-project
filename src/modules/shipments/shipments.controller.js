@@ -1947,6 +1947,7 @@ function resolveStartDeliveryRunActionStatus(error) {
 }
 
 async function performStartDeliveryRunAction(req, res) {
+    const locale = resolveLocale(req);
     try {
         const initiated_by_user_id = req.user?.user_id;
         const result = await shipmentsService.performStartDeliveryRunAction(
@@ -1962,7 +1963,7 @@ async function performStartDeliveryRunAction(req, res) {
 
         return res.status(201).json({
             message_key: messageKeys.success.shipmentDeliveryRunStarted,
-            message: mapReadableMessage(messageKeys.success.shipmentDeliveryRunStarted),
+            message: mapReadableMessage(messageKeys.success.shipmentDeliveryRunStarted, locale),
             data: {
                 delivery_run: result.run,
                 run_created: result.run_created,
@@ -1976,7 +1977,7 @@ async function performStartDeliveryRunAction(req, res) {
         const status = resolveStartDeliveryRunActionStatus(error);
         return res.status(status).json({
             message_key: mappedKey,
-            message: mapReadableMessage(mappedKey),
+            message: mapReadableMessage(mappedKey, locale),
         });
     }
 }

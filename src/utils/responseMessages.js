@@ -111,6 +111,14 @@ const arMessages = {
     'validation.shipment_confirm_delivery_run_required': 'يجب بدء جولة التوصيل لتأكيد التسليم',
     'validation.shipment_confirm_delivery_run_expired': 'انتهت صلاحية جولة التوصيل؛ ابدأ جولة جديدة قبل تأكيد التسليم',
 
+    // Backend-owned readable copy for the driver-only
+    // `POST /shipments/actions/start-delivery-run` endpoint
+    // (Translation Ownership Law 2). Clients render verbatim.
+    'validation.shipment_start_delivery_run_role_invalid': 'يمكن للسائقين فقط بدء جولة التوصيل',
+    'validation.shipment_start_delivery_run_not_eligible': 'لست مؤهلاً لبدء جولة توصيل لهذا الحساب',
+    'validation.shipment_start_delivery_run_no_eligible_shipments': 'لا توجد شحنات مؤهلة في حوزتك ضمن هذا الحساب حالياً',
+    'success.shipment_delivery_run_started': 'تم بدء جولة التوصيل بنجاح',
+
     // Recipient collection-location validation — backend-owned copy.
     // Clients render verbatim (Translation Ownership Law 2).
     'validation.shipment_collection_location_required': 'يجب تحديد وجهة استلام واحدة لشحنات الاستلام: collection_location_id أو collection_partner_id',

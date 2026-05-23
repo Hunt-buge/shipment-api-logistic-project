@@ -51,6 +51,8 @@ jest.mock('../src/modules/shipments/shipments.service', () => ({
 
 const shipmentsRoutes = require('../src/modules/shipments/shipments.routes');
 const shipmentsService = require('../src/modules/shipments/shipments.service');
+const { mapReadableMessage } = require('../src/utils/responseMessages');
+const messageKeys = require('../src/config/messageKeys.shared.json');
 
 function buildApp() {
     const app = express();
@@ -204,6 +206,120 @@ describe('POST /shipments/actions/start-delivery-run', () => {
         expect(response.status).toBe(400);
         expect(response.body.message_key).toBe(
             'validation.shipment_action_field_not_allowed'
+        );
+    });
+
+    it('default locale (no Accept-Language) — shipment_start_delivery_run_role_invalid emits the English readable message', async () => {
+        setDriverContext();
+        shipmentsService.performStartDeliveryRunAction.mockRejectedValueOnce(
+            new Error('shipment_start_delivery_run_role_invalid')
+        );
+
+        const response = await request(app)
+            .post('/shipments/actions/start-delivery-run')
+            .send({});
+
+        expect(response.status).toBe(403);
+        expect(response.body.message_key).toBe(
+            'validation.shipment_start_delivery_run_role_invalid'
+        );
+        expect(response.body.message).toBe(
+            mapReadableMessage(messageKeys.validation.shipmentStartDeliveryRunRoleInvalid, 'en')
+        );
+    });
+
+    it('Accept-Language: ar — shipment_start_delivery_run_role_invalid emits the Arabic readable message', async () => {
+        setDriverContext();
+        shipmentsService.performStartDeliveryRunAction.mockRejectedValueOnce(
+            new Error('shipment_start_delivery_run_role_invalid')
+        );
+
+        const response = await request(app)
+            .post('/shipments/actions/start-delivery-run')
+            .set('Accept-Language', 'ar')
+            .send({});
+
+        expect(response.status).toBe(403);
+        expect(response.body.message_key).toBe(
+            'validation.shipment_start_delivery_run_role_invalid'
+        );
+        expect(response.body.message).toBe(
+            mapReadableMessage(messageKeys.validation.shipmentStartDeliveryRunRoleInvalid, 'ar')
+        );
+        expect(response.body.message).not.toBe(
+            mapReadableMessage(messageKeys.validation.shipmentStartDeliveryRunRoleInvalid, 'en')
+        );
+    });
+
+    it('default locale (no Accept-Language) — shipment_start_delivery_run_not_eligible emits the English readable message', async () => {
+        setDriverContext();
+        shipmentsService.performStartDeliveryRunAction.mockRejectedValueOnce(
+            new Error('shipment_start_delivery_run_not_eligible')
+        );
+
+        const response = await request(app)
+            .post('/shipments/actions/start-delivery-run')
+            .send({});
+
+        expect(response.status).toBe(403);
+        expect(response.body.message_key).toBe(
+            'validation.shipment_start_delivery_run_not_eligible'
+        );
+        expect(response.body.message).toBe(
+            mapReadableMessage(messageKeys.validation.shipmentStartDeliveryRunNotEligible, 'en')
+        );
+    });
+
+    it('Accept-Language: ar — shipment_start_delivery_run_not_eligible emits the Arabic readable message', async () => {
+        setDriverContext();
+        shipmentsService.performStartDeliveryRunAction.mockRejectedValueOnce(
+            new Error('shipment_start_delivery_run_not_eligible')
+        );
+
+        const response = await request(app)
+            .post('/shipments/actions/start-delivery-run')
+            .set('Accept-Language', 'ar')
+            .send({});
+
+        expect(response.status).toBe(403);
+        expect(response.body.message_key).toBe(
+            'validation.shipment_start_delivery_run_not_eligible'
+        );
+        expect(response.body.message).toBe(
+            mapReadableMessage(messageKeys.validation.shipmentStartDeliveryRunNotEligible, 'ar')
+        );
+        expect(response.body.message).not.toBe(
+            mapReadableMessage(messageKeys.validation.shipmentStartDeliveryRunNotEligible, 'en')
+        );
+    });
+
+    it('Accept-Language: ar — driver success emits the Arabic success message for shipment_delivery_run_started', async () => {
+        setDriverContext();
+        shipmentsService.performStartDeliveryRunAction.mockResolvedValueOnce({
+            run: {
+                id: '507f1f77bcf86cd799439ab1',
+                account_id: ACTIVE_ACCOUNT,
+                driver_user_id: DRIVER_USER_ID,
+                started_at: new Date('2026-05-08T08:00:00Z'),
+                expires_at: new Date('2026-05-08T20:00:00Z'),
+                ended_at: null,
+            },
+            run_created: true,
+            results: [],
+        });
+
+        const response = await request(app)
+            .post('/shipments/actions/start-delivery-run')
+            .set('Accept-Language', 'ar')
+            .send({});
+
+        expect(response.status).toBe(201);
+        expect(response.body.message_key).toBe('success.shipment_delivery_run_started');
+        expect(response.body.message).toBe(
+            mapReadableMessage(messageKeys.success.shipmentDeliveryRunStarted, 'ar')
+        );
+        expect(response.body.message).not.toBe(
+            mapReadableMessage(messageKeys.success.shipmentDeliveryRunStarted, 'en')
         );
     });
 
