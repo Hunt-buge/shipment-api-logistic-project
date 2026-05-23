@@ -66,6 +66,11 @@ describe('Service routes endpoint requirements (spec suite)', () => {
             {
                 id: ROUTE_ID,
                 owner_account: { id: OWNER_ACCOUNT, name: 'Owner Co' },
+                delivery_partner: {
+                    type: 'account',
+                    name: 'Target Co',
+                    account: { id: TARGET_ACCOUNT, name: 'Target Co' },
+                },
                 origin_location: {
                     id: OWNER_LOCATION,
                     name: 'Origin',
@@ -278,6 +283,15 @@ describe('Service routes endpoint requirements (spec suite)', () => {
             expect(res.body.message_key).toBe('success.service_route_availability_fetched');
             expect(res.body.data).toHaveLength(1);
             expect(res.body.data[0].hops[0].type).toBe('account');
+            // delivery_partner — the Deliver-Through identity — must
+            // survive controller serialization end-to-end so Portal
+            // can render the downstream carrier instead of the route
+            // owner.
+            expect(res.body.data[0].delivery_partner).toEqual({
+                type: 'account',
+                name: 'Target Co',
+                account: { id: TARGET_ACCOUNT, name: 'Target Co' },
+            });
             expect(serviceRoutesService.listAvailability).toHaveBeenCalledWith({
                 from_city_id: FROM_CITY,
                 to_city_id: TO_CITY,

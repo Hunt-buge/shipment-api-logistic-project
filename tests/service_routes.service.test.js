@@ -1646,6 +1646,193 @@ describe('service_routes.service', () => {
             expect(options).toEqual([]);
         });
 
+        describe('delivery_partner (Deliver Through identity)', () => {
+            it('account hop: exposes the downstream account as the delivery partner and leaves owner_account as the origin owner', async () => {
+                locationsRepository.findAll.mockResolvedValueOnce([originLocation()]);
+                serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([activeAccountRoute()]);
+                const options = await serviceRoutesService.listAvailability({
+                    from_city_id: FROM_CITY,
+                    to_city_id: TO_CITY,
+                });
+                expect(options).toHaveLength(1);
+                const row = options[0];
+                // owner_account is unchanged — still the origin location's owner.
+                expect(String(row.owner_account.id)).toBe(OWNER_ACCOUNT);
+                expect(row.owner_account.name).toBe('Owner Co');
+                // delivery_partner is the downstream carrier (TARGET_ACCOUNT),
+                // not the origin owner.
+                expect(row.delivery_partner).toEqual({
+                    type: 'account',
+                    name: 'Target Co',
+                    account: { id: TARGET_ACCOUNT, name: 'Target Co' },
+                });
+            });
+
+            it('location hop: exposes the location and its owning account when the location is on a different account', async () => {
+                locationsRepository.findAll.mockResolvedValueOnce([originLocation()]);
+                serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([
+                    {
+                        _id: ROUTE_ID,
+                        origin_location_id: OWNER_LOCATION,
+                        destination_city_id: TO_CITY,
+                        is_active: true,
+                        hops: [
+                            {
+                                index: 0,
+                                type: 'location',
+                                account_id: TARGET_LOCATION_OWNER,
+                                location_id: TARGET_LOCATION,
+                            },
+                        ],
+                    },
+                ]);
+                locationsRepository.findById.mockImplementation(async (id) => {
+                    if (String(id) === OWNER_LOCATION) return originLocation();
+                    if (String(id) === TARGET_LOCATION) {
+                        return {
+                            _id: TARGET_LOCATION,
+                            account_id: TARGET_LOCATION_OWNER,
+                            is_active: true,
+                            name: 'Target Hub',
+                            name_ar: 'مستودع الهدف',
+                        };
+                    }
+                    return null;
+                });
+                const options = await serviceRoutesService.listAvailability({
+                    from_city_id: FROM_CITY,
+                    to_city_id: TO_CITY,
+                });
+                expect(options).toHaveLength(1);
+                expect(options[0].delivery_partner).toEqual({
+                    type: 'location',
+                    name: 'Branch Owner Co',
+                    location: {
+                        id: TARGET_LOCATION,
+                        name: 'Target Hub',
+                        account_id: TARGET_LOCATION_OWNER,
+                        account_name: 'Branch Owner Co',
+                    },
+                    account: { id: TARGET_LOCATION_OWNER, name: 'Branch Owner Co' },
+                });
+            });
+
+            it('partner hop: exposes the off-platform partner as the delivery partner', async () => {
+                locationsRepository.findAll.mockResolvedValueOnce([originLocation()]);
+                serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([
+                    {
+                        _id: ROUTE_ID,
+                        origin_location_id: OWNER_LOCATION,
+                        destination_city_id: TO_CITY,
+                        is_active: true,
+                        hops: [{ index: 0, type: 'partner', partner_id: OFF_PLATFORM_PARTNER }],
+                    },
+                ]);
+                const options = await serviceRoutesService.listAvailability({
+                    from_city_id: FROM_CITY,
+                    to_city_id: TO_CITY,
+                });
+                expect(options).toHaveLength(1);
+                expect(options[0].delivery_partner).toEqual({
+                    type: 'partner',
+                    name: 'Off-Platform Carrier',
+                    partner: { id: OFF_PLATFORM_PARTNER, name: 'Off-Platform Carrier' },
+                });
+            });
+
+            it('multi-hop with an own-network branch first: skips the owner-owned branch and surfaces the next non-owner handoff', async () => {
+                const OWN_TERMINAL_BRANCH = '507f1f77bcf86cd799430021';
+                locationsRepository.findAll.mockResolvedValueOnce([originLocation()]);
+                serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([
+                    {
+                        _id: ROUTE_ID,
+                        origin_location_id: OWNER_LOCATION,
+                        destination_city_id: TO_CITY,
+                        is_active: true,
+                        hops: [
+                            // Hop 0: own-network branch (owned by OWNER_ACCOUNT).
+                            // Per the Deliver-Through contract this is not a
+                            // handoff to a partner; the resolver must skip it.
+                            {
+                                index: 0,
+                                type: 'location',
+                                account_id: OWNER_ACCOUNT,
+                                location_id: OWN_TERMINAL_BRANCH,
+                            },
+                            // Hop 1: downstream account — the first true
+                            // non-owner handoff. This is what Deliver Through
+                            // must surface.
+                            { index: 1, type: 'account', account_id: TARGET_ACCOUNT },
+                        ],
+                    },
+                ]);
+                locationsRepository.findById.mockImplementation(async (id) => {
+                    if (String(id) === OWNER_LOCATION) return originLocation();
+                    if (String(id) === OWN_TERMINAL_BRANCH) {
+                        return {
+                            _id: OWN_TERMINAL_BRANCH,
+                            account_id: OWNER_ACCOUNT,
+                            is_active: true,
+                            name: 'Owner Aleppo Branch',
+                        };
+                    }
+                    return null;
+                });
+                const options = await serviceRoutesService.listAvailability({
+                    from_city_id: FROM_CITY,
+                    to_city_id: TO_CITY,
+                });
+                expect(options).toHaveLength(1);
+                expect(options[0].delivery_partner).toEqual({
+                    type: 'account',
+                    name: 'Target Co',
+                    account: { id: TARGET_ACCOUNT, name: 'Target Co' },
+                });
+            });
+
+            it('all-owner route: returns delivery_partner: null when no hop is a non-owner handoff', async () => {
+                const OWN_TERMINAL_BRANCH = '507f1f77bcf86cd799430022';
+                locationsRepository.findAll.mockResolvedValueOnce([originLocation()]);
+                serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([
+                    {
+                        _id: ROUTE_ID,
+                        origin_location_id: OWNER_LOCATION,
+                        destination_city_id: TO_CITY,
+                        is_active: true,
+                        hops: [
+                            {
+                                index: 0,
+                                type: 'location',
+                                account_id: OWNER_ACCOUNT,
+                                location_id: OWN_TERMINAL_BRANCH,
+                            },
+                        ],
+                    },
+                ]);
+                locationsRepository.findById.mockImplementation(async (id) => {
+                    if (String(id) === OWNER_LOCATION) return originLocation();
+                    if (String(id) === OWN_TERMINAL_BRANCH) {
+                        return {
+                            _id: OWN_TERMINAL_BRANCH,
+                            account_id: OWNER_ACCOUNT,
+                            is_active: true,
+                            name: 'Owner Aleppo Branch',
+                        };
+                    }
+                    return null;
+                });
+                const options = await serviceRoutesService.listAvailability({
+                    from_city_id: FROM_CITY,
+                    to_city_id: TO_CITY,
+                });
+                expect(options).toHaveLength(1);
+                expect(options[0].delivery_partner).toBeNull();
+                // owner_account is still surfaced — Portal decides how to
+                // render an all-owner route, this module does not guess.
+                expect(String(options[0].owner_account.id)).toBe(OWNER_ACCOUNT);
+            });
+        });
+
         describe('with explicit origin_location_id', () => {
             const SIBLING_LOCATION = '507f1f77bcf86cd799430014';
             const SIBLING_ROUTE_ID = '507f1f77bcf86cd799430015';

@@ -524,6 +524,68 @@ async function deactivateRoute({ id }, { user_id } = {}) {
     return await updateRoute({ id, update: { is_active: false } }, { user_id });
 }
 
+// Resolves the display identity for the "Deliver Through" picker on a
+// shipment create surface. The route's `owner_account` is the origin
+// location's owner — i.e. the *shipper* for a logistics create flow.
+// When a logistics member ships via their own route, that account is
+// themselves; the picker must instead surface the downstream carrier
+// the route hands off to.
+//
+// Walks the hydrated hop list in canonical index order (validated 0..N-1
+// at setup time) and returns the first hop whose handoff target is NOT
+// the route owner. Returns null when no such hop exists (e.g. a route
+// that stays entirely inside the owner's own-branch network); callers
+// decide how to render that case — this module does not guess a
+// fallback identity from out-of-band data.
+//
+// Per-hop semantics:
+//   - account: setup forbids the owner appearing as an account hop, so
+//     any account hop is a downstream carrier; the equality check is
+//     defensive against stored-route drift.
+//   - location: a location hop whose owning account equals the route
+//     owner is an own-network branch and is not a handoff to a
+//     partner. A cross-account location hop (e.g. a linked-partner
+//     converted hop) carries the carrier brand as `account` on the hop.
+//   - partner: setup requires `partner.account_id === ownerAccount._id`
+//     (the partner is catalogued by the owner), but the partner record
+//     itself is a distinct off-platform shipping entity — so every
+//     partner hop is a non-owner handoff.
+function resolveDeliveryPartner(hydratedHops, ownerAccount) {
+    const ownerId = String(ownerAccount._id);
+    for (const hop of hydratedHops) {
+        if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
+            if (String(hop.account.id) === ownerId) continue;
+            return {
+                type: 'account',
+                name: hop.account.name,
+                account: { id: hop.account.id, name: hop.account.name },
+            };
+        }
+        if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
+            if (String(hop.account.id) === ownerId) continue;
+            return {
+                type: 'location',
+                name: hop.account.name,
+                location: {
+                    id: hop.location.id,
+                    name: hop.location.name,
+                    account_id: hop.account.id,
+                    account_name: hop.account.name,
+                },
+                account: { id: hop.account.id, name: hop.account.name },
+            };
+        }
+        if (hop.type === ROUTE_HOP_TYPE_PARTNER) {
+            return {
+                type: 'partner',
+                name: hop.partner.name,
+                partner: { id: hop.partner.id, name: hop.partner.name },
+            };
+        }
+    }
+    return null;
+}
+
 // Hydrates a service-route row into an availability option with origin
 // location, destination city, and per-hop targets. Returns null when any
 // target hydration fails or any referenced entity is inactive/deleted.
@@ -588,6 +650,7 @@ async function hydrateAvailabilityOption(route) {
     return {
         id: route._id,
         owner_account: { id: ownerAccount._id, name: ownerAccount.name },
+        delivery_partner: resolveDeliveryPartner(hydratedHops, ownerAccount),
         origin_location: {
             id: originLocation._id,
             name: originLocation.name,
