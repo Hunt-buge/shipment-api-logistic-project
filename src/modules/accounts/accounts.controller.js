@@ -246,6 +246,20 @@ async function addUserToAccount(req, res) {
             });
         }
 
+        if (error.message === 'user_email_already_in_use') {
+            return res.status(400).json({
+                message_key: messageKeys.validation.userEmailAlreadyInUse,
+                message: mapReadableMessage(messageKeys.validation.userEmailAlreadyInUse),
+            });
+        }
+
+        if (error.message === 'user_phone_duplicate_conflict') {
+            return res.status(409).json({
+                message_key: messageKeys.validation.userPhoneDuplicateConflict,
+                message: mapReadableMessage(messageKeys.validation.userPhoneDuplicateConflict),
+            });
+        }
+
         const memberDefaultLocationKey = mapMemberDefaultLocationError(error);
         if (memberDefaultLocationKey) {
             return res.status(400).json({
@@ -328,6 +342,20 @@ async function addUserToCurrentAccount(req, res) {
             return res.status(400).json({
                 message_key: messageKeys.accounts.userAlreadyMemberOfAccount,
                 message: mapReadableMessage(messageKeys.accounts.userAlreadyMemberOfAccount),
+            });
+        }
+
+        if (error.message === 'user_email_already_in_use') {
+            return res.status(400).json({
+                message_key: messageKeys.validation.userEmailAlreadyInUse,
+                message: mapReadableMessage(messageKeys.validation.userEmailAlreadyInUse),
+            });
+        }
+
+        if (error.message === 'user_phone_duplicate_conflict') {
+            return res.status(409).json({
+                message_key: messageKeys.validation.userPhoneDuplicateConflict,
+                message: mapReadableMessage(messageKeys.validation.userPhoneDuplicateConflict),
             });
         }
 

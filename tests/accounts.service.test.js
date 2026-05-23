@@ -1065,4 +1065,77 @@ describe('Accounts service member create — one-membership-per-account invarian
         // A per-role scan must not be invoked by addUserToAccount.
         expect(userRolesService.getUserRolesByUserId).toBeUndefined();
     });
+
+    // The pre-check is not atomic with the insert. Two concurrent creates can
+    // both see `findNonDeletedMembership → null` and race to `createUserRole`,
+    // and a stale environment may still carry an older unique index that
+    // collides for a soft-deleted row. In both cases Mongo throws a
+    // duplicate-key error (code 11000) from the insert — the service must
+    // translate it to `user_already_member_of_account` so raw E11000 text
+    // never escapes to the controller.
+    it('translates a Mongo duplicate-key error from createUserRole to user_already_member_of_account', async () => {
+        userRolesService.findNonDeletedMembership.mockResolvedValue(null);
+
+        const duplicateKeyError = Object.assign(
+            new Error(
+                'E11000 duplicate key error collection: shanoo_dev.user_roles index: uniq_user_roles_user_account_non_deleted dup key: { user_id: ObjectId(\'69e50ac60f0fe9a7a51c6967\'), account_id: ObjectId(\'69e3fe91f104639da44ca2af\') }'
+            ),
+            { code: 11000, name: 'MongoServerError', keyPattern: { user_id: 1, account_id: 1 } }
+        );
+        userRolesService.createUserRole.mockRejectedValueOnce(duplicateKeyError);
+
+        await expect(
+            accountsService.addUserToAccount({
+                account_id: accountId,
+                phone_number: '+963900005606',
+                first_name: 'Ahmad',
+                last_name: 'Ali',
+                role: 'admin',
+            })
+        ).rejects.toThrow('user_already_member_of_account');
+
+        expect(userRolesService.findNonDeletedMembership).toHaveBeenCalledWith({
+            user_id: existingUserId,
+            account_id: accountId,
+        });
+        expect(userRolesService.createUserRole).toHaveBeenCalledTimes(1);
+    });
+
+    it('translates a legacy duplicate-key shape (message-only, no code) to user_already_member_of_account', async () => {
+        userRolesService.findNonDeletedMembership.mockResolvedValue(null);
+
+        const legacyDuplicate = new Error(
+            'MongoServerError: E11000 duplicate key error collection: shanoo_dev.user_roles index: user_id_1_account_id_1_role_1 dup key: { user_id: ObjectId(\'69e50ac60f0fe9a7a51c6967\'), account_id: ObjectId(\'69e3fe91f104639da44ca2af\'), role: "admin" }'
+        );
+        userRolesService.createUserRole.mockRejectedValueOnce(legacyDuplicate);
+
+        await expect(
+            accountsService.addUserToAccount({
+                account_id: accountId,
+                phone_number: '+963900005607',
+                first_name: 'Ahmad',
+                last_name: 'Ali',
+                role: 'admin',
+            })
+        ).rejects.toThrow('user_already_member_of_account');
+
+        expect(userRolesService.createUserRole).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not translate non-duplicate-key createUserRole failures', async () => {
+        userRolesService.findNonDeletedMembership.mockResolvedValue(null);
+
+        const unrelated = new Error('database_unavailable');
+        userRolesService.createUserRole.mockRejectedValueOnce(unrelated);
+
+        await expect(
+            accountsService.addUserToAccount({
+                account_id: accountId,
+                phone_number: '+963900005608',
+                first_name: 'Ahmad',
+                last_name: 'Ali',
+                role: 'admin',
+            })
+        ).rejects.toThrow('database_unavailable');
+    });
 });

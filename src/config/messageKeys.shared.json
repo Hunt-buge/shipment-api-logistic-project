@@ -16,6 +16,8 @@
         "accountNotFound": "validation.account_not_found",
         "locationIdInvalid": "validation.location_id_invalid",
         "locationAlreadyExists": "validation.location_already_exists",
+        "userEmailAlreadyInUse": "validation.user_email_already_in_use",
+        "userPhoneDuplicateConflict": "validation.user_phone_duplicate_conflict",
         "customerAccountLocationLimitReached": "validation.customer_account_location_limit_reached",
         "isActiveInvalid": "validation.is_active_invalid",
         "locationUpdatePayloadInvalid": "validation.location_update_payload_invalid",

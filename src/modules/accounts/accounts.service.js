@@ -4,6 +4,7 @@ const userRolesService = require('../user_roles/user_roles.service');
 const locationsRepository = require('../locations/locations.repository');
 const destinationsRepository = require('../destinations/destinations.repository');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
+const { isDuplicateKeyError } = require('../../utils/mongoErrors');
 const mongoose = require('mongoose');
 
 async function createAccount({ name, account_type }) {
@@ -202,7 +203,21 @@ async function addUserToAccount({
   if (default_location_id !== undefined) {
     userRoleInput.default_location_id = default_location_id;
   }
-  const userRole = await userRolesService.createUserRole(userRoleInput);
+
+  // The pre-check above is not atomic with the insert. A concurrent
+  // create or a stale environment index can still surface a Mongo
+  // duplicate-key error from the membership collection — translate it
+  // to the same domain conflict the pre-check raises so callers see
+  // one stable contract and no raw E11000 ever reaches the controller.
+  let userRole;
+  try {
+    userRole = await userRolesService.createUserRole(userRoleInput);
+  } catch (error) {
+    if (isDuplicateKeyError(error)) {
+      throw new Error('user_already_member_of_account');
+    }
+    throw error;
+  }
 
   return {
     user,

@@ -204,6 +204,8 @@ const arMessages = {
     'validation.refresh_token_required': 'رمز التحديث مطلوب',
     'auth.invalid_or_expired_token': 'انتهت صلاحية جلستك. يرجى تسجيل الدخول مرة أخرى.',
     'account.user_already_member_of_account': 'المستخدم عضو بالفعل في هذا الحساب',
+    'validation.user_email_already_in_use': 'البريد الإلكتروني مستخدم بالفعل لمستخدم آخر',
+    'validation.user_phone_duplicate_conflict': 'رقم الهاتف قيد الاستخدام، يرجى المحاولة مرة أخرى',
 };
 
 function mapReadableMessage(key, locale) {
@@ -234,6 +236,10 @@ function mapReadableMessage(key, locale) {
             'User already belongs to this account',
         'account.last_active_admin_required':
             'At least one active admin must remain in the account',
+        'validation.user_email_already_in_use':
+            'Email is already in use by another user',
+        'validation.user_phone_duplicate_conflict':
+            'Phone number is in use, please retry',
         'validation.phone_number_invalid': 'Invalid phone number format',
         'success.account_context_loaded': 'Account context loaded successfully',
         'account_context.missing_account_id': 'Missing account context',
