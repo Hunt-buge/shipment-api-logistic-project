@@ -439,7 +439,7 @@ async function getAccountContext(req, res) {
 async function editAccountMember(req, res) {
     try {
         const { accountId, userRoleId } = req.params;
-        const { first_name, last_name, phone_number, email, role, default_location_id } = req.body;
+        const { first_name, last_name, phone_number, email, role, default_location_id, is_active } = req.body;
 
         await accountsService.editAccountMember({
             account_id: accountId,
@@ -450,6 +450,7 @@ async function editAccountMember(req, res) {
             email,
             role,
             default_location_id,
+            is_active,
         });
 
         return res.status(200).json({
@@ -554,7 +555,7 @@ async function removeAccountMember(req, res) {
 async function editCurrentAccountMember(req, res) {
     try {
         const { userRoleId } = req.params;
-        const { first_name, last_name, phone_number, email, role, default_location_id } = req.body;
+        const { first_name, last_name, phone_number, email, role, default_location_id, is_active } = req.body;
 
         await accountsService.editAccountMember({
             account_id: req.account._id,
@@ -565,6 +566,7 @@ async function editCurrentAccountMember(req, res) {
             email,
             role,
             default_location_id,
+            is_active,
         });
 
         return res.status(200).json({ message: 'Member updated successfully' });

@@ -127,9 +127,9 @@ async function validateMemberDefaultLocation(default_location_id, { account_id }
   }
 }
 
-// Logistics-account members operate from a default location; the plan
-// requires it for shipment-operating members. We enforce the requirement
-// at the account level (not the role level) for Slice 1 — any logistics
+// Logistics-account members operate from a default location, which
+// shipment-operating members depend on. We enforce the requirement
+// at the account level (not the role level) — any logistics
 // membership write must carry default_location_id. Customer/operator
 // memberships remain exempt.
 function isLogisticsAccount(account) {
@@ -254,6 +254,7 @@ async function editAccountMember({
   email,
   role,
   default_location_id,
+  is_active,
 }) {
   if (!mongoose.Types.ObjectId.isValid(account_id) || !mongoose.Types.ObjectId.isValid(user_role_id)) {
     throw new Error('invalid_id');
@@ -264,10 +265,18 @@ async function editAccountMember({
     throw new Error('member_not_found');
   }
 
+  // The last-active-admin guard runs against the effective post-edit
+  // state: when the caller supplies is_active, that value wins;
+  // otherwise the membership's current value carries through. Role +
+  // status changes that each pass on their own can still orphan the
+  // account when combined, so both intents must flow into the guard.
+  const effectiveIsActive = is_active === undefined ? memberRole.is_active : is_active;
+
   await ensureAccountRetainsActiveAdmin({
     account_id,
     memberRole,
     nextRole: role,
+    nextIsActive: effectiveIsActive,
   });
 
   const account = await accountsRepository.findById(account_id);
@@ -304,6 +313,10 @@ async function editAccountMember({
 
   if (default_location_id !== undefined) {
     memberRoleUpdates.default_location_id = default_location_id;
+  }
+
+  if (is_active !== undefined) {
+    memberRoleUpdates.is_active = is_active;
   }
 
   const userRole = await userRolesService.updateMemberById(user_role_id, memberRoleUpdates);

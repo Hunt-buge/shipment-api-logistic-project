@@ -576,6 +576,105 @@ describe('Accounts endpoint requirements (spec suite)', () => {
         });
     });
 
+    // Member edit — is_active is part of the unified PATCH contract. The
+    // toggle in the portal Edit Member modal must save through the same
+    // request as role/name/phone/default location, not via the dedicated
+    // /activate /inactivate routes which remain available for row-level
+    // actions.
+    it('PATCH /accounts/:accountId/members/:userRoleId forwards is_active=false alongside other fields', async () => {
+        const response = await request(app)
+            .patch('/accounts/69e3fe91f104639da44ca2af/members/69e50ac60f0fe9a7a51c6968')
+            .send({
+                first_name: 'Ahmad',
+                last_name: 'Ali',
+                phone_number: '+963900005602',
+                role: 'operations',
+                default_location_id: LOCATION_ID,
+                is_active: false,
+            });
+
+        expect(response.status).toBe(200);
+        expect(response.body.message).toBe('Member updated successfully');
+        expect(accountsService.editAccountMember).toHaveBeenCalledWith(
+            expect.objectContaining({
+                account_id: '69e3fe91f104639da44ca2af',
+                user_role_id: '69e50ac60f0fe9a7a51c6968',
+                role: 'operations',
+                default_location_id: LOCATION_ID,
+                is_active: false,
+            })
+        );
+    });
+
+    it('PATCH /accounts/:accountId/members/:userRoleId forwards is_active=true to reactivate', async () => {
+        const response = await request(app)
+            .patch('/accounts/69e3fe91f104639da44ca2af/members/69e50ac60f0fe9a7a51c6968')
+            .send({
+                role: 'admin',
+                is_active: true,
+            });
+
+        expect(response.status).toBe(200);
+        expect(accountsService.editAccountMember).toHaveBeenCalledWith(
+            expect.objectContaining({
+                role: 'admin',
+                is_active: true,
+            })
+        );
+    });
+
+    it('PATCH /accounts/:accountId/members/:userRoleId rejects non-boolean is_active at the validator', async () => {
+        const response = await request(app)
+            .patch('/accounts/69e3fe91f104639da44ca2af/members/69e50ac60f0fe9a7a51c6968')
+            .send({
+                role: 'operations',
+                is_active: 'not-a-boolean',
+            });
+
+        expect(response.status).toBe(400);
+        expect(response.body.message).toBe('validation_failed');
+        expect(response.body.errors.some((err) => err.message_key === 'validation.is_active_invalid')).toBe(true);
+        expect(accountsService.editAccountMember).not.toHaveBeenCalled();
+    });
+
+    // express-validator's `.isBoolean()` accepts the strings "true"
+    // and "false" (and "0"/"1") as valid. The unified member edit
+    // contract requires real JSON booleans only — string booleans
+    // must reject, otherwise the service receives a truthy "false"
+    // string that bypasses the last-active-admin guard while Mongoose
+    // boolean-casts it on persist.
+    it.each(['"false"', '"true"', '0', '1', 'null'])(
+        'PATCH /accounts/:accountId/members/:userRoleId rejects is_active=%s as a non-boolean (no string-boolean coercion)',
+        async (raw) => {
+            const value = JSON.parse(raw);
+            const response = await request(app)
+                .patch('/accounts/69e3fe91f104639da44ca2af/members/69e50ac60f0fe9a7a51c6968')
+                .send({
+                    role: 'operations',
+                    is_active: value,
+                });
+
+            expect(response.status).toBe(400);
+            expect(response.body.message).toBe('validation_failed');
+            expect(response.body.errors.some((err) => err.message_key === 'validation.is_active_invalid')).toBe(true);
+            expect(accountsService.editAccountMember).not.toHaveBeenCalled();
+        }
+    );
+
+    it('PATCH /accounts/:accountId/members/:userRoleId surfaces last_active_admin_required when service rejects status flip', async () => {
+        accountsService.editAccountMember.mockRejectedValueOnce(new Error('last_active_admin_required'));
+
+        const response = await request(app)
+            .patch('/accounts/69e3fe91f104639da44ca2af/members/69e50ac60f0fe9a7a51c6968')
+            .send({
+                role: 'admin',
+                is_active: false,
+            });
+
+        expect(response.status).toBe(400);
+        expect(response.body.message_key).toBe('account.last_active_admin_required');
+    });
+
     it('DELETE /accounts/:accountId/members/:userRoleId returns success', async () => {
         const response = await request(app)
             .delete('/accounts/69e3fe91f104639da44ca2af/members/69e50ac60f0fe9a7a51c6968');
@@ -1129,6 +1228,66 @@ describe('Accounts endpoint requirements (spec suite)', () => {
                 user_role_id: '69e50ac60f0fe9a7a51c6968',
             });
         });
+
+        // is_active joins the unified PATCH contract on the active-account
+        // path the same way it joins the operator-admin path. The active
+        // /activate and /inactivate routes stay available for row-level
+        // toggles but are not required for modal-driven member edits.
+        it('PATCH /accounts/users/:userRoleId forwards is_active=false to editAccountMember', async () => {
+            accountsService.editAccountMember.mockResolvedValueOnce(undefined);
+            const response = await request(app)
+                .patch('/accounts/users/69e50ac60f0fe9a7a51c6968')
+                .send({
+                    role: 'driver',
+                    is_active: false,
+                });
+
+            expect(response.status).toBe(200);
+            expect(accountsService.editAccountMember).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    account_id: '69e3fe91f104639da44ca2af',
+                    user_role_id: '69e50ac60f0fe9a7a51c6968',
+                    role: 'driver',
+                    is_active: false,
+                })
+            );
+        });
+
+        it('PATCH /accounts/users/:userRoleId rejects non-boolean is_active at the validator', async () => {
+            const response = await request(app)
+                .patch('/accounts/users/69e50ac60f0fe9a7a51c6968')
+                .send({
+                    role: 'driver',
+                    is_active: 'nope',
+                });
+
+            expect(response.status).toBe(400);
+            expect(response.body.message).toBe('validation_failed');
+            expect(response.body.errors.some((err) => err.message_key === 'validation.is_active_invalid')).toBe(true);
+            expect(accountsService.editAccountMember).not.toHaveBeenCalled();
+        });
+
+        // Active-account path: strict JSON-boolean contract. String
+        // booleans and numeric 0/1 are not accepted; coercion would
+        // let "false" survive truthy through the service guard and
+        // then get cast to false on persist.
+        it.each(['"false"', '"true"', '0', '1', 'null'])(
+            'PATCH /accounts/users/:userRoleId rejects is_active=%s as a non-boolean (no string-boolean coercion)',
+            async (raw) => {
+                const value = JSON.parse(raw);
+                const response = await request(app)
+                    .patch('/accounts/users/69e50ac60f0fe9a7a51c6968')
+                    .send({
+                        role: 'driver',
+                        is_active: value,
+                    });
+
+                expect(response.status).toBe(400);
+                expect(response.body.message).toBe('validation_failed');
+                expect(response.body.errors.some((err) => err.message_key === 'validation.is_active_invalid')).toBe(true);
+                expect(accountsService.editAccountMember).not.toHaveBeenCalled();
+            }
+        );
 
         it('DELETE /accounts/users/:userRoleId forwards active account id', async () => {
             accountsService.removeAccountMember.mockResolvedValueOnce(undefined);

@@ -291,6 +291,188 @@ describe('Accounts service admin guard', () => {
         // No re-validation when the caller did not touch the field.
         expect(locationsRepository.findById).not.toHaveBeenCalled();
     });
+
+    // is_active is part of the unified member edit contract. The same
+    // service method that updates role/name/phone/default location also
+    // updates active state when the caller supplies it. The last-active-
+    // admin guard must run against the combined final state — role and
+    // active-status changes can each pass independently but together
+    // orphan the account.
+    it('persists is_active=false when supplied in the unified PATCH', async () => {
+        const accountsRepository = require('../src/modules/accounts/accounts.repository');
+        accountsRepository.findById.mockResolvedValue({
+            _id: accountId,
+            account_type: 'operator',
+        });
+        userRolesService.getUserRoleById.mockResolvedValue({
+            _id: userRoleId,
+            account_id: accountId,
+            user_id: { _id: userId },
+            role: 'operations',
+            is_active: true,
+            is_deleted: false,
+        });
+        userRolesService.updateMemberById.mockResolvedValue({ _id: userRoleId });
+
+        await accountsService.editAccountMember({
+            account_id: accountId,
+            user_role_id: userRoleId,
+            role: 'operations',
+            is_active: false,
+        });
+
+        expect(userRolesService.updateMemberById).toHaveBeenCalledWith(userRoleId, {
+            role: 'operations',
+            is_active: false,
+        });
+    });
+
+    it('persists is_active=true to reactivate a previously inactive member via unified PATCH', async () => {
+        const accountsRepository = require('../src/modules/accounts/accounts.repository');
+        accountsRepository.findById.mockResolvedValue({
+            _id: accountId,
+            account_type: 'operator',
+        });
+        userRolesService.getUserRoleById.mockResolvedValue({
+            _id: userRoleId,
+            account_id: accountId,
+            user_id: { _id: userId },
+            role: 'operations',
+            is_active: false,
+            is_deleted: false,
+        });
+        userRolesService.updateMemberById.mockResolvedValue({ _id: userRoleId });
+
+        await accountsService.editAccountMember({
+            account_id: accountId,
+            user_role_id: userRoleId,
+            role: 'operations',
+            is_active: true,
+        });
+
+        expect(userRolesService.updateMemberById).toHaveBeenCalledWith(userRoleId, {
+            role: 'operations',
+            is_active: true,
+        });
+    });
+
+    it('omits is_active from the update when the caller does not supply it', async () => {
+        const accountsRepository = require('../src/modules/accounts/accounts.repository');
+        accountsRepository.findById.mockResolvedValue({
+            _id: accountId,
+            account_type: 'operator',
+        });
+        userRolesService.getUserRoleById.mockResolvedValue({
+            _id: userRoleId,
+            account_id: accountId,
+            user_id: { _id: userId },
+            role: 'operations',
+            is_active: true,
+            is_deleted: false,
+        });
+        userRolesService.updateMemberById.mockResolvedValue({ _id: userRoleId });
+
+        await accountsService.editAccountMember({
+            account_id: accountId,
+            user_role_id: userRoleId,
+            role: 'operations',
+        });
+
+        expect(userRolesService.updateMemberById).toHaveBeenCalledWith(userRoleId, {
+            role: 'operations',
+        });
+    });
+
+    it('blocks inactivating the last active admin via unified PATCH (is_active=false)', async () => {
+        const accountsRepository = require('../src/modules/accounts/accounts.repository');
+        accountsRepository.findById.mockResolvedValue({
+            _id: accountId,
+            account_type: 'operator',
+        });
+        userRolesService.getUserRoleById.mockResolvedValue({
+            _id: userRoleId,
+            account_id: accountId,
+            user_id: { _id: userId },
+            role: 'admin',
+            is_active: true,
+            is_deleted: false,
+        });
+        userRolesService.getMembersByAccountId.mockResolvedValue([
+            { _id: userRoleId, role: 'admin', is_active: true, is_deleted: false },
+        ]);
+
+        await expect(
+            accountsService.editAccountMember({
+                account_id: accountId,
+                user_role_id: userRoleId,
+                role: 'admin',
+                is_active: false,
+            })
+        ).rejects.toThrow('last_active_admin_required');
+
+        expect(userRolesService.updateMemberById).not.toHaveBeenCalled();
+    });
+
+    it('blocks a combined role+is_active edit that would leave no active admin', async () => {
+        // The guard must look at the *effective* post-edit state. Here the
+        // caller keeps role=admin but flips is_active to false — neither
+        // alone would orphan the account, but combined they do.
+        const accountsRepository = require('../src/modules/accounts/accounts.repository');
+        accountsRepository.findById.mockResolvedValue({
+            _id: accountId,
+            account_type: 'operator',
+        });
+        userRolesService.getUserRoleById.mockResolvedValue({
+            _id: userRoleId,
+            account_id: accountId,
+            user_id: { _id: userId },
+            role: 'admin',
+            is_active: true,
+            is_deleted: false,
+        });
+        userRolesService.getMembersByAccountId.mockResolvedValue([
+            { _id: userRoleId, role: 'admin', is_active: true, is_deleted: false },
+            { _id: 'other', role: 'operations', is_active: true, is_deleted: false },
+        ]);
+
+        await expect(
+            accountsService.editAccountMember({
+                account_id: accountId,
+                user_role_id: userRoleId,
+                role: 'admin',
+                is_active: false,
+            })
+        ).rejects.toThrow('last_active_admin_required');
+    });
+
+    it('allows reactivating an inactive admin via unified PATCH when other admins remain', async () => {
+        const accountsRepository = require('../src/modules/accounts/accounts.repository');
+        accountsRepository.findById.mockResolvedValue({
+            _id: accountId,
+            account_type: 'operator',
+        });
+        userRolesService.getUserRoleById.mockResolvedValue({
+            _id: userRoleId,
+            account_id: accountId,
+            user_id: { _id: userId },
+            role: 'admin',
+            is_active: false,
+            is_deleted: false,
+        });
+        userRolesService.updateMemberById.mockResolvedValue({ _id: userRoleId });
+
+        await accountsService.editAccountMember({
+            account_id: accountId,
+            user_role_id: userRoleId,
+            role: 'admin',
+            is_active: true,
+        });
+
+        expect(userRolesService.updateMemberById).toHaveBeenCalledWith(userRoleId, {
+            role: 'admin',
+            is_active: true,
+        });
+    });
 });
 
 describe('Accounts service operator role assignment', () => {

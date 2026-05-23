@@ -129,6 +129,10 @@ const editMemberValidation = [
         .optional({ nullable: true })
         .isMongoId()
         .withMessage(messageKeys.validation.memberDefaultLocationIdInvalid),
+    body('is_active')
+        .optional()
+        .custom((value) => typeof value === 'boolean')
+        .withMessage(messageKeys.validation.isActiveInvalid),
 
     rejectLegacyDefaultShipFromCity,
 ];
@@ -152,6 +156,10 @@ const editCurrentAccountMemberValidation = [
         .optional({ nullable: true })
         .isMongoId()
         .withMessage(messageKeys.validation.memberDefaultLocationIdInvalid),
+    body('is_active')
+        .optional()
+        .custom((value) => typeof value === 'boolean')
+        .withMessage(messageKeys.validation.isActiveInvalid),
 
     rejectLegacyDefaultShipFromCity,
 ];
