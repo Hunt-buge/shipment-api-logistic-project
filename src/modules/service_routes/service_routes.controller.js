@@ -184,8 +184,12 @@ async function deactivateServiceRoute(req, res) {
 
 async function listAvailability(req, res) {
     try {
-        const { from_city_id, to_city_id } = req.query;
-        const options = await serviceRoutesService.listAvailability({ from_city_id, to_city_id });
+        const { from_city_id, to_city_id, origin_location_id } = req.query;
+        const options = await serviceRoutesService.listAvailability({
+            from_city_id,
+            to_city_id,
+            origin_location_id,
+        });
         return res.status(200).json({
             message_key: messageKeys.success.serviceRouteAvailabilityFetched,
             message: mapReadableMessage(messageKeys.success.serviceRouteAvailabilityFetched),

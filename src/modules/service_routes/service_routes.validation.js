@@ -119,6 +119,16 @@ const availabilityValidation = [
         .bail()
         .isMongoId()
         .withMessage(messageKeys.validation.serviceRouteToCityIdRequired),
+
+    // Optional exact-origin scope. Callers that already know which
+    // origin location to ship from (e.g. a logistics member with a
+    // fixed default location) pass it here so availability returns
+    // only routes anchored at that location. Omitting it preserves
+    // the city-wide availability used by customer create.
+    query('origin_location_id')
+        .optional({ nullable: true })
+        .isMongoId()
+        .withMessage(messageKeys.validation.serviceRouteOriginLocationIdInvalid),
 ];
 
 module.exports = {

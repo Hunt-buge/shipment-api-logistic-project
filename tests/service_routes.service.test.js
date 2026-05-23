@@ -1646,6 +1646,150 @@ describe('service_routes.service', () => {
             expect(options).toEqual([]);
         });
 
+        describe('with explicit origin_location_id', () => {
+            const SIBLING_LOCATION = '507f1f77bcf86cd799430014';
+            const SIBLING_ROUTE_ID = '507f1f77bcf86cd799430015';
+            const OTHER_CITY = '507f1f77bcf86cd799430016';
+
+            it('returns only routes anchored at the requested location, not other locations in the same city', async () => {
+                // Two own-locations in FROM_CITY: OWNER_LOCATION and
+                // SIBLING_LOCATION. Each has its own route to TO_CITY.
+                // An exact-origin request for OWNER_LOCATION must return
+                // only that location's route, never the sibling's.
+                locationsRepository.findById.mockImplementation(async (id) => {
+                    if (String(id) === OWNER_LOCATION) return originLocation();
+                    if (String(id) === SIBLING_LOCATION) {
+                        return originLocation({
+                            _id: SIBLING_LOCATION,
+                            name: 'Sibling Origin',
+                        });
+                    }
+                    return null;
+                });
+                serviceRoutesRepository.findByOriginLocations.mockImplementationOnce(
+                    async ({ origin_location_ids }) => {
+                        const ids = (origin_location_ids || []).map(String);
+                        const all = [
+                            {
+                                _id: ROUTE_ID,
+                                origin_location_id: OWNER_LOCATION,
+                                destination_city_id: TO_CITY,
+                                is_active: true,
+                                hops: [{ index: 0, type: 'account', account_id: TARGET_ACCOUNT }],
+                            },
+                            {
+                                _id: SIBLING_ROUTE_ID,
+                                origin_location_id: SIBLING_LOCATION,
+                                destination_city_id: TO_CITY,
+                                is_active: true,
+                                hops: [{ index: 0, type: 'account', account_id: TARGET_ACCOUNT }],
+                            },
+                        ];
+                        return all.filter((r) =>
+                            ids.includes(String(r.origin_location_id))
+                        );
+                    }
+                );
+                const options = await serviceRoutesService.listAvailability({
+                    from_city_id: FROM_CITY,
+                    to_city_id: TO_CITY,
+                    origin_location_id: OWNER_LOCATION,
+                });
+                expect(options).toHaveLength(1);
+                expect(String(options[0].origin_location.id)).toBe(OWNER_LOCATION);
+                // City-wide fan-out must not have run.
+                expect(locationsRepository.findAll).not.toHaveBeenCalledWith(
+                    expect.objectContaining({ destination_id: FROM_CITY })
+                );
+                // The repository was queried for exactly that one origin.
+                const repoCall = serviceRoutesRepository.findByOriginLocations.mock.calls[0][0];
+                expect(repoCall.origin_location_ids.map(String)).toEqual([OWNER_LOCATION]);
+            });
+
+            it('returns empty when the requested origin is anchored at a different city', async () => {
+                locationsRepository.findById.mockImplementationOnce(async () =>
+                    originLocation({ destination_id: OTHER_CITY })
+                );
+                const options = await serviceRoutesService.listAvailability({
+                    from_city_id: FROM_CITY,
+                    to_city_id: TO_CITY,
+                    origin_location_id: OWNER_LOCATION,
+                });
+                expect(options).toEqual([]);
+                expect(serviceRoutesRepository.findByOriginLocations).not.toHaveBeenCalled();
+            });
+
+            it('returns empty when the requested origin is inactive', async () => {
+                locationsRepository.findById.mockImplementationOnce(async () =>
+                    originLocation({ is_active: false })
+                );
+                const options = await serviceRoutesService.listAvailability({
+                    from_city_id: FROM_CITY,
+                    to_city_id: TO_CITY,
+                    origin_location_id: OWNER_LOCATION,
+                });
+                expect(options).toEqual([]);
+                expect(serviceRoutesRepository.findByOriginLocations).not.toHaveBeenCalled();
+            });
+
+            it('returns empty when the requested origin does not exist', async () => {
+                locationsRepository.findById.mockImplementationOnce(async () => null);
+                const options = await serviceRoutesService.listAvailability({
+                    from_city_id: FROM_CITY,
+                    to_city_id: TO_CITY,
+                    origin_location_id: '507f1f77bcf86cd7994300fa',
+                });
+                expect(options).toEqual([]);
+                expect(serviceRoutesRepository.findByOriginLocations).not.toHaveBeenCalled();
+            });
+        });
+
+        it('without origin_location_id, returns routes from every active origin location in the from city', async () => {
+            const SIBLING_LOCATION = '507f1f77bcf86cd799430014';
+            const SIBLING_ROUTE_ID = '507f1f77bcf86cd799430015';
+            locationsRepository.findAll.mockImplementationOnce(async () => [
+                originLocation(),
+                originLocation({ _id: SIBLING_LOCATION, name: 'Sibling Origin' }),
+            ]);
+            locationsRepository.findById.mockImplementation(async (id) => {
+                if (String(id) === OWNER_LOCATION) return originLocation();
+                if (String(id) === SIBLING_LOCATION) {
+                    return originLocation({
+                        _id: SIBLING_LOCATION,
+                        name: 'Sibling Origin',
+                    });
+                }
+                return null;
+            });
+            serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([
+                {
+                    _id: ROUTE_ID,
+                    origin_location_id: OWNER_LOCATION,
+                    destination_city_id: TO_CITY,
+                    is_active: true,
+                    hops: [{ index: 0, type: 'account', account_id: TARGET_ACCOUNT }],
+                },
+                {
+                    _id: SIBLING_ROUTE_ID,
+                    origin_location_id: SIBLING_LOCATION,
+                    destination_city_id: TO_CITY,
+                    is_active: true,
+                    hops: [{ index: 0, type: 'account', account_id: TARGET_ACCOUNT }],
+                },
+            ]);
+            const options = await serviceRoutesService.listAvailability({
+                from_city_id: FROM_CITY,
+                to_city_id: TO_CITY,
+            });
+            expect(options).toHaveLength(2);
+            const originIds = options.map((o) => String(o.origin_location.id)).sort();
+            expect(originIds).toEqual([OWNER_LOCATION, SIBLING_LOCATION].sort());
+            const repoCall = serviceRoutesRepository.findByOriginLocations.mock.calls[0][0];
+            expect(repoCall.origin_location_ids.map(String).sort()).toEqual(
+                [OWNER_LOCATION, SIBLING_LOCATION].sort()
+            );
+        });
+
         it('includes an active route whose template has a location hop (account-owned location)', async () => {
             locationsRepository.findAll.mockResolvedValueOnce([originLocation()]);
             serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([

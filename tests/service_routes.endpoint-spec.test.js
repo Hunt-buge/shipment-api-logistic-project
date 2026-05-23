@@ -297,5 +297,32 @@ describe('Service routes endpoint requirements (spec suite)', () => {
                 .query({ from_city_id: FROM_CITY });
             expect(res.status).toBe(400);
         });
+
+        it('REQ: forwards origin_location_id to the service when provided', async () => {
+            const res = await request(app)
+                .get('/service-routes/availability')
+                .query({
+                    from_city_id: FROM_CITY,
+                    to_city_id: TO_CITY,
+                    origin_location_id: OWNER_LOCATION,
+                });
+            expect(res.status).toBe(200);
+            expect(serviceRoutesService.listAvailability).toHaveBeenCalledWith({
+                from_city_id: FROM_CITY,
+                to_city_id: TO_CITY,
+                origin_location_id: OWNER_LOCATION,
+            });
+        });
+
+        it('REQ: rejects when origin_location_id is not a valid Mongo id', async () => {
+            const res = await request(app)
+                .get('/service-routes/availability')
+                .query({
+                    from_city_id: FROM_CITY,
+                    to_city_id: TO_CITY,
+                    origin_location_id: 'not-a-mongo-id',
+                });
+            expect(res.status).toBe(400);
+        });
     });
 });

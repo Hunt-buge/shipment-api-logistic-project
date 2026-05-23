@@ -607,23 +607,43 @@ async function hydrateAvailabilityOption(route) {
 // routes. Never reads `account_coverage`. Never reads any account's
 // private partner directory.
 //
+// When `origin_location_id` is supplied, scope to that exact origin
+// location: callers that already know which location to ship from
+// (a logistics member with a fixed default location) ask for routes
+// anchored at exactly that location. An origin that is missing,
+// inactive, or anchored at a different city returns an empty option
+// list rather than silently widening to the city-wide set the caller
+// did not ask for. When omitted, fall back to the city-wide set used
+// by customer create.
+//
 // Compile supports `account`, `location`, and `partner` template hops.
 // Hydration validates per-hop target activity, ownership, and (for
 // partner hops) the not-linked-account invariant — any drift on a
 // stored route is excluded here rather than surfaced to callers.
-async function listAvailability({ from_city_id, to_city_id }) {
+async function listAvailability({ from_city_id, to_city_id, origin_location_id }) {
     if (!from_city_id) {
         throw new Error('service_route_from_city_id_required');
     }
     if (!to_city_id) {
         throw new Error('service_route_to_city_id_required');
     }
-    const originLocations = await locationsRepository.findAll({
-        destination_id: from_city_id,
-        is_active: true,
-    });
-    if (originLocations.length === 0) return [];
-    const originIds = originLocations.map((loc) => loc._id);
+
+    let originIds;
+    if (origin_location_id) {
+        const location = await locationsRepository.findById(origin_location_id);
+        if (!location) return [];
+        if (location.is_active !== true) return [];
+        if (String(location.destination_id) !== String(from_city_id)) return [];
+        originIds = [location._id];
+    } else {
+        const originLocations = await locationsRepository.findAll({
+            destination_id: from_city_id,
+            is_active: true,
+        });
+        if (originLocations.length === 0) return [];
+        originIds = originLocations.map((loc) => loc._id);
+    }
+
     const routes = await serviceRoutesRepository.findByOriginLocations({
         origin_location_ids: originIds,
         destination_city_id: to_city_id,
