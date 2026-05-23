@@ -958,6 +958,79 @@ async function resolveShipmentContactWithQuickFill(
     }
 }
 
+// Refresh the saved address-memory fields (`city_id`, `area`, `address`) on
+// a contact owned by `account_id`. Used by the logistics shipment-create
+// flow after the strict shipment-side resolver has produced a
+// recipient `contact_id`: a to-address logistics shipment refreshes the
+// recipient contact's saved current address so the next logistics
+// create dialog can autoload it.
+//
+// Scope: only address-memory fields. Never touches `name`,
+// `phone_number`, `company_name`, `external_id`, or `linked_user_id`.
+// Per-account scope is enforced at the write site via
+// `updateByIdAndAccountId` so a direct service caller cannot mutate a
+// contact in a different account by passing the wrong id (per
+// implementation-laws §12).
+//
+// `city_id` is validated via `resolveAndValidateCityId` (must be an
+// active destination of type 'city' — same rule shipment create
+// applies to its from/to city ids); `area` / `address` are normalized
+// via `normalizeAddressTextInput`. Omitted fields are not written.
+//
+// Fails closed: throws `contact_not_found` when the id+account
+// combination does not match an active contact, mirroring
+// `updateContact` semantics so callers can map the error consistently.
+async function refreshContactAddressMemory(
+    { id, account_id, city_id, area, address },
+    options = {}
+) {
+    if (!id) {
+        throw new Error('contact_not_found');
+    }
+    if (!account_id) {
+        throw new Error('contact_account_required');
+    }
+
+    const validatedCityId = await resolveAndValidateCityId(city_id, options);
+    const normalizedArea = normalizeAddressTextInput(area);
+    const normalizedAddress = normalizeAddressTextInput(address);
+
+    const set = {};
+    if (validatedCityId === null) set.city_id = null;
+    else if (validatedCityId !== undefined) set.city_id = validatedCityId;
+
+    if (normalizedArea === null) set.area = null;
+    else if (normalizedArea !== undefined) set.area = normalizedArea;
+
+    if (normalizedAddress === null) set.address = null;
+    else if (normalizedAddress !== undefined) set.address = normalizedAddress;
+
+    if (Object.keys(set).length === 0) {
+        return null;
+    }
+
+    let updated;
+    try {
+        updated = await contactsRepository.updateByIdAndAccountId(
+            id,
+            account_id,
+            { $set: set },
+            options
+        );
+    } catch (error) {
+        if (isDuplicateKeyError(error)) {
+            throw buildContactDuplicateKeyError(error);
+        }
+        throw error;
+    }
+
+    if (!updated) {
+        throw new Error('contact_not_found');
+    }
+
+    return updated;
+}
+
 // Called after successful OTP verification. Best-effort: never throws back into
 // the auth flow. Links contacts whose phone_number matches the verified user's
 // phone_number (both stored as normalized) and whose linked_user_id is null.
@@ -995,5 +1068,6 @@ module.exports = {
     deleteContact,
     resolveShipmentContact,
     resolveShipmentContactWithQuickFill,
+    refreshContactAddressMemory,
     linkVerifiedUserToContactsByPhone,
 };

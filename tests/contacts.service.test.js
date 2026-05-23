@@ -5,6 +5,7 @@ jest.mock('../src/modules/contacts/contacts.repository', () => ({
     findByAccountAndExternalId: jest.fn(),
     findActiveByAccount: jest.fn(),
     updateById: jest.fn(),
+    updateByIdAndAccountId: jest.fn(),
     findUnlinkedByPhone: jest.fn(),
     linkUnlinkedContactsByPhone: jest.fn(),
 }));
@@ -54,6 +55,11 @@ describe('contacts.service', () => {
         }));
         contactsRepository.updateById.mockImplementation(async (id, update) => ({
             _id: id,
+            ...((update && update.$set) || update),
+        }));
+        contactsRepository.updateByIdAndAccountId.mockImplementation(async (id, account_id, update) => ({
+            _id: id,
+            account_id,
             ...((update && update.$set) || update),
         }));
         contactsRepository.findActiveByAccount.mockResolvedValue([]);
@@ -1394,6 +1400,183 @@ describe('contacts.service', () => {
                     expect.objectContaining({ session })
                 );
             });
+        });
+    });
+
+    // SHA-12 — narrow address-memory refresh helper. Used by the
+    // shipments-create flow after the strict logistics recipient
+    // resolver succeeds, to write back the to-address city/area/address
+    // onto the resolved recipient contact for the next autoload.
+    describe('refreshContactAddressMemory', () => {
+        beforeEach(() => {
+            mockActiveCity(CITY_ID);
+        });
+
+        it('rejects a missing contact id with contact_not_found', async () => {
+            await expect(
+                contactsService.refreshContactAddressMemory({
+                    id: null,
+                    account_id: ACCOUNT_A,
+                    city_id: CITY_ID,
+                    area: 'Mezzeh',
+                })
+            ).rejects.toThrow('contact_not_found');
+        });
+
+        it('rejects a missing account id with contact_account_required', async () => {
+            await expect(
+                contactsService.refreshContactAddressMemory({
+                    id: CONTACT_ID,
+                    account_id: null,
+                    city_id: CITY_ID,
+                    area: 'Mezzeh',
+                })
+            ).rejects.toThrow('contact_account_required');
+        });
+
+        it('writes city_id, area, and address scoped by id+account_id with the caller session', async () => {
+            const session = { id: 'tx-1' };
+            await contactsService.refreshContactAddressMemory(
+                {
+                    id: CONTACT_ID,
+                    account_id: ACCOUNT_A,
+                    city_id: CITY_ID,
+                    area: 'Mezzeh',
+                    address: '5 Some Street',
+                },
+                { session }
+            );
+
+            expect(contactsRepository.updateByIdAndAccountId).toHaveBeenCalledTimes(1);
+            const [id, account_id, update, options] = contactsRepository
+                .updateByIdAndAccountId.mock.calls[0];
+            expect(String(id)).toBe(String(CONTACT_ID));
+            expect(String(account_id)).toBe(String(ACCOUNT_A));
+            expect(update).toEqual({
+                $set: { city_id: CITY_ID, area: 'Mezzeh', address: '5 Some Street' },
+            });
+            expect(options).toEqual({ session });
+        });
+
+        it('skips fields omitted from the payload', async () => {
+            await contactsService.refreshContactAddressMemory({
+                id: CONTACT_ID,
+                account_id: ACCOUNT_A,
+                city_id: CITY_ID,
+                area: 'Mezzeh',
+                // address omitted
+            });
+
+            const [, , update] = contactsRepository.updateByIdAndAccountId.mock.calls[0];
+            expect(update.$set).toEqual({ city_id: CITY_ID, area: 'Mezzeh' });
+            expect(update.$set).not.toHaveProperty('address');
+        });
+
+        it('rejects an inactive / non-city / unknown city_id with contact_city_id_invalid', async () => {
+            destinationsRepository.findById.mockResolvedValue(null);
+            await expect(
+                contactsService.refreshContactAddressMemory({
+                    id: CONTACT_ID,
+                    account_id: ACCOUNT_A,
+                    city_id: OTHER_CITY_ID,
+                    area: 'Mezzeh',
+                })
+            ).rejects.toThrow('contact_city_id_invalid');
+            expect(contactsRepository.updateByIdAndAccountId).not.toHaveBeenCalled();
+        });
+
+        it('returns null and does NOT write when no fields are supplied', async () => {
+            const result = await contactsService.refreshContactAddressMemory({
+                id: CONTACT_ID,
+                account_id: ACCOUNT_A,
+            });
+
+            expect(result).toBeNull();
+            expect(contactsRepository.updateByIdAndAccountId).not.toHaveBeenCalled();
+        });
+
+        it('throws contact_not_found when the id+account combination does not match a contact', async () => {
+            contactsRepository.updateByIdAndAccountId.mockResolvedValue(null);
+            await expect(
+                contactsService.refreshContactAddressMemory({
+                    id: CONTACT_ID,
+                    account_id: ACCOUNT_B,
+                    city_id: CITY_ID,
+                    area: 'Mezzeh',
+                })
+            ).rejects.toThrow('contact_not_found');
+        });
+
+        it('fails closed for a soft-deleted same-account contact (no restore, no update)', async () => {
+            // The repository write enforces `is_deleted: false` in its
+            // filter; the helper translates the resulting `null` to
+            // `contact_not_found`. Verify that the repository write was
+            // attempted and that its filter would have excluded the
+            // soft-deleted row, and that no fallback write path mutated
+            // the contact.
+            contactsRepository.updateByIdAndAccountId.mockImplementation(
+                async (id, account_id) => {
+                    // Simulate the repository's active-only filter:
+                    // anything keyed against a soft-deleted row matches
+                    // nothing and returns null.
+                    if (String(id) === String(CONTACT_ID)
+                        && String(account_id) === String(ACCOUNT_A)) {
+                        return null;
+                    }
+                    return null;
+                }
+            );
+
+            await expect(
+                contactsService.refreshContactAddressMemory({
+                    id: CONTACT_ID,
+                    account_id: ACCOUNT_A,
+                    city_id: CITY_ID,
+                    area: 'Mezzeh',
+                    address: '5 Some Street',
+                })
+            ).rejects.toThrow('contact_not_found');
+
+            // The write was attempted exactly once (no retry, no
+            // restore path, no fallback through updateById).
+            expect(contactsRepository.updateByIdAndAccountId).toHaveBeenCalledTimes(1);
+            expect(contactsRepository.updateById).not.toHaveBeenCalled();
+        });
+    });
+
+    // Soft-deleted protection is enforced at the repository write
+    // filter (`updateByIdAndAccountId` includes `is_deleted: false`).
+    // This block exercises the filter shape directly to prove deleted
+    // rows are not silently mutated or restored.
+    describe('updateByIdAndAccountId active-only filter', () => {
+        const ContactsModel = require('../src/modules/contacts/contacts.model');
+        const contactsRepositoryReal = jest.requireActual(
+            '../src/modules/contacts/contacts.repository'
+        );
+
+        it('passes is_deleted: false to findOneAndUpdate so soft-deleted rows are excluded', async () => {
+            const findOneAndUpdateSpy = jest
+                .spyOn(ContactsModel, 'findOneAndUpdate')
+                .mockResolvedValue(null);
+
+            await contactsRepositoryReal.updateByIdAndAccountId(
+                CONTACT_ID,
+                ACCOUNT_A,
+                { $set: { area: 'Mezzeh' } },
+                {}
+            );
+
+            expect(findOneAndUpdateSpy).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    _id: CONTACT_ID,
+                    account_id: ACCOUNT_A,
+                    is_deleted: false,
+                }),
+                { $set: { area: 'Mezzeh' } },
+                expect.any(Object)
+            );
+
+            findOneAndUpdateSpy.mockRestore();
         });
     });
 });

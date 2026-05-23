@@ -50,6 +50,7 @@ jest.mock('../src/modules/contacts/contacts.repository', () => ({
     findByAccountAndExternalId: jest.fn(),
     findActiveByAccount: jest.fn(),
     updateById: jest.fn(),
+    updateByIdAndAccountId: jest.fn(),
     findUnlinkedByPhone: jest.fn(),
     linkUnlinkedContactsByPhone: jest.fn(),
 }));
@@ -208,6 +209,11 @@ describe('shipments.service.createShipment contact integration', () => {
         }));
         contactsRepository.updateById.mockImplementation(async (id, update) => ({
             _id: id,
+            ...((update && update.$set) || update),
+        }));
+        contactsRepository.updateByIdAndAccountId.mockImplementation(async (id, account_id, update) => ({
+            _id: id,
+            account_id,
             ...((update && update.$set) || update),
         }));
         usersRepository.findByPhoneNumber.mockResolvedValue(null);
@@ -817,6 +823,11 @@ describe('shipments.service.createShipment customer-origin contact integration',
             _id: id,
             ...((update && update.$set) || update),
         }));
+        contactsRepository.updateByIdAndAccountId.mockImplementation(async (id, account_id, update) => ({
+            _id: id,
+            account_id,
+            ...((update && update.$set) || update),
+        }));
         usersRepository.findByPhoneNumber.mockResolvedValue(null);
     });
 
@@ -1325,6 +1336,11 @@ describe('shipments.service.createShipment logistics recipient resolution unchan
             _id: id,
             ...((update && update.$set) || update),
         }));
+        contactsRepository.updateByIdAndAccountId.mockImplementation(async (id, account_id, update) => ({
+            _id: id,
+            account_id,
+            ...((update && update.$set) || update),
+        }));
         usersRepository.findByPhoneNumber.mockResolvedValue(null);
     });
 
@@ -1332,11 +1348,12 @@ describe('shipments.service.createShipment logistics recipient resolution unchan
         jest.restoreAllMocks();
     });
 
-    it('does NOT write customer-origin saved recipient fields onto the recipient contact for logistics create', async () => {
-        // Logistics submits sender + recipient. The strict shipment-side
-        // resolver creates a fresh recipient contact (no phone match)
-        // with name/phone/external_id only — never city_id / area /
-        // address.
+    it('strict recipient resolver does NOT carry city_id / area / address into the contact create call', async () => {
+        // The strict shipment-side resolver creates a fresh recipient
+        // contact with name/phone/external_id only — never address
+        // memory. SHA-12 refreshes address memory via a separate
+        // `updateByIdAndAccountId` write *after* this create, so the
+        // create call itself remains pristine.
         await shipmentsService.createShipment(
             buildPayload({ area: 'Mezzeh', address: '5 Some Street' }),
             buildContext()
@@ -1347,8 +1364,6 @@ describe('shipments.service.createShipment logistics recipient resolution unchan
         );
         expect(recipientCreate).toBeTruthy();
         const [recipientData] = recipientCreate;
-        // Customer-origin saved recipient fields must NOT be written by
-        // the logistics resolver.
         expect(recipientData.city_id).toBeUndefined();
         expect(recipientData.area).toBeUndefined();
         expect(recipientData.address).toBeUndefined();
@@ -1370,5 +1385,252 @@ describe('shipments.service.createShipment logistics recipient resolution unchan
                 buildContext()
             )
         ).rejects.toThrow('shipment_recipient_external_id_mismatch');
+
+        // The refresh must NOT run when the strict resolver rejects.
+        expect(contactsRepository.updateByIdAndAccountId).not.toHaveBeenCalled();
+    });
+});
+
+// SHA-12 — logistics recipient address-memory refresh on to_address
+// creates. The strict shipment-side resolver continues to own identity
+// resolution; this block exercises the SECOND write (the address-memory
+// refresh) that runs only for logistics + to_address.
+describe('shipments.service.createShipment SHA-12 logistics recipient address-memory refresh', () => {
+    let session;
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+
+        session = {
+            withTransaction: jest.fn(async (fn) => fn()),
+            endSession: jest.fn(async () => {}),
+        };
+
+        jest.spyOn(mongoose, 'startSession').mockResolvedValue(session);
+
+        shipmentsRepository.existsByTrackingId.mockResolvedValue(false);
+        shipmentsRepository.createShipment.mockImplementation(async (data) => ({
+            _id: SHIPMENT_ID,
+            ...data,
+        }));
+        shipmentEventsRepository.createShipmentEvent.mockResolvedValue({ _id: 'log-1' });
+        shipmentPackagesRepository.createMany.mockResolvedValue([
+            { _id: 'pkg-1', package_index: 1, package_tracking_id: '123456789012-01' },
+        ]);
+        accountsService.getAccountById.mockResolvedValue({
+            _id: ACTIVE_ACCOUNT_ID,
+            account_type: 'logistics',
+            is_active: true,
+        });
+        destinationsRepository.findById.mockImplementation(async (id) => ({
+            _id: id,
+            type: 'city',
+            is_active: true,
+        }));
+        packageTypesService.getPackageTypeById.mockResolvedValue({ _id: PACKAGE_TYPE_ID, is_active: true });
+        locationsService.getLocationById.mockResolvedValue(null);
+
+        contactsRepository.findByAccountAndPhone.mockResolvedValue(null);
+        contactsRepository.findByAccountAndExternalId.mockResolvedValue(null);
+        contactsRepository.findById.mockResolvedValue(null);
+        contactsRepository.createContact.mockImplementation(async (data) => ({
+            _id: data.phone_number === SENDER_NORMALIZED ? SENDER_CONTACT_ID : RECIPIENT_CONTACT_ID,
+            ...data,
+        }));
+        contactsRepository.updateById.mockImplementation(async (id, update) => ({
+            _id: id,
+            ...((update && update.$set) || update),
+        }));
+        contactsRepository.updateByIdAndAccountId.mockImplementation(async (id, account_id, update) => ({
+            _id: id,
+            account_id,
+            ...((update && update.$set) || update),
+        }));
+        usersRepository.findByPhoneNumber.mockResolvedValue(null);
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    it('refreshes the recipient contact city_id, area, and address on a logistics to_address create', async () => {
+        await shipmentsService.createShipment(
+            buildPayload({ area: 'Mezzeh', address: '5 Some Street' }),
+            buildContext()
+        );
+
+        const refreshCalls = contactsRepository.updateByIdAndAccountId.mock.calls;
+        // Exactly one refresh — recipient only. Sender never refreshes.
+        expect(refreshCalls).toHaveLength(1);
+        const [id, account_id, update, options] = refreshCalls[0];
+        expect(String(id)).toBe(String(RECIPIENT_CONTACT_ID));
+        expect(String(account_id)).toBe(ACTIVE_ACCOUNT_ID);
+        expect(update).toEqual({
+            $set: {
+                city_id: TO_CITY_ID,
+                area: 'Mezzeh',
+                address: '5 Some Street',
+            },
+        });
+        // Refresh runs inside the create transaction.
+        expect(options).toEqual({ session });
+    });
+
+    it('does NOT refresh the sender contact address memory', async () => {
+        await shipmentsService.createShipment(
+            buildPayload({ area: 'Mezzeh', address: '5 Some Street' }),
+            buildContext()
+        );
+
+        const senderRefreshCalls = contactsRepository.updateByIdAndAccountId.mock.calls.filter(
+            ([id]) => String(id) === String(SENDER_CONTACT_ID),
+        );
+        expect(senderRefreshCalls).toHaveLength(0);
+    });
+
+    it('does NOT refresh recipient address memory for a collection_location create', async () => {
+        // A collection_location logistics create still resolves the
+        // recipient through the strict resolver, but the parcel is
+        // collected at the partner / branch — no recipient saved
+        // address is meaningful, so refresh must be skipped.
+        const COLLECTION_LOCATION_ID = '507f1f77bcf86cd799439300';
+        contactsRepository.findByAccountAndPhone.mockResolvedValue(null);
+        // Stand up a minimal collection-location-friendly environment:
+        // the validator requires the location to exist, be active, have
+        // a destination_id matching to_city_id, and the route hops to
+        // grant authority. Self-handling logistics with no service
+        // route falls back to origin_account authority.
+        locationsRepository.findById.mockImplementation(async (id) => {
+            if (String(id) === String(COLLECTION_LOCATION_ID)) {
+                return {
+                    _id: id,
+                    account_id: ACTIVE_ACCOUNT_ID,
+                    destination_id: TO_CITY_ID,
+                    is_active: true,
+                };
+            }
+            return null;
+        });
+
+        await shipmentsService.createShipment(
+            buildPayload({
+                delivery_type: 'collection_location',
+                collection_location_id: COLLECTION_LOCATION_ID,
+                area: undefined,
+                address: undefined,
+            }),
+            buildContext()
+        );
+
+        expect(contactsRepository.updateByIdAndAccountId).not.toHaveBeenCalled();
+    });
+
+    it('forwards the create transaction session to the refresh write', async () => {
+        await shipmentsService.createShipment(
+            buildPayload({ area: 'Mezzeh' }),
+            buildContext()
+        );
+
+        const refreshCall = contactsRepository.updateByIdAndAccountId.mock.calls.find(
+            ([id]) => String(id) === String(RECIPIENT_CONTACT_ID),
+        );
+        expect(refreshCall).toBeTruthy();
+        const [, , , options] = refreshCall;
+        expect(options.session).toBe(session);
+    });
+
+    it('omits address from the refresh write when the payload does not carry it', async () => {
+        // The portal logistics form omits `address` when blank, so the
+        // refresh must $set only city_id + area in that case (leaving
+        // any existing stored address untouched).
+        await shipmentsService.createShipment(
+            buildPayload({ area: 'Mezzeh' }),
+            buildContext()
+        );
+
+        const refreshCall = contactsRepository.updateByIdAndAccountId.mock.calls[0];
+        expect(refreshCall).toBeTruthy();
+        const [, , update] = refreshCall;
+        expect(update.$set).toEqual({
+            city_id: TO_CITY_ID,
+            area: 'Mezzeh',
+        });
+        expect(update.$set).not.toHaveProperty('address');
+    });
+
+    it('refreshes an existing active recipient contact resolved by phone match', async () => {
+        // Active phone-matched recipient: the strict resolver returns
+        // the existing contact id; SHA-12 still refreshes the saved
+        // address memory onto that same row.
+        const EXISTING_RECIPIENT_ID = '507f1f77bcf86cd799439501';
+        contactsRepository.findByAccountAndPhone.mockImplementation(async ({ phone_number }) => {
+            if (phone_number === RECIPIENT_NORMALIZED) {
+                return {
+                    _id: EXISTING_RECIPIENT_ID,
+                    account_id: ACTIVE_ACCOUNT_ID,
+                    phone_number: RECIPIENT_NORMALIZED,
+                    name: 'Recipient Name',
+                    is_deleted: false,
+                };
+            }
+            return null;
+        });
+
+        await shipmentsService.createShipment(
+            buildPayload({ area: 'Mezzeh', address: '5 Some Street' }),
+            buildContext()
+        );
+
+        const refreshCall = contactsRepository.updateByIdAndAccountId.mock.calls[0];
+        expect(refreshCall).toBeTruthy();
+        const [id] = refreshCall;
+        expect(String(id)).toBe(String(EXISTING_RECIPIENT_ID));
+    });
+
+    it('does NOT refresh recipient address memory for a customer-origin create', async () => {
+        // Customer-origin create has its own quick-fill recipient
+        // resolution (which already refreshes saved fields). The
+        // logistics-only SHA-12 refresh path must NOT engage when the
+        // active account is a customer.
+        const CUSTOMER_ORIGIN_LOCATION_ID = '507f1f77bcf86cd799439800';
+        locationsRepository.findActiveByAccountId.mockResolvedValue([
+            {
+                _id: CUSTOMER_ORIGIN_LOCATION_ID,
+                account_id: ACTIVE_ACCOUNT_ID,
+                destination_id: { _id: FROM_CITY_ID, type: 'city', is_active: true },
+                phone_number: '+963931111111',
+                contact_name: 'Origin Contact',
+                is_active: true,
+            },
+        ]);
+
+        const customerPayload = {
+            recipient: { name: 'Recipient Name', phone: '0937654321' },
+            from_city_id: FROM_CITY_ID,
+            to_city_id: TO_CITY_ID,
+            delivery_type: 'to_address',
+            area: 'Mezzeh',
+            address: '5 Some Street',
+            fulfillment_type: 'private',
+            package_type_id: PACKAGE_TYPE_ID,
+            package_count: 1,
+            is_cod: false,
+            cod_amount: 0,
+        };
+
+        await shipmentsService.createShipment(customerPayload, {
+            created_by: CREATED_BY,
+            account: {
+                _id: ACTIVE_ACCOUNT_ID,
+                account_type: 'customer',
+                name: 'Customer Co',
+                is_active: true,
+            },
+        });
+
+        // The logistics-only refresh helper must not be called at all
+        // — customer-origin recipient resolution already writes saved
+        // fields through `resolveShipmentContactWithQuickFill`.
+        expect(contactsRepository.updateByIdAndAccountId).not.toHaveBeenCalled();
     });
 });

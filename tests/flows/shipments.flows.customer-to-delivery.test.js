@@ -49,6 +49,7 @@ jest.mock('../../src/modules/locations/locations.repository', () => ({
 jest.mock('../../src/modules/contacts/contacts.service', () => ({
     resolveShipmentContact: jest.fn(),
     resolveShipmentContactWithQuickFill: jest.fn(),
+    refreshContactAddressMemory: jest.fn(),
 }));
 
 jest.mock('../../src/modules/service_routes/service_routes.repository', () => ({

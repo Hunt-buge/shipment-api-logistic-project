@@ -31,7 +31,7 @@ The following decisions are recorded here as the architectural source of truth f
 
 - **Address memory on contacts (implemented at the model + service layer).** A contact carries an optional current address memory: `city_id`, `area`, `address`. Persisted by [§5 Create / Restore Behavior](#5-create--restore-behavior) and [§7 Edit Behavior](#7-edit-behavior); validated per [§4 Address-memory inputs](#address-memory-inputs). The contact carries the *current* memory only — there is no history of past addresses.
 - **Customer-origin shipment create refreshes the recipient contact record.** For customer-origin shipments, sender is account/location-derived and is not resolved as a contact. The recipient is resolved by phone/optional `contact_id` and the submitted recipient fields are written back to that same account-local contact record: `name`, `company_name`, `external_id`, `city_id` (from shipment `to_city_id`), `area`, and `address`. This makes the next customer create form able to prefill from the latest saved values once the portal lookup UI consumes those fields.
-- **Logistics shipment create stays strict.** Logistics sender and recipient resolution uses the strict shipment contact resolver. In that path, `external_id` is a cross-check and logistics create does not refresh saved recipient address fields.
+- **Logistics shipment create keeps strict identity, refreshes recipient address memory on to-address creates.** Logistics sender and recipient resolution uses the strict shipment contact resolver — identity, `external_id` cross-check, and per-account scope semantics are unchanged. After the strict recipient resolver succeeds, a logistics `to_address` create writes the submitted to-address fields back onto the resolved recipient contact's address memory (`city_id` = shipment `to_city_id`, plus `area` and optional `address`) inside the same create transaction. Logistics sender contacts never refresh address memory; logistics `collection_location` creates never refresh recipient address memory.
 - **No shipping-preference memory.** Contacts do **not** store a pickup-vs-delivery preference, and shipment create never auto-selects between pickup and delivery from contact history or prior shipments. The operator must always choose pickup or delivery explicitly on every shipment.
 
 ---
@@ -225,8 +225,33 @@ transaction as the shipment insert (`options.session` is forwarded):
 4. Build the shipment `sender` / `recipient` snapshot from the submitted values (normalized phone + trimmed name + optional `company_name` / `external_id`).
 
 This is the strict shipment resolver: it may create or restore a contact, and it
-may update the contact name, but it does not refresh saved address fields and it
-does not silently backfill `external_id` onto an active contact.
+may update the contact name, but it does not refresh saved `external_id` semantics
+and it does not silently backfill `external_id` onto an active contact.
+
+After the strict recipient resolver succeeds, a `to_address` logistics create
+runs a narrow follow-up write that refreshes the recipient contact's saved
+address memory:
+
+- `city_id` ← shipment `to_city_id` (validated against the same `destinations` source of truth as `validateCity`);
+- `area` ← shipment `area`;
+- `address` ← shipment `address` when the payload carries it; omitted means "leave existing value alone".
+
+The follow-up runs via `contactsService.refreshContactAddressMemory` inside the
+same create transaction (`options.session` forwarded). It is scoped to the active
+shipment's `origin_account_id` via the contacts repository's
+`updateByIdAndAccountId` write, so a mis-scoped id fails closed with
+`contact_not_found`. It writes only the three address-memory fields and never
+touches `name`, `phone_number`, `company_name`, `external_id`, or
+`linked_user_id`.
+
+Logistics sender contacts never refresh address memory — sender is operator-side
+on the logistics path and the dialog has no sender address fields. A logistics
+`collection_location` create never refreshes recipient address memory either —
+the parcel is collected at the route's terminal location / partner, not at the
+recipient's saved address. Customer-origin shipment create continues to refresh
+recipient saved fields through `resolveShipmentContactWithQuickFill` (see below);
+the logistics-only address-memory refresh path does not engage for customer
+shipments.
 
 ### Customer-origin resolution
 
@@ -362,8 +387,7 @@ the shipment contact resolvers from inside `shipments.service.createShipment`.
 
 Explicitly **not** part of contacts today:
 
-- **Logistics shipment-create saved-address refresh.** Logistics shipment create keeps the strict shipment contact resolver and does not refresh saved recipient address fields. Customer-origin recipient create does refresh the recipient contact record; see [§9](#9-shipment-integration).
-- **Portal shipment-create prefill UI.** Backend contact fields and customer-origin recipient refresh are in place. The portal still needs to consume `contact.city_id`, `contact.area`, and `contact.address` during customer create lookup so the form can prefill from the latest saved values.
+- **Logistics sender saved-address memory.** Logistics sender is operator-side and the create dialog has no sender address fields; no sender address memory is written on either path. Logistics `collection_location` recipient creates also do not refresh recipient saved address memory — the parcel is collected at the route's terminal, not at the recipient's saved address. Logistics `to_address` recipient creates DO refresh recipient saved address memory; see [§9](#9-shipment-integration).
 - **Pickup / delivery preference memory on contacts.** No shipping-mode preference is stored on a contact, and shipment create never auto-selects between pickup and delivery from contact history or prior shipments. The operator chooses the mode explicitly on every shipment. This is a deliberate architectural decision, not deferred work — it is **not** planned to change.
 - **Address history on contacts.** Only the *current* address memory is kept. There is no per-contact log of past addresses; a new write to `city_id` / `area` / `address` simply overwrites the previous memory. There is no multi-address picker, address label/type, or default-address selector.
 - **Operator account access to contacts.** Operator accounts are denied at the route gate.

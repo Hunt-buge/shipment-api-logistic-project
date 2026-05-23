@@ -1185,6 +1185,38 @@ async function createShipment(payload, { created_by, account, membership }) {
                         session,
                     });
 
+                    // Logistics recipient address-memory refresh:
+                    // after the strict resolver succeeds, write the
+                    // submitted `to_city_id`, `area`, and optional
+                    // `address` back onto the resolved recipient
+                    // contact's saved address memory so the next
+                    // logistics create dialog can autoload the same
+                    // values. Only `to_address` creates refresh;
+                    // collection-location creates skip — the parcel is
+                    // collected at the partner / branch, not at the
+                    // recipient's saved address. Sender never refreshes
+                    // (logistics sender is operator-side and carries no
+                    // saved address). The strict resolver above
+                    // continues to own identity, external_id, and
+                    // per-account-scope semantics; this refresh writes
+                    // only the three address-memory fields and runs
+                    // inside the same create transaction.
+                    if (
+                        !context._customer_origin_sender
+                        && effectivePayload.delivery_type === 'to_address'
+                    ) {
+                        await contactsService.refreshContactAddressMemory(
+                            {
+                                id: recipientContact.contact_id,
+                                account_id: context.origin_account_id,
+                                city_id: effectivePayload.to_city_id,
+                                area: effectivePayload.area,
+                                address: effectivePayload.address,
+                            },
+                            { session },
+                        );
+                    }
+
                     shipment = await shipmentsRepository.createShipment(
                         {
                             tracking_id,

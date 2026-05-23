@@ -78,6 +78,32 @@ async function updateById(id, update, options = {}) {
     });
 }
 
+// Update an ACTIVE contact constrained to an explicit `account_id`
+// filter. The service-level fail-closed scope check (per
+// implementation-laws §12) uses this so a refresh helper does not have
+// to do a separate findById + scope + active assertion before the
+// write — a mis-scoped, missing, or soft-deleted id returns null here
+// and the service throws `contact_not_found`. Soft-deleted rows must
+// never be silently mutated or restored through this path. Used by
+// `refreshContactAddressMemory` to constrain logistics recipient
+// address-memory writes to the active shipment account.
+async function updateByIdAndAccountId(id, account_id, update, options = {}) {
+    const isOperatorUpdate = update
+        && typeof update === 'object'
+        && Object.keys(update).some((key) => key.startsWith('$'));
+    const mongooseUpdate = isOperatorUpdate ? update : { $set: update };
+
+    return await ContactsModel.findOneAndUpdate(
+        { _id: id, account_id, is_deleted: false },
+        mongooseUpdate,
+        {
+            returnDocument: 'after',
+            runValidators: true,
+            session: options.session || null,
+        },
+    );
+}
+
 async function findUnlinkedByPhone(phone_number, options = {}) {
     return await ContactsModel.find({
         phone_number,
@@ -110,6 +136,7 @@ module.exports = {
     findByAccountAndExternalId,
     findActiveByAccount,
     updateById,
+    updateByIdAndAccountId,
     findUnlinkedByPhone,
     linkUnlinkedContactsByPhone,
 };
