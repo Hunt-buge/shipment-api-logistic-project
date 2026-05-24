@@ -138,6 +138,11 @@ describe('getShipmentViewById — routing_refs resolver', () => {
             name: 'Damascus Branch',
             name_ar: 'فرع دمشق',
             destination_id: '507f1f77bcf86cd799439021',
+            address_line: null,
+            contact_name: null,
+            phone_number: null,
+            latitude: null,
+            longitude: null,
         });
         expect(result.routing_refs.partner).toEqual({
             id: PARTNER_ID,

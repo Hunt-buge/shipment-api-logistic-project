@@ -203,6 +203,11 @@ async function loadShipmentRoutingRefs(shipment) {
                 destination_id: collectionLocationDoc.destination_id
                     ? String(collectionLocationDoc.destination_id)
                     : null,
+                address_line: collectionLocationDoc.address_line ?? null,
+                contact_name: collectionLocationDoc.contact_name ?? null,
+                phone_number: collectionLocationDoc.phone_number ?? null,
+                latitude: collectionLocationDoc.latitude ?? null,
+                longitude: collectionLocationDoc.longitude ?? null,
             }
             : null,
         partner: partnerDoc

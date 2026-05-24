@@ -274,6 +274,11 @@ describe('generateLabels — routing refs wiring', () => {
             name: 'Damascus Branch',
             name_ar: 'فرع دمشق',
             destination_id: TO_CITY_ID,
+            address_line: null,
+            contact_name: null,
+            phone_number: null,
+            latitude: null,
+            longitude: null,
         });
         expect(refs.partner).toEqual({ id: PARTNER_ID, name: 'Damascus Express' });
         // The same loader is used by the detail view — locations repo
