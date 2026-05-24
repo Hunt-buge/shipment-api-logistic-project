@@ -77,7 +77,7 @@ function formatHandoverMethodForLabel(handoverMethod) {
 // `routingRefs` is the same shape returned by
 // `loadShipmentRoutingRefs(shipment)` in shipments.service.js:
 //   {
-//     collection_location: { id, name, name_ar, destination_id } | null,
+//     collection_location: { id, name, name_ar, destination_id, address_line, contact_name, phone_number, latitude, longitude } | null,
 //     partner: { id, name } | null,
 //     route_chain_accounts: Map<account_id_string, { id, name } | null>,
 //   }
@@ -97,6 +97,9 @@ function buildLabelRoutingBlock(shipment, routingRefs) {
         collection_location_id: shipment.collection_location_id
             ? String(shipment.collection_location_id)
             : null,
+        // Intentionally re-projecting to the label-template-facing shape:
+        // address/contact/coordinate fields exist on routingRefs but labels
+        // don't consume them yet.
         collection_location: refs.collection_location
             ? {
                 id: refs.collection_location.id,
