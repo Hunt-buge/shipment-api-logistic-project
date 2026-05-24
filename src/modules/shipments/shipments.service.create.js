@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const shipmentsRepository = require('./shipments.repository');
 const shipmentPackagesRepository = require('../shipment_packages/shipment_packages.repository');
 const shipmentEventsRepository = require('./events/shipments.events.repository');
+const { hasDuplicateKeyForField } = require('../../utils/mongoErrors');
 const accountsService = require('../accounts/accounts.service');
 const destinationsRepository = require('../destinations/destinations.repository');
 const packageTypesService = require('../package_types/package_types.service');
@@ -1330,11 +1331,25 @@ async function createShipment(payload, { created_by, account, membership }) {
 
                 lastError = null;
 
-                // Defensive: any non-tracking E11000 that escapes (i.e. a
-                // duplicate-key error on a unique index that the contacts
-                // service did not already translate to a typed error) must
-                // surface as a stable, mappable shipment error. Without this,
-                // it would fall through to the controller's generic
+                // A unique-index collision from the package insert names
+                // either `package_tracking_id` or the compound
+                // `{shipment_id, package_index}` — surface each as its
+                // own typed shipment error so direct callers and
+                // controller mapping see the actual cause, not a contact
+                // persistence conflict. The keyPattern check is
+                // authoritative; message text alone cannot misclassify.
+                if (hasDuplicateKeyForField(error, 'package_tracking_id')) {
+                    throw new Error('shipment_package_tracking_id_conflict');
+                }
+                if (hasDuplicateKeyForField(error, 'package_index')) {
+                    throw new Error('shipment_package_index_conflict');
+                }
+
+                // Any other E11000 that escapes (i.e. a duplicate-key
+                // error on a unique index that the contacts service did
+                // not already translate to a typed error) surfaces as a
+                // stable, mappable shipment error. Without this it
+                // would fall through to the controller's generic
                 // shipment_operation_failed bucket.
                 if (isDuplicateKeyError(error)) {
                     throw new Error('shipment_contact_persistence_conflict');

@@ -364,3 +364,95 @@ describe('generateLabels — routing refs wiring', () => {
         expect(accountsRepository.findById).not.toHaveBeenCalled();
     });
 });
+
+// The unique compound index `{shipment_id, version, shipment_package_id}`
+// can reject `insertManyForVersion` with a Mongo duplicate-key error
+// when a concurrent generator races to the same version slot. The
+// service must translate the duplicate-key at the write boundary to
+// the existing typed `shipment_label_generation_failed` domain error
+// so the outer catch routes it through its typed re-throw list and
+// never embeds raw Mongo text into a `shipment_label_generation_failed:<message>`
+// wrapper.
+describe('generateLabels — duplicate-key translation at insertManyForVersion', () => {
+    function buildDuplicateKeyError({ withCode = true } = {}) {
+        const message =
+            'E11000 duplicate key error collection: shanoo.shipment_labels ' +
+            'index: shipment_id_1_version_1_shipment_package_id_1 ' +
+            'dup key: { shipment_id: ObjectId(\'507f1f77bcf86cd799439100\'), version: 1, shipment_package_id: ObjectId(\'507f1f77bcf86cd799439200\') }';
+        const err = new Error(message);
+        if (withCode) {
+            err.code = 11000;
+            err.name = 'MongoServerError';
+            err.keyPattern = { shipment_id: 1, version: 1, shipment_package_id: 1 };
+        }
+        return err;
+    }
+
+    it('translates a code:11000 duplicate-key on insertManyForVersion to bare shipment_label_generation_failed (no prefix-embed)', async () => {
+        setupBaseMocks();
+        shipmentLabelsRepository.insertManyForVersion.mockRejectedValueOnce(buildDuplicateKeyError());
+
+        let thrown;
+        try {
+            await shipmentsService.generateLabels(SHIPMENT_ID, {
+                regenerate: true,
+                generated_by: GENERATED_BY,
+            });
+        } catch (error) {
+            thrown = error;
+        }
+
+        expect(thrown).toBeDefined();
+        // Exact bare typed string — NOT the prefix-embedded form
+        // `shipment_label_generation_failed:E11000 ...`.
+        expect(thrown.message).toBe('shipment_label_generation_failed');
+        // No raw Mongo text leaks into the typed error.
+        expect(thrown.message).not.toMatch(/E11000/);
+        expect(thrown.message).not.toMatch(/duplicate key/);
+        expect(thrown.message).not.toMatch(/shipment_id_1_version_1_shipment_package_id_1/);
+        expect(thrown.message).not.toMatch(/ObjectId\(/);
+    });
+
+    it('translates a message-only duplicate-key shape on insertManyForVersion the same way', async () => {
+        setupBaseMocks();
+        shipmentLabelsRepository.insertManyForVersion.mockRejectedValueOnce(
+            buildDuplicateKeyError({ withCode: false })
+        );
+
+        let thrown;
+        try {
+            await shipmentsService.generateLabels(SHIPMENT_ID, {
+                regenerate: true,
+                generated_by: GENERATED_BY,
+            });
+        } catch (error) {
+            thrown = error;
+        }
+
+        expect(thrown).toBeDefined();
+        expect(thrown.message).toBe('shipment_label_generation_failed');
+    });
+
+    it('does not translate non-duplicate-key insertManyForVersion errors', async () => {
+        setupBaseMocks();
+        const unrelated = new Error('database_unavailable');
+        shipmentLabelsRepository.insertManyForVersion.mockRejectedValueOnce(unrelated);
+
+        let thrown;
+        try {
+            await shipmentsService.generateLabels(SHIPMENT_ID, {
+                regenerate: true,
+                generated_by: GENERATED_BY,
+            });
+        } catch (error) {
+            thrown = error;
+        }
+
+        expect(thrown).toBeDefined();
+        // Falls through the outer catch and is wrapped with the
+        // existing `shipment_label_generation_failed:<message>` form
+        // (unchanged behavior for unrelated errors).
+        expect(thrown.message).toMatch(/^shipment_label_generation_failed/);
+        expect(thrown.message).toContain('database_unavailable');
+    });
+});

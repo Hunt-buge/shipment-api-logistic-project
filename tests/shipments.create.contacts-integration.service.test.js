@@ -709,6 +709,68 @@ describe('shipments.service.createShipment contact integration', () => {
             // Single attempt: NOT retried as a tracking-generation failure.
             expect(shipmentsRepository.createShipment).toHaveBeenCalledTimes(1);
         });
+
+        // Package-collection unique indexes name their own conflicts.
+        // A duplicate-key error whose `keyPattern` names
+        // `package_tracking_id` is a package conflict, not a contact
+        // conflict — surface it as `shipment_package_tracking_id_conflict`
+        // so direct callers and controller mapping see the actual cause.
+        it('translates a package_tracking_id duplicate-key error to shipment_package_tracking_id_conflict (NOT shipment_contact_persistence_conflict)', async () => {
+            const packageTrackingDup = Object.assign(new Error('escaped'), {
+                code: 11000,
+                keyPattern: { package_tracking_id: 1 },
+                keyValue: { package_tracking_id: '123456789012-01' },
+            });
+
+            shipmentPackagesRepository.createMany.mockRejectedValue(packageTrackingDup);
+
+            await expect(
+                shipmentsService.createShipment(buildPayload(), buildContext())
+            ).rejects.toThrow('shipment_package_tracking_id_conflict');
+
+            // Single attempt: NOT a tracking-generation retry.
+            expect(shipmentsRepository.createShipment).toHaveBeenCalledTimes(1);
+        });
+
+        it('translates a {shipment_id, package_index} compound duplicate-key error to shipment_package_index_conflict (NOT shipment_contact_persistence_conflict)', async () => {
+            const packageIndexDup = Object.assign(new Error('escaped'), {
+                code: 11000,
+                keyPattern: { shipment_id: 1, package_index: 1 },
+                keyValue: { shipment_id: 'x', package_index: 1 },
+            });
+
+            shipmentPackagesRepository.createMany.mockRejectedValue(packageIndexDup);
+
+            await expect(
+                shipmentsService.createShipment(buildPayload(), buildContext())
+            ).rejects.toThrow('shipment_package_index_conflict');
+
+            expect(shipmentsRepository.createShipment).toHaveBeenCalledTimes(1);
+        });
+
+        // Message-only duplicate-key shape: when the driver omits
+        // `keyPattern`, the helper falls back to a word-bounded match on
+        // the message text.
+        it('translates a message-only package_tracking_id duplicate-key shape', async () => {
+            const messageOnlyDup = new Error(
+                'MongoServerError: E11000 duplicate key error collection: shanoo.shipment_packages ' +
+                'index: package_tracking_id_1 dup key: { package_tracking_id: "123456789012-01" }'
+            );
+
+            shipmentPackagesRepository.createMany.mockRejectedValue(messageOnlyDup);
+
+            await expect(
+                shipmentsService.createShipment(buildPayload(), buildContext())
+            ).rejects.toThrow('shipment_package_tracking_id_conflict');
+        });
+
+        it('does not translate unrelated package-repository errors', async () => {
+            shipmentPackagesRepository.createMany.mockRejectedValue(new Error('database_unavailable'));
+
+            await expect(
+                shipmentsService.createShipment(buildPayload(), buildContext())
+            ).rejects.toThrow('database_unavailable');
+        });
     });
 });
 

@@ -5,6 +5,7 @@ const shipmentLabelsRepository = require('../shipment_labels/shipment_labels.rep
 const accountsRepository = require('../accounts/accounts.repository');
 const destinationsRepository = require('../destinations/destinations.repository');
 const labelLockRepository = require('./label/locks/shipment_label_lock.repository');
+const { isDuplicateKeyError } = require('../../utils/mongoErrors');
 const { buildShipmentLabelTemplateData } = require('./label/helpers/labelTemplateData');
 const { generateCode128Svg } = require('./label/helpers/barcode');
 const { generateQrCodeSvg } = require('./label/helpers/qrcode');
@@ -547,7 +548,23 @@ async function generateLabels(shipmentId, { regenerate = false, generated_by, pa
             console.log('[LABEL_STEP]', { errorId, step: 'db_persist_start', label_count: labelRows.length });
             await session.withTransaction(async () => {
                 await shipmentLabelsRepository.deactivateActiveByShipmentId(shipmentId, { session });
-                await shipmentLabelsRepository.insertManyForVersion(labelRows, { session });
+                // The unique compound index `{shipment_id, version, shipment_package_id}`
+                // can reject `insertMany` with a Mongo duplicate-key error
+                // when a concurrent generator races to the same version
+                // slot. Translate it at the write boundary to the typed
+                // `shipment_label_generation_failed` domain error so the
+                // outer catch routes it through its existing typed
+                // re-throw path rather than embedding raw Mongo text
+                // into a `shipment_label_generation_failed:<message>`
+                // wrapper.
+                try {
+                    await shipmentLabelsRepository.insertManyForVersion(labelRows, { session });
+                } catch (insertError) {
+                    if (isDuplicateKeyError(insertError)) {
+                        throw new Error('shipment_label_generation_failed');
+                    }
+                    throw insertError;
+                }
 
                 const persistedCount = await shipmentLabelsRepository.countByShipmentIdAndVersion(shipmentId, version, { session });
                 if (persistedCount !== Number(shipment.package_count)) {

@@ -209,6 +209,8 @@ const arMessages = {
     'validation.destination_already_exists': 'الوجهة بهذا الاسم موجودة بالفعل ضمن نفس الأصل',
     'validation.package_type_already_exists': 'نوع الطرد بهذا الاسم موجود بالفعل',
     'validation.operator_settings_concurrent_upsert': 'وصل تحديث آخر أولاً — يرجى إعادة تحميل إعدادات المشغل والمحاولة مرة أخرى',
+    'validation.shipment_package_tracking_id_conflict': 'تعارض في رقم تتبع الطرد أثناء إنشاء الشحنة، يرجى المحاولة مرة أخرى',
+    'validation.shipment_package_index_conflict': 'تعارض في فهرس الطرد أثناء إنشاء الشحنة، يرجى المحاولة مرة أخرى',
 };
 
 function mapReadableMessage(key, locale) {
@@ -615,6 +617,8 @@ function mapReadableMessage(key, locale) {
         'validation.shipment_sender_contact_persistence_conflict': 'Sender contact write conflict during shipment create; please retry',
         'validation.shipment_recipient_contact_persistence_conflict': 'Recipient contact write conflict during shipment create; please retry',
         'validation.shipment_contact_persistence_conflict': 'Contact write conflict during shipment create; please retry',
+        'validation.shipment_package_tracking_id_conflict': 'A package tracking id conflicted during shipment create; please retry',
+        'validation.shipment_package_index_conflict': 'A package index conflicted during shipment create; please retry',
 
         'success.contact_created': 'Contact created successfully',
         'success.contacts_fetched': 'Contacts fetched successfully',

@@ -234,6 +234,8 @@ function mapCreateErrors(error) {
         shipment_sender_contact_persistence_conflict: messageKeys.validation.shipmentSenderContactPersistenceConflict,
         shipment_recipient_contact_persistence_conflict: messageKeys.validation.shipmentRecipientContactPersistenceConflict,
         shipment_contact_persistence_conflict: messageKeys.validation.shipmentContactPersistenceConflict,
+        shipment_package_tracking_id_conflict: messageKeys.validation.shipmentPackageTrackingIdConflict,
+        shipment_package_index_conflict: messageKeys.validation.shipmentPackageIndexConflict,
         shipment_tracking_generation_failed: messageKeys.validation.shipmentTrackingGenerationFailed,
         shipment_operation_failed: messageKeys.validation.shipmentOperationFailed,
         shipment_labels_generation_in_progress: messageKeys.validation.shipmentLabelsGenerationInProgress,

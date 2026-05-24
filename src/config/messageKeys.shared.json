@@ -226,6 +226,8 @@
         "shipmentSenderContactPersistenceConflict": "validation.shipment_sender_contact_persistence_conflict",
         "shipmentRecipientContactPersistenceConflict": "validation.shipment_recipient_contact_persistence_conflict",
         "shipmentContactPersistenceConflict": "validation.shipment_contact_persistence_conflict",
+        "shipmentPackageTrackingIdConflict": "validation.shipment_package_tracking_id_conflict",
+        "shipmentPackageIndexConflict": "validation.shipment_package_index_conflict",
         "partnerNotFound": "validation.partner_not_found",
         "partnerIdInvalid": "validation.partner_id_invalid",
         "partnerNameRequired": "validation.partner_name_required",
