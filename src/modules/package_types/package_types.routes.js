@@ -7,6 +7,7 @@ const validateRequest = require('../../middleware/validateRequest');
 
 const {
     createPackageTypeValidation,
+    updatePackageTypeValidation,
     listPackageTypesValidation,
     packageTypeIdValidation,
 } = require('./package_types.validation');
@@ -152,6 +153,7 @@ router.patch(
     authMiddleware,
     requireOperatorAdmin,
     packageTypeIdValidation,
+    updatePackageTypeValidation,
     validateRequest,
     packageTypesController.updatePackageType
 );

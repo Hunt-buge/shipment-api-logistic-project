@@ -103,6 +103,12 @@ const arMessages = {
     'shipment.city.origin_unavailable': 'المدينة الأصلية غير متاحة',
     'shipment.city.destination_unavailable': 'مدينة الوجهة غير متاحة',
 
+    // Backend-owned generic package-count noun, used when a shipment's
+    // package_type cannot be resolved (missing or incomplete data) and
+    // the detail-view falls back to a count-only summary.
+    'shipment.package_summary.generic_singular': 'طرد',
+    'shipment.package_summary.generic_plural': 'طرود',
+
     // Disabled `confirm_delivery` reason copy. The same keys back the
     // `performConfirmDeliveryAction` orchestrator's
     // `_run_required` / `_run_expired` errors, so the disabled
@@ -208,6 +214,10 @@ const arMessages = {
     'validation.user_phone_duplicate_conflict': 'رقم الهاتف قيد الاستخدام، يرجى المحاولة مرة أخرى',
     'validation.destination_already_exists': 'الوجهة بهذا الاسم موجودة بالفعل ضمن نفس الأصل',
     'validation.package_type_already_exists': 'نوع الطرد بهذا الاسم موجود بالفعل',
+    'validation.package_type_key_already_exists': 'نوع الطرد بهذا المفتاح موجود بالفعل',
+    'validation.package_type_key_required': 'مفتاح نوع الطرد مطلوب',
+    'validation.package_type_key_invalid': 'مفتاح نوع الطرد يجب أن يكون أحرفاً صغيرة بالإنجليزية وأرقاماً وشرطات سفلية، ويبدأ بحرف',
+    'validation.package_type_name_plural_required': 'صيغة الجمع لاسم نوع الطرد مطلوبة',
     'validation.operator_settings_concurrent_upsert': 'وصل تحديث آخر أولاً — يرجى إعادة تحميل إعدادات المشغل والمحاولة مرة أخرى',
     'validation.shipment_package_tracking_id_conflict': 'تعارض في رقم تتبع الطرد أثناء إنشاء الشحنة، يرجى المحاولة مرة أخرى',
     'validation.shipment_package_index_conflict': 'تعارض في فهرس الطرد أثناء إنشاء الشحنة، يرجى المحاولة مرة أخرى',
@@ -257,6 +267,10 @@ function mapReadableMessage(key, locale) {
         'validation.destination_not_found': 'One or both destinations not found',
         'validation.destination_already_exists': 'A destination with this name already exists under this parent',
         'validation.package_type_already_exists': 'A package type with this name already exists',
+        'validation.package_type_key_already_exists': 'A package type with this key already exists',
+        'validation.package_type_key_required': 'Package type key is required',
+        'validation.package_type_key_invalid': 'Package type key must start with a lowercase letter and contain only lowercase letters, digits, and underscores',
+        'validation.package_type_name_plural_required': 'Package type plural name is required',
         'success.destination_created': 'Destination created successfully',
         'success.destinations_fetched': 'Destinations fetched successfully',
         'success.destination_fetched': 'Destination fetched successfully',
@@ -505,6 +519,8 @@ function mapReadableMessage(key, locale) {
         'shipment.delivery_requirement.cod_required': 'COD required',
         'shipment.city.origin_unavailable': 'Origin unavailable',
         'shipment.city.destination_unavailable': 'Destination unavailable',
+        'shipment.package_summary.generic_singular': 'package',
+        'shipment.package_summary.generic_plural': 'packages',
         'shipment.status.created': 'Shipment Created',
         'shipment.status.awaiting_pickup': 'Awaiting Pickup',
         'shipment.status.ready_for_collection': 'Ready for Collection',

@@ -823,7 +823,12 @@ function buildDeliveryRequirements(shipment, locale) {
 // Holder membership is checked against the canonical HOLDER_TYPES owner.
 // Unknown / unsupported holder types are NOT silently downgraded to
 // `account`; the response simply omits the holder block.
-function formatCurrentHolder(holder, locale, displayName) {
+//
+// The optional `options.entity` and `options.acquiredAt` extend the block
+// with detail-view-only fields (resolved holder entity and acquired_at
+// timestamp). Callers that do not want the structured entity (scanner,
+// public tracking) omit them and get the lean shape.
+function formatCurrentHolder(holder, locale, displayName, options = {}) {
     if (!holder) {
         return undefined;
     }
@@ -837,7 +842,45 @@ function formatCurrentHolder(holder, locale, displayName) {
     if (typeof displayName === 'string' && displayName.trim()) {
         result.display_name = displayName.trim();
     }
+    if (options.entity !== undefined) {
+        result.entity = formatHolderEntity(options.entity, locale);
+    }
+    if (options.acquiredAt !== undefined) {
+        result.acquired_at = options.acquiredAt
+            ? new Date(options.acquiredAt).toISOString()
+            : null;
+    }
     return result;
+}
+
+// Formats the resolved current-holder entity. Service-loaded entity refs
+// already carry per-kind shapes; this serializer trims them to the wire
+// contract (kind, id, name, phone, parent_account) and selects locale-
+// sensitive name fields where the data has both (currently only the
+// driver/account/partner/sender/recipient kinds carry a single name; the
+// location kind keeps the data-owned default name supplied by the
+// service-read layer).
+function formatHolderEntity(entity, locale) {
+    if (!entity) return null;
+    return {
+        kind: entity.kind,
+        id: entity.id ?? null,
+        name: pickHolderEntityName(entity, locale),
+        phone: entity.phone ?? null,
+        parent_account: entity.parent_account
+            ? {
+                id: entity.parent_account.id,
+                name: entity.parent_account.name ?? null,
+            }
+            : null,
+    };
+}
+
+function pickHolderEntityName(entity, locale) {
+    if (entity.kind === 'location' && locale === 'ar' && entity.name_ar) {
+        return entity.name_ar;
+    }
+    return entity.name ?? null;
 }
 
 function resolveReadOnlyReasonCode(shipment, account, visibility) {
@@ -912,6 +955,64 @@ function resolveViewPackageType(name, nameAr, locale) {
         return { label: name };
     }
     return null;
+}
+
+// Detail-view package_type contract. Emits the canonical key plus the
+// locale-appropriate singular/plural display names so the frontend can
+// drive icon selection, cargo summaries, and other key-keyed behaviour.
+// Returns `null` when the package_type document is unresolved or missing
+// the contract fields (key + plural display) — the frontend should fall
+// back to package_summary alone in that case.
+function formatDetailPackageType(packageTypeRef, locale) {
+    if (!packageTypeRef) return null;
+    if (!packageTypeRef.key) return null;
+    const name = locale === 'ar' && packageTypeRef.name_ar
+        ? packageTypeRef.name_ar
+        : packageTypeRef.name;
+    const namePlural = locale === 'ar' && packageTypeRef.name_plural_ar
+        ? packageTypeRef.name_plural_ar
+        : packageTypeRef.name_plural;
+    if (!name || !namePlural) return null;
+    return {
+        id: packageTypeRef.id,
+        key: packageTypeRef.key,
+        name,
+        name_plural: namePlural,
+    };
+}
+
+// Detail-view count-aware cargo summary. Composes `${count} ${noun}` where
+// the noun is the package type's locale-appropriate singular/plural display
+// name. When the package_type contract is incomplete, falls back to a
+// backend-owned generic noun resolved through `mapReadableMessage` so the
+// generic copy is never assembled by the frontend.
+function buildPackageSummary(packageCount, packageTypeRef, locale) {
+    const count = Number(packageCount) || 0;
+    const localizedNoun = resolvePackageSummaryNoun(packageTypeRef, count, locale);
+    return {
+        count,
+        label: `${count} ${localizedNoun}`,
+    };
+}
+
+function resolvePackageSummaryNoun(packageTypeRef, count, locale) {
+    if (packageTypeRef && packageTypeRef.key) {
+        if (count === 1) {
+            const singular = locale === 'ar' && packageTypeRef.name_ar
+                ? packageTypeRef.name_ar
+                : packageTypeRef.name;
+            if (singular) return singular;
+        } else {
+            const plural = locale === 'ar' && packageTypeRef.name_plural_ar
+                ? packageTypeRef.name_plural_ar
+                : packageTypeRef.name_plural;
+            if (plural) return plural;
+        }
+    }
+    const fallbackKey = count === 1
+        ? messageKeys.shipmentView.packageSummaryGenericSingular
+        : messageKeys.shipmentView.packageSummaryGenericPlural;
+    return mapReadableMessage(fallbackKey, locale);
 }
 
 function buildBaseShipmentView(shipment, locale, {
@@ -989,7 +1090,7 @@ function buildPackageEntry(pkg, locale) {
     return entry;
 }
 
-function buildContextSection(shipment, packages, locale, holderDisplayName) {
+function buildContextSection(shipment, packages, locale, holderDisplayName, currentHolderEntity) {
     const context = {};
 
     if (shipment.recipient && shipment.recipient.name) {
@@ -1010,7 +1111,17 @@ function buildContextSection(shipment, packages, locale, holderDisplayName) {
         context.packages = packages.map((pkg) => buildPackageEntry(pkg, locale));
     }
 
-    const holder = formatCurrentHolder(shipment.current_holder, locale, holderDisplayName);
+    const holder = formatCurrentHolder(
+        shipment.current_holder,
+        locale,
+        holderDisplayName,
+        currentHolderEntity !== undefined
+            ? {
+                entity: currentHolderEntity,
+                acquiredAt: shipment.current_holder ? shipment.current_holder.acquired_at : null,
+            }
+            : {}
+    );
     if (holder) {
         context.current_holder = holder;
     }
@@ -1052,7 +1163,10 @@ function isShipmentDetailContextVisible(shipment, account) {
 // Context view — there is no Base path on this endpoint. Non-standing
 // accounts get a 404 from the controller, never partial detail data.
 function formatShipmentDetailView(result, account, locale, actorContext = {}) {
-    const { shipment, packages, holder_display_name, routing_refs, events, driver_names } = result;
+    const {
+        shipment, packages, holder_display_name, routing_refs, events, driver_names,
+        current_holder_entity,
+    } = result;
     const accountNames = routing_refs && routing_refs.route_chain_accounts instanceof Map
         ? routing_refs.route_chain_accounts
         : null;
@@ -1076,9 +1190,19 @@ function formatShipmentDetailView(result, account, locale, actorContext = {}) {
     });
     const reasonCode = resolveReadOnlyReasonCode(shipment, account, 'context');
 
+    const packageTypeRef = routing_refs && routing_refs.package_type
+        ? routing_refs.package_type
+        : null;
+
     const response = {
         visibility: 'context',
         ...base,
+        // Detail view replaces the lean base `package_type: { label }` with
+        // the structured package contract (id, key, name, name_plural) and
+        // adds a count-aware cargo summary. Both shapes are owned by the
+        // package_types module; the frontend renders them verbatim.
+        package_type: formatDetailPackageType(packageTypeRef, locale),
+        package_summary: buildPackageSummary(shipment.package_count, packageTypeRef, locale),
         last_event_at: shipment.last_event_at || null,
     };
 
@@ -1087,7 +1211,7 @@ function formatShipmentDetailView(result, account, locale, actorContext = {}) {
         response.read_only_reason = reason;
     }
 
-    const context = buildContextSection(shipment, packages, locale, holder_display_name);
+    const context = buildContextSection(shipment, packages, locale, holder_display_name, current_holder_entity);
     // Detail page never exposes the per-package list — the list view
     // and the detail page both show package_count only.
     delete context.packages;
@@ -1110,6 +1234,14 @@ function formatShipmentDetailView(result, account, locale, actorContext = {}) {
     // do NOT receive this block.
     context.routing = buildDetailRoutingSection(shipment, routing_refs);
     response.context = context;
+
+    // Top-level normalized route_chain. Mirrors the typed hops with per-hop
+    // entity refs (account/location/partner with city + parent_account)
+    // resolved server-side so the redesigned detail page can render a clean
+    // route strip without driving a per-hop lookup loop client-side. Lives
+    // alongside `context.routing`; that block stays until a separate
+    // cleanup confirms all consumers have moved off it.
+    response.route_chain = formatDetailRouteChain(shipment, routing_refs);
 
     // Phase 1 — single backend-derived `next_action`. The portal renders
     // exactly what the backend says is currently actionable. `null` when
@@ -1202,6 +1334,112 @@ function formatDetailRouteChainHop(hop, routeChainAccounts) {
     }
     out.status = hop.status;
     return out;
+}
+
+// Top-level normalized route_chain[]. Each hop carries the typed entity
+// resolved server-side: account hops get the account name (city is null
+// because accounts have no base destination today); location hops get
+// location name + parent_account + city; partner hops get partner name
+// + city (the partner schema stores `city_id`, accounts do not).
+// Unresolved refs collapse to `entity: null` while preserving the hop's
+// index, type, status, and received_at.
+function formatDetailRouteChain(shipment, routingRefs) {
+    const refs = routingRefs || {};
+    const accounts = refs.route_chain_accounts instanceof Map ? refs.route_chain_accounts : new Map();
+    const locations = refs.route_chain_locations instanceof Map ? refs.route_chain_locations : new Map();
+    const partners = refs.route_chain_partners instanceof Map ? refs.route_chain_partners : new Map();
+    const cities = refs.route_chain_cities instanceof Map ? refs.route_chain_cities : new Map();
+
+    const hops = shipment.route_chain && Array.isArray(shipment.route_chain.hops)
+        ? shipment.route_chain.hops
+        : [];
+
+    return hops.map((hop) => formatDetailTopLevelRouteChainHop(hop, { accounts, locations, partners, cities }));
+}
+
+function formatDetailTopLevelRouteChainHop(hop, refsMaps) {
+    const base = {
+        index: hop.index,
+        type: hop.type,
+        status: hop.status,
+        received_at: hop.received_at ? new Date(hop.received_at).toISOString() : null,
+        entity: null,
+    };
+    if (hop.type === 'account') {
+        base.entity = formatAccountHopEntity(hop, refsMaps);
+    } else if (hop.type === 'location') {
+        base.entity = formatLocationHopEntity(hop, refsMaps);
+    } else if (hop.type === 'partner') {
+        base.entity = formatPartnerHopEntity(hop, refsMaps);
+    }
+    return base;
+}
+
+function formatAccountHopEntity(hop, { accounts }) {
+    if (!hop.account_id) return null;
+    const accountId = String(hop.account_id);
+    const accountRef = accounts.has(accountId) ? accounts.get(accountId) : null;
+    if (!accountRef) return null;
+    return {
+        id: accountId,
+        name: accountRef.name ?? null,
+        kind: 'account',
+        // Account schema does not carry a base destination today, so the
+        // account-hop city is not resolvable. Emitting null avoids guessing.
+        city: null,
+        parent_account: null,
+    };
+}
+
+function formatLocationHopEntity(hop, { accounts, locations, cities }) {
+    if (!hop.location_id) return null;
+    const locationId = String(hop.location_id);
+    const locationRef = locations.has(locationId) ? locations.get(locationId) : null;
+    if (!locationRef) return null;
+    const city = locationRef.destination_id && cities.has(locationRef.destination_id)
+        ? cities.get(locationRef.destination_id)
+        : null;
+    // The location's parent account is co-loaded under the accounts map
+    // because every location hop carries hop.account_id (the owning
+    // account). When the account doc is missing the entry is still kept
+    // with name:null so the frontend gets a stable shape.
+    const parentAccountId = locationRef.account_id || (hop.account_id ? String(hop.account_id) : null);
+    const parentAccountRef = parentAccountId && accounts.has(parentAccountId)
+        ? accounts.get(parentAccountId)
+        : null;
+    return {
+        id: locationId,
+        name: locationRef.name ?? null,
+        kind: 'location',
+        city: city
+            ? { id: city.id, name: city.name ?? null }
+            : null,
+        parent_account: parentAccountId
+            ? {
+                id: parentAccountId,
+                name: parentAccountRef ? (parentAccountRef.name ?? null) : null,
+            }
+            : null,
+    };
+}
+
+function formatPartnerHopEntity(hop, { partners, cities }) {
+    if (!hop.partner_id) return null;
+    const partnerId = String(hop.partner_id);
+    const partnerRef = partners.has(partnerId) ? partners.get(partnerId) : null;
+    if (!partnerRef) return null;
+    const city = partnerRef.city_id && cities.has(partnerRef.city_id)
+        ? cities.get(partnerRef.city_id)
+        : null;
+    return {
+        id: partnerId,
+        name: partnerRef.name ?? null,
+        kind: 'partner',
+        city: city
+            ? { id: city.id, name: city.name ?? null }
+            : null,
+        parent_account: null,
+    };
 }
 
 function formatShipmentView(result, account, locale) {

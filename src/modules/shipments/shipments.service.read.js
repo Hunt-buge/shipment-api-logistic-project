@@ -8,6 +8,7 @@ const locationsRepository = require('../locations/locations.repository');
 const usersRepository = require('../users/users.repository');
 const partnersService = require('../partners/partners.service');
 const {
+    ROUTE_HOP_TYPE_LOCATION,
     ROUTE_HOP_TYPE_PARTNER,
 } = require('../service_routes/service_routes.constants');
 
@@ -88,18 +89,35 @@ async function getShipmentViewById(id, options = {}) {
         return null;
     }
 
-    const [packages, , , holder_display_name, routing_refs, events] = await Promise.all([
+    const [
+        packages,
+        ,
+        ,
+        holder_display_name,
+        routing_refs,
+        events,
+        current_holder_entity,
+    ] = await Promise.all([
         shipmentPackagesRepository.findByShipmentId(shipment._id),
         attachCityNames(shipment),
         attachPackageTypeName(shipment),
         resolveHolderDisplayName(shipment.current_holder, options.locale, shipment),
         loadShipmentRoutingRefs(shipment),
         shipmentEventsRepository.findByShipmentId(shipment._id),
+        loadCurrentHolderEntity(shipment.current_holder, shipment),
     ]);
 
     const driver_names = await loadViewerOwnedDriverNames(events, options.viewer);
 
-    return { shipment, packages, holder_display_name, routing_refs, events, driver_names };
+    return {
+        shipment,
+        packages,
+        holder_display_name,
+        routing_refs,
+        events,
+        driver_names,
+        current_holder_entity,
+    };
 }
 
 // Read-side driver-name loader, scoped to the active viewer's OWN logistics
@@ -180,6 +198,10 @@ async function loadShipmentRoutingRefs(shipment) {
             collection_location: null,
             partner: null,
             route_chain_accounts: new Map(),
+            route_chain_locations: new Map(),
+            route_chain_partners: new Map(),
+            route_chain_cities: new Map(),
+            package_type: null,
         };
     }
 
@@ -188,11 +210,38 @@ async function loadShipmentRoutingRefs(shipment) {
     // typed `partner` hop on `route_chain.hops[]`.
     const partnerIdForDisplay = resolvePartnerIdForDisplay(shipment);
 
-    const [collectionLocationDoc, partnerDoc, routeChainAccounts] = await Promise.all([
+    const [
+        collectionLocationDoc,
+        partnerDoc,
+        routeChainAccounts,
+        routeChainLocations,
+        routeChainPartners,
+        packageTypeRef,
+    ] = await Promise.all([
         loadDetailCollectionLocationDoc(shipment.collection_location_id),
         loadDetailPartnerDoc(partnerIdForDisplay),
         loadDetailRouteChainAccounts(shipment.route_chain),
+        loadDetailRouteChainLocations(shipment.route_chain),
+        loadDetailRouteChainPartners(shipment.route_chain),
+        loadDetailPackageTypeRef(shipment.package_type_id),
     ]);
+
+    // City refs are loaded after location/partner hops resolve so the
+    // city-id set spans the collection_location, every resolved location
+    // hop's destination_id, and every resolved partner hop's city_id.
+    // Accounts do not currently carry a base destination, so account
+    // hops contribute no city ids.
+    const cityIds = new Set();
+    if (collectionLocationDoc && collectionLocationDoc.destination_id) {
+        cityIds.add(String(collectionLocationDoc.destination_id));
+    }
+    for (const loc of routeChainLocations.values()) {
+        if (loc && loc.destination_id) cityIds.add(String(loc.destination_id));
+    }
+    for (const partner of routeChainPartners.values()) {
+        if (partner && partner.city_id) cityIds.add(String(partner.city_id));
+    }
+    const routeChainCities = await loadDetailDestinations([...cityIds]);
 
     return {
         collection_location: collectionLocationDoc
@@ -217,6 +266,10 @@ async function loadShipmentRoutingRefs(shipment) {
             }
             : null,
         route_chain_accounts: routeChainAccounts,
+        route_chain_locations: routeChainLocations,
+        route_chain_partners: routeChainPartners,
+        route_chain_cities: routeChainCities,
+        package_type: packageTypeRef,
     };
 }
 
@@ -283,6 +336,247 @@ async function loadDetailRouteChainAccounts(routeChain) {
     }));
 
     return map;
+}
+
+// Loads the location document for every `location` hop on the route_chain.
+// Per-hop lookup failures collapse to `null` so a missing/renamed location
+// never breaks the detail response — the typed hop still emits with
+// entity:null in the controller.
+async function loadDetailRouteChainLocations(routeChain) {
+    const map = new Map();
+    const hops = routeChain && Array.isArray(routeChain.hops) ? routeChain.hops : [];
+    if (hops.length === 0) return map;
+
+    const seen = new Set();
+    const ids = [];
+    for (const hop of hops) {
+        if (!hop || hop.type !== ROUTE_HOP_TYPE_LOCATION || !hop.location_id) continue;
+        const locationId = String(hop.location_id);
+        if (seen.has(locationId)) continue;
+        seen.add(locationId);
+        ids.push(locationId);
+    }
+
+    await Promise.all(ids.map(async (locationId) => {
+        try {
+            const location = await locationsRepository.findById(locationId);
+            if (!location) {
+                map.set(locationId, null);
+                return;
+            }
+            map.set(locationId, {
+                id: locationId,
+                name: location.name ?? null,
+                name_ar: location.name_ar ?? null,
+                destination_id: location.destination_id ? String(location.destination_id) : null,
+                account_id: location.account_id ? String(location.account_id) : null,
+            });
+        } catch (_) {
+            map.set(locationId, null);
+        }
+    }));
+
+    return map;
+}
+
+// Loads the partner document for every `partner` hop on the route_chain.
+// Per-hop lookup failures collapse to `null`. `getPartnerById` throws
+// `partner_not_found` for missing/deleted partners — caught here so a
+// stale partner reference cannot break the read path.
+async function loadDetailRouteChainPartners(routeChain) {
+    const map = new Map();
+    const hops = routeChain && Array.isArray(routeChain.hops) ? routeChain.hops : [];
+    if (hops.length === 0) return map;
+
+    const seen = new Set();
+    const ids = [];
+    for (const hop of hops) {
+        if (!hop || hop.type !== ROUTE_HOP_TYPE_PARTNER || !hop.partner_id) continue;
+        const partnerId = String(hop.partner_id);
+        if (seen.has(partnerId)) continue;
+        seen.add(partnerId);
+        ids.push(partnerId);
+    }
+
+    await Promise.all(ids.map(async (partnerId) => {
+        try {
+            const partner = await partnersService.getPartnerById({ id: partnerId });
+            if (!partner) {
+                map.set(partnerId, null);
+                return;
+            }
+            map.set(partnerId, {
+                id: partnerId,
+                name: partner.name ?? null,
+                city_id: partner.city_id ? String(partner.city_id) : null,
+            });
+        } catch (_) {
+            map.set(partnerId, null);
+        }
+    }));
+
+    return map;
+}
+
+// Loads the destinations (cities) referenced by collection_location,
+// route_chain location hops, and route_chain partner hops. Missing cities
+// collapse to `null`; the formatter emits `city: null` in that case.
+async function loadDetailDestinations(cityIds) {
+    const map = new Map();
+    if (!Array.isArray(cityIds) || cityIds.length === 0) return map;
+
+    await Promise.all(cityIds.map(async (cityId) => {
+        try {
+            const city = await destinationsRepository.findById(cityId);
+            if (!city) {
+                map.set(cityId, null);
+                return;
+            }
+            map.set(cityId, {
+                id: cityId,
+                name: city.name ?? null,
+                name_ar: city.name_ar ?? null,
+            });
+        } catch (_) {
+            map.set(cityId, null);
+        }
+    }));
+
+    return map;
+}
+
+// Loads the package-type contract fields the shipment-detail view needs
+// to emit a count-aware cargo summary (id, canonical key, English and
+// Arabic singular/plural display names). Returns `null` when the shipment
+// has no package_type_id or the document cannot be loaded.
+async function loadDetailPackageTypeRef(packageTypeId) {
+    if (!packageTypeId) return null;
+    try {
+        const packageType = await packageTypesRepository.findById(packageTypeId);
+        if (!packageType) return null;
+        return {
+            id: String(packageType._id),
+            key: packageType.key ?? null,
+            name: packageType.name ?? null,
+            name_ar: packageType.name_ar ?? null,
+            name_plural: packageType.name_plural ?? null,
+            name_plural_ar: packageType.name_plural_ar ?? null,
+        };
+    } catch (_) {
+        return null;
+    }
+}
+
+// Loads the structured entity behind the shipment's current_holder so the
+// detail view can render the holder card without exposing raw foreign-key
+// ids and without leaking unrelated holder fields. Each holder kind has
+// its own resolver path; per-lookup failures collapse to `null` so a
+// stale ref never breaks the read response.
+//
+// Person-backed sender/recipient holders read from the shipment snapshot
+// (contact_id, name, company_name, phone) — those holders intentionally
+// carry no account/location/partner id and are anchored to the shipment's
+// own sender/recipient snapshots.
+async function loadCurrentHolderEntity(holder, shipment) {
+    if (!holder) return null;
+
+    const type = String(holder.holder_type || '');
+
+    try {
+        if (type === 'account' && holder.account_id) {
+            const account = await accountsRepository.findById(holder.account_id);
+            if (!account) return { kind: 'account', id: String(holder.account_id), name: null, phone: null, parent_account: null };
+            return {
+                kind: 'account',
+                id: String(account._id),
+                name: account.name ?? null,
+                phone: null,
+                parent_account: null,
+            };
+        }
+        if (type === 'driver' && holder.user_id) {
+            const user = await usersRepository.findById(holder.user_id);
+            if (!user) return { kind: 'driver', id: String(holder.user_id), name: null, phone: null, parent_account: null };
+            const fullName = [user.first_name, user.last_name]
+                .filter(Boolean)
+                .map((part) => String(part).trim())
+                .filter(Boolean)
+                .join(' ');
+            return {
+                kind: 'driver',
+                id: String(user._id),
+                name: fullName || null,
+                phone: user.phone_number ?? null,
+                parent_account: null,
+            };
+        }
+        if (type === 'location' && holder.location_id) {
+            const location = await locationsRepository.findById(holder.location_id);
+            if (!location) return { kind: 'location', id: String(holder.location_id), name: null, name_ar: null, phone: null, parent_account: null };
+            const parentAccount = location.account_id
+                ? await loadParentAccountRef(location.account_id)
+                : null;
+            return {
+                kind: 'location',
+                id: String(location._id),
+                name: location.name ?? null,
+                name_ar: location.name_ar ?? null,
+                phone: null,
+                parent_account: parentAccount,
+            };
+        }
+        if (type === 'partner' && holder.partner_id) {
+            const partner = await loadDetailPartnerDoc(holder.partner_id);
+            if (!partner) return { kind: 'partner', id: String(holder.partner_id), name: null, phone: null, parent_account: null };
+            return {
+                kind: 'partner',
+                id: String(partner._id),
+                name: partner.name ?? null,
+                phone: null,
+                parent_account: null,
+            };
+        }
+        if (type === 'sender') {
+            const sender = shipment && shipment.sender ? shipment.sender : null;
+            if (!sender) return null;
+            const company = typeof sender.company_name === 'string' ? sender.company_name.trim() : '';
+            const name = typeof sender.name === 'string' ? sender.name.trim() : '';
+            return {
+                kind: 'sender',
+                id: sender.contact_id ? String(sender.contact_id) : null,
+                name: company || name || null,
+                phone: sender.phone ?? null,
+                parent_account: null,
+            };
+        }
+        if (type === 'recipient') {
+            const recipient = shipment && shipment.recipient ? shipment.recipient : null;
+            if (!recipient) return null;
+            const company = typeof recipient.company_name === 'string' ? recipient.company_name.trim() : '';
+            const name = typeof recipient.name === 'string' ? recipient.name.trim() : '';
+            return {
+                kind: 'recipient',
+                id: recipient.contact_id ? String(recipient.contact_id) : null,
+                name: company || name || null,
+                phone: recipient.phone ?? null,
+                parent_account: null,
+            };
+        }
+    } catch (_) {
+        return null;
+    }
+
+    return null;
+}
+
+async function loadParentAccountRef(accountId) {
+    try {
+        const account = await accountsRepository.findById(accountId);
+        if (!account) return { id: String(accountId), name: null };
+        return { id: String(account._id), name: account.name ?? null };
+    } catch (_) {
+        return { id: String(accountId), name: null };
+    }
 }
 
 // Resolve a safe, user-facing display name for the shipment's current holder

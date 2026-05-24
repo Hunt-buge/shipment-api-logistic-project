@@ -11,7 +11,13 @@ const packageTypesRepository = require('../src/modules/package_types/package_typ
 const TARGET_ID = '507f1f77bcf86cd799439040';
 
 describe('package_types.service createPackageType duplicate-key write boundary', () => {
-    const payload = { name: 'Fragile', name_ar: 'هش' };
+    const payload = {
+        key: 'fragile',
+        name: 'Fragile',
+        name_ar: 'هش',
+        name_plural: 'Fragile items',
+        name_plural_ar: 'أصناف هشة',
+    };
 
     beforeEach(() => {
         jest.clearAllMocks();
@@ -20,18 +26,21 @@ describe('package_types.service createPackageType duplicate-key write boundary',
     it('returns the persisted package type on happy path', async () => {
         packageTypesRepository.createPackageType.mockResolvedValue({
             _id: TARGET_ID,
+            key: 'fragile',
             name: 'Fragile',
             name_ar: 'هش',
+            name_plural: 'Fragile items',
+            name_plural_ar: 'أصناف هشة',
             is_active: true,
         });
 
         const result = await packageTypesService.createPackageType(payload);
 
-        expect(result).toMatchObject({ _id: TARGET_ID, name: 'Fragile' });
+        expect(result).toMatchObject({ _id: TARGET_ID, key: 'fragile', name: 'Fragile' });
         expect(packageTypesRepository.createPackageType).toHaveBeenCalledWith(payload);
     });
 
-    it('maps repository duplicate-key { code: 11000, keyPattern } to package_type_already_exists', async () => {
+    it('maps repository duplicate-key { code: 11000, keyPattern: { name } } to package_type_already_exists', async () => {
         const dupError = Object.assign(new Error('E11000 duplicate key error'), {
             code: 11000,
             name: 'MongoServerError',
@@ -40,6 +49,17 @@ describe('package_types.service createPackageType duplicate-key write boundary',
         packageTypesRepository.createPackageType.mockRejectedValue(dupError);
 
         await expect(packageTypesService.createPackageType(payload)).rejects.toThrow('package_type_already_exists');
+    });
+
+    it('maps repository duplicate-key { code: 11000, keyPattern: { key } } to package_type_key_already_exists', async () => {
+        const dupError = Object.assign(new Error('E11000 duplicate key error'), {
+            code: 11000,
+            name: 'MongoServerError',
+            keyPattern: { key: 1 },
+        });
+        packageTypesRepository.createPackageType.mockRejectedValue(dupError);
+
+        await expect(packageTypesService.createPackageType(payload)).rejects.toThrow('package_type_key_already_exists');
     });
 
     it('maps repository duplicate-key message-only shape to package_type_already_exists', async () => {
@@ -82,6 +102,17 @@ describe('package_types.service updatePackageType duplicate-key write boundary',
         packageTypesRepository.updateById.mockRejectedValue(dupError);
 
         await expect(packageTypesService.updatePackageType(TARGET_ID, { name: 'Fragile' })).rejects.toThrow('package_type_already_exists');
+    });
+
+    it('maps repository duplicate-key on update with keyPattern: { key } to package_type_key_already_exists', async () => {
+        const dupError = Object.assign(new Error('E11000 duplicate key error'), {
+            code: 11000,
+            name: 'MongoServerError',
+            keyPattern: { key: 1 },
+        });
+        packageTypesRepository.updateById.mockRejectedValue(dupError);
+
+        await expect(packageTypesService.updatePackageType(TARGET_ID, { key: 'fragile' })).rejects.toThrow('package_type_key_already_exists');
     });
 
     it('propagates non-duplicate update errors unchanged', async () => {

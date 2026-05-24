@@ -347,36 +347,74 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
         });
     });
 
-    describe('Shipment View package type (data-owned)', () => {
+    describe('Shipment View package type (data-owned, structured detail contract)', () => {
         const AR_BOX = 'صندوق';
+        const AR_BOXES = 'صناديق';
+        const PACKAGE_TYPE_ID = '507f1f77bcf86cd799439022';
 
-        it('GET /shipments/:id/view default locale returns package_type.label and never leaks package_type_id', async () => {
+        function packageTypeRef(overrides = {}) {
+            return {
+                id: PACKAGE_TYPE_ID,
+                key: 'box',
+                name: 'Box',
+                name_ar: AR_BOX,
+                name_plural: 'Boxes',
+                name_plural_ar: AR_BOXES,
+                ...overrides,
+            };
+        }
+
+        function routingRefs(overrides = {}) {
+            return {
+                collection_location: null,
+                partner: null,
+                route_chain_accounts: new Map(),
+                route_chain_locations: new Map(),
+                route_chain_partners: new Map(),
+                route_chain_cities: new Map(),
+                package_type: packageTypeRef(),
+                ...overrides,
+            };
+        }
+
+        it('GET /shipments/:id/view default locale returns the structured package_type and a singular package_summary label, and never leaks package_type_id', async () => {
             shipmentsService.getShipmentViewById.mockResolvedValue({
                 shipment: buildShipment({
                     current_account_id: mockActiveAccountId,
+                    package_count: 1,
                     package_type_name: 'Box',
                     package_type_name_ar: AR_BOX,
                 }),
                 packages: [],
+                routing_refs: routingRefs(),
             });
 
             const response = await request(app).get('/shipments/507f1f77bcf86cd799439030/view');
 
             expect(response.status).toBe(200);
-            expect(response.body.data.package_type).toEqual({ label: 'Box' });
+            expect(response.body.data.package_type).toEqual({
+                id: PACKAGE_TYPE_ID,
+                key: 'box',
+                name: 'Box',
+                name_plural: 'Boxes',
+            });
+            expect(response.body.data.package_summary).toEqual({
+                count: 1,
+                label: '1 Box',
+            });
             expect(response.body.data.package_type_id).toBeUndefined();
             expect(response.body.data.package_type_name).toBeUndefined();
             expect(response.body.data.package_type_name_ar).toBeUndefined();
         });
 
-        it('GET /shipments/:id/view with Accept-Language: ar returns the Arabic package type label', async () => {
+        it('GET /shipments/:id/view with Accept-Language: ar returns Arabic singular/plural display names', async () => {
             shipmentsService.getShipmentViewById.mockResolvedValue({
                 shipment: buildShipment({
                     current_account_id: mockActiveAccountId,
-                    package_type_name: 'Box',
-                    package_type_name_ar: AR_BOX,
+                    package_count: 3,
                 }),
                 packages: [],
+                routing_refs: routingRefs(),
             });
 
             const response = await request(app)
@@ -384,10 +422,38 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
                 .set('Accept-Language', 'ar');
 
             expect(response.status).toBe(200);
-            expect(response.body.data.package_type).toEqual({ label: AR_BOX });
+            expect(response.body.data.package_type).toEqual({
+                id: PACKAGE_TYPE_ID,
+                key: 'box',
+                name: AR_BOX,
+                name_plural: AR_BOXES,
+            });
+            expect(response.body.data.package_summary).toEqual({
+                count: 3,
+                label: `3 ${AR_BOXES}`,
+            });
         });
 
-        it('GET /shipments/by-tracking/:tracking_id with Accept-Language: ar returns the Arabic package type label', async () => {
+        it('GET /shipments/:id/view with package_count > 1 uses the plural display name for the summary label', async () => {
+            shipmentsService.getShipmentViewById.mockResolvedValue({
+                shipment: buildShipment({
+                    current_account_id: mockActiveAccountId,
+                    package_count: 3,
+                }),
+                packages: [],
+                routing_refs: routingRefs(),
+            });
+
+            const response = await request(app).get('/shipments/507f1f77bcf86cd799439030/view');
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.package_summary).toEqual({
+                count: 3,
+                label: '3 Boxes',
+            });
+        });
+
+        it('GET /shipments/by-tracking/:tracking_id with Accept-Language: ar keeps the lean { label } shape (public/base view is unchanged by SHA-66)', async () => {
             shipmentsService.getShipmentByTrackingId.mockResolvedValue({
                 shipment: buildShipment({
                     tracking_id: '999999999999',
@@ -404,23 +470,74 @@ describe('Shipment detail endpoints Phase 3 read contract', () => {
             expect(response.status).toBe(200);
             expect(response.body.data.package_type).toEqual({ label: AR_BOX });
             expect(response.body.data.package_type_id).toBeUndefined();
+            // The public tracking surface does not carry the detail package_summary.
+            expect(response.body.data.package_summary).toBeUndefined();
         });
 
-        it('GET /shipments/:id/view with an unresolved package type yields package_type null and a 200', async () => {
+        it('GET /shipments/:id/view with an unresolved package type yields package_type null and a backend-owned generic package_summary label', async () => {
             shipmentsService.getShipmentViewById.mockResolvedValue({
                 shipment: buildShipment({
                     current_account_id: mockActiveAccountId,
+                    package_count: 1,
                     package_type_name: null,
                     package_type_name_ar: null,
                 }),
                 packages: [],
+                routing_refs: routingRefs({ package_type: null }),
             });
 
             const response = await request(app).get('/shipments/507f1f77bcf86cd799439030/view');
 
             expect(response.status).toBe(200);
             expect(response.body.data.package_type).toBeNull();
+            expect(response.body.data.package_summary).toEqual({
+                count: 1,
+                label: '1 package',
+            });
             expect(response.body.data.package_type_id).toBeUndefined();
+        });
+
+        it('GET /shipments/:id/view with an unresolved package type and count > 1 returns the plural generic noun', async () => {
+            shipmentsService.getShipmentViewById.mockResolvedValue({
+                shipment: buildShipment({
+                    current_account_id: mockActiveAccountId,
+                    package_count: 4,
+                }),
+                packages: [],
+                routing_refs: routingRefs({ package_type: null }),
+            });
+
+            const response = await request(app).get('/shipments/507f1f77bcf86cd799439030/view');
+
+            expect(response.status).toBe(200);
+            expect(response.body.data.package_summary).toEqual({
+                count: 4,
+                label: '4 packages',
+            });
+        });
+
+        it('GET /shipments/:id/view with a package type missing its plural display field returns package_type null and the generic fallback', async () => {
+            shipmentsService.getShipmentViewById.mockResolvedValue({
+                shipment: buildShipment({
+                    current_account_id: mockActiveAccountId,
+                    package_count: 2,
+                }),
+                packages: [],
+                routing_refs: routingRefs({
+                    package_type: packageTypeRef({ name_plural: null, name_plural_ar: null }),
+                }),
+            });
+
+            const response = await request(app).get('/shipments/507f1f77bcf86cd799439030/view');
+
+            expect(response.status).toBe(200);
+            // Plural is required for the structured contract; without it the
+            // detail view degrades rather than fabricating a fake plural.
+            expect(response.body.data.package_type).toBeNull();
+            expect(response.body.data.package_summary).toEqual({
+                count: 2,
+                label: '2 packages',
+            });
         });
     });
 

@@ -34,9 +34,20 @@ const VALID_ID = '507f1f77bcf86cd799439011';
 
 const MOCK_PACKAGE_TYPE = {
     _id: VALID_ID,
-    name: 'Fragile',
-    name_ar: 'هش',
+    key: 'box',
+    name: 'Box',
+    name_ar: 'صندوق',
+    name_plural: 'Boxes',
+    name_plural_ar: 'صناديق',
     is_active: true,
+};
+
+const VALID_CREATE_PAYLOAD = {
+    key: 'box',
+    name: 'Box',
+    name_ar: 'صندوق',
+    name_plural: 'Boxes',
+    name_plural_ar: 'صناديق',
 };
 
 describe('Package Types endpoint requirements (spec suite)', () => {
@@ -55,29 +66,66 @@ describe('Package Types endpoint requirements (spec suite)', () => {
     // ─── POST /package-types ──────────────────────────────────────────────
 
     describe('POST /package-types', () => {
-        it('REQ: returns 201 with package type data on success', async () => {
+        it('REQ: returns 201 with package type data on success including canonical key and plural names', async () => {
             const res = await request(app)
                 .post('/package-types')
-                .send({ name: 'Fragile', name_ar: 'هش' });
+                .send(VALID_CREATE_PAYLOAD);
 
             expect(res.status).toBe(201);
             expect(res.body.message_key).toBe('success.package_type_created');
             expect(res.body.data).toMatchObject({
-                name: 'Fragile',
-                name_ar: 'هش',
+                key: 'box',
+                name: 'Box',
+                name_ar: 'صندوق',
+                name_plural: 'Boxes',
+                name_plural_ar: 'صناديق',
                 is_active: true,
             });
         });
 
-        it('REQ: forwards name and name_ar to service', async () => {
+        it('REQ: forwards every contract field to the service', async () => {
             await request(app)
                 .post('/package-types')
-                .send({ name: 'Fragile', name_ar: 'هش' });
+                .send(VALID_CREATE_PAYLOAD);
 
             expect(packageTypesService.createPackageType).toHaveBeenCalledWith({
-                name: 'Fragile',
-                name_ar: 'هش',
+                key: 'box',
+                name: 'Box',
+                name_ar: 'صندوق',
+                name_plural: 'Boxes',
+                name_plural_ar: 'صناديق',
             });
+        });
+
+        it('REQ: rejects create when canonical key is missing', async () => {
+            const { key: _omitted, ...payload } = VALID_CREATE_PAYLOAD;
+
+            const res = await request(app)
+                .post('/package-types')
+                .send(payload);
+
+            expect(res.status).toBe(400);
+            expect(packageTypesService.createPackageType).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects create when plural name is missing', async () => {
+            const { name_plural: _omitted, ...payload } = VALID_CREATE_PAYLOAD;
+
+            const res = await request(app)
+                .post('/package-types')
+                .send(payload);
+
+            expect(res.status).toBe(400);
+            expect(packageTypesService.createPackageType).not.toHaveBeenCalled();
+        });
+
+        it('REQ: rejects create when canonical key fails the canonical pattern', async () => {
+            const res = await request(app)
+                .post('/package-types')
+                .send({ ...VALID_CREATE_PAYLOAD, key: 'Box With Space' });
+
+            expect(res.status).toBe(400);
+            expect(packageTypesService.createPackageType).not.toHaveBeenCalled();
         });
 
         it('REQ: returns typed message_key with no raw Mongo text when package type already exists', async () => {
@@ -85,7 +133,7 @@ describe('Package Types endpoint requirements (spec suite)', () => {
 
             const res = await request(app)
                 .post('/package-types')
-                .send({ name: 'Fragile' });
+                .send(VALID_CREATE_PAYLOAD);
 
             expect(res.status).toBe(400);
             expect(res.body.message_key).toBe('validation.package_type_already_exists');
@@ -96,18 +144,33 @@ describe('Package Types endpoint requirements (spec suite)', () => {
             expect(body).not.toMatch(/shanoo\.package_types/);
             expect(body).not.toMatch(/index:/);
         });
+
+        it('REQ: returns the key-collision message_key when the canonical key conflicts', async () => {
+            packageTypesService.createPackageType.mockRejectedValue(new Error('package_type_key_already_exists'));
+
+            const res = await request(app)
+                .post('/package-types')
+                .send(VALID_CREATE_PAYLOAD);
+
+            expect(res.status).toBe(400);
+            expect(res.body.message_key).toBe('validation.package_type_key_already_exists');
+        });
     });
 
     // ─── GET /package-types ───────────────────────────────────────────────
 
     describe('GET /package-types', () => {
-        it('REQ: returns 200 with array of package types', async () => {
+        it('REQ: returns 200 with array of package types carrying key and plural names', async () => {
             const res = await request(app).get('/package-types');
 
             expect(res.status).toBe(200);
             expect(res.body.message_key).toBe('success.package_types_fetched');
             expect(Array.isArray(res.body.data)).toBe(true);
-            expect(res.body.data[0]).toMatchObject({ name: 'Fragile' });
+            expect(res.body.data[0]).toMatchObject({
+                key: 'box',
+                name: 'Box',
+                name_plural: 'Boxes',
+            });
             expect(packageTypesService.listPackageTypes).toHaveBeenCalledWith({
                 is_active: true,
             });
@@ -137,12 +200,18 @@ describe('Package Types endpoint requirements (spec suite)', () => {
     // ─── GET /package-types/:id ───────────────────────────────────────────
 
     describe('GET /package-types/:id', () => {
-        it('REQ: returns 200 with package type data for valid id', async () => {
+        it('REQ: returns 200 with the full package-type contract for a valid id', async () => {
             const res = await request(app).get(`/package-types/${VALID_ID}`);
 
             expect(res.status).toBe(200);
             expect(res.body.message_key).toBe('success.package_type_fetched');
-            expect(res.body.data).toMatchObject({ name: 'Fragile' });
+            expect(res.body.data).toMatchObject({
+                key: 'box',
+                name: 'Box',
+                name_ar: 'صندوق',
+                name_plural: 'Boxes',
+                name_plural_ar: 'صناديق',
+            });
             expect(requireOperatorAdmin).toHaveBeenCalled();
         });
 
@@ -179,6 +248,27 @@ describe('Package Types endpoint requirements (spec suite)', () => {
             expect(res.body.data.name).toBe('Updated');
         });
 
+        it('REQ: accepts a partial update that changes only the canonical key', async () => {
+            const res = await request(app)
+                .patch(`/package-types/${VALID_ID}`)
+                .send({ key: 'envelope' });
+
+            expect(res.status).toBe(200);
+            expect(packageTypesService.updatePackageType).toHaveBeenCalledWith(
+                VALID_ID,
+                { key: 'envelope' }
+            );
+        });
+
+        it('REQ: rejects update when canonical key fails the canonical pattern', async () => {
+            const res = await request(app)
+                .patch(`/package-types/${VALID_ID}`)
+                .send({ key: 'Box-With-Hyphen' });
+
+            expect(res.status).toBe(400);
+            expect(packageTypesService.updatePackageType).not.toHaveBeenCalled();
+        });
+
         it('REQ: returns typed message_key with no raw Mongo text when update collides with another package type', async () => {
             packageTypesService.updatePackageType.mockRejectedValue(new Error('package_type_already_exists'));
 
@@ -194,6 +284,17 @@ describe('Package Types endpoint requirements (spec suite)', () => {
             expect(body).not.toMatch(/ObjectId\(/);
             expect(body).not.toMatch(/shanoo\.package_types/);
             expect(body).not.toMatch(/index:/);
+        });
+
+        it('REQ: returns the key-collision message_key when the canonical key conflicts on update', async () => {
+            packageTypesService.updatePackageType.mockRejectedValue(new Error('package_type_key_already_exists'));
+
+            const res = await request(app)
+                .patch(`/package-types/${VALID_ID}`)
+                .send({ key: 'envelope' });
+
+            expect(res.status).toBe(400);
+            expect(res.body.message_key).toBe('validation.package_type_key_already_exists');
         });
     });
 
