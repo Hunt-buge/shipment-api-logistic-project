@@ -79,4 +79,65 @@ describe('locations.service', () => {
             );
         });
     });
+
+    describe('createLocation duplicate-key write boundary', () => {
+        const payload = {
+            account_id: ACCOUNT_ID,
+            name: 'Main Warehouse',
+            destination_id: DEST_ID,
+        };
+
+        it('maps repository duplicate-key { code: 11000, keyPattern } to location_already_exists', async () => {
+            const dupError = Object.assign(new Error('E11000 duplicate key error'), {
+                code: 11000,
+                name: 'MongoServerError',
+                keyPattern: { account_id: 1, name: 1 },
+            });
+            locationsRepository.createLocation.mockRejectedValue(dupError);
+
+            await expect(locationsService.createLocation(payload)).rejects.toThrow('location_already_exists');
+        });
+
+        it('maps repository duplicate-key message-only shape to location_already_exists', async () => {
+            const dupError = new Error('E11000 duplicate key error collection: shanoo.locations');
+            locationsRepository.createLocation.mockRejectedValue(dupError);
+
+            await expect(locationsService.createLocation(payload)).rejects.toThrow('location_already_exists');
+        });
+
+        it('propagates non-duplicate repository errors unchanged', async () => {
+            locationsRepository.createLocation.mockRejectedValue(new Error('database_unavailable'));
+
+            await expect(locationsService.createLocation(payload)).rejects.toThrow('database_unavailable');
+        });
+    });
+
+    describe('updateLocation duplicate-key write boundary', () => {
+        const LOC_ID = '507f1f77bcf86cd799439030';
+
+        beforeEach(() => {
+            locationsRepository.findById.mockResolvedValue({
+                _id: LOC_ID,
+                account_id: ACCOUNT_ID,
+                name: 'Old Name',
+            });
+        });
+
+        it('maps repository duplicate-key on update to location_already_exists', async () => {
+            const dupError = Object.assign(new Error('E11000 duplicate key error'), {
+                code: 11000,
+                name: 'MongoServerError',
+                keyPattern: { account_id: 1, name: 1 },
+            });
+            locationsRepository.updateById.mockRejectedValue(dupError);
+
+            await expect(locationsService.updateLocation(LOC_ID, { name: 'New Name' })).rejects.toThrow('location_already_exists');
+        });
+
+        it('propagates non-duplicate update errors unchanged', async () => {
+            locationsRepository.updateById.mockRejectedValue(new Error('database_unavailable'));
+
+            await expect(locationsService.updateLocation(LOC_ID, { name: 'New Name' })).rejects.toThrow('database_unavailable');
+        });
+    });
 });

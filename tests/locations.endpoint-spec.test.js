@@ -120,6 +120,19 @@ describe('Locations endpoint requirements (spec suite)', () => {
             expect(res.status).toBe(400);
             expect(res.body.message_key).toBe('validation.location_already_exists');
         });
+
+        it('REQ: duplicate-key response body contains no raw Mongo text', async () => {
+            locationsService.createLocation.mockRejectedValue(new Error('location_already_exists'));
+
+            const res = await request(app).post('/locations').send(validPayload);
+
+            const body = JSON.stringify(res.body);
+            expect(body).not.toMatch(/E11000/);
+            expect(body).not.toMatch(/duplicate key/i);
+            expect(body).not.toMatch(/ObjectId\(/);
+            expect(body).not.toMatch(/shanoo\.locations/);
+            expect(body).not.toMatch(/index:/);
+        });
     });
 
     describe('GET /locations', () => {

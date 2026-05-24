@@ -96,6 +96,23 @@ describe('Destinations endpoint requirements (spec suite)', () => {
             // confirming the service is not called when middleware rejects
             expect(destinationsService.createDestination).not.toHaveBeenCalled();
         });
+
+        it('REQ: returns typed message_key with no raw Mongo text when destination already exists', async () => {
+            destinationsService.createDestination.mockRejectedValue(new Error('destination_already_exists'));
+
+            const res = await request(app)
+                .post('/destinations')
+                .send({ name: 'Damascus', type: 'governorate' });
+
+            expect(res.status).toBe(400);
+            expect(res.body.message_key).toBe('validation.destination_already_exists');
+            const body = JSON.stringify(res.body);
+            expect(body).not.toMatch(/E11000/);
+            expect(body).not.toMatch(/duplicate key/i);
+            expect(body).not.toMatch(/ObjectId\(/);
+            expect(body).not.toMatch(/shanoo\.destinations/);
+            expect(body).not.toMatch(/index:/);
+        });
     });
 
     // ─── GET /destinations ────────────────────────────────────────────────
@@ -174,6 +191,23 @@ describe('Destinations endpoint requirements (spec suite)', () => {
             expect(res.status).toBe(200);
             expect(res.body.message_key).toBe('success.destination_updated');
             expect(res.body.data.name).toBe('Updated');
+        });
+
+        it('REQ: returns typed message_key with no raw Mongo text when update collides with another destination', async () => {
+            destinationsService.updateDestination.mockRejectedValue(new Error('destination_already_exists'));
+
+            const res = await request(app)
+                .patch(`/destinations/${VALID_ID}`)
+                .send({ name: 'Damascus' });
+
+            expect(res.status).toBe(400);
+            expect(res.body.message_key).toBe('validation.destination_already_exists');
+            const body = JSON.stringify(res.body);
+            expect(body).not.toMatch(/E11000/);
+            expect(body).not.toMatch(/duplicate key/i);
+            expect(body).not.toMatch(/ObjectId\(/);
+            expect(body).not.toMatch(/shanoo\.destinations/);
+            expect(body).not.toMatch(/index:/);
         });
 
         it('REQ: supports reactivation by setting is_active=true', async () => {

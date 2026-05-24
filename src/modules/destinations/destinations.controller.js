@@ -26,6 +26,12 @@ async function createDestination(req, res) {
             },
         });
     } catch (error) {
+        if (error.message === 'destination_already_exists') {
+            return res.status(400).json({
+                message_key: messageKeys.validation.destinationAlreadyExists,
+                message: mapReadableMessage(messageKeys.validation.destinationAlreadyExists),
+            });
+        }
         return res.status(400).json({
             message: error.message,
         });
@@ -112,6 +118,12 @@ async function updateDestination(req, res) {
             },
         });
     } catch (error) {
+        if (error.message === 'destination_already_exists') {
+            return res.status(400).json({
+                message_key: messageKeys.validation.destinationAlreadyExists,
+                message: mapReadableMessage(messageKeys.validation.destinationAlreadyExists),
+            });
+        }
         return res.status(400).json({
             message: error.message,
         });

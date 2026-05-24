@@ -12,6 +12,8 @@
         "destinationIdInvalid": "validation.destination_id_invalid",
         "packageTypeIdInvalid": "validation.package_type_id_invalid",
         "destinationNotFound": "validation.destination_not_found",
+        "destinationAlreadyExists": "validation.destination_already_exists",
+        "packageTypeAlreadyExists": "validation.package_type_already_exists",
         "accountIdInvalid": "validation.account_id_invalid",
         "accountNotFound": "validation.account_not_found",
         "locationIdInvalid": "validation.location_id_invalid",

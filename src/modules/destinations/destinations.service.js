@@ -1,4 +1,5 @@
 const destinationsRepository = require('./destinations.repository');
+const { isDuplicateKeyError } = require('../../utils/mongoErrors');
 
 const DESTINATION_TYPES = ['country', 'governorate', 'city', 'district', 'neighborhood'];
 
@@ -128,7 +129,7 @@ async function ensureUniqueDestination({ id, name, parent_id, type }) {
     });
 
     if (existing) {
-        throw new Error('validation.destination_duplicate');
+        throw new Error('destination_already_exists');
     }
 }
 
@@ -149,12 +150,19 @@ async function createDestination({ name, name_ar, parent_id = null, type }) {
         type,
     });
 
-    return await destinationsRepository.createDestination({
-        name,
-        name_ar,
-        parent_id: resolvedParentId,
-        type,
-    });
+    try {
+        return await destinationsRepository.createDestination({
+            name,
+            name_ar,
+            parent_id: resolvedParentId,
+            type,
+        });
+    } catch (error) {
+        if (isDuplicateKeyError(error)) {
+            throw new Error('destination_already_exists');
+        }
+        throw error;
+    }
 }
 
 async function getDestinationById(id) {
@@ -214,7 +222,14 @@ async function updateDestination(id, update) {
         parent_id: resolvedParentId,
     };
 
-    return await destinationsRepository.updateById(id, nextUpdate);
+    try {
+        return await destinationsRepository.updateById(id, nextUpdate);
+    } catch (error) {
+        if (isDuplicateKeyError(error)) {
+            throw new Error('destination_already_exists');
+        }
+        throw error;
+    }
 }
 
 async function deactivateDestination(id) {

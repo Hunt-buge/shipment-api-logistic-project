@@ -206,6 +206,8 @@ const arMessages = {
     'account.user_already_member_of_account': 'المستخدم عضو بالفعل في هذا الحساب',
     'validation.user_email_already_in_use': 'البريد الإلكتروني مستخدم بالفعل لمستخدم آخر',
     'validation.user_phone_duplicate_conflict': 'رقم الهاتف قيد الاستخدام، يرجى المحاولة مرة أخرى',
+    'validation.destination_already_exists': 'الوجهة بهذا الاسم موجودة بالفعل ضمن نفس الأصل',
+    'validation.package_type_already_exists': 'نوع الطرد بهذا الاسم موجود بالفعل',
 };
 
 function mapReadableMessage(key, locale) {
@@ -250,6 +252,8 @@ function mapReadableMessage(key, locale) {
         'validation.parent_id_invalid': 'Invalid parent destination ID',
         'validation.destination_id_invalid': 'Invalid destination ID',
         'validation.destination_not_found': 'One or both destinations not found',
+        'validation.destination_already_exists': 'A destination with this name already exists under this parent',
+        'validation.package_type_already_exists': 'A package type with this name already exists',
         'success.destination_created': 'Destination created successfully',
         'success.destinations_fetched': 'Destinations fetched successfully',
         'success.destination_fetched': 'Destination fetched successfully',

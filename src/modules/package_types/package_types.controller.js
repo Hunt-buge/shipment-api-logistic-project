@@ -22,6 +22,12 @@ async function createPackageType(req, res) {
             },
         });
     } catch (error) {
+        if (error.message === 'package_type_already_exists') {
+            return res.status(400).json({
+                message_key: messageKeys.validation.packageTypeAlreadyExists,
+                message: mapReadableMessage(messageKeys.validation.packageTypeAlreadyExists),
+            });
+        }
         return res.status(400).json({
             message: error.message,
         });
@@ -98,6 +104,12 @@ async function updatePackageType(req, res) {
             },
         });
     } catch (error) {
+        if (error.message === 'package_type_already_exists') {
+            return res.status(400).json({
+                message_key: messageKeys.validation.packageTypeAlreadyExists,
+                message: mapReadableMessage(messageKeys.validation.packageTypeAlreadyExists),
+            });
+        }
         return res.status(400).json({
             message: error.message,
         });

@@ -79,6 +79,23 @@ describe('Package Types endpoint requirements (spec suite)', () => {
                 name_ar: 'هش',
             });
         });
+
+        it('REQ: returns typed message_key with no raw Mongo text when package type already exists', async () => {
+            packageTypesService.createPackageType.mockRejectedValue(new Error('package_type_already_exists'));
+
+            const res = await request(app)
+                .post('/package-types')
+                .send({ name: 'Fragile' });
+
+            expect(res.status).toBe(400);
+            expect(res.body.message_key).toBe('validation.package_type_already_exists');
+            const body = JSON.stringify(res.body);
+            expect(body).not.toMatch(/E11000/);
+            expect(body).not.toMatch(/duplicate key/i);
+            expect(body).not.toMatch(/ObjectId\(/);
+            expect(body).not.toMatch(/shanoo\.package_types/);
+            expect(body).not.toMatch(/index:/);
+        });
     });
 
     // ─── GET /package-types ───────────────────────────────────────────────
@@ -160,6 +177,23 @@ describe('Package Types endpoint requirements (spec suite)', () => {
             expect(res.status).toBe(200);
             expect(res.body.message_key).toBe('success.package_type_updated');
             expect(res.body.data.name).toBe('Updated');
+        });
+
+        it('REQ: returns typed message_key with no raw Mongo text when update collides with another package type', async () => {
+            packageTypesService.updatePackageType.mockRejectedValue(new Error('package_type_already_exists'));
+
+            const res = await request(app)
+                .patch(`/package-types/${VALID_ID}`)
+                .send({ name: 'Fragile' });
+
+            expect(res.status).toBe(400);
+            expect(res.body.message_key).toBe('validation.package_type_already_exists');
+            const body = JSON.stringify(res.body);
+            expect(body).not.toMatch(/E11000/);
+            expect(body).not.toMatch(/duplicate key/i);
+            expect(body).not.toMatch(/ObjectId\(/);
+            expect(body).not.toMatch(/shanoo\.package_types/);
+            expect(body).not.toMatch(/index:/);
         });
     });
 

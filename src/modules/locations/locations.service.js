@@ -1,6 +1,7 @@
 const locationsRepository = require('./locations.repository');
 const accountsService = require('../accounts/accounts.service');
 const destinationsService = require('../destinations/destinations.service');
+const { isDuplicateKeyError } = require('../../utils/mongoErrors');
 
 async function createLocation({
     account_id,
@@ -39,17 +40,24 @@ async function createLocation({
         throw new Error('location_already_exists');
     }
 
-    return await locationsRepository.createLocation({
-        account_id,
-        name,
-        name_ar,
-        destination_id,
-        latitude,
-        longitude,
-        address_line,
-        contact_name,
-        phone_number,
-    });
+    try {
+        return await locationsRepository.createLocation({
+            account_id,
+            name,
+            name_ar,
+            destination_id,
+            latitude,
+            longitude,
+            address_line,
+            contact_name,
+            phone_number,
+        });
+    } catch (error) {
+        if (isDuplicateKeyError(error)) {
+            throw new Error('location_already_exists');
+        }
+        throw error;
+    }
 }
 
 async function getLocationById(id) {
@@ -81,7 +89,14 @@ async function updateLocation(id, update) {
         }
     }
 
-    return await locationsRepository.updateById(id, update);
+    try {
+        return await locationsRepository.updateById(id, update);
+    } catch (error) {
+        if (isDuplicateKeyError(error)) {
+            throw new Error('location_already_exists');
+        }
+        throw error;
+    }
 }
 
 async function deactivateLocation(id) {

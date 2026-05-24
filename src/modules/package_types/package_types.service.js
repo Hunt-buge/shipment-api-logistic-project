@@ -1,10 +1,18 @@
 const packageTypesRepository = require('./package_types.repository');
+const { isDuplicateKeyError } = require('../../utils/mongoErrors');
 
 async function createPackageType({ name, name_ar }) {
-    return await packageTypesRepository.createPackageType({
-        name,
-        name_ar,
-    });
+    try {
+        return await packageTypesRepository.createPackageType({
+            name,
+            name_ar,
+        });
+    } catch (error) {
+        if (isDuplicateKeyError(error)) {
+            throw new Error('package_type_already_exists');
+        }
+        throw error;
+    }
 }
 
 async function getPackageTypeById(id) {
@@ -18,7 +26,14 @@ async function listPackageTypes({ is_active } = {}) {
 }
 
 async function updatePackageType(id, update) {
-    return await packageTypesRepository.updateById(id, update);
+    try {
+        return await packageTypesRepository.updateById(id, update);
+    } catch (error) {
+        if (isDuplicateKeyError(error)) {
+            throw new Error('package_type_already_exists');
+        }
+        throw error;
+    }
 }
 
 async function deactivatePackageType(id) {
