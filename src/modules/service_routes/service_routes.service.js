@@ -4,6 +4,7 @@ const destinationsRepository = require('../destinations/destinations.repository'
 const accountsRepository = require('../accounts/accounts.repository');
 const partnersRepository = require('../partners/partners.repository');
 const userRolesRepository = require('../user_roles/user_roles.repository');
+const { isDuplicateKeyError } = require('../../utils/mongoErrors');
 const {
     ROUTE_HOP_TYPE_ACCOUNT,
     ROUTE_HOP_TYPE_LOCATION,
@@ -401,14 +402,28 @@ async function createRoute(payload, { user_id } = {}) {
     });
     await assertNoDuplicateRoute(route_signature);
 
-    return await serviceRoutesRepository.createRoute({
-        origin_location_id: originLocation._id,
-        destination_city_id,
-        hops: resolvedHops,
-        route_signature,
-        is_active: true,
-        created_by: user_id,
-    });
+    // The preflight read and the unique-index write are not atomic.
+    // A concurrent writer that committed between the preflight and
+    // this insert surfaces as a Mongo duplicate-key error on the
+    // `route_signature` unique index. Translate it to the existing
+    // typed active-duplicate domain error so direct service callers
+    // and controllers both see one stable contract and no raw E11000
+    // can escape this module.
+    try {
+        return await serviceRoutesRepository.createRoute({
+            origin_location_id: originLocation._id,
+            destination_city_id,
+            hops: resolvedHops,
+            route_signature,
+            is_active: true,
+            created_by: user_id,
+        });
+    } catch (error) {
+        if (isDuplicateKeyError(error)) {
+            throw new Error('service_route_duplicate_active');
+        }
+        throw error;
+    }
 }
 
 async function listRoutesForAccount({ account_id }, { user_id } = {}) {
@@ -517,7 +532,21 @@ async function updateRoute({ id, update }, { user_id } = {}) {
         persistedUpdate.is_active = update.is_active;
     }
 
-    return await serviceRoutesRepository.updateById(id, persistedUpdate);
+    // Same write-boundary translation as create: the `route_signature`
+    // unique index can still throw if a concurrent writer commits a
+    // route with the same identity between this update's preflight
+    // (assertNoDuplicateRoute above) and the persist call. Translate
+    // any duplicate-key error to the typed active-duplicate domain
+    // error so raw Mongo text never reaches direct callers or the
+    // controller.
+    try {
+        return await serviceRoutesRepository.updateById(id, persistedUpdate);
+    } catch (error) {
+        if (isDuplicateKeyError(error)) {
+            throw new Error('service_route_duplicate_active');
+        }
+        throw error;
+    }
 }
 
 async function deactivateRoute({ id }, { user_id } = {}) {

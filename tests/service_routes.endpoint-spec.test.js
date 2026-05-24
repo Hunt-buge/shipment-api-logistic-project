@@ -186,14 +186,51 @@ describe('Service routes endpoint requirements (spec suite)', () => {
             expect(res.body.message.length).toBeGreaterThan(0);
         });
 
-        it('REQ: maps a Mongo unique-index duplicate-key race to a 409 duplicate conflict', async () => {
-            const mongoError = new Error('E11000 duplicate key error');
-            mongoError.code = 11000;
-            serviceRoutesService.createRoute.mockRejectedValueOnce(mongoError);
+        // The duplicate-key race translation lives in the service write
+        // boundary, not the controller. From the endpoint's perspective the
+        // service throws the same typed string for a preflight conflict and
+        // for a race-lost write — both surface as `service_route_duplicate_active`.
+        // This endpoint pin only asserts that the response body never
+        // carries Mongo internals for any duplicate-active path.
+        it('REQ: a duplicate-active response carries no raw Mongo text', async () => {
+            serviceRoutesService.createRoute.mockRejectedValueOnce(
+                new Error('service_route_duplicate_active')
+            );
             const res = await request(app).post('/service-routes').send(validPayload);
             expect(res.status).toBe(409);
             expect(res.body.message_key).toBe('validation.service_route_duplicate_active');
-            expect(res.body.message).not.toMatch(/E11000/);
+            const bodyText = JSON.stringify(res.body);
+            for (const forbidden of [
+                'E11000',
+                'duplicate key',
+                'ObjectId(',
+                'service_routes',
+                'route_signature_',
+                'index:',
+            ]) {
+                expect(bodyText).not.toContain(forbidden);
+            }
+        });
+
+        it('REQ: a duplicate-inactive response carries no raw Mongo text', async () => {
+            const EXISTING = '507f1f77bcf86cd7994300ef';
+            const error = new Error('service_route_duplicate_inactive');
+            error.existing_route_id = EXISTING;
+            serviceRoutesService.createRoute.mockRejectedValueOnce(error);
+            const res = await request(app).post('/service-routes').send(validPayload);
+            expect(res.status).toBe(409);
+            expect(res.body.message_key).toBe('validation.service_route_duplicate_inactive');
+            const bodyText = JSON.stringify(res.body);
+            for (const forbidden of [
+                'E11000',
+                'duplicate key',
+                'ObjectId(',
+                'service_routes',
+                'route_signature_',
+                'index:',
+            ]) {
+                expect(bodyText).not.toContain(forbidden);
+            }
         });
     });
 

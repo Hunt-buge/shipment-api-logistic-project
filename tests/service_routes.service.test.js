@@ -1037,6 +1037,49 @@ describe('service_routes.service', () => {
             expect(signatureFromAccountHop).toBe(signatureFromLocationHop);
         });
 
+        // Preflight (assertNoDuplicateRoute) is not atomic with the write
+        // it protects. A concurrent writer that committed between the
+        // preflight read and this caller's insert surfaces as a Mongo
+        // duplicate-key error on the `route_signature` unique index. The
+        // service must catch it at the write boundary and translate to
+        // the existing typed active-duplicate domain error so direct
+        // service callers — not just the controller — see one stable
+        // contract.
+        it('translates a Mongo duplicate-key error from createRoute to service_route_duplicate_active', async () => {
+            const mongoError = Object.assign(
+                new Error(
+                    'E11000 duplicate key error collection: shanoo_dev.service_routes index: route_signature_1 dup key: { route_signature: "abc" }'
+                ),
+                { code: 11000, name: 'MongoServerError', keyPattern: { route_signature: 1 } }
+            );
+            serviceRoutesRepository.createRoute.mockRejectedValueOnce(mongoError);
+
+            await expect(
+                serviceRoutesService.createRoute(basePayload(), { user_id: ADMIN_USER })
+            ).rejects.toThrow('service_route_duplicate_active');
+
+            expect(serviceRoutesRepository.createRoute).toHaveBeenCalledTimes(1);
+        });
+
+        it('translates a message-only duplicate-key shape from createRoute to service_route_duplicate_active', async () => {
+            const legacyError = new Error(
+                'MongoServerError: E11000 duplicate key error collection: shanoo_dev.service_routes index: route_signature_1 dup key: { route_signature: "abc" }'
+            );
+            serviceRoutesRepository.createRoute.mockRejectedValueOnce(legacyError);
+
+            await expect(
+                serviceRoutesService.createRoute(basePayload(), { user_id: ADMIN_USER })
+            ).rejects.toThrow('service_route_duplicate_active');
+        });
+
+        it('does not translate non-duplicate-key createRoute errors', async () => {
+            serviceRoutesRepository.createRoute.mockRejectedValueOnce(new Error('database_unavailable'));
+
+            await expect(
+                serviceRoutesService.createRoute(basePayload(), { user_id: ADMIN_USER })
+            ).rejects.toThrow('database_unavailable');
+        });
+
     });
 
     describe('listRoutesForAccount', () => {
@@ -1435,6 +1478,75 @@ describe('service_routes.service', () => {
             const persisted = serviceRoutesRepository.updateById.mock.calls[0][1];
             expect(persisted).toEqual({ is_active: true });
             expect(serviceRoutesRepository.findBySignature).not.toHaveBeenCalled();
+        });
+
+        // Same write-boundary contract as createRoute: if a concurrent
+        // writer commits a route with the same identity between this
+        // update's preflight (assertNoDuplicateRoute with self-exclusion)
+        // and the persist call, Mongo throws on the `route_signature`
+        // unique index. The service must translate it to the typed
+        // active-duplicate domain error.
+        it('translates a Mongo duplicate-key error from updateById to service_route_duplicate_active', async () => {
+            serviceRoutesRepository.findById.mockResolvedValueOnce(STORED);
+            serviceRoutesRepository.findBySignature.mockResolvedValueOnce(null);
+            const mongoError = Object.assign(
+                new Error(
+                    'E11000 duplicate key error collection: shanoo_dev.service_routes index: route_signature_1 dup key: { route_signature: "abc" }'
+                ),
+                { code: 11000, name: 'MongoServerError', keyPattern: { route_signature: 1 } }
+            );
+            serviceRoutesRepository.updateById.mockRejectedValueOnce(mongoError);
+
+            await expect(
+                serviceRoutesService.updateRoute(
+                    {
+                        id: ROUTE_ID,
+                        update: {
+                            hops: [{ index: 0, type: 'partner', partner_id: OFF_PLATFORM_PARTNER }],
+                        },
+                    },
+                    { user_id: ADMIN_USER }
+                )
+            ).rejects.toThrow('service_route_duplicate_active');
+        });
+
+        it('translates a message-only duplicate-key shape from updateById to service_route_duplicate_active', async () => {
+            serviceRoutesRepository.findById.mockResolvedValueOnce(STORED);
+            serviceRoutesRepository.findBySignature.mockResolvedValueOnce(null);
+            const legacyError = new Error(
+                'MongoServerError: E11000 duplicate key error collection: shanoo_dev.service_routes index: route_signature_1 dup key: { route_signature: "abc" }'
+            );
+            serviceRoutesRepository.updateById.mockRejectedValueOnce(legacyError);
+
+            await expect(
+                serviceRoutesService.updateRoute(
+                    {
+                        id: ROUTE_ID,
+                        update: {
+                            hops: [{ index: 0, type: 'partner', partner_id: OFF_PLATFORM_PARTNER }],
+                        },
+                    },
+                    { user_id: ADMIN_USER }
+                )
+            ).rejects.toThrow('service_route_duplicate_active');
+        });
+
+        it('does not translate non-duplicate-key updateById errors', async () => {
+            serviceRoutesRepository.findById.mockResolvedValueOnce(STORED);
+            serviceRoutesRepository.findBySignature.mockResolvedValueOnce(null);
+            serviceRoutesRepository.updateById.mockRejectedValueOnce(new Error('database_unavailable'));
+
+            await expect(
+                serviceRoutesService.updateRoute(
+                    {
+                        id: ROUTE_ID,
+                        update: {
+                            hops: [{ index: 0, type: 'partner', partner_id: OFF_PLATFORM_PARTNER }],
+                        },
+                    },
+                    { user_id: ADMIN_USER }
+                )
+            ).rejects.toThrow('database_unavailable');
         });
     });
 

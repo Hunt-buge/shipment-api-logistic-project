@@ -74,18 +74,11 @@ function mapRoute(route) {
 function handleError(req, res, error) {
     const locale = resolveLocale(req);
 
-    // A Mongo unique-index violation on `route_signature` means a
-    // concurrent writer won the race after this request's duplicate
-    // preflight passed. Surface it as a typed duplicate conflict
-    // instead of leaking the raw E11000 driver error.
-    if (error && error.code === 11000) {
-        const key = messageKeys.validation.serviceRouteDuplicateActive;
-        return res.status(409).json({
-            message_key: key,
-            message: mapReadableMessage(key, locale),
-        });
-    }
-
+    // The service owns duplicate-key translation at its write
+    // boundary, so a Mongo unique-index violation on `route_signature`
+    // never reaches this layer as a raw driver error — it arrives as
+    // the typed `service_route_duplicate_active` domain error and
+    // resolves through the map below.
     const mapped = SERVICE_ROUTE_ERROR_MAP[error && error.message];
     if (mapped) {
         const body = {
