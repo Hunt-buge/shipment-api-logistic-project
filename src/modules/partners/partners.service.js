@@ -19,9 +19,7 @@ function ensureValidPhone(phone) {
     return normalized;
 }
 
-function isDuplicateKeyError(error) {
-    return Boolean(error && error.code === 11000);
-}
+const { isDuplicateKeyError } = require('../../utils/mongoErrors');
 
 // Maps an E11000 duplicate-key error from the partners collection to a typed
 // error using error.keyPattern (NOT a post-error reread, which would be unsafe

@@ -2,7 +2,7 @@ const mongoose = require('mongoose');
 const shipmentsRepository = require('./shipments.repository');
 const shipmentPackagesRepository = require('../shipment_packages/shipment_packages.repository');
 const shipmentEventsRepository = require('./events/shipments.events.repository');
-const { hasDuplicateKeyForField } = require('../../utils/mongoErrors');
+const { isDuplicateKeyError, hasDuplicateKeyForField } = require('../../utils/mongoErrors');
 const accountsService = require('../accounts/accounts.service');
 const destinationsRepository = require('../destinations/destinations.repository');
 const packageTypesService = require('../package_types/package_types.service');
@@ -58,10 +58,6 @@ async function generateUniqueTrackingId(session) {
     }
 
     throw new Error('shipment_tracking_generation_failed');
-}
-
-function isDuplicateKeyError(error) {
-    return Boolean(error && error.code === 11000);
 }
 
 // Only the tracking_id collision is safe to silently retry from the shipment

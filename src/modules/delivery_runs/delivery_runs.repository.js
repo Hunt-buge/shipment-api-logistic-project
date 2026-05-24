@@ -60,17 +60,12 @@ async function createRun({ account_id, driver_user_id, started_at }, options = {
     return run;
 }
 
-// E11000 = MongoDB's duplicate-key error. The mongoose driver surfaces
-// it as `MongoServerError` (or legacy `MongoError`) with `code: 11000`.
-// Some toolchains (jest, certain transports) surface it as a plain
-// Error whose message contains "E11000"; cover both shapes so the
-// service-layer retry never misses the race-recovery path.
-function isDuplicateKeyError(err) {
-    if (!err) return false;
-    if (err.code === 11000) return true;
-    if (typeof err.message === 'string' && err.message.includes('E11000')) return true;
-    return false;
-}
+// Duplicate-key detection delegates to the shared owning helper. The
+// retry path needs the same shape coverage the helper already provides
+// (modern `code: 11000` and message-only shapes); re-exported here so
+// existing callers (`shipments.service.lifecycle.delivery_runs.js`)
+// keep their `deliveryRunsRepository.isDuplicateKeyError(err)` call.
+const { isDuplicateKeyError } = require('../../utils/mongoErrors');
 
 module.exports = {
     findCurrentRunByDriverAccount,
