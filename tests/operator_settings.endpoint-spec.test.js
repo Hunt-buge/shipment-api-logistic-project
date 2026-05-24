@@ -176,6 +176,33 @@ describe('operator settings endpoints', () => {
         expect(response.body.message_key).toBe('validation.operator_settings_preferred_logistics_partner_invalid');
     });
 
+    // A concurrent-upsert race that the service cannot converge surfaces
+    // as the typed `operator_settings_concurrent_upsert` domain error.
+    // The endpoint must map it to its own stable key — never the
+    // account-invalid key, which the older generic fallback used to
+    // emit for this case — and the response body must not carry raw
+    // Mongo text.
+    it('maps operator_settings_concurrent_upsert to its own stable validation key with no Mongo internals', async () => {
+        operatorSettingsService.upsertOperatorSettings.mockRejectedValueOnce(
+            new Error('operator_settings_concurrent_upsert')
+        );
+
+        const response = await request(app)
+            .patch('/operator-settings/current')
+            .send({ preferred_logistics_partner_account_id: LOGISTICS_ACCOUNT_ID });
+
+        expect(response.status).toBe(400);
+        expect(response.body.message_key).toBe('validation.operator_settings_concurrent_upsert');
+        expect(response.body.message_key).not.toBe('validation.operator_settings_operator_account_invalid');
+        expect(typeof response.body.message).toBe('string');
+        expect(response.body.message.length).toBeGreaterThan(0);
+
+        const bodyText = JSON.stringify(response.body);
+        for (const forbidden of ['E11000', 'duplicate key', 'ObjectId(', 'operator_settings_index', 'operator_account_id_1_is_active_1']) {
+            expect(bodyText).not.toContain(forbidden);
+        }
+    });
+
     it('requires account context before reading settings', async () => {
         mockAccountContextStatus = 'missing';
 

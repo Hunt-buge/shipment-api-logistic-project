@@ -107,6 +107,115 @@ describe('sessions.service refreshAccessToken', () => {
     });
 });
 
+describe('sessions.service createSession duplicate-key hardening', () => {
+    function buildDuplicateKeyError({ withCode = true } = {}) {
+        const message =
+            'E11000 duplicate key error collection: shanoo.sessions index: refresh_token_hash_1 ' +
+            'dup key: { refresh_token_hash: "abc" }';
+        const err = new Error(message);
+        if (withCode) {
+            err.code = 11000;
+            err.name = 'MongoServerError';
+            err.keyPattern = { refresh_token_hash: 1 };
+        }
+        return err;
+    }
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
+    it('returns the created session and a refresh token on the first attempt', async () => {
+        sessionsRepository.createSession.mockResolvedValueOnce({ _id: 's-1', user_id: 'u-1' });
+
+        const result = await sessionsService.createSession({
+            user_id: 'u-1',
+            login_method: 'whatsapp_otp',
+        });
+
+        expect(result.session).toEqual({ _id: 's-1', user_id: 'u-1' });
+        expect(typeof result.refreshToken).toBe('string');
+        expect(result.refreshToken.length).toBeGreaterThan(0);
+        expect(sessionsRepository.createSession).toHaveBeenCalledTimes(1);
+    });
+
+    // The unique `refresh_token_hash` index can surface a duplicate-key
+    // error in extreme cases (degraded random source, manual reuse). The
+    // service generates a fresh refresh token on each attempt, so a
+    // single retry is statistically sufficient to converge — the
+    // service must never let raw Mongo text reach callers.
+    it('regenerates the refresh token and retries once on a duplicate-key error', async () => {
+        sessionsRepository.createSession
+            .mockRejectedValueOnce(buildDuplicateKeyError())
+            .mockResolvedValueOnce({ _id: 's-2', user_id: 'u-1' });
+
+        const result = await sessionsService.createSession({
+            user_id: 'u-1',
+            login_method: 'whatsapp_otp',
+        });
+
+        expect(result.session).toEqual({ _id: 's-2', user_id: 'u-1' });
+        expect(typeof result.refreshToken).toBe('string');
+        expect(sessionsRepository.createSession).toHaveBeenCalledTimes(2);
+
+        // The retry uses a freshly generated token, so the two
+        // persisted hashes must differ.
+        const firstHash = sessionsRepository.createSession.mock.calls[0][0].refresh_token_hash;
+        const retryHash = sessionsRepository.createSession.mock.calls[1][0].refresh_token_hash;
+        expect(typeof firstHash).toBe('string');
+        expect(typeof retryHash).toBe('string');
+        expect(firstHash).not.toBe(retryHash);
+    });
+
+    it('handles a message-only duplicate-key shape on the first attempt the same way', async () => {
+        sessionsRepository.createSession
+            .mockRejectedValueOnce(buildDuplicateKeyError({ withCode: false }))
+            .mockResolvedValueOnce({ _id: 's-3', user_id: 'u-1' });
+
+        const result = await sessionsService.createSession({
+            user_id: 'u-1',
+            login_method: 'sms_otp',
+        });
+
+        expect(result.session._id).toBe('s-3');
+        expect(sessionsRepository.createSession).toHaveBeenCalledTimes(2);
+    });
+
+    it('throws the typed session_token_collision on a persistent duplicate-key collision', async () => {
+        sessionsRepository.createSession
+            .mockRejectedValueOnce(buildDuplicateKeyError())
+            .mockRejectedValueOnce(buildDuplicateKeyError());
+
+        let thrown;
+        try {
+            await sessionsService.createSession({
+                user_id: 'u-1',
+                login_method: 'whatsapp_otp',
+            });
+        } catch (error) {
+            thrown = error;
+        }
+
+        expect(thrown).toBeDefined();
+        expect(thrown.message).toBe('session_token_collision');
+        // Raw Mongo text must not be in the typed error.
+        expect(thrown.message).not.toMatch(/E11000/);
+        expect(thrown.message).not.toMatch(/duplicate key/);
+        expect(thrown.message).not.toMatch(/refresh_token_hash_/);
+        expect(sessionsRepository.createSession).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not retry or translate unrelated repository errors', async () => {
+        sessionsRepository.createSession.mockRejectedValueOnce(new Error('database_unavailable'));
+
+        await expect(
+            sessionsService.createSession({ user_id: 'u-1', login_method: 'whatsapp_otp' })
+        ).rejects.toThrow('database_unavailable');
+
+        expect(sessionsRepository.createSession).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe('sessions.service revokeSession', () => {
     beforeEach(() => {
         jest.clearAllMocks();

@@ -192,6 +192,7 @@
         "operatorSettingsOperatorAccountInvalid": "validation.operator_settings_operator_account_invalid",
         "operatorSettingsPreferredLogisticsPartnerInvalid": "validation.operator_settings_preferred_logistics_partner_invalid",
         "operatorSettingsPreferredLogisticsPartnerInactive": "validation.operator_settings_preferred_logistics_partner_inactive",
+        "operatorSettingsConcurrentUpsert": "validation.operator_settings_concurrent_upsert",
         "contactNotFound": "validation.contact_not_found",
         "contactIdInvalid": "validation.contact_id_invalid",
         "contactAccountRequired": "validation.contact_account_required",

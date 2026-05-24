@@ -20,6 +20,7 @@ function mapOperatorSettingsError(error) {
         operator_settings_operator_account_invalid: messageKeys.validation.operatorSettingsOperatorAccountInvalid,
         operator_settings_preferred_logistics_partner_invalid: messageKeys.validation.operatorSettingsPreferredLogisticsPartnerInvalid,
         operator_settings_preferred_logistics_partner_inactive: messageKeys.validation.operatorSettingsPreferredLogisticsPartnerInactive,
+        operator_settings_concurrent_upsert: messageKeys.validation.operatorSettingsConcurrentUpsert,
     };
 
     return mapping[error.message] || messageKeys.validation.operatorSettingsOperatorAccountInvalid;

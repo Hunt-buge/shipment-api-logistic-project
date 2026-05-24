@@ -208,6 +208,7 @@ const arMessages = {
     'validation.user_phone_duplicate_conflict': 'رقم الهاتف قيد الاستخدام، يرجى المحاولة مرة أخرى',
     'validation.destination_already_exists': 'الوجهة بهذا الاسم موجودة بالفعل ضمن نفس الأصل',
     'validation.package_type_already_exists': 'نوع الطرد بهذا الاسم موجود بالفعل',
+    'validation.operator_settings_concurrent_upsert': 'وصل تحديث آخر أولاً — يرجى إعادة تحميل إعدادات المشغل والمحاولة مرة أخرى',
 };
 
 function mapReadableMessage(key, locale) {
@@ -301,6 +302,7 @@ function mapReadableMessage(key, locale) {
         'validation.operator_settings_operator_account_invalid': 'Operator settings require an active operator account',
         'validation.operator_settings_preferred_logistics_partner_invalid': 'Preferred logistics partner must be an active logistics account',
         'validation.operator_settings_preferred_logistics_partner_inactive': 'Preferred logistics partner is inactive',
+        'validation.operator_settings_concurrent_upsert': 'Another update arrived first — please reload your operator settings and try again',
         'validation.shipment_current_status_invalid': 'Invalid current_status value',
         'validation.shipment_current_holder_invalid': 'Invalid current_holder value',
         'validation.shipment_lifecycle_field_missing': 'Shipment lifecycle fields are missing for assignment planning',

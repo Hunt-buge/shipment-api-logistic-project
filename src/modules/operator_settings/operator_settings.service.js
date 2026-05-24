@@ -1,5 +1,6 @@
 const accountsRepository = require('../accounts/accounts.repository');
 const operatorSettingsRepository = require('./operator_settings.repository');
+const { isDuplicateKeyError } = require('../../utils/mongoErrors');
 
 async function validateOperatorAccount(accountId) {
     const account = await accountsRepository.findById(accountId);
@@ -57,10 +58,32 @@ async function upsertOperatorSettings({
     await validateOperatorAccount(operator_account_id);
     await validatePreferredLogisticsPartner(preferred_logistics_partner_account_id);
 
-    return operatorSettingsRepository.upsertActiveByOperatorAccountId({
-        operator_account_id,
-        preferred_logistics_partner_account_id,
-    });
+    // The partial unique index `{operator_account_id, is_active:true}`
+    // enforces a single active settings row per operator. Two
+    // concurrent upserts that both miss the row on the initial
+    // `findOneAndUpdate` lookup can race to insert; the loser surfaces
+    // as a Mongo duplicate-key error. A duplicate active-singleton
+    // write means another request created the row first; re-read and
+    // return the active row when it exists. If no active row exists
+    // after the duplicate-key error, fail closed with
+    // `operator_settings_concurrent_upsert`.
+    try {
+        return await operatorSettingsRepository.upsertActiveByOperatorAccountId({
+            operator_account_id,
+            preferred_logistics_partner_account_id,
+        });
+    } catch (error) {
+        if (!isDuplicateKeyError(error)) {
+            throw error;
+        }
+        const converged = await operatorSettingsRepository.findActiveByOperatorAccountId(
+            operator_account_id
+        );
+        if (converged) {
+            return converged;
+        }
+        throw new Error('operator_settings_concurrent_upsert');
+    }
 }
 
 module.exports = {

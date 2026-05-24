@@ -174,4 +174,111 @@ describe('operator_settings.service', () => {
             is_active: true,
         }));
     });
+
+    // The partial unique index on the active-settings singleton can
+    // surface a duplicate-key error when two upserts race. The service
+    // converges by re-reading the active row, so the loser returns the
+    // winner's row instead of a misleading account-invalid response.
+    it('converges to the winner active row when the upsert races on the partial unique index', async () => {
+        function buildDuplicateKeyError() {
+            const err = new Error(
+                'E11000 duplicate key error collection: shanoo.operator_settings index: operator_account_id_1_is_active_1 ' +
+                'dup key: { operator_account_id: "x", is_active: true }'
+            );
+            err.code = 11000;
+            err.name = 'MongoServerError';
+            err.keyPattern = { operator_account_id: 1, is_active: 1 };
+            return err;
+        }
+        operatorSettingsRepository.upsertActiveByOperatorAccountId.mockRejectedValueOnce(
+            buildDuplicateKeyError()
+        );
+        const winnerRow = {
+            _id: 'winner-row-id',
+            operator_account_id: OPERATOR_ACCOUNT_ID,
+            preferred_logistics_partner_account_id: LOGISTICS_ACCOUNT_ID,
+            is_active: true,
+        };
+        operatorSettingsRepository.findActiveByOperatorAccountId.mockResolvedValueOnce(winnerRow);
+
+        const settings = await operatorSettingsService.upsertOperatorSettings({
+            operator_account_id: OPERATOR_ACCOUNT_ID,
+            preferred_logistics_partner_account_id: LOGISTICS_ACCOUNT_ID,
+        });
+
+        expect(settings).toBe(winnerRow);
+        expect(operatorSettingsRepository.findActiveByOperatorAccountId).toHaveBeenCalledWith(
+            OPERATOR_ACCOUNT_ID
+        );
+    });
+
+    it('translates a message-only duplicate-key shape on upsert the same way', async () => {
+        const legacyDuplicate = new Error(
+            'MongoServerError: E11000 duplicate key error collection: shanoo.operator_settings ' +
+            'index: operator_account_id_1_is_active_1 dup key: { operator_account_id: "x", is_active: true }'
+        );
+        operatorSettingsRepository.upsertActiveByOperatorAccountId.mockRejectedValueOnce(legacyDuplicate);
+        const winnerRow = {
+            _id: 'winner-row-id-2',
+            operator_account_id: OPERATOR_ACCOUNT_ID,
+            preferred_logistics_partner_account_id: LOGISTICS_ACCOUNT_ID,
+            is_active: true,
+        };
+        operatorSettingsRepository.findActiveByOperatorAccountId.mockResolvedValueOnce(winnerRow);
+
+        const settings = await operatorSettingsService.upsertOperatorSettings({
+            operator_account_id: OPERATOR_ACCOUNT_ID,
+            preferred_logistics_partner_account_id: LOGISTICS_ACCOUNT_ID,
+        });
+
+        expect(settings._id).toBe('winner-row-id-2');
+    });
+
+    it('throws operator_settings_concurrent_upsert when the re-read finds no active row', async () => {
+        function buildDuplicateKeyError() {
+            const err = new Error(
+                'E11000 duplicate key error collection: shanoo.operator_settings index: operator_account_id_1_is_active_1'
+            );
+            err.code = 11000;
+            err.name = 'MongoServerError';
+            err.keyPattern = { operator_account_id: 1, is_active: 1 };
+            return err;
+        }
+        operatorSettingsRepository.upsertActiveByOperatorAccountId.mockRejectedValueOnce(
+            buildDuplicateKeyError()
+        );
+        // Pathological re-read miss: the winner row is not visible.
+        operatorSettingsRepository.findActiveByOperatorAccountId.mockResolvedValueOnce(null);
+
+        let thrown;
+        try {
+            await operatorSettingsService.upsertOperatorSettings({
+                operator_account_id: OPERATOR_ACCOUNT_ID,
+                preferred_logistics_partner_account_id: LOGISTICS_ACCOUNT_ID,
+            });
+        } catch (error) {
+            thrown = error;
+        }
+
+        expect(thrown).toBeDefined();
+        expect(thrown.message).toBe('operator_settings_concurrent_upsert');
+        // No raw Mongo text in the typed error.
+        expect(thrown.message).not.toMatch(/E11000/);
+        expect(thrown.message).not.toMatch(/duplicate key/);
+    });
+
+    it('does not translate unrelated upsert errors', async () => {
+        operatorSettingsRepository.upsertActiveByOperatorAccountId.mockRejectedValueOnce(
+            new Error('database_unavailable')
+        );
+
+        await expect(
+            operatorSettingsService.upsertOperatorSettings({
+                operator_account_id: OPERATOR_ACCOUNT_ID,
+                preferred_logistics_partner_account_id: LOGISTICS_ACCOUNT_ID,
+            })
+        ).rejects.toThrow('database_unavailable');
+
+        expect(operatorSettingsRepository.findActiveByOperatorAccountId).not.toHaveBeenCalled();
+    });
 });
