@@ -470,15 +470,37 @@ registered law set from `docs/prompts/implementation-laws.md` verbatim):
 - <law>
 - <law>
 
+Repo touch scope:
+- Touched repo(s): <shanoo-api | shanoo-portal | shanoo-mobile | list exact repos>.
+- Not touched repo(s): <list the Shanoo repos that must stay untouched>.
+- Allowed file areas: <exact directories/files or narrow ownership areas>.
+- Parallel work note: <which repos can be worked in parallel, and which repos
+  conflict with this task>.
+- If the implementation needs a repo or file area not listed here, stop and
+  report the missing scope instead of editing it.
+
 Git workflow first:
 1. Run `git status --short --branch`.
 2. Run `git fetch origin`.
-3. Use or create the intended feature branch from up-to-date `main`.
-4. Run `git diff --name-only`.
-5. Run `git ls-files --others --exclude-standard`.
-6. Preserve unrelated WIP.
-7. Stop and report unexpected dirty/untracked files outside approved scope.
-8. Do not commit or push unless explicitly requested.
+3. Confirm current repo and branch match this prompt:
+   - Base branch: <usually `dev` for Shanoo unless explicitly stated>.
+   - Working branch: <exact branch name, preferably the Linear-provided
+     `gitBranchName`>.
+   - PR target: <usually `dev` unless explicitly stated>.
+4. Do not invent branch names. Do not create `codex/...`, `claude/...`, or any
+   other agent-named branch unless the prompt explicitly gives that branch name.
+5. Do not create or switch to a worktree unless the prompt explicitly asks for a
+   worktree.
+6. If you are on the wrong branch, stop and report the exact branch mismatch.
+   Do not switch branches when there are dirty or untracked files.
+7. Run `git diff --name-only`.
+8. Run `git ls-files --others --exclude-standard`.
+9. Preserve unrelated WIP. Treat `.mcp.json`, `.superpowers/`, env files, logs,
+   local scratch files, and generated one-off artifacts as local-only unless the
+   prompt explicitly approves them.
+10. Stop and report unexpected dirty/untracked files outside approved scope.
+11. Do not commit, push, open a PR, rebase, merge, squash, or delete branches
+    unless explicitly requested.
 
 Read first, in order:
 1. `docs/prompts/implementation-laws.md`
@@ -644,14 +666,26 @@ not silently relax a law to make a finding go away):
 - <law>
 - <law>
 
+Repo touch scope:
+- Touched repo(s): <repo(s) already touched by the accepted findings>.
+- Not touched repo(s): <repos that must stay untouched>.
+- Allowed file areas: <files/areas needed to fix only the accepted findings>.
+- If a fix requires a new repo or file area, stop and report the scope gap.
+
 Git workflow first:
 - Run `git status --short --branch`.
 - Run `git diff --name-only`.
 - Run `git ls-files --others --exclude-standard`.
 - Stay on the existing feature branch unless told otherwise.
+- Do not invent branch names, create agent-named branches, or use worktrees.
+- If you are on the wrong branch, stop and report the mismatch. Do not switch
+  branches when there are dirty or untracked files.
 - Preserve unrelated WIP.
+- Treat `.mcp.json`, `.superpowers/`, env files, logs, local scratch files, and
+  generated one-off artifacts as local-only unless explicitly approved.
 - Stop and report unexpected dirty/untracked files outside approved scope.
-- Do not commit or push unless explicitly requested.
+- Do not commit, push, open a PR, rebase, merge, squash, or delete branches
+  unless explicitly requested.
 
 Read first:
 1. `docs/prompts/implementation-laws.md`
