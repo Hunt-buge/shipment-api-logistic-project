@@ -185,19 +185,18 @@ describe('SHA-36 — QC: Auth Session Refresh & Logout', () => {
             expect(res.status).toBe(200);
             expect(res.body.message).toBe('token_refreshed');
             expect(res.body.data).toBeDefined();
-            expect(res.body.data.tokens).toBeDefined();
-            expect(typeof res.body.data.tokens.access_token).toBe('string');
-            expect(res.body.data.tokens.access_token.length).toBeGreaterThan(0);
+            expect(typeof res.body.data.access_token).toBe('string');
+            expect(res.body.data.access_token.length).toBeGreaterThan(0);
 
             // Refresh tokens are stable, not rotated: refresh returns no
             // refresh token.
-            expect(res.body.data.tokens.refresh_token).toBeUndefined();
+            expect(res.body.data.refresh_token).toBeUndefined();
 
             // The freshly minted access token authenticates a protected
             // route: refresh works without OTP and without a valid prior
             // access token.
             const me = await qcRequest('GET', '/auth/me', {
-                token: res.body.data.tokens.access_token,
+                token: res.body.data.access_token,
             });
             expect(me.status).toBe(200);
         });

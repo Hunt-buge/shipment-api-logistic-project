@@ -1,7 +1,9 @@
 const express = require('express');
 const cors = require('cors');
+const cookieParser = require('cookie-parser');
 const swaggerUi = require('swagger-ui-express');
 const swaggerSpec = require('./config/swagger');
+const { assertCorsAllowlistConfigured, buildCorsOriginFn } = require('./config/cors');
 const { LABEL_STORAGE_ROOT } = require('./modules/shipments/label/storage/localLabelStorage');
 const accountsRoutes = require('./modules/accounts/accounts.routes');
 const authRoutes = require('./modules/auth/auth.routes');
@@ -15,11 +17,14 @@ const partnersRoutes = require('./modules/partners/partners.routes');
 const operatorPartnerRoutes = require('./modules/partners/operator_partner.routes');
 const serviceRoutesRoutes = require('./modules/service_routes/service_routes.routes');
 
+assertCorsAllowlistConfigured();
+
 const app = express();
 const storageDriver = (process.env.LABEL_STORAGE_DRIVER || 'local').toLowerCase();
 
 // middleware first
-app.use(cors());
+app.use(cors({ origin: buildCorsOriginFn(), credentials: true }));
+app.use(cookieParser());
 app.use(express.json());
 if (storageDriver === 'local') {
   app.use('/labels', express.static(LABEL_STORAGE_ROOT));

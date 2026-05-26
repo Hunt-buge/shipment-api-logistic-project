@@ -2,6 +2,15 @@ const authService = require('./auth.service');
 const sessionsService = require('../sessions/sessions.service');
 const { messageKeys } = require('../../config/messageKeys');
 const { mapReadableMessage } = require('../../utils/responseMessages');
+const {
+    REFRESH_COOKIE_NAME,
+    CSRF_COOKIE_NAME,
+    buildRefreshCookieOptions,
+    buildCsrfCookieOptions,
+    buildRefreshClearCookieOptions,
+    buildCsrfClearCookieOptions,
+    generateCsrfToken,
+} = require('./auth.cookie');
 
 const OTP_CODE_EXPOSURE_ENV_VALUES = new Set(['development', 'test']);
 
@@ -11,6 +20,17 @@ function canExposeOtpCode() {
     }
 
     return OTP_CODE_EXPOSURE_ENV_VALUES.has((process.env.NODE_ENV || '').toLowerCase());
+}
+
+// The refresh token may arrive in the httpOnly cookie (browser portal) or
+// in the JSON body (mobile bearer). The cookie wins when both are present
+// so a stale body value cannot override an active cookie session.
+function resolveIncomingRefreshToken(req) {
+    const cookieValue = req.cookies && req.cookies[REFRESH_COOKIE_NAME];
+    if (typeof cookieValue === 'string' && cookieValue.length > 0) {
+        return cookieValue;
+    }
+    return req.body && req.body.refresh_token;
 }
 
 async function requestCode(req, res) {
@@ -90,6 +110,20 @@ async function verifyCode(req, res) {
             code,
         });
 
+        // One-time migration: an earlier build issued the CSRF cookie with
+        // Path=/auth before it was widened to Path=/ so portal JS could
+        // read it from any app route. Browsers keep BOTH copies (path is
+        // part of the cookie identity), and `cookie-parser` would pick
+        // the more-specific Path=/auth value when /auth/refresh is hit —
+        // mismatching the Path=/ value JS attaches as X-CSRF-Token and
+        // breaking every refresh with 403 csrf_invalid. Explicitly clear
+        // the stale Path=/auth copy on every fresh login so a returning
+        // user is healed by their next OTP. Safe no-op when no stale
+        // cookie exists.
+        res.clearCookie(CSRF_COOKIE_NAME, { path: '/auth' });
+        res.cookie(REFRESH_COOKIE_NAME, refreshToken, buildRefreshCookieOptions());
+        res.cookie(CSRF_COOKIE_NAME, generateCsrfToken(), buildCsrfCookieOptions());
+
         return res.status(200).json({
             message: 'otp_verified',
             data: {
@@ -156,16 +190,14 @@ async function verifyCode(req, res) {
 
 async function refresh(req, res) {
     try {
-        const { refresh_token } = req.body;
+        const refreshToken = resolveIncomingRefreshToken(req);
 
-        const { accessToken } = await sessionsService.refreshAccessToken(refresh_token);
+        const { accessToken } = await sessionsService.refreshAccessToken(refreshToken);
 
         return res.status(200).json({
             message: 'token_refreshed',
             data: {
-                tokens: {
-                    access_token: accessToken,
-                },
+                access_token: accessToken,
             },
         });
     } catch (error) {
@@ -184,20 +216,38 @@ async function refresh(req, res) {
 }
 
 async function logout(req, res) {
+    const refreshToken = resolveIncomingRefreshToken(req);
+
+    // Client cookies are always cleared so the user is logged out locally
+    // regardless of whether server-side revocation succeeded. Server-side
+    // revocation failure (DB blip, etc.) is surfaced as a 500 so the
+    // client and monitoring both see that the refresh token may still be
+    // live server-side. A stolen refresh token must not outlive a clicked
+    // Logout silently.
+    let revokeError = null;
     try {
-        const { refresh_token } = req.body;
-
-        await sessionsService.revokeSession(refresh_token);
-
-        return res.status(200).json({
-            message: 'logged_out',
-        });
+        await sessionsService.revokeSession(refreshToken);
     } catch (error) {
+        revokeError = error;
+        console.warn('[auth.logout] revoke failed; clearing client cookies anyway:', error.message);
+    }
+
+    res.clearCookie(REFRESH_COOKIE_NAME, buildRefreshClearCookieOptions());
+    res.clearCookie(CSRF_COOKIE_NAME, buildCsrfClearCookieOptions());
+    // Also clear any stale CSRF cookie left over from the pre-refactor
+    // Path=/auth scope so a logging-out user gets fully cleaned up.
+    res.clearCookie(CSRF_COOKIE_NAME, { path: '/auth' });
+
+    if (revokeError !== null) {
         return res.status(500).json({
             message: 'internal_server_error',
-            error: error.message,
+            error: revokeError.message,
         });
     }
+
+    return res.status(200).json({
+        message: 'logged_out',
+    });
 }
 
 async function getMe(req, res) {

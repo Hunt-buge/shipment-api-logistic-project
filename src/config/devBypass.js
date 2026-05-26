@@ -79,4 +79,5 @@ module.exports = {
     validateDevBypassConfig,
     isDevBypassAttempt,
     isBypassEnabled,
+    isProductionEnvironment,
 };

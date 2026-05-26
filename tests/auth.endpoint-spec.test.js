@@ -690,7 +690,7 @@ describe('Auth endpoint requirements (spec suite)', () => {
             expect(res.status).toBe(200);
             expect(res.body).toEqual({
                 message: 'token_refreshed',
-                data: { tokens: { access_token: 'fresh-access-token' } },
+                data: { access_token: 'fresh-access-token' },
             });
             expect(sessionsService.refreshAccessToken).toHaveBeenCalledWith('valid-refresh-token');
         });
@@ -703,7 +703,7 @@ describe('Auth endpoint requirements (spec suite)', () => {
                 .send({ refresh_token: 'valid-refresh-token' });
 
             expect(res.status).toBe(200);
-            expect(res.body.data.tokens).not.toHaveProperty('refresh_token');
+            expect(res.body.data).not.toHaveProperty('refresh_token');
             expect(JSON.stringify(res.body)).not.toContain('refresh_token');
         });
 

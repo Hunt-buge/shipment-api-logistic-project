@@ -380,7 +380,8 @@
         "otpMaxAttemptsReached": "auth.otp_max_attempts_reached",
         "invalidOtpCode": "auth.invalid_otp_code",
         "userNotFound": "auth.user_not_found",
-        "noAccountAccess": "auth.no_account_access"
+        "noAccountAccess": "auth.no_account_access",
+        "csrfInvalid": "auth.csrf_invalid"
     },
     "shipmentView": {
         "restrictionMessage": "shipment.view.restriction_message",

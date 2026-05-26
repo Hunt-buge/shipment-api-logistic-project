@@ -7,6 +7,7 @@ const {
 } = require('./auth.validation');
 const authMiddleware = require('../../middleware/auth.middleware');
 const validateRequest = require('../../middleware/validateRequest');
+const csrfMiddleware = require('./auth.csrf');
 
 const router = express.Router();
 
@@ -141,7 +142,7 @@ router.post('/verify-code', verifyCodeValidation, validateRequest, authControlle
  *       401:
  *         description: Refresh token is unknown, revoked, or expired
  */
-router.post('/refresh', refreshTokenValidation, validateRequest, authController.refresh);
+router.post('/refresh', csrfMiddleware, refreshTokenValidation, validateRequest, authController.refresh);
 
 /**
  * @swagger
@@ -174,7 +175,7 @@ router.post('/refresh', refreshTokenValidation, validateRequest, authController.
  *       400:
  *         description: Missing or invalid refresh_token field
  */
-router.post('/logout', refreshTokenValidation, validateRequest, authController.logout);
+router.post('/logout', csrfMiddleware, refreshTokenValidation, validateRequest, authController.logout);
 
 /**
  * @swagger
