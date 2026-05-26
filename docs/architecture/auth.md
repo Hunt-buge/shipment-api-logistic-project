@@ -41,8 +41,8 @@ Current limitation:
 - `GET /auth/me` — return profile, accounts, active_account, roles
 
 ### Supported OTP channels
-- `whatsapp`, `sms` (from `SUPPORTED_OTP_CHANNELS` in `otp_requests.service.js`)
-- `login_method` persisted on session is derived as `${channel}_otp` (`whatsapp_otp`, `sms_otp`). Session model also declares `email_password`, unused today.
+- `whatsapp`, `sms` (from `SUPPORTED_OTP_CHANNELS` in `otp_requests.constants.js`)
+- `login_method` persisted on session is derived as `${channel}_otp`. The session `login_method` enum is derived from `SUPPORTED_OTP_CHANNELS`, so the allowed persisted values are `whatsapp_otp` and `sms_otp`.
 
 ### OTP rules and constants (`config/constants.js`)
 - `OTP_LENGTH = 4`
@@ -121,7 +121,7 @@ Mapped branches return `{ message_key, message }`:
 Unmapped branches (for example `invalid_or_expired_otp` thrown by `otp_requests.service.verifyOtp` when no valid OTP exists) fall through to the generic `400 { message: <raw_error_message> }`.
 
 ### Session storage (`sessions.model.js`)
-Stored fields: `user_id`, `refresh_token_hash`, `login_method` (`whatsapp_otp|sms_otp|email_password`), optional `device_name|device_platform|user_agent|ip_address`, `expires_at`, `revoked_at`, `last_used_at`, `created_at`, `updated_at`.
+Stored fields: `user_id`, `refresh_token_hash`, `login_method` (enum derived from `SUPPORTED_OTP_CHANNELS` — currently `whatsapp_otp|sms_otp`), optional `device_name|device_platform|user_agent|ip_address`, `expires_at`, `revoked_at`, `last_used_at`, `created_at`, `updated_at`.
 
 ## Partially implemented
 
@@ -139,8 +139,7 @@ Stored fields: `user_id`, `refresh_token_hash`, `login_method` (`whatsapp_otp|sm
 4. Stop returning the generated OTP `code` in the `/auth/request-code` response once a real WhatsApp/SMS delivery path exists.
 5. Expose `POST /auth/refresh` with refresh-token rotation against `refresh_token_hash`.
 6. Expose `POST /auth/logout` and `POST /auth/logout-all` backed by `revoked_at`.
-7. Email + password login is out of scope until explicitly approved; `email_password` exists in the session enum only as a forward-compatible placeholder.
-8. Introduce "personal auth mode":
+7. Introduce "personal auth mode":
    - Allow OTP-verified users to access the system without requiring account membership.
    - `/auth/me` should support returning user-only context when no accounts exist.
    - Authorization middleware and downstream services must support both:
@@ -149,5 +148,4 @@ Stored fields: `user_id`, `refresh_token_hash`, `login_method` (`whatsapp_otp|sm
 
 ## Deprecated / legacy
 
-- Email + password login is not implemented. Do not treat the `email_password` entry in the session `login_method` enum as a live path.
 - Refresh, logout, and logout-all endpoints do not exist today; any external reference describing them (for example `docs/archived/auth-spec-v1.md`) is historical.

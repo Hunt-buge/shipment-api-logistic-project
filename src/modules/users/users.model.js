@@ -24,9 +24,6 @@ const usersSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
-    password_hash: {
-      type: String,
-    },
     first_name: {
       type: String,
       trim: true,

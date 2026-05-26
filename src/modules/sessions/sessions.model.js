@@ -1,4 +1,7 @@
 const mongoose = require('mongoose');
+const { SUPPORTED_OTP_CHANNELS } = require('../otp_requests/otp_requests.constants');
+
+const SESSION_LOGIN_METHODS = SUPPORTED_OTP_CHANNELS.map((channel) => `${channel}_otp`);
 
 const sessionsSchema = new mongoose.Schema(
   {
@@ -14,7 +17,7 @@ const sessionsSchema = new mongoose.Schema(
     login_method: {
       type: String,
       required: true,
-      enum: ['whatsapp_otp', 'sms_otp', 'email_password'],
+      enum: SESSION_LOGIN_METHODS,
     },
     device_name: {
       type: String,
