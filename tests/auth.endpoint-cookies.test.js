@@ -153,32 +153,82 @@ describe('Auth cookie + CSRF endpoint requirements (spec suite)', () => {
             expect(csrfCookie.attrs.path).toBe('/');
         });
 
-        it('REQ: also issues a stale-clear Set-Cookie for the pre-refactor csrf cookie at Path=/auth so returning users are migrated', async () => {
+        it('REQ: emits exactly one host-only Set-Cookie clear for shanoo_csrf at Path=/auth when COOKIE_DOMAIN is unset', async () => {
             const res = await request(app)
                 .post('/auth/verify-code')
                 .send({ phone_number: '+963991234567', purpose: 'login', code: '1234' });
 
             expect(res.status).toBe(200);
             const setCookies = res.headers['set-cookie'] || [];
-            const csrfClearAtAuth = parseSetCookieHeader(setCookies, CSRF_COOKIE_NAME, {
-                includeClears: true,
-                path: '/auth',
-            });
-            expect(csrfClearAtAuth).not.toBeNull();
-            expect(csrfClearAtAuth.value).toBe('');
-            expect(csrfClearAtAuth.attrs.path).toBe('/auth');
+            const csrfPathAuthClears = setCookies.filter((h) =>
+                h.startsWith(`${CSRF_COOKIE_NAME}=;`) && /(^|;\s*)Path=\/auth(;|$)/i.test(h)
+            );
+            expect(csrfPathAuthClears).toHaveLength(1);
+            expect(csrfPathAuthClears[0]).not.toMatch(/Domain=/i);
         });
 
-        it('REQ: continues to return the body token contract for mobile (data.tokens.refresh_token + access_token)', async () => {
+        it('REQ: emits BOTH a host-only AND a domain-scoped Set-Cookie clear for shanoo_csrf at Path=/auth when COOKIE_DOMAIN is configured', async () => {
+            const previousDomain = process.env.COOKIE_DOMAIN;
+            process.env.COOKIE_DOMAIN = '.shanoo.com';
+            try {
+                const res = await request(app)
+                    .post('/auth/verify-code')
+                    .send({ phone_number: '+963991234567', purpose: 'login', code: '1234' });
+
+                expect(res.status).toBe(200);
+                const setCookies = res.headers['set-cookie'] || [];
+                const csrfPathAuthClears = setCookies.filter((h) =>
+                    h.startsWith(`${CSRF_COOKIE_NAME}=;`) && /(^|;\s*)Path=\/auth(;|$)/i.test(h)
+                );
+                expect(csrfPathAuthClears).toHaveLength(2);
+                const hostOnlyClear = csrfPathAuthClears.find((h) => !/Domain=/i.test(h));
+                const domainScopedClear = csrfPathAuthClears.find((h) => /(^|;\s*)Domain=\.shanoo\.com(;|$)/i.test(h));
+                expect(hostOnlyClear).toBeDefined();
+                expect(domainScopedClear).toBeDefined();
+            } finally {
+                if (previousDomain === undefined) {
+                    delete process.env.COOKIE_DOMAIN;
+                } else {
+                    process.env.COOKIE_DOMAIN = previousDomain;
+                }
+            }
+        });
+
+        it('REQ: returns body refresh_token only when the caller declares X-Client-Type=mobile', async () => {
+            const res = await request(app)
+                .post('/auth/verify-code')
+                .set('X-Client-Type', 'mobile')
+                .send({ phone_number: '+963991234567', purpose: 'login', code: '1234' });
+
+            expect(res.status).toBe(200);
+            expect(res.body.data.tokens).toEqual({
+                access_token: 'mock-access-token',
+                refresh_token: 'mock-refresh-token',
+            });
+        });
+
+        it('REQ: omits body refresh_token when no X-Client-Type header is sent (browser/cookie clients)', async () => {
             const res = await request(app)
                 .post('/auth/verify-code')
                 .send({ phone_number: '+963991234567', purpose: 'login', code: '1234' });
 
             expect(res.status).toBe(200);
-            expect(res.body.data.tokens).toMatchObject({
-                access_token: 'mock-access-token',
-                refresh_token: 'mock-refresh-token',
-            });
+            expect(res.body.data.tokens).toEqual({ access_token: 'mock-access-token' });
+            // Defense-in-depth: the refresh token value must not appear
+            // anywhere in the JSON body. The cookie carries it.
+            expect(JSON.stringify(res.body)).not.toContain('mock-refresh-token');
+        });
+
+        it('REQ: omits body refresh_token when X-Client-Type is anything other than the literal "mobile"', async () => {
+            for (const value of ['MOBILE', 'browser', 'web', 'mobile-app', '']) {
+                const res = await request(app)
+                    .post('/auth/verify-code')
+                    .set('X-Client-Type', value)
+                    .send({ phone_number: '+963991234567', purpose: 'login', code: '1234' });
+
+                expect(res.status).toBe(200);
+                expect(res.body.data.tokens.refresh_token).toBeUndefined();
+            }
         });
 
         it('REQ: marks the refresh cookie Secure when running in production', async () => {
@@ -313,6 +363,37 @@ describe('Auth cookie + CSRF endpoint requirements (spec suite)', () => {
             });
             expect(sessionsService.refreshAccessToken).not.toHaveBeenCalled();
         });
+
+        it('REQ: cookie is authoritative — a healthy cookie session with an empty-string body refresh_token must NOT be rejected', async () => {
+            const cookies = [
+                `${REFRESH_COOKIE_NAME}=cookie-refresh-token`,
+                `${CSRF_COOKIE_NAME}=csrf-value`,
+            ];
+
+            const res = await request(app)
+                .post('/auth/refresh')
+                .set('Cookie', cookies)
+                .set('X-CSRF-Token', 'csrf-value')
+                .send({ refresh_token: '' });
+
+            expect(res.status).toBe(200);
+            expect(sessionsService.refreshAccessToken).toHaveBeenCalledWith('cookie-refresh-token');
+        });
+
+        it('REQ: cookie is authoritative — a healthy cookie session with a null body refresh_token must NOT be rejected', async () => {
+            const cookies = [
+                `${REFRESH_COOKIE_NAME}=cookie-refresh-token`,
+                `${CSRF_COOKIE_NAME}=csrf-value`,
+            ];
+
+            const res = await request(app)
+                .post('/auth/refresh')
+                .set('Cookie', cookies)
+                .set('X-CSRF-Token', 'csrf-value')
+                .send({ refresh_token: null });
+
+            expect(res.status).toBe(200);
+        });
     });
 
     // ─── logout cookie clearing ──────────────────────────────────────────
@@ -355,12 +436,44 @@ describe('Auth cookie + CSRF endpoint requirements (spec suite)', () => {
             expect(refreshClear.attrs.path).toBe('/auth');
             expect(csrfClearAtRoot).not.toBeNull();
             expect(csrfClearAtRoot.attrs.path).toBe('/');
-            // Migration cleanup: the logout must also clear any stale
-            // shanoo_csrf cookie left over from the pre-refactor Path=/auth
-            // scope so a returning user is fully cleaned up.
-            const csrfClearAtAuth = parseSetCookieHeader(setCookies, CSRF_COOKIE_NAME, { includeClears: true, path: '/auth' });
-            expect(csrfClearAtAuth).not.toBeNull();
-            expect(csrfClearAtAuth.attrs.path).toBe('/auth');
+            // Logout must also clear any CSRF cookie at Path=/auth.
+            // Without COOKIE_DOMAIN, only the host-only identity needs
+            // clearing — exactly one Set-Cookie at Path=/auth.
+            const csrfPathAuthClears = setCookies.filter((h) =>
+                h.startsWith(`${CSRF_COOKIE_NAME}=;`) && /(^|;\s*)Path=\/auth(;|$)/i.test(h)
+            );
+            expect(csrfPathAuthClears).toHaveLength(1);
+            expect(csrfPathAuthClears[0]).not.toMatch(/Domain=/i);
+        });
+
+        it('REQ: logout emits BOTH host-only and domain-scoped Set-Cookie clears for shanoo_csrf at Path=/auth when COOKIE_DOMAIN is configured', async () => {
+            const { cookies, csrfHeader } = authedCookies();
+            const previousDomain = process.env.COOKIE_DOMAIN;
+            process.env.COOKIE_DOMAIN = '.shanoo.com';
+            try {
+                const res = await request(app)
+                    .post('/auth/logout')
+                    .set('Cookie', cookies)
+                    .set('X-CSRF-Token', csrfHeader)
+                    .send({});
+
+                expect(res.status).toBe(200);
+                const setCookies = res.headers['set-cookie'] || [];
+                const csrfPathAuthClears = setCookies.filter((h) =>
+                    h.startsWith(`${CSRF_COOKIE_NAME}=;`) && /(^|;\s*)Path=\/auth(;|$)/i.test(h)
+                );
+                expect(csrfPathAuthClears).toHaveLength(2);
+                const hostOnly = csrfPathAuthClears.find((h) => !/Domain=/i.test(h));
+                const domainScoped = csrfPathAuthClears.find((h) => /(^|;\s*)Domain=\.shanoo\.com(;|$)/i.test(h));
+                expect(hostOnly).toBeDefined();
+                expect(domainScoped).toBeDefined();
+            } finally {
+                if (previousDomain === undefined) {
+                    delete process.env.COOKIE_DOMAIN;
+                } else {
+                    process.env.COOKIE_DOMAIN = previousDomain;
+                }
+            }
         });
 
         it('REQ: still clears both cookies when revokeSession throws, but responds 500 so the failure surfaces to client + monitoring', async () => {
@@ -382,6 +495,23 @@ describe('Auth cookie + CSRF endpoint requirements (spec suite)', () => {
             expect(clearedCsrf).toBeDefined();
             expect(clearedRefresh).toMatch(/Expires=Thu, 01 Jan 1970|Max-Age=0/);
             expect(clearedCsrf).toMatch(/Expires=Thu, 01 Jan 1970|Max-Age=0/);
+        });
+
+        it('REQ: 500 logout body does not leak the underlying error message (no driver text in response)', async () => {
+            const { cookies, csrfHeader } = authedCookies();
+            const DRIVER_TEXT = 'E11000 duplicate key error collection: sessions index: refresh_token_hash';
+            sessionsService.revokeSession.mockRejectedValue(new Error(DRIVER_TEXT));
+
+            const res = await request(app)
+                .post('/auth/logout')
+                .set('Cookie', cookies)
+                .set('X-CSRF-Token', csrfHeader)
+                .send({});
+
+            expect(res.status).toBe(500);
+            expect(res.body).toEqual({ message: 'internal_server_error' });
+            expect(JSON.stringify(res.body)).not.toContain(DRIVER_TEXT);
+            expect(JSON.stringify(res.body)).not.toContain('E11000');
         });
 
         it('REQ: rejects with 403 when refresh cookie present but no CSRF header', async () => {

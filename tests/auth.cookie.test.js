@@ -185,6 +185,36 @@ describe('auth.cookie helper', () => {
         });
     });
 
+    // Helper that returns one clear-option set per CSRF-cookie identity at
+    // Path=/auth. A `res.clearCookie` only removes a cookie when name +
+    // Path + Domain all match the original Set-Cookie, so the caller has
+    // to emit one Set-Cookie per identity. The host-only identity is
+    // always covered; the domain-scoped identity is added when
+    // `COOKIE_DOMAIN` is configured.
+    describe('buildAuthPathCsrfClearOptionsList', () => {
+        it('returns only the host-only Path=/auth identity when COOKIE_DOMAIN is unset', () => {
+            const { buildAuthPathCsrfClearOptionsList } = loadModule();
+            const list = buildAuthPathCsrfClearOptionsList();
+            expect(list).toEqual([{ path: '/auth' }]);
+        });
+
+        it('returns BOTH the host-only and the domain-scoped Path=/auth identities when COOKIE_DOMAIN is set', () => {
+            process.env.COOKIE_DOMAIN = '.shanoo.com';
+            const { buildAuthPathCsrfClearOptionsList } = loadModule();
+            const list = buildAuthPathCsrfClearOptionsList();
+            expect(list).toHaveLength(2);
+            expect(list[0]).toEqual({ path: '/auth' });
+            expect(list[1]).toEqual({ path: '/auth', domain: '.shanoo.com' });
+        });
+
+        it('returns only the host-only identity when COOKIE_DOMAIN is an empty string', () => {
+            process.env.COOKIE_DOMAIN = '';
+            const { buildAuthPathCsrfClearOptionsList } = loadModule();
+            const list = buildAuthPathCsrfClearOptionsList();
+            expect(list).toEqual([{ path: '/auth' }]);
+        });
+    });
+
     describe('generateCsrfToken', () => {
         it('returns a base64url string of at least 40 characters (>= 32 random bytes encoded)', () => {
             const { generateCsrfToken } = loadModule();

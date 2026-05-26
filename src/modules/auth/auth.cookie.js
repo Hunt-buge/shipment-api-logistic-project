@@ -85,6 +85,25 @@ function buildCsrfClearCookieOptions() {
     return baseOptions(CSRF_COOKIE_PATH);
 }
 
+// Clear options for the CSRF cookie at Path=/auth. A `res.clearCookie`
+// only removes a cookie when name + Path + Domain all match the original
+// Set-Cookie, so a single clearCookie call covers exactly one cookie
+// identity. Returns a list of clear-option objects so the caller can emit
+// one Set-Cookie per identity: always the host-only Path=/auth identity,
+// and additionally the domain-scoped Path=/auth identity when
+// `COOKIE_DOMAIN` is configured. Otherwise an existing cookie under the
+// uncovered identity persists in the browser's jar and `cookie-parser`
+// can pick it over the fresh Path=/ value on the next request, producing
+// a 403 csrf_invalid loop.
+function buildAuthPathCsrfClearOptionsList() {
+    const list = [{ path: '/auth' }];
+    const domain = resolveDomain();
+    if (domain !== undefined) {
+        list.push({ path: '/auth', domain });
+    }
+    return list;
+}
+
 function generateCsrfToken() {
     return crypto.randomBytes(32).toString('base64url');
 }
@@ -98,5 +117,6 @@ module.exports = {
     buildCsrfCookieOptions,
     buildRefreshClearCookieOptions,
     buildCsrfClearCookieOptions,
+    buildAuthPathCsrfClearOptionsList,
     generateCsrfToken,
 };

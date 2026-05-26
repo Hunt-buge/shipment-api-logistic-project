@@ -53,24 +53,21 @@ const verifyCodeValidation = [
 ];
 
 // Refresh token can arrive either as an httpOnly cookie (browser portal) or
-// in the JSON body (mobile bearer). Reject only when neither is present, or
-// when a body value is present but malformed (non-string or empty).
+// in the JSON body (mobile bearer). When the cookie is present, it is
+// authoritative — a stray malformed body field (e.g. an interceptor that
+// always sends `refresh_token: ''`) must not block a healthy cookie
+// session. Only when no cookie is present do we require a well-formed
+// body refresh_token.
 const refreshTokenValidation = [
     body('refresh_token').custom((value, { req }) => {
         const cookieValue = req.cookies && req.cookies[REFRESH_COOKIE_NAME];
         const hasCookie = typeof cookieValue === 'string' && cookieValue.length > 0;
-
-        const bodyProvided = value !== undefined && value !== null;
-        const bodyIsValid = typeof value === 'string' && value.length > 0;
-
-        if (!hasCookie && !bodyProvided) {
+        if (hasCookie) {
+            return true;
+        }
+        if (typeof value !== 'string' || value.length === 0) {
             throw new Error('validation.refresh_token_required');
         }
-
-        if (bodyProvided && !bodyIsValid) {
-            throw new Error('validation.refresh_token_required');
-        }
-
         return true;
     }),
 ];

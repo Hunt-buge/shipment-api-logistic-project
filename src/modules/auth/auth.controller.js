@@ -9,8 +9,19 @@ const {
     buildCsrfCookieOptions,
     buildRefreshClearCookieOptions,
     buildCsrfClearCookieOptions,
+    buildAuthPathCsrfClearOptionsList,
     generateCsrfToken,
 } = require('./auth.cookie');
+
+// Explicit client hint sent by mobile so the API knows the caller is the
+// bearer flow (no cookie support, needs the refresh token in the JSON
+// body). Anything other than the literal "mobile" is treated as a
+// browser/cookie-capable client and gets the cookie-only refresh
+// transport with the body refresh_token omitted.
+const MOBILE_CLIENT_TYPE_HEADER = 'mobile';
+function isMobileBearerClient(req) {
+    return req.headers && req.headers['x-client-type'] === MOBILE_CLIENT_TYPE_HEADER;
+}
 
 const OTP_CODE_EXPOSURE_ENV_VALUES = new Set(['development', 'test']);
 
@@ -93,9 +104,9 @@ async function requestCode(req, res) {
             });
         }
 
+        console.warn('[auth] unhandled error:', error.message);
         return res.status(500).json({
             message: 'internal_server_error',
-            error: error.message,
         });
     }
 }
@@ -110,19 +121,27 @@ async function verifyCode(req, res) {
             code,
         });
 
-        // One-time migration: an earlier build issued the CSRF cookie with
-        // Path=/auth before it was widened to Path=/ so portal JS could
-        // read it from any app route. Browsers keep BOTH copies (path is
-        // part of the cookie identity), and `cookie-parser` would pick
-        // the more-specific Path=/auth value when /auth/refresh is hit —
-        // mismatching the Path=/ value JS attaches as X-CSRF-Token and
-        // breaking every refresh with 403 csrf_invalid. Explicitly clear
-        // the stale Path=/auth copy on every fresh login so a returning
-        // user is healed by their next OTP. Safe no-op when no stale
-        // cookie exists.
-        res.clearCookie(CSRF_COOKIE_NAME, { path: '/auth' });
+        // Ensure no CSRF cookie at Path=/auth remains in the browser jar.
+        // A Path=/auth value would shadow the fresh Path=/ value at
+        // `cookie-parser` parse time on the next /auth/refresh and produce
+        // a 403 csrf_invalid mismatch. The helper returns one set of
+        // clear options per cookie identity (host-only and, when
+        // COOKIE_DOMAIN is configured, also domain-scoped) so every
+        // possible Path=/auth identity is covered.
+        for (const opts of buildAuthPathCsrfClearOptionsList()) {
+            res.clearCookie(CSRF_COOKIE_NAME, opts);
+        }
         res.cookie(REFRESH_COOKIE_NAME, refreshToken, buildRefreshCookieOptions());
         res.cookie(CSRF_COOKIE_NAME, generateCsrfToken(), buildCsrfCookieOptions());
+
+        // Body refresh_token is included only for the mobile bearer flow
+        // (signaled by `X-Client-Type: mobile`). Browser/cookie clients
+        // get the cookie-only refresh transport so the refresh token
+        // never appears in a JS-readable response body.
+        const tokens = { access_token: accessToken };
+        if (isMobileBearerClient(req)) {
+            tokens.refresh_token = refreshToken;
+        }
 
         return res.status(200).json({
             message: 'otp_verified',
@@ -138,10 +157,7 @@ async function verifyCode(req, res) {
                     id: session._id,
                     expires_at: session.expires_at,
                 },
-                tokens: {
-                    access_token: accessToken,
-                    refresh_token: refreshToken,
-                },
+                tokens,
             },
         });
     } catch (error) {
@@ -208,9 +224,9 @@ async function refresh(req, res) {
             });
         }
 
+        console.warn('[auth] unhandled error:', error.message);
         return res.status(500).json({
             message: 'internal_server_error',
-            error: error.message,
         });
     }
 }
@@ -234,14 +250,16 @@ async function logout(req, res) {
 
     res.clearCookie(REFRESH_COOKIE_NAME, buildRefreshClearCookieOptions());
     res.clearCookie(CSRF_COOKIE_NAME, buildCsrfClearCookieOptions());
-    // Also clear any stale CSRF cookie left over from the pre-refactor
-    // Path=/auth scope so a logging-out user gets fully cleaned up.
-    res.clearCookie(CSRF_COOKIE_NAME, { path: '/auth' });
+    // Also clear any CSRF cookie at Path=/auth so the browser jar is
+    // fully emptied on logout. One Set-Cookie clear per identity (host-
+    // only and, when COOKIE_DOMAIN is configured, also domain-scoped).
+    for (const opts of buildAuthPathCsrfClearOptionsList()) {
+        res.clearCookie(CSRF_COOKIE_NAME, opts);
+    }
 
     if (revokeError !== null) {
         return res.status(500).json({
             message: 'internal_server_error',
-            error: revokeError.message,
         });
     }
 

@@ -10,3 +10,8 @@ node_modules
 /storage/
 .DS_Store
 **/.DS_Store
+
+# graphify (codebase analysis tool — local-only outputs)
+.graphify_*
+graphify-out/
+**/graphify-out/

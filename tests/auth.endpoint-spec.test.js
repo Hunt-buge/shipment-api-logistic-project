@@ -405,9 +405,10 @@ describe('Auth endpoint requirements (spec suite)', () => {
     // ─── POST /auth/verify-code ───────────────────────────────────────────
 
     describe('POST /auth/verify-code', () => {
-        it('REQ: returns 200 with tokens and user on valid OTP', async () => {
+        it('REQ: returns 200 with the access token and user on valid OTP; mobile callers (X-Client-Type=mobile) also receive a body refresh_token', async () => {
             const res = await request(app)
                 .post('/auth/verify-code')
+                .set('X-Client-Type', 'mobile')
                 .send({ phone_number: '+963991234567', purpose: 'login', code: '123456' });
 
             expect(res.status).toBe(200);
@@ -421,6 +422,16 @@ describe('Auth endpoint requirements (spec suite)', () => {
                     user: { phone_number: '+963991234567' },
                 },
             });
+        });
+
+        it('REQ: omits body refresh_token for browser callers (no X-Client-Type header) — cookie-only refresh transport', async () => {
+            const res = await request(app)
+                .post('/auth/verify-code')
+                .send({ phone_number: '+963991234567', purpose: 'login', code: '123456' });
+
+            expect(res.status).toBe(200);
+            expect(res.body.data.tokens).toEqual({ access_token: 'mock-access-token' });
+            expect(JSON.stringify(res.body)).not.toContain('mock-refresh-token');
         });
 
         it('REQ: forwards phone_number, purpose, code to service on valid input', async () => {
