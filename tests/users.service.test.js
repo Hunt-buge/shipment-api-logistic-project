@@ -6,8 +6,18 @@ jest.mock('../src/modules/users/users.repository', () => ({
     updateById: jest.fn(),
 }));
 
+jest.mock('../src/modules/sessions/sessions.service', () => ({
+    revokeAllSessionsForUser: jest.fn(),
+}));
+
+jest.mock('../src/modules/user_roles/user_roles.service', () => ({
+    getUserRolesByUserId: jest.fn(),
+}));
+
 const usersService = require('../src/modules/users/users.service');
 const usersRepository = require('../src/modules/users/users.repository');
+const sessionsService = require('../src/modules/sessions/sessions.service');
+const userRolesService = require('../src/modules/user_roles/user_roles.service');
 
 const PHONE = '+963900005700';
 const EXISTING_USER_ID = '69e50ac60f0fe9a7a51c6967';
@@ -373,4 +383,300 @@ describe('usersService.updateUserById', () => {
             usersService.updateUserById(EXISTING_USER_ID, { first_name: 'Ahmad' })
         ).rejects.toThrow('database_unavailable');
     });
+});
+
+// SHA-55 Fix 01 — service-level authorization + validation for the
+// global "deactivate user + revoke sessions" path. Route-level
+// `requireOperatorAdmin` is the first line of defense; this block
+// covers the implementation-laws §12 contract that the service
+// itself must fail closed when called directly. The collaborators
+// `userRolesService.getUserRolesByUserId` and
+// `sessionsService.revokeAllSessionsForUser` plus the user repository
+// are mocked so the service's own invariants are exercised in
+// isolation.
+describe('usersService.deactivateUserAndRevokeSessions', () => {
+    const ACTOR_USER_ID = '507f1f77bcf86cd799439001';
+    const TARGET_USER_ID = '507f1f77bcf86cd7994390a0';
+
+    function operatorAdminRoleRow() {
+        return {
+            _id: '507f1f77bcf86cd7994390b0',
+            role: 'admin',
+            is_active: true,
+            account_id: {
+                _id: '507f1f77bcf86cd7994390c0',
+                account_type: 'operator',
+                is_active: true,
+            },
+        };
+    }
+
+    function inactiveOperatorAdminRoleRow() {
+        return {
+            _id: '507f1f77bcf86cd7994390b3',
+            role: 'admin',
+            is_active: true,
+            account_id: {
+                _id: '507f1f77bcf86cd7994390c0',
+                account_type: 'operator',
+                is_active: false,
+            },
+        };
+    }
+
+    function logisticsAdminRoleRow() {
+        return {
+            _id: '507f1f77bcf86cd7994390b1',
+            role: 'admin',
+            is_active: true,
+            account_id: {
+                _id: '507f1f77bcf86cd7994390c1',
+                account_type: 'logistics',
+                is_active: true,
+            },
+        };
+    }
+
+    function operatorDriverRoleRow() {
+        return {
+            _id: '507f1f77bcf86cd7994390b2',
+            role: 'driver',
+            is_active: true,
+            account_id: {
+                _id: '507f1f77bcf86cd7994390c0',
+                account_type: 'operator',
+                is_active: true,
+            },
+        };
+    }
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        userRolesService.getUserRolesByUserId.mockResolvedValue([operatorAdminRoleRow()]);
+        usersRepository.updateById.mockResolvedValue({
+            _id: TARGET_USER_ID,
+            is_active: false,
+            phone_number: '+963991234567',
+        });
+        sessionsService.revokeAllSessionsForUser.mockResolvedValue({
+            revokedCount: 1,
+            revokedAt: new Date('2026-05-27T10:00:00.000Z'),
+        });
+    });
+
+    it('happy path: valid operator-admin actor deactivates the target and revokes their live sessions', async () => {
+        const result = await usersService.deactivateUserAndRevokeSessions({
+            user_id: TARGET_USER_ID,
+            actor_user_id: ACTOR_USER_ID,
+        });
+
+        expect(userRolesService.getUserRolesByUserId).toHaveBeenCalledWith(ACTOR_USER_ID);
+        expect(usersRepository.updateById).toHaveBeenCalledWith(TARGET_USER_ID, { is_active: false });
+        expect(sessionsService.revokeAllSessionsForUser).toHaveBeenCalledWith(TARGET_USER_ID);
+        expect(result).toEqual({
+            user: { _id: TARGET_USER_ID, is_active: false, phone_number: '+963991234567' },
+            revokedCount: 1,
+            revokedAt: new Date('2026-05-27T10:00:00.000Z'),
+        });
+
+        // Deactivate-write must happen before revoke so a partial
+        // failure leaves the user already stopped at refresh.
+        const updateOrder = usersRepository.updateById.mock.invocationCallOrder[0];
+        const revokeOrder = sessionsService.revokeAllSessionsForUser.mock.invocationCallOrder[0];
+        expect(updateOrder).toBeLessThan(revokeOrder);
+    });
+
+    it.each([
+        ['undefined actor', undefined],
+        ['null actor', null],
+        ['empty-string actor', ''],
+        ['non-objectid actor', 'not-a-mongo-id'],
+        ['short hex actor', 'abc123'],
+        ['number actor', 42],
+    ])('rejects with forbidden_operator_admin and writes nothing for %s (no role lookup, no updateById, no revoke)', async (_label, value) => {
+        await expect(
+            usersService.deactivateUserAndRevokeSessions({
+                user_id: TARGET_USER_ID,
+                actor_user_id: value,
+            })
+        ).rejects.toThrow('forbidden_operator_admin');
+
+        expect(userRolesService.getUserRolesByUserId).not.toHaveBeenCalled();
+        expect(usersRepository.updateById).not.toHaveBeenCalled();
+        expect(sessionsService.revokeAllSessionsForUser).not.toHaveBeenCalled();
+    });
+
+    it('rejects with forbidden_operator_admin when the actor has no roles at all (no writes)', async () => {
+        userRolesService.getUserRolesByUserId.mockResolvedValue([]);
+
+        await expect(
+            usersService.deactivateUserAndRevokeSessions({
+                user_id: TARGET_USER_ID,
+                actor_user_id: ACTOR_USER_ID,
+            })
+        ).rejects.toThrow('forbidden_operator_admin');
+
+        expect(usersRepository.updateById).not.toHaveBeenCalled();
+        expect(sessionsService.revokeAllSessionsForUser).not.toHaveBeenCalled();
+    });
+
+    it('rejects with forbidden_operator_admin when the actor is admin on a deactivated operator account (no writes)', async () => {
+        // `accounts.is_active=false` is a distinct boundary from
+        // `user_roles.is_active=true`. The role row stays active
+        // after the operator account is suspended/offboarded; the
+        // service-level auth must require both, otherwise a former
+        // operator-admin keeps the ability to deactivate any user.
+        userRolesService.getUserRolesByUserId.mockResolvedValue([inactiveOperatorAdminRoleRow()]);
+
+        await expect(
+            usersService.deactivateUserAndRevokeSessions({
+                user_id: TARGET_USER_ID,
+                actor_user_id: ACTOR_USER_ID,
+            })
+        ).rejects.toThrow('forbidden_operator_admin');
+
+        expect(usersRepository.updateById).not.toHaveBeenCalled();
+        expect(sessionsService.revokeAllSessionsForUser).not.toHaveBeenCalled();
+    });
+
+    it('rejects with forbidden_operator_admin when the actor is admin on a logistics account but not an operator (no writes)', async () => {
+        userRolesService.getUserRolesByUserId.mockResolvedValue([logisticsAdminRoleRow()]);
+
+        await expect(
+            usersService.deactivateUserAndRevokeSessions({
+                user_id: TARGET_USER_ID,
+                actor_user_id: ACTOR_USER_ID,
+            })
+        ).rejects.toThrow('forbidden_operator_admin');
+
+        expect(usersRepository.updateById).not.toHaveBeenCalled();
+        expect(sessionsService.revokeAllSessionsForUser).not.toHaveBeenCalled();
+    });
+
+    it('rejects with forbidden_operator_admin when the actor is a driver on the operator account (no writes)', async () => {
+        userRolesService.getUserRolesByUserId.mockResolvedValue([operatorDriverRoleRow()]);
+
+        await expect(
+            usersService.deactivateUserAndRevokeSessions({
+                user_id: TARGET_USER_ID,
+                actor_user_id: ACTOR_USER_ID,
+            })
+        ).rejects.toThrow('forbidden_operator_admin');
+
+        expect(usersRepository.updateById).not.toHaveBeenCalled();
+        expect(sessionsService.revokeAllSessionsForUser).not.toHaveBeenCalled();
+    });
+
+    it('accepts an actor with mixed memberships as long as one is operator-admin', async () => {
+        userRolesService.getUserRolesByUserId.mockResolvedValue([
+            logisticsAdminRoleRow(),
+            operatorDriverRoleRow(),
+            operatorAdminRoleRow(),
+        ]);
+
+        await usersService.deactivateUserAndRevokeSessions({
+            user_id: TARGET_USER_ID,
+            actor_user_id: ACTOR_USER_ID,
+        });
+
+        expect(usersRepository.updateById).toHaveBeenCalledTimes(1);
+        expect(sessionsService.revokeAllSessionsForUser).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ['undefined target', undefined],
+        ['null target', null],
+        ['empty-string target', ''],
+        ['non-objectid target', 'not-a-mongo-id'],
+        ['short hex target', 'abc123'],
+    ])('rejects with invalid_user_id and writes nothing for %s after a valid operator-admin actor (no updateById, no revoke)', async (_label, value) => {
+        await expect(
+            usersService.deactivateUserAndRevokeSessions({
+                user_id: value,
+                actor_user_id: ACTOR_USER_ID,
+            })
+        ).rejects.toThrow('invalid_user_id');
+
+        // Authorization happened first (role lookup ran), then target
+        // ObjectId validation rejected. No repository write occurred.
+        expect(userRolesService.getUserRolesByUserId).toHaveBeenCalledWith(ACTOR_USER_ID);
+        expect(usersRepository.updateById).not.toHaveBeenCalled();
+        expect(sessionsService.revokeAllSessionsForUser).not.toHaveBeenCalled();
+    });
+
+    it('rejects with user_not_found when the target ObjectId is well-formed but no user row exists, and does not revoke sessions', async () => {
+        usersRepository.updateById.mockResolvedValue(null);
+
+        await expect(
+            usersService.deactivateUserAndRevokeSessions({
+                user_id: TARGET_USER_ID,
+                actor_user_id: ACTOR_USER_ID,
+            })
+        ).rejects.toThrow('user_not_found');
+
+        expect(usersRepository.updateById).toHaveBeenCalledWith(TARGET_USER_ID, { is_active: false });
+        expect(sessionsService.revokeAllSessionsForUser).not.toHaveBeenCalled();
+    });
+
+    it('does not leak target information through the authorization branch: an unauthorized caller gets forbidden_operator_admin even when the target user_id is malformed', async () => {
+        userRolesService.getUserRolesByUserId.mockResolvedValue([logisticsAdminRoleRow()]);
+
+        await expect(
+            usersService.deactivateUserAndRevokeSessions({
+                user_id: 'not-a-mongo-id',
+                actor_user_id: ACTOR_USER_ID,
+            })
+        ).rejects.toThrow('forbidden_operator_admin');
+    });
+
+    it('rejects with cannot_deactivate_self when an operator-admin targets their own user_id (no updateById, no revoke)', async () => {
+        await expect(
+            usersService.deactivateUserAndRevokeSessions({
+                user_id: ACTOR_USER_ID,
+                actor_user_id: ACTOR_USER_ID,
+            })
+        ).rejects.toThrow('cannot_deactivate_self');
+
+        expect(usersRepository.updateById).not.toHaveBeenCalled();
+        expect(sessionsService.revokeAllSessionsForUser).not.toHaveBeenCalled();
+    });
+
+    // The self-deactivation guard is security-critical. Mongo's
+    // ObjectId hex parser is case-insensitive and `validator.isMongoId`
+    // accepts uppercase, so a caller whose JWT carries the canonical
+    // lowercase actor id could target the same id in uppercase URL
+    // form. A naive `String() === String()` compare would miss this
+    // and let the operator-admin self-deactivate; the guard must
+    // compare canonical ObjectId values.
+    it('rejects self-target when the same ObjectId is presented with different hex casing (no updateById, no revoke)', async () => {
+        const lowerHex = '507f1f77bcf86cd799439001';
+        const upperHex = lowerHex.toUpperCase();
+        expect(lowerHex).not.toBe(upperHex);
+
+        await expect(
+            usersService.deactivateUserAndRevokeSessions({
+                user_id: upperHex,
+                actor_user_id: lowerHex,
+            })
+        ).rejects.toThrow('cannot_deactivate_self');
+
+        expect(usersRepository.updateById).not.toHaveBeenCalled();
+        expect(sessionsService.revokeAllSessionsForUser).not.toHaveBeenCalled();
+    });
+
+    it('rejects self-target in the reverse casing direction too (uppercase actor, lowercase target)', async () => {
+        const lowerHex = '507f1f77bcf86cd799439001';
+        const upperHex = lowerHex.toUpperCase();
+
+        await expect(
+            usersService.deactivateUserAndRevokeSessions({
+                user_id: lowerHex,
+                actor_user_id: upperHex,
+            })
+        ).rejects.toThrow('cannot_deactivate_self');
+
+        expect(usersRepository.updateById).not.toHaveBeenCalled();
+        expect(sessionsService.revokeAllSessionsForUser).not.toHaveBeenCalled();
+    });
+
 });

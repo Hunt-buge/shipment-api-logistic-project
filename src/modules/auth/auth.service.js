@@ -238,7 +238,12 @@ async function verifyCode({ phone_number, purpose, code, ip }) {
     // OTP row.
     const runOtpAndUserSteps = async () => {
         const user = await usersService.getUserByPhoneNumber(normalizedPhone);
-        if (!user) {
+        // Globally deactivated users collapse into the same
+        // `user_not_found` branch as unknown phones so the controller's
+        // enumeration-resistant invalid_otp_code response covers both
+        // and an attacker cannot probe `/auth/verify-code` to learn
+        // whether a phone was deactivated vs never registered.
+        if (!user || user.is_active !== true) {
             throw new Error('user_not_found');
         }
 
@@ -369,6 +374,15 @@ async function getMe({ user_id }) {
     const user = await usersService.getUserById(user_id);
 
     if (!user) {
+        throw new Error('user_not_found');
+    }
+
+    // Fail closed for globally deactivated users. Collapsing into
+    // the existing `user_not_found` domain error keeps the controller
+    // response shape unchanged: a client whose access token is still
+    // inside its TTL is forced through a fresh identity rejection on
+    // the next call to this endpoint.
+    if (user.is_active !== true) {
         throw new Error('user_not_found');
     }
 

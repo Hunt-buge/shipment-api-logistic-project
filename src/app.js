@@ -19,6 +19,7 @@ const contactsRoutes = require('./modules/contacts/contacts.routes');
 const partnersRoutes = require('./modules/partners/partners.routes');
 const operatorPartnerRoutes = require('./modules/partners/operator_partner.routes');
 const serviceRoutesRoutes = require('./modules/service_routes/service_routes.routes');
+const usersRoutes = require('./modules/users/users.routes');
 
 assertCorsAllowlistConfigured();
 assertRefreshTokenCryptoConfigured();
@@ -87,6 +88,7 @@ app.use('/contacts', contactsRoutes);
 app.use('/partners', partnersRoutes);
 app.use('/operator', operatorPartnerRoutes);
 app.use('/service-routes', serviceRoutesRoutes);
+app.use('/users', usersRoutes);
 
 // global error handler — must be last
 app.use((err, req, res, next) => {

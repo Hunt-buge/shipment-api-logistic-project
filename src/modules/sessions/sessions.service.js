@@ -1,5 +1,7 @@
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const sessionsRepository = require('./sessions.repository');
+const usersRepository = require('../users/users.repository');
 const { generateAccessToken } = require('../../utils/jwt');
 const { encryptSuccessor, decryptSuccessor } = require('../../config/refreshTokenCrypto');
 const { isDuplicateKeyError } = require('../../utils/mongoErrors');
@@ -38,6 +40,19 @@ function isSessionLive(session, now) {
 
 function isRotationEnabled() {
   return process.env.REFRESH_TOKEN_ROTATION_ENABLED === 'true';
+}
+
+// Refresh-time `users.is_active` gate. A deactivated user must lose
+// access at the next refresh; per-request middleware is intentionally
+// avoided so the only extra read on the refresh hot path is one
+// indexed lookup by `_id`. Missing user and inactive user collapse
+// into the existing `invalid_refresh_token` domain error so the wire
+// surface (401 invalid-or-expired-token) is unchanged.
+async function assertSessionUserActive(user_id) {
+  const user = await usersRepository.findById(user_id);
+  if (!user || user.is_active !== true) {
+    throw new Error('invalid_refresh_token');
+  }
 }
 
 function getGraceMs() {
@@ -107,6 +122,8 @@ async function refreshAccessTokenWithoutRotation(refreshToken) {
     throw new Error('invalid_refresh_token');
   }
 
+  await assertSessionUserActive(session.user_id);
+
   await sessionsRepository.touchLastUsedById(session._id, now);
 
   const accessToken = generateAccessToken({
@@ -135,6 +152,8 @@ async function refreshAccessTokenWithRotation(refreshToken, context) {
     }
 
     if (session.refresh_token_hash === incomingHash) {
+      await assertSessionUserActive(session.user_id);
+
       const newRefreshToken = generateRefreshToken();
       const newHash = hashRefreshToken(newRefreshToken);
       const encryptedSuccessor = encryptSuccessor(newRefreshToken);
@@ -177,6 +196,8 @@ async function refreshAccessTokenWithRotation(refreshToken, context) {
 
       const deltaMs = now.getTime() - rotatedAt.getTime();
       if (deltaMs <= getGraceMs()) {
+        await assertSessionUserActive(session.user_id);
+
         let successorRefreshToken;
         try {
           successorRefreshToken = decryptSuccessor(session.successor_token_encrypted);
@@ -256,9 +277,34 @@ async function revokeSessionBound({ refreshToken, assertOwnership }) {
   return { outcome: 'revoked', session };
 }
 
+// Revokes every live session for a single user_id by stamping
+// `revoked_at` on rows that still have `revoked_at: null`. Idempotent:
+// already-revoked rows are not touched. Intended for deactivation
+// workflows — the caller is responsible for the policy decision
+// (e.g. `users.is_active = false`) before invoking this. The
+// refresh-time `assertSessionUserActive` gate enforces the same
+// invariant defensively if a deactivation handler ever drifts out of
+// sync with this revoke step.
+async function revokeAllSessionsForUser(user_id) {
+  // ObjectId shape check, not just null/empty, so a malformed string
+  // cannot reach the repository and surface as a Mongoose CastError.
+  // `mongoose.isValidObjectId` returns false for null/undefined/empty
+  // as well, so the previous defensive null check is subsumed.
+  if (!mongoose.isValidObjectId(user_id)) {
+    throw new Error('invalid_user_id');
+  }
+  const now = new Date();
+  const result = await sessionsRepository.markAllUserSessionsRevoked(user_id, now);
+  return {
+    revokedCount: (result && (result.modifiedCount || result.nModified)) || 0,
+    revokedAt: now,
+  };
+}
+
 module.exports = {
   createSession,
   hashRefreshToken,
   refreshAccessToken,
   revokeSessionBound,
+  revokeAllSessionsForUser,
 };

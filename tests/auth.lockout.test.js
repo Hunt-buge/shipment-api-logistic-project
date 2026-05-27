@@ -41,7 +41,7 @@ const PHONE = '+963991234567';
 const IP = '203.0.113.7';
 const KEYS = authService._testing;
 
-const USER = { _id: 'user-1', phone_number: PHONE };
+const USER = { _id: 'user-1', phone_number: PHONE, is_active: true };
 
 function setupSuccessfulDeps() {
     usersService.getUserByPhoneNumber.mockResolvedValue(USER);
