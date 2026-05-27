@@ -2,6 +2,55 @@ const authService = require('./auth.service');
 const sessionsService = require('../sessions/sessions.service');
 const { messageKeys } = require('../../config/messageKeys');
 const { mapReadableMessage } = require('../../utils/responseMessages');
+const { resolveLocale } = require('../../utils/locale');
+const { RATE_LIMIT_UNAVAILABLE } = require('./rateLimit.service');
+
+const TOO_MANY_ATTEMPTS_PREFIX = 'too_many_attempts:';
+
+function extractTooManyAttemptsSeconds(message) {
+    if (typeof message !== 'string' || !message.startsWith(TOO_MANY_ATTEMPTS_PREFIX)) {
+        return null;
+    }
+    const raw = message.slice(TOO_MANY_ATTEMPTS_PREFIX.length);
+    const seconds = Number(raw);
+    if (!Number.isFinite(seconds) || seconds <= 0) {
+        return null;
+    }
+    return Math.ceil(seconds);
+}
+
+function sendTooManyAttempts(req, res, retryAfterSeconds) {
+    const locale = resolveLocale(req);
+    res.set('Retry-After', String(retryAfterSeconds));
+    return res.status(429).json({
+        message_key: messageKeys.auth.tooManyAttempts,
+        message: mapReadableMessage(messageKeys.auth.tooManyAttempts, locale),
+        retry_after_seconds: retryAfterSeconds,
+    });
+}
+
+function sendTemporarilyUnavailable(req, res) {
+    const locale = resolveLocale(req);
+    return res.status(503).json({
+        message_key: messageKeys.auth.temporarilyUnavailable,
+        message: mapReadableMessage(messageKeys.auth.temporarilyUnavailable, locale),
+    });
+}
+
+function hasUsableIp(req) {
+    return typeof req.ip === 'string' && req.ip.length > 0;
+}
+
+// Constant-shape response for the unknown-phone branch in verify. Mirror
+// of the wrong-OTP response so an attacker cannot probe `/auth/verify-code`
+// to learn whether a phone has an account (SHA-50 P0-3).
+function sendInvalidOtpCode(req, res) {
+    const locale = resolveLocale(req);
+    return res.status(400).json({
+        message_key: messageKeys.auth.invalidOtpCode,
+        message: mapReadableMessage(messageKeys.auth.invalidOtpCode, locale),
+    });
+}
 const {
     REFRESH_COOKIE_NAME,
     CSRF_COOKIE_NAME,
@@ -55,6 +104,14 @@ function resolveIncomingRefreshToken(req) {
 }
 
 async function requestCode(req, res) {
+    if (!hasUsableIp(req)) {
+        // Missing req.ip indicates a trust-proxy / infrastructure
+        // misconfiguration. Fail closed before any phone budget is
+        // consumed so an attacker cannot abuse the gap to bypass the
+        // per-IP cap.
+        console.warn('[auth] request-code received without req.ip; failing closed');
+        return sendTemporarilyUnavailable(req, res);
+    }
     try {
         const { phone_number, channel, purpose } = req.body;
 
@@ -62,6 +119,7 @@ async function requestCode(req, res) {
             phone_number,
             channel,
             purpose,
+            ip: req.ip,
         });
 
         const data = {
@@ -81,6 +139,15 @@ async function requestCode(req, res) {
             data,
         });
     } catch (error) {
+        const retryAfter = extractTooManyAttemptsSeconds(error.message);
+        if (retryAfter !== null) {
+            return sendTooManyAttempts(req, res, retryAfter);
+        }
+
+        if (error.message === RATE_LIMIT_UNAVAILABLE) {
+            return sendTemporarilyUnavailable(req, res);
+        }
+
         if (error.message === 'otp_delivery_channel_unavailable') {
             return res.status(400).json({
                 message: 'otp_delivery_channel_unavailable',
@@ -122,6 +189,10 @@ async function requestCode(req, res) {
 }
 
 async function verifyCode(req, res) {
+    if (!hasUsableIp(req)) {
+        console.warn('[auth] verify-code received without req.ip; failing closed');
+        return sendTemporarilyUnavailable(req, res);
+    }
     try {
         const { phone_number, purpose, code } = req.body;
 
@@ -129,6 +200,7 @@ async function verifyCode(req, res) {
             phone_number,
             purpose,
             code,
+            ip: req.ip,
         });
 
         // Ensure no CSRF cookie at Path=/auth remains in the browser jar.
@@ -184,6 +256,36 @@ async function verifyCode(req, res) {
             },
         });
     } catch (error) {
+        const retryAfter = extractTooManyAttemptsSeconds(error.message);
+        if (retryAfter !== null) {
+            return sendTooManyAttempts(req, res, retryAfter);
+        }
+
+        if (error.message === RATE_LIMIT_UNAVAILABLE) {
+            return sendTemporarilyUnavailable(req, res);
+        }
+
+        if (error.message === 'validation.phone_number_invalid') {
+            return res.status(400).json({
+                message_key: 'validation.phone_number_invalid',
+                message: mapReadableMessage('validation.phone_number_invalid'),
+            });
+        }
+
+        // Collapse the unknown-phone and expired/no-active-OTP branches
+        // into the same 400 + auth.invalid_otp_code response as a wrong
+        // code. Without this, an attacker can distinguish "registered
+        // user / wrong code" from "unregistered phone" or "no live OTP"
+        // by status and key, enabling account/state enumeration via a
+        // single probe per phone. otp_max_attempts_reached keeps its
+        // own response because that path is reached only by a real
+        // user who has tried too many wrong codes against their own
+        // live OTP — the UX hint "request a new code" is genuinely
+        // useful and does not leak account-existence state.
+        if (error.message === 'user_not_found' || error.message === 'invalid_or_expired_otp') {
+            return sendInvalidOtpCode(req, res);
+        }
+
         if (error.message === 'otp_max_attempts_reached') {
             return res.status(400).json({
                 message_key: messageKeys.auth.otpMaxAttemptsReached,
@@ -192,23 +294,13 @@ async function verifyCode(req, res) {
         }
 
         if (error.message === 'invalid_otp_code') {
-            return res.status(400).json({
-                message_key: messageKeys.auth.invalidOtpCode,
-                message: mapReadableMessage(messageKeys.auth.invalidOtpCode),
-            });
+            return sendInvalidOtpCode(req, res);
         }
 
         if (error.message === 'validation.channel_invalid') {
             return res.status(400).json({
                 message_key: 'validation.channel_invalid',
                 message: mapReadableMessage('validation.channel_invalid'),
-            });
-        }
-
-        if (error.message === 'user_not_found') {
-            return res.status(403).json({
-                message_key: messageKeys.auth.userNotFound,
-                message: mapReadableMessage(messageKeys.auth.userNotFound),
             });
         }
 
@@ -219,8 +311,12 @@ async function verifyCode(req, res) {
             });
         }
 
-        return res.status(400).json({
-            message: error.message,
+        // Any unrecognised error from the service is an internal bug;
+        // do NOT echo error.message to the client. Mirror the hygiene
+        // used in requestCode and refresh.
+        console.warn('[auth] unhandled error:', error.message);
+        return res.status(500).json({
+            message: 'internal_server_error',
         });
     }
 }

@@ -113,12 +113,11 @@ Current limitation:
 ### Error response mapping on verify
 Mapped branches return `{ message_key, message }`:
 - `auth.otp_max_attempts_reached` (400)
-- `auth.invalid_otp_code` (400)
+- `auth.invalid_otp_code` (400) — also covers the collapsed `user_not_found` and `invalid_or_expired_otp` paths (see "Account enumeration collapse" below).
 - `validation.channel_invalid` (400)
-- `auth.user_not_found` (403)
 - `auth.no_account_access` (403)
 
-Unmapped branches (for example `invalid_or_expired_otp` thrown by `otp_requests.service.verifyOtp` when no valid OTP exists) fall through to the generic `400 { message: <raw_error_message> }`.
+Any unrecognized error from the service is logged at warn and surfaced as a generic `500 internal_server_error` — raw `error.message` is never echoed.
 
 ### Session storage (`sessions.model.js`)
 Stored fields: `user_id`, `refresh_token_hash`, `login_method` (enum derived from `SUPPORTED_OTP_CHANNELS` — currently `whatsapp_otp|sms_otp`), optional `device_name|device_platform|user_agent|ip_address`, `expires_at`, `revoked_at`, `last_used_at`, `created_at`, `updated_at`.
@@ -130,6 +129,74 @@ Stored fields: `user_id`, `refresh_token_hash`, `login_method` (enum derived fro
 - Auth middleware returns `{ message }` only; does not yet emit `auth.invalid_or_expired_token` as `message_key`.
 - Session model supports `revoked_at` and `last_used_at`, but no refresh/logout/logout-all endpoints are exposed and `last_used_at` is never written.
 - `otp_requests.service.createOtpRequest` re-validates the channel even though the route validator already rejects invalid channels. This is defensive, not harmful.
+
+## OTP hardening contract (SHA-50)
+
+The OTP keyspace is locked at 4 digits as a product decision. SHA-50 hardens defenses around the small keyspace so brute-force and OTP-bombing are not viable.
+
+**Code generation.** `crypto.randomInt(min, max)` only. `Math.random` is forbidden in `src/modules/otp_requests/**` and `src/modules/auth/**`. The locked range is `1000..9999` (9,000 codes — SHA-50 product decision); no leading-zero codes are emitted.
+
+**Code storage.** `crypto.createHmac('sha256', OTP_HASH_PEPPER)`. The raw `crypto.createHash('sha256')` path is removed entirely; there is no dual-read compatibility window for in-flight OTPs. A deploy should run during low-traffic so pre-deploy pending OTPs can be re-requested without user pain.
+
+**Required env.** All three are validated at boot. Missing or invalid → process exits before the listener opens:
+
+| Env | Rule |
+| --- | --- |
+| `OTP_HASH_PEPPER` | Non-empty string, `>= 32` UTF-8 bytes. `openssl rand -base64 32` recommended. |
+| `REDIS_URL` | Non-empty, starts with `redis://` or `rediss://`. No split host/port/password/TLS envs. |
+| `TRUST_PROXY_HOPS` | Non-negative integer string. `0` for direct, otherwise the count of reverse-proxy hops in front of the API. |
+
+**Rate limits.** All windows are Redis sorted-set sliding windows, atomic via a single Lua script:
+
+| Endpoint | Scope | Limit | Window |
+| --- | --- | --- | --- |
+| `/auth/request-code` | per-phone | 5 | 1h |
+| `/auth/request-code` | per-IP (`req.ip`) | 20 | 1h |
+| `/auth/verify-code` | per-IP (`req.ip`) | 60 | 1h |
+| `/auth/verify-code` | per-phone | 30 | 1h |
+
+The per-IP verify cap is consumed before the per-phone cap, so an attacker rotating phones from one IP is throttled at the IP layer first. When a window denies, the response is `429` with `Retry-After: <seconds>` header and body `{ message_key: 'auth.too_many_attempts', message, retry_after_seconds }`. The same key is used for both rate-limit denials and lockout to avoid phone-number enumeration via response-shape differences.
+
+**Failed-verify lockout.** A sliding window counts only failures that signal an attacker submitted a guess against an active OTP row: `invalid_otp_code` and `otp_max_attempts_reached`. Excluded by design: `invalid_or_expired_otp` and `user_not_found` (fire before any code is checked, so counting them lets a hostile caller permanently lock any phone — registered or not — by hammering it through lockout cycles), plus all `validation.*` errors (caller bugs, not brute-force signal).
+
+At `10` failures in a `60`-minute sliding window, a lockout key is set with `SET … EX 900 NX` AND the failed-verify counter is cleared in the same step. Subsequent calls within the 15-minute window get a `429 auth.too_many_attempts` response with `Retry-After` pointing at the lock TTL. Clearing the counter at lockout time prevents the prior 10-failure window from outliving the 15-minute lock and instantly re-locking on the first post-expiry attempt.
+
+**Successful verify clearance.** A non-bypass success after partial failures clears the `auth:otp:verify-fail:phone:<phone>` counter. The lock key auto-expires.
+
+**Account enumeration collapse.** `/auth/verify-code` does not reveal whether a phone is registered. The service-level `user_not_found` and `invalid_or_expired_otp` error paths are mapped to the same `400 { message_key: 'auth.invalid_otp_code', … }` response shape as a wrong code; an attacker probing with one bad code per phone cannot distinguish registered + wrong-code from unregistered. The `otp_max_attempts_reached` response keeps its own message_key because that path is only reachable by a real user who has tried too many wrong codes against their own live OTP — the "request a new code" hint is useful UX and does not leak account-existence.
+
+**Bird send-failure refund.** If Bird send fails after a successful limiter consume + OTP row creation, the OTP is invalidated AND the per-phone + per-IP sorted-set members inserted by that call are removed (`ZREM`). The user keeps their hourly budget for an OTP that never delivered.
+
+**Per-IP-denial refund.** If the per-phone window allowed the call but the per-IP window denied, the per-phone window's just-inserted member is also refunded. A user denied because they share an IP with someone else does not lose their personal budget.
+
+**Redis outage: fail closed.** Any Redis error from limiter helpers re-throws as `Error('rate_limit_unavailable')`. The controller maps this to `503 { message_key: 'auth.temporarily_unavailable', message }` with **no** `Retry-After`. There is no rate-limit bypass — when the rate-limiter cannot work, neither can OTP. Refund-path failures inside the Bird-send catch are swallowed (logged at warn) so the original delivery error is what the caller sees, not a 503; the lingering window entries self-expire within an hour.
+
+**Missing `req.ip` → fail closed.** Both `/auth/request-code` and `/auth/verify-code` return `503 auth.temporarily_unavailable` before any service call when `req.ip` is empty. A missing client IP indicates a trust-proxy / infrastructure misconfiguration; failing open would silently disable the per-IP cap, so we fail closed instead.
+
+**Trust proxy.** `validateAuthHardeningConfig()` runs at `src/app.js` module load (next to the existing CORS and refresh-token-crypto assertions) so `app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS))` never receives `NaN`. All IP-derived state (per-IP rate-limit keys, audit logs) consumes `req.ip`.
+
+**Hash comparison.** `otp_requests.service.verifyOtp` compares the submitted hash to the stored hash with `crypto.timingSafeEqual` after a length check (length-aware so a length mismatch does not throw inside `timingSafeEqual`).
+
+**Readiness probe.** `GET /health/ready` pings Redis with a 500 ms timeout and returns `200 { status: 'ready' }` or `503 { status: 'not_ready', reason: 'redis_unavailable' }`. Use it for load-balancer readiness so a fresh pod is drained out of rotation until Redis is reachable. `GET /health` stays a cheap liveness probe (no downstream checks).
+
+**Eager Redis ready at boot.** `startServer()` calls `pingRedis(5000)` after `connectDb()` and before `app.listen()`. An instance that cannot reach Redis at boot exits non-zero rather than starting and serving 503s for the first few seconds while ioredis still connects.
+
+**Graceful shutdown.** `process.on('SIGTERM' | 'SIGINT')` invokes a one-shot drain that calls `server.close()` then `disconnectRedis()`, with a 10-second force-exit safety net.
+
+**Dev OTP bypass interaction.** `isDevBypassAttempt(code)` continues to short-circuit OTP verification in non-production environments. When the bypass branch fires, verify rate-limit consume AND lockout check are skipped, and on a successful bypass verify the `auth:otp:verify-fail:phone:<phone>` counter is cleared. Behavior at the boundary (production guard, allowlists) is unchanged.
+
+**Redis key namespace (locked).**
+
+```
+auth:otp:request:phone:<normalizedPhone>    sorted set, 1h
+auth:otp:request:ip:<ip>                     sorted set, 1h
+auth:otp:verify:phone:<normalizedPhone>      sorted set, 1h
+auth:otp:verify:ip:<ip>                      sorted set, 1h
+auth:otp:verify-fail:phone:<normalizedPhone> sorted set, 1h (window) — lockout trigger at 10
+auth:otp:verify-lock:phone:<normalizedPhone> string, SET … EX 900 NX
+```
+
+**Phone normalization.** `src/utils/phone.js::normalizePhoneNumber` + `isValidPhoneNumber` are the only canonical normalizers. Redis keys use the validated `+9639XXXXXXXX` form. `otp_requests.service.createOtpRequest` rejects invalid input early (`validation.phone_number_invalid`) — there is no fallback to raw input.
 
 ## Planned (next)
 

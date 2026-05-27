@@ -381,7 +381,9 @@
         "invalidOtpCode": "auth.invalid_otp_code",
         "userNotFound": "auth.user_not_found",
         "noAccountAccess": "auth.no_account_access",
-        "csrfInvalid": "auth.csrf_invalid"
+        "csrfInvalid": "auth.csrf_invalid",
+        "tooManyAttempts": "auth.too_many_attempts",
+        "temporarilyUnavailable": "auth.temporarily_unavailable"
     },
     "shipmentView": {
         "restrictionMessage": "shipment.view.restriction_message",

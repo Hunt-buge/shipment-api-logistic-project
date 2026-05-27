@@ -1,3 +1,5 @@
+jest.mock('ioredis', () => require('ioredis-mock'));
+
 jest.mock('../src/modules/otp_requests/otp_requests.service', () => ({
     createOtpRequest: jest.fn(),
     verifyOtp: jest.fn(),
@@ -39,6 +41,7 @@ jest.mock('../src/utils/jwt', () => ({
 }));
 
 const mongoose = require('mongoose');
+const { flushTestRedis } = require('./helpers/redisMock');
 const authService = require('../src/modules/auth/auth.service');
 const otpRequestsService = require('../src/modules/otp_requests/otp_requests.service');
 const birdService = require('../src/integrations/bird/bird.service');
@@ -55,8 +58,9 @@ const {
 describe('auth.service requestCode', () => {
     const previousApprovedPhones = process.env.DEV_APPROVED_OTP_PHONES;
 
-    beforeEach(() => {
+    beforeEach(async () => {
         jest.clearAllMocks();
+        await flushTestRedis();
         delete process.env.DEV_APPROVED_OTP_PHONES;
         otpRequestsService.createOtpRequest.mockResolvedValue({
             otpRequest: {
@@ -86,6 +90,7 @@ describe('auth.service requestCode', () => {
             phone_number: '0991234567',
             channel: OTP_CHANNEL_WHATSAPP,
             purpose: 'login',
+            ip: '203.0.113.1',
         });
 
         expect(otpRequestsService.createOtpRequest).toHaveBeenCalledWith({
@@ -120,6 +125,7 @@ describe('auth.service requestCode', () => {
             phone_number: '+963991234567',
             channel: OTP_CHANNEL_WHATSAPP,
             purpose: 'login',
+            ip: '203.0.113.1',
         });
 
         expect(otpRequestsService.createOtpRequest).toHaveBeenCalledWith({
@@ -138,6 +144,7 @@ describe('auth.service requestCode', () => {
             phone_number: '0991234567',
             channel: OTP_CHANNEL_WHATSAPP,
             purpose: 'login',
+            ip: '203.0.113.1',
         });
 
         expect(otpRequestsService.createOtpRequest).toHaveBeenCalledWith({
@@ -156,6 +163,7 @@ describe('auth.service requestCode', () => {
                 phone_number: '+963991234567',
                 channel: OTP_CHANNEL_WHATSAPP,
                 purpose: 'login',
+                ip: '203.0.113.1',
             })
         ).rejects.toThrow('bird_otp_send_failed');
 
@@ -204,8 +212,9 @@ describe('auth.service verifyCode', () => {
         phone_number: '+963991234567',
     };
 
-    beforeEach(() => {
+    beforeEach(async () => {
         jest.clearAllMocks();
+        await flushTestRedis();
 
         usersService.getUserByPhoneNumber.mockResolvedValue(user);
         otpRequestsService.verifyOtp.mockResolvedValue({ channel: OTP_CHANNEL_SMS });
@@ -244,6 +253,7 @@ describe('auth.service verifyCode', () => {
                 phone_number: user.phone_number,
                 purpose: 'login',
                 code: '123456',
+                ip: '203.0.113.1',
             })
         ).rejects.toThrow('no_account_access');
 
@@ -261,6 +271,7 @@ describe('auth.service verifyCode', () => {
             phone_number: user.phone_number,
             purpose: 'login',
             code: '123456',
+            ip: '203.0.113.1',
         });
 
         expect(usersService.markPhoneAsVerified).toHaveBeenCalledWith(user._id);
@@ -283,6 +294,7 @@ describe('auth.service verifyCode', () => {
             phone_number: user.phone_number,
             purpose: 'login',
             code: '123456',
+            ip: '203.0.113.1',
         });
 
         expect(sessionsService.createSession).toHaveBeenCalledWith({
@@ -300,6 +312,7 @@ describe('auth.service verifyCode', () => {
                 phone_number: user.phone_number,
                 purpose: 'login',
                 code: '123456',
+                ip: '203.0.113.1',
             })
         ).rejects.toThrow('validation.channel_invalid');
 

@@ -1,3 +1,5 @@
+jest.mock('ioredis', () => require('ioredis-mock'));
+
 jest.mock('../src/modules/otp_requests/otp_requests.service', () => ({
     SUPPORTED_OTP_CHANNELS: ['whatsapp', 'sms'],
     verifyOtp: jest.fn(),
@@ -25,6 +27,7 @@ jest.mock('../src/utils/jwt', () => ({
     generateAccessToken: jest.fn(),
 }));
 
+const { flushTestRedis } = require('./helpers/redisMock');
 const authService = require('../src/modules/auth/auth.service');
 const otpRequestsService = require('../src/modules/otp_requests/otp_requests.service');
 const usersService = require('../src/modules/users/users.service');
@@ -45,8 +48,9 @@ const VERIFIED_USER = {
 };
 
 describe('auth.service verifyCode → contact linking integration', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         jest.clearAllMocks();
+        await flushTestRedis();
         usersService.getUserByPhoneNumber.mockResolvedValue(USER);
         usersService.markPhoneAsVerified.mockResolvedValue(VERIFIED_USER);
         otpRequestsService.verifyOtp.mockResolvedValue({ channel: 'sms' });
@@ -69,6 +73,7 @@ describe('auth.service verifyCode → contact linking integration', () => {
             phone_number: USER.phone_number,
             purpose: 'login',
             code: '123456',
+            ip: '203.0.113.1',
         });
 
         expect(contactsService.linkVerifiedUserToContactsByPhone).toHaveBeenCalledTimes(1);
@@ -85,6 +90,7 @@ describe('auth.service verifyCode → contact linking integration', () => {
             phone_number: USER.phone_number,
             purpose: 'login',
             code: '123456',
+            ip: '203.0.113.1',
         });
 
         expect(result).toMatchObject({
@@ -103,6 +109,7 @@ describe('auth.service verifyCode → contact linking integration', () => {
                 phone_number: USER.phone_number,
                 purpose: 'login',
                 code: 'wrong',
+                ip: '203.0.113.1',
             })
         ).rejects.toThrow('auth.invalid_otp_code');
 
@@ -122,6 +129,7 @@ describe('auth.service verifyCode → contact linking integration', () => {
                 phone_number: USER.phone_number,
                 purpose: 'login',
                 code: '123456',
+                ip: '203.0.113.1',
             })
         ).rejects.toThrow('no_account_access');
 
@@ -138,6 +146,7 @@ describe('auth.service verifyCode → contact linking integration', () => {
                 phone_number: USER.phone_number,
                 purpose: 'login',
                 code: '123456',
+                ip: '203.0.113.1',
             })
         ).rejects.toThrow('no_account_access');
 

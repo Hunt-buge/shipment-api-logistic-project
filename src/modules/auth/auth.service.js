@@ -12,6 +12,79 @@ const contactsService = require('../contacts/contacts.service');
 const { isDevBypassAttempt } = require('../../config/devBypass');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
 const { sendAuthOtp } = require('../../integrations/bird/bird.service');
+const rateLimit = require('./rateLimit.service');
+
+const ONE_HOUR_MS = 60 * 60 * 1000;
+
+const REQUEST_PHONE_LIMIT = 5;
+const REQUEST_IP_LIMIT = 20;
+const VERIFY_PHONE_LIMIT = 30;
+const VERIFY_IP_LIMIT = 60;
+const VERIFY_FAIL_LIMIT = 10;
+const VERIFY_FAIL_WINDOW_MS = 60 * 60 * 1000;
+const VERIFY_LOCKOUT_SECONDS = 15 * 60;
+
+// Failure modes counted as a "failed verify" for lockout purposes. Only
+// signals that an attacker submitted a guess against an active OTP row.
+// Validation errors, expired/missing OTP, and unknown-phone (which fire
+// BEFORE any code check) are excluded so an attacker cannot grind a
+// phone — registered or not — into permanent lockout. Per-phone and
+// per-IP sliding-window rate limits still cover those paths.
+const FAILED_VERIFY_ERRORS = new Set([
+    'invalid_otp_code',
+    'otp_max_attempts_reached',
+]);
+
+function requestPhoneKey(normalizedPhone) {
+    return `auth:otp:request:phone:${normalizedPhone}`;
+}
+
+function requestIpKey(ip) {
+    return `auth:otp:request:ip:${ip}`;
+}
+
+function verifyPhoneKey(normalizedPhone) {
+    return `auth:otp:verify:phone:${normalizedPhone}`;
+}
+
+function verifyIpKey(ip) {
+    return `auth:otp:verify:ip:${ip}`;
+}
+
+function verifyFailKey(normalizedPhone) {
+    return `auth:otp:verify-fail:phone:${normalizedPhone}`;
+}
+
+function verifyLockKey(normalizedPhone) {
+    return `auth:otp:verify-lock:phone:${normalizedPhone}`;
+}
+
+function tooManyAttemptsError(retryAfterSeconds) {
+    const seconds = Math.max(1, Math.ceil(Number(retryAfterSeconds) || 0));
+    return new Error(`too_many_attempts:${seconds}`);
+}
+
+function assertIpPresent(ip) {
+    if (typeof ip !== 'string' || ip.length === 0) {
+        // The controller guards req.ip presence and surfaces 503. This
+        // service-level guard is a defensive backstop for any future
+        // caller that bypasses the controller.
+        throw new Error(rateLimit.RATE_LIMIT_UNAVAILABLE);
+    }
+}
+
+async function bestEffortRefund(key, member, label) {
+    if (typeof member !== 'string' || member.length === 0) {
+        return;
+    }
+    try {
+        await rateLimit.refundSlidingWindow({ key, member });
+    } catch (refundErr) {
+        // Refund failures must not mask the original error (e.g., the
+        // Bird delivery failure). Log and move on.
+        console.warn(`[auth] ${label} refund failed:`, refundErr.message);
+    }
+}
 
 function parseDevOtpPhoneAllowlist(env = process.env) {
     const raw = env.DEV_APPROVED_OTP_PHONES;
@@ -35,7 +108,7 @@ function isBirdDeliveryAllowed(phone_number, env = process.env) {
     return allowedPhones.includes(phone_number);
 }
 
-async function requestCode({ phone_number, channel, purpose }) {
+async function requestCode({ phone_number, channel, purpose, ip }) {
     if (!SUPPORTED_OTP_CHANNELS.includes(channel)) {
         throw new Error('validation.channel_invalid');
     }
@@ -53,6 +126,37 @@ async function requestCode({ phone_number, channel, purpose }) {
         throw new Error('otp_delivery_channel_unavailable');
     }
 
+    assertIpPresent(ip);
+
+    // Per-phone first, then per-IP. If either denies we never insert the
+    // other window's member, so no refund bookkeeping is needed on the
+    // throttle path. Refunds only matter when both consumes succeed and
+    // the downstream Bird send then fails.
+    const phoneKey = requestPhoneKey(normalizedPhone);
+    const ipKey = requestIpKey(ip);
+
+    const phoneConsume = await rateLimit.consumeSlidingWindow({
+        key: phoneKey,
+        windowMs: ONE_HOUR_MS,
+        limit: REQUEST_PHONE_LIMIT,
+    });
+    if (!phoneConsume.allowed) {
+        throw tooManyAttemptsError(phoneConsume.retryAfterSeconds);
+    }
+
+    const ipConsume = await rateLimit.consumeSlidingWindow({
+        key: ipKey,
+        windowMs: ONE_HOUR_MS,
+        limit: REQUEST_IP_LIMIT,
+    });
+    if (!ipConsume.allowed) {
+        // Refund the phone consume so a denied-by-IP request does not
+        // also burn the phone's hourly budget for the legitimate user
+        // who shares the IP.
+        await bestEffortRefund(phoneKey, phoneConsume.member, 'request phone (ip-denied)');
+        throw tooManyAttemptsError(ipConsume.retryAfterSeconds);
+    }
+
     const result = await otpRequestsService.createOtpRequest({
         phone_number: normalizedPhone,
         channel,
@@ -66,7 +170,17 @@ async function requestCode({ phone_number, channel, purpose }) {
                 otp_code: result.code,
             });
         } catch (error) {
-            await otpRequestsService.invalidateOtpRequest(result.otpRequest._id);
+            // Invalidate the OTP row first, then best-effort refund. Each
+            // refund is wrapped so a Redis blip cannot replace the
+            // original Bird delivery error with rate_limit_unavailable —
+            // the caller must see the real 502 reason.
+            try {
+                await otpRequestsService.invalidateOtpRequest(result.otpRequest._id);
+            } catch (invalidateErr) {
+                console.warn('[auth] otp invalidate after bird failure failed:', invalidateErr.message);
+            }
+            await bestEffortRefund(phoneKey, phoneConsume.member, 'request phone (bird-failed)');
+            await bestEffortRefund(ipKey, ipConsume.member, 'request ip (bird-failed)');
             throw error;
         }
     }
@@ -74,43 +188,119 @@ async function requestCode({ phone_number, channel, purpose }) {
     return result;
 }
 
-async function verifyCode({ phone_number, purpose, code }) {
-    // 1. find user — do NOT create if not found
-    const user = await usersService.getUserByPhoneNumber(phone_number);
-
-    if (!user) {
-        throw new Error('user_not_found');
+async function verifyCode({ phone_number, purpose, code, ip }) {
+    const normalizedPhone = normalizePhoneNumber(phone_number);
+    if (!normalizedPhone || !isValidPhoneNumber(normalizedPhone)) {
+        throw new Error('validation.phone_number_invalid');
     }
 
-    // 2. verify OTP — or accept dev bypass in non-production environments
-    let verifiedOtpRequest;
-    if (isDevBypassAttempt(code)) {
-        console.warn(
-            `[DEV OTP BYPASS] Bypass used | phone=${phone_number} | env=${process.env.NODE_ENV || 'undefined'} | time=${new Date().toISOString()}`
-        );
-        verifiedOtpRequest = { channel: OTP_CHANNEL_WHATSAPP };
-    } else {
-        verifiedOtpRequest = await otpRequestsService.verifyOtp({
-            phone_number,
-            purpose,
-            code,
+    const lockKey = verifyLockKey(normalizedPhone);
+    const failKey = verifyFailKey(normalizedPhone);
+    const phoneLimitKey = verifyPhoneKey(normalizedPhone);
+
+    const devBypassActive = isDevBypassAttempt(code);
+
+    if (!devBypassActive) {
+        assertIpPresent(ip);
+
+        const lockTtl = await rateLimit.getLockTtlSeconds(lockKey);
+        if (lockTtl > 0) {
+            throw tooManyAttemptsError(lockTtl);
+        }
+
+        // Per-IP first so an attacker rotating phones from one IP is
+        // capped on total verify attempts before any phone-level budget
+        // is consumed.
+        const ipLimitKey = verifyIpKey(ip);
+        const ipConsume = await rateLimit.consumeSlidingWindow({
+            key: ipLimitKey,
+            windowMs: ONE_HOUR_MS,
+            limit: VERIFY_IP_LIMIT,
         });
+        if (!ipConsume.allowed) {
+            throw tooManyAttemptsError(ipConsume.retryAfterSeconds);
+        }
+
+        const phoneConsume = await rateLimit.consumeSlidingWindow({
+            key: phoneLimitKey,
+            windowMs: ONE_HOUR_MS,
+            limit: VERIFY_PHONE_LIMIT,
+        });
+        if (!phoneConsume.allowed) {
+            throw tooManyAttemptsError(phoneConsume.retryAfterSeconds);
+        }
     }
 
-    if (!SUPPORTED_OTP_CHANNELS.includes(verifiedOtpRequest.channel)) {
-        throw new Error('validation.channel_invalid');
+    // Wraps OTP verification + user lookup so any failure that matches
+    // FAILED_VERIFY_ERRORS bumps the lockout counter exactly once.
+    // Validation errors and unknown-phone / expired-OTP errors re-throw
+    // without counting — those fire before any guess against an active
+    // OTP row.
+    const runOtpAndUserSteps = async () => {
+        const user = await usersService.getUserByPhoneNumber(normalizedPhone);
+        if (!user) {
+            throw new Error('user_not_found');
+        }
+
+        let verifiedOtpRequest;
+        if (devBypassActive) {
+            console.warn(
+                `[DEV OTP BYPASS] Bypass used | phone=${normalizedPhone} | env=${process.env.NODE_ENV || 'undefined'} | time=${new Date().toISOString()}`
+            );
+            verifiedOtpRequest = { channel: OTP_CHANNEL_WHATSAPP };
+        } else {
+            verifiedOtpRequest = await otpRequestsService.verifyOtp({
+                phone_number: normalizedPhone,
+                purpose,
+                code,
+            });
+        }
+
+        if (!SUPPORTED_OTP_CHANNELS.includes(verifiedOtpRequest.channel)) {
+            throw new Error('validation.channel_invalid');
+        }
+
+        return { user, verifiedOtpRequest };
+    };
+
+    let user;
+    let verifiedOtpRequest;
+    try {
+        ({ user, verifiedOtpRequest } = await runOtpAndUserSteps());
+    } catch (error) {
+        if (!devBypassActive && FAILED_VERIFY_ERRORS.has(error.message)) {
+            const failConsume = await rateLimit.consumeSlidingWindow({
+                key: failKey,
+                windowMs: VERIFY_FAIL_WINDOW_MS,
+                limit: VERIFY_FAIL_LIMIT + 1,
+            });
+            if (failConsume.count >= VERIFY_FAIL_LIMIT) {
+                await rateLimit.setLock({
+                    key: lockKey,
+                    ttlSeconds: VERIFY_LOCKOUT_SECONDS,
+                });
+                // Clear the sliding-window counter alongside setting the
+                // lock so the next post-lock attempt does not immediately
+                // re-lock. The 60-minute window outlives the 15-minute
+                // lock; without this, one failed guess after expiry
+                // re-triggers lockout indefinitely.
+                try {
+                    await rateLimit.clearKey(failKey);
+                } catch (clearError) {
+                    console.warn('[auth] verify-fail clear on lockout failed:', clearError.message);
+                }
+                throw tooManyAttemptsError(VERIFY_LOCKOUT_SECONDS);
+            }
+        }
+        throw error;
     }
 
-    // 3. mark phone as verified — identity-level, runs before any account
-    // access check so a verified user without account access still ends up
-    // with a verified phone (and linked contacts below).
+    // Successful verification — identity-level updates run regardless of
+    // account access so the user's phone is marked verified and any
+    // matching contact rows are linked. Account access is enforced
+    // immediately after.
     const verifiedUser = await usersService.markPhoneAsVerified(user._id);
 
-    // 4. Best-effort: link the verified user to any matching contacts by
-    // phone. Identity-level (see docs/architecture/contacts.md §8/§13) — must
-    // run regardless of whether the user has account access. Failures must
-    // not break the OTP flow, since contact linking is informational and does
-    // not grant account access.
     try {
         await contactsService.linkVerifiedUserToContactsByPhone(verifiedUser || user);
     } catch (linkError) {
@@ -120,7 +310,6 @@ async function verifyCode({ phone_number, purpose, code }) {
         });
     }
 
-    // 5. check user has at least one active account
     const accountRolePairs = await userRolesService.getUserAccountsWithRoles(user._id);
     const activeAccountRolePairs = accountRolePairs.filter((item) => item.account?.is_active);
 
@@ -130,16 +319,22 @@ async function verifyCode({ phone_number, purpose, code }) {
 
     const loginMethod = `${verifiedOtpRequest.channel}_otp`;
 
-    // 5. create session
     const { session, refreshToken } = await sessionsService.createSession({
         user_id: user._id,
         login_method: loginMethod,
     });
 
-    // 6. create access token
     const accessToken = generateAccessToken({
         user_id: user._id,
     });
+
+    // Clear the failed-verify counter only after a fully successful
+    // verification (including session creation).
+    try {
+        await rateLimit.clearKey(failKey);
+    } catch (clearError) {
+        console.warn('[auth] verify-fail clear failed:', clearError.message);
+    }
 
     return {
         user,
@@ -199,5 +394,20 @@ module.exports = {
     requestCode,
     verifyCode,
     getMe,
-
+    _testing: {
+        requestPhoneKey,
+        requestIpKey,
+        verifyPhoneKey,
+        verifyIpKey,
+        verifyFailKey,
+        verifyLockKey,
+        REQUEST_PHONE_LIMIT,
+        REQUEST_IP_LIMIT,
+        VERIFY_PHONE_LIMIT,
+        VERIFY_IP_LIMIT,
+        VERIFY_FAIL_LIMIT,
+        VERIFY_FAIL_WINDOW_MS,
+        VERIFY_LOCKOUT_SECONDS,
+        ONE_HOUR_MS,
+    },
 };

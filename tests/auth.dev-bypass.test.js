@@ -1,3 +1,5 @@
+jest.mock('ioredis', () => require('ioredis-mock'));
+
 jest.mock('../src/modules/otp_requests/otp_requests.service', () => ({
     SUPPORTED_OTP_CHANNELS: ['whatsapp', 'sms'],
     verifyOtp: jest.fn(),
@@ -97,6 +99,7 @@ describe('OTP bypass disabled (default)', () => {
             phone_number: user.phone_number,
             purpose: 'login',
             code: '1234',
+            ip: '203.0.113.1',
         });
 
         expect(otpSvc.verifyOtp).toHaveBeenCalledWith({
@@ -114,6 +117,7 @@ describe('OTP bypass disabled (default)', () => {
                 phone_number: user.phone_number,
                 purpose: 'login',
                 code: 'wrong',
+                ip: '203.0.113.1',
             })
         ).rejects.toThrow('otp_invalid');
     });
@@ -210,6 +214,7 @@ describe('OTP bypass enabled + wrong code', () => {
                 phone_number: user.phone_number,
                 purpose: 'login',
                 code: 'not-the-bypass-code',
+                ip: '203.0.113.1',
             })
         ).rejects.toThrow('otp_invalid');
 
