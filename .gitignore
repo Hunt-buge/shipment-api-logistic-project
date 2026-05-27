@@ -15,3 +15,6 @@ node_modules
 .graphify_*
 graphify-out/
 **/graphify-out/
+
+# graphify containment dir (all graphify outputs land here)
+.graphify/
