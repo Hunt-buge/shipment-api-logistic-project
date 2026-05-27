@@ -37,6 +37,7 @@ const BYPASS_CODE = 'test-bypass-9999';
 const user = {
     _id: 'user-bypass-1',
     phone_number: '+963991234567',
+    is_active: true,
 };
 
 function mockActiveAccountAccess() {

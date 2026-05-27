@@ -40,6 +40,7 @@ const USER = {
     _id: 'user-1',
     phone_number: '+963991234567',
     is_phone_verified: false,
+    is_active: true,
 };
 
 const VERIFIED_USER = {

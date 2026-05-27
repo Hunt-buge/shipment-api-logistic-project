@@ -201,7 +201,7 @@ describe('requestCode Bird-failure refund', () => {
 });
 
 describe('verifyCode sliding-window rate limits', () => {
-    const user = { _id: 'user-1', phone_number: PHONE };
+    const user = { _id: 'user-1', phone_number: PHONE, is_active: true };
 
     beforeEach(async () => {
         jest.clearAllMocks();
@@ -252,7 +252,7 @@ describe('verifyCode sliding-window rate limits', () => {
         const userByPhone = new Map();
         usersService.getUserByPhoneNumber.mockImplementation(async (phone) => {
             if (!userByPhone.has(phone)) {
-                userByPhone.set(phone, { _id: `user-${phone}`, phone_number: phone });
+                userByPhone.set(phone, { _id: `user-${phone}`, phone_number: phone, is_active: true });
             }
             return userByPhone.get(phone);
         });

@@ -210,6 +210,7 @@ describe('auth.service verifyCode', () => {
     const user = {
         _id: 'user-1',
         phone_number: '+963991234567',
+        is_active: true,
     };
 
     beforeEach(async () => {
@@ -326,6 +327,30 @@ describe('auth.service verifyCode', () => {
         expect(sessionsService.createSession).not.toHaveBeenCalled();
         expect(generateAccessToken).not.toHaveBeenCalled();
     });
+
+    // SHA-55: a globally deactivated user (`users.is_active=false`)
+    // collapses into the same `user_not_found` branch as an unknown
+    // phone so the controller's enumeration-resistant invalid_otp_code
+    // response covers both. No session is created, no access token is
+    // minted, no phone-verification side effect runs, and the OTP is
+    // never verified.
+    it('rejects an OTP login for an inactive user with no session, no token, no phone verify, no OTP check', async () => {
+        usersService.getUserByPhoneNumber.mockResolvedValue({ ...user, is_active: false });
+
+        await expect(
+            authService.verifyCode({
+                phone_number: user.phone_number,
+                purpose: 'login',
+                code: '123456',
+                ip: '203.0.113.1',
+            })
+        ).rejects.toThrow('user_not_found');
+
+        expect(otpRequestsService.verifyOtp).not.toHaveBeenCalled();
+        expect(usersService.markPhoneAsVerified).not.toHaveBeenCalled();
+        expect(sessionsService.createSession).not.toHaveBeenCalled();
+        expect(generateAccessToken).not.toHaveBeenCalled();
+    });
 });
 
 describe('auth.service getMe', () => {
@@ -370,6 +395,18 @@ describe('auth.service getMe', () => {
         usersService.getUserById.mockResolvedValue(null);
 
         await expect(authService.getMe({ user_id: 'missing' })).rejects.toThrow('user_not_found');
+    });
+
+    // SHA-55: foreground/resume revalidation on portal and mobile
+    // depends on `/auth/me` failing closed for a user whose
+    // `users.is_active` has flipped to `false` during the access-token
+    // lifetime. The service throws the existing `user_not_found`
+    // domain error so the controller's response shape is unchanged.
+    it('throws user_not_found when the user exists but is_active=false (no membership lookup runs)', async () => {
+        usersService.getUserById.mockResolvedValue({ ...USER, is_active: false });
+
+        await expect(authService.getMe({ user_id: USER._id })).rejects.toThrow('user_not_found');
+        expect(userRolesRepository.findUserRolesByUserId).not.toHaveBeenCalled();
     });
 
     it('returns only user, memberships, and active_membership; no accounts/active_account/roles', async () => {

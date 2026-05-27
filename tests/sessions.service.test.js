@@ -8,6 +8,10 @@ jest.mock('../src/modules/sessions/sessions.repository', () => ({
     touchLastUsedById: jest.fn(),
 }));
 
+jest.mock('../src/modules/users/users.repository', () => ({
+    findById: jest.fn(),
+}));
+
 jest.mock('../src/utils/jwt', () => ({
     generateAccessToken: jest.fn(),
 }));
@@ -20,6 +24,7 @@ jest.mock('../src/config/refreshTokenCrypto', () => ({
 
 const crypto = require('crypto');
 const sessionsRepository = require('../src/modules/sessions/sessions.repository');
+const usersRepository = require('../src/modules/users/users.repository');
 const { generateAccessToken } = require('../src/utils/jwt');
 const refreshTokenCrypto = require('../src/config/refreshTokenCrypto');
 const sessionsService = require('../src/modules/sessions/sessions.service');
@@ -45,6 +50,7 @@ describe('sessions.service refreshAccessToken', () => {
         jest.clearAllMocks();
         generateAccessToken.mockReturnValue('new-access-token');
         sessionsRepository.touchLastUsedById.mockResolvedValue({ matchedCount: 1 });
+        usersRepository.findById.mockResolvedValue({ _id: 'user-123', is_active: true });
     });
 
     it('looks the session up by the SHA-256 hash of the refresh token, never the raw token', async () => {
@@ -118,6 +124,35 @@ describe('sessions.service refreshAccessToken', () => {
 
         await expect(sessionsService.refreshAccessToken(RAW_REFRESH_TOKEN))
             .rejects.toThrow('invalid_refresh_token');
+        expect(generateAccessToken).not.toHaveBeenCalled();
+        expect(sessionsRepository.touchLastUsedById).not.toHaveBeenCalled();
+    });
+
+    // SHA-55: the deactivated-user gate must fire on the
+    // non-rotation refresh path before any mint or `last_used_at`
+    // touch. Missing user and `is_active !== true` collapse into the
+    // existing `invalid_refresh_token` domain error so the wire
+    // surface (401 invalid-or-expired-token) is unchanged.
+    it('rejects with invalid_refresh_token when the session user has is_active=false (no mint, no touch)', async () => {
+        sessionsRepository.findByRefreshTokenHash.mockResolvedValue(liveSession());
+        usersRepository.findById.mockResolvedValue({ _id: 'user-123', is_active: false });
+
+        await expect(sessionsService.refreshAccessToken(RAW_REFRESH_TOKEN))
+            .rejects.toThrow('invalid_refresh_token');
+
+        expect(usersRepository.findById).toHaveBeenCalledWith('user-123');
+        expect(generateAccessToken).not.toHaveBeenCalled();
+        expect(sessionsRepository.touchLastUsedById).not.toHaveBeenCalled();
+    });
+
+    it('rejects with invalid_refresh_token when the session user row is missing (no mint, no touch)', async () => {
+        sessionsRepository.findByRefreshTokenHash.mockResolvedValue(liveSession());
+        usersRepository.findById.mockResolvedValue(null);
+
+        await expect(sessionsService.refreshAccessToken(RAW_REFRESH_TOKEN))
+            .rejects.toThrow('invalid_refresh_token');
+
+        expect(usersRepository.findById).toHaveBeenCalledWith('user-123');
         expect(generateAccessToken).not.toHaveBeenCalled();
         expect(sessionsRepository.touchLastUsedById).not.toHaveBeenCalled();
     });
@@ -265,6 +300,13 @@ describe('sessions.service refreshAccessToken — rotation enabled', () => {
             matchedCount: 1,
             modifiedCount: 1,
         });
+        // The refresh-time `users.is_active` gate loads the session
+        // user by indexed `_id` before any mint/rotate/successor
+        // return. Default to an active user across both `user-123`
+        // (current-hash winner branch fixture) and `user-rot`
+        // (rotated-session in-grace fixture) so happy-path tests do
+        // not have to set this up explicitly.
+        usersRepository.findById.mockImplementation(async (id) => ({ _id: id, is_active: true }));
         warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
     });
 
@@ -513,6 +555,73 @@ describe('sessions.service refreshAccessToken — rotation enabled', () => {
         expect(result).toEqual({ accessToken: 'new-access-token' });
         expect(result).not.toHaveProperty('refreshToken');
     });
+
+    // SHA-55: the deactivated-user gate must fire on the
+    // rotation-enabled "current hash winner" branch BEFORE the CAS
+    // rotation, the new-pair mint, the successor encrypt, and the
+    // `last_used_at` touch.
+    it('rotation winner branch: inactive user rejects with invalid_refresh_token, no CAS, no mint, no encrypt, no touch', async () => {
+        sessionsRepository.findByRefreshTokenHashOrPrevious.mockResolvedValue(
+            liveSession({ refresh_token_hash: EXPECTED_HASH })
+        );
+        usersRepository.findById.mockResolvedValue({ _id: 'user-123', is_active: false });
+
+        await expect(sessionsService.refreshAccessToken(RAW_REFRESH_TOKEN, {}))
+            .rejects.toThrow('invalid_refresh_token');
+
+        expect(usersRepository.findById).toHaveBeenCalledWith('user-123');
+        expect(sessionsRepository.rotateRefreshTokenAtomic).not.toHaveBeenCalled();
+        expect(refreshTokenCrypto.encryptSuccessor).not.toHaveBeenCalled();
+        expect(generateAccessToken).not.toHaveBeenCalled();
+        expect(sessionsRepository.touchLastUsedById).not.toHaveBeenCalled();
+    });
+
+    // SHA-55: the deactivated-user gate must fire on the
+    // rotation-enabled "previous hash in grace" branch BEFORE the
+    // successor refresh token is decrypted and BEFORE a successor
+    // access token is minted. The replay-detection beyond-grace path
+    // is intentionally NOT gated so a deactivated user's replay still
+    // produces the security log and full-account revocation.
+    it('in-grace successor branch: inactive user rejects with invalid_refresh_token, no decrypt, no mint, no successor return', async () => {
+        sessionsRepository.findByRefreshTokenHashOrPrevious.mockResolvedValue(
+            rotatedSession({ rotated_at: new Date(Date.now() - 5000) })
+        );
+        usersRepository.findById.mockResolvedValue({ _id: 'user-rot', is_active: false });
+
+        await expect(sessionsService.refreshAccessToken(RAW_REFRESH_TOKEN, {}))
+            .rejects.toThrow('invalid_refresh_token');
+
+        expect(usersRepository.findById).toHaveBeenCalledWith('user-rot');
+        expect(refreshTokenCrypto.decryptSuccessor).not.toHaveBeenCalled();
+        expect(generateAccessToken).not.toHaveBeenCalled();
+        expect(sessionsRepository.markAllUserSessionsRevoked).not.toHaveBeenCalled();
+    });
+
+    it('rotation winner branch: missing user row rejects with invalid_refresh_token, no CAS, no mint', async () => {
+        sessionsRepository.findByRefreshTokenHashOrPrevious.mockResolvedValue(
+            liveSession({ refresh_token_hash: EXPECTED_HASH })
+        );
+        usersRepository.findById.mockResolvedValue(null);
+
+        await expect(sessionsService.refreshAccessToken(RAW_REFRESH_TOKEN, {}))
+            .rejects.toThrow('invalid_refresh_token');
+
+        expect(sessionsRepository.rotateRefreshTokenAtomic).not.toHaveBeenCalled();
+        expect(generateAccessToken).not.toHaveBeenCalled();
+    });
+
+    it('in-grace branch: missing user row rejects with invalid_refresh_token, no decrypt, no mint', async () => {
+        sessionsRepository.findByRefreshTokenHashOrPrevious.mockResolvedValue(
+            rotatedSession({ rotated_at: new Date(Date.now() - 5000) })
+        );
+        usersRepository.findById.mockResolvedValue(null);
+
+        await expect(sessionsService.refreshAccessToken(RAW_REFRESH_TOKEN, {}))
+            .rejects.toThrow('invalid_refresh_token');
+
+        expect(refreshTokenCrypto.decryptSuccessor).not.toHaveBeenCalled();
+        expect(generateAccessToken).not.toHaveBeenCalled();
+    });
 });
 
 // SHA-51: bound-logout flow. Logout no longer revokes by hash alone.
@@ -605,5 +714,59 @@ describe('sessions.service revokeSessionBound', () => {
         expect(result).toEqual({ outcome: 'no_session' });
         expect(sessionsRepository.findByRefreshTokenHash).not.toHaveBeenCalled();
         expect(sessionsRepository.markRevokedById).not.toHaveBeenCalled();
+    });
+});
+
+// SHA-55: operator-admin deactivation calls into this service to
+// revoke every live session for the user. The service is a thin,
+// validated delegate to `sessionsRepository.markAllUserSessionsRevoked`
+// so deactivation handlers cannot accidentally bypass the
+// `revoked_at: null` filter that makes the underlying write
+// idempotent.
+describe('sessions.service revokeAllSessionsForUser', () => {
+    const VALID_USER_ID = '507f1f77bcf86cd799439abc';
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
+    it('delegates to markAllUserSessionsRevoked with the user_id and a fresh Date and returns the modified count', async () => {
+        sessionsRepository.markAllUserSessionsRevoked.mockResolvedValue({
+            matchedCount: 3,
+            modifiedCount: 2,
+        });
+
+        const result = await sessionsService.revokeAllSessionsForUser(VALID_USER_ID);
+
+        expect(sessionsRepository.markAllUserSessionsRevoked).toHaveBeenCalledTimes(1);
+        const [userId, revokedAt] = sessionsRepository.markAllUserSessionsRevoked.mock.calls[0];
+        expect(userId).toBe(VALID_USER_ID);
+        expect(revokedAt).toBeInstanceOf(Date);
+        expect(result.revokedCount).toBe(2);
+        expect(result.revokedAt).toBeInstanceOf(Date);
+    });
+
+    it('returns revokedCount=0 when no live sessions matched (idempotent retry case)', async () => {
+        sessionsRepository.markAllUserSessionsRevoked.mockResolvedValue({
+            matchedCount: 0,
+            modifiedCount: 0,
+        });
+
+        const result = await sessionsService.revokeAllSessionsForUser(VALID_USER_ID);
+
+        expect(result.revokedCount).toBe(0);
+    });
+
+    it.each([
+        ['null', null],
+        ['undefined', undefined],
+        ['empty string', ''],
+        ['non-objectid string', 'user-xyz'],
+        ['short hex string', 'abc123'],
+        ['number', 42],
+    ])('throws invalid_user_id for %s without touching the repo', async (_label, value) => {
+        await expect(sessionsService.revokeAllSessionsForUser(value))
+            .rejects.toThrow('invalid_user_id');
+        expect(sessionsRepository.markAllUserSessionsRevoked).not.toHaveBeenCalled();
     });
 });
