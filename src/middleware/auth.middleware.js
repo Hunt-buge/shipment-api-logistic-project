@@ -1,4 +1,4 @@
-const jwt = require('jsonwebtoken');
+const { verifyAccessToken } = require('../modules/auth/auth.accessToken');
 
 function authMiddleware(req, res, next) {
   try {
@@ -14,13 +14,11 @@ function authMiddleware(req, res, next) {
       return res.status(401).json({ message: 'invalid_authorization_format' });
     }
 
-    const secret = process.env.JWT_ACCESS_SECRET;
-
-    if (!secret) {
-      throw new Error('JWT_ACCESS_SECRET is not defined');
-    }
-
-    const decoded = jwt.verify(token, secret);
+    // Strict HS256 + issuer + audience verification, with the
+    // unscoped-token acceptance switch owned by
+    // `auth.accessToken.verifyAccessToken`. Algorithm pinning is
+    // enforced in both the strict and fallback paths.
+    const decoded = verifyAccessToken(token);
 
     req.user = {
       user_id: decoded.user_id,

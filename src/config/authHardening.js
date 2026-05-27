@@ -1,5 +1,5 @@
 /**
- * Boot-time validators for SHA-50 OTP hardening.
+ * Boot-time validators for auth hardening config.
  *
  * Each validator throws synchronously when its required configuration is
  * missing or invalid. The server bootstrap is expected to invoke them
@@ -58,10 +58,35 @@ function validateTrustProxyConfig(env = process.env) {
     }
 }
 
+// Require the issuer and audience env values at boot. Missing values
+// would force the runtime helper to throw on every request; fail
+// fast at startup so a misconfigured deploy never serves traffic.
+function validateJwtIssuerConfig(env = process.env) {
+    const value = env.JWT_ISSUER;
+
+    if (typeof value !== 'string' || value.length === 0) {
+        throw new Error(
+            '[CONFIG] JWT_ISSUER is required. Set it to the access-token issuer string (e.g. `shanoo-api`) before starting the server.'
+        );
+    }
+}
+
+function validateJwtAudienceConfig(env = process.env) {
+    const value = env.JWT_AUDIENCE;
+
+    if (typeof value !== 'string' || value.length === 0) {
+        throw new Error(
+            '[CONFIG] JWT_AUDIENCE is required. Set it to the access-token audience string (e.g. `shanoo-clients`) before starting the server.'
+        );
+    }
+}
+
 function validateAuthHardeningConfig(env = process.env) {
     validateOtpHashPepperConfig(env);
     validateRedisUrlConfig(env);
     validateTrustProxyConfig(env);
+    validateJwtIssuerConfig(env);
+    validateJwtAudienceConfig(env);
 }
 
 module.exports = {
@@ -69,5 +94,7 @@ module.exports = {
     validateOtpHashPepperConfig,
     validateRedisUrlConfig,
     validateTrustProxyConfig,
+    validateJwtIssuerConfig,
+    validateJwtAudienceConfig,
     validateAuthHardeningConfig,
 };
