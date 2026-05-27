@@ -2,6 +2,8 @@ const {
     validateOtpHashPepperConfig,
     validateRedisUrlConfig,
     validateTrustProxyConfig,
+    validateJwtIssuerConfig,
+    validateJwtAudienceConfig,
     validateAuthHardeningConfig,
     OTP_HASH_PEPPER_MIN_BYTES,
 } = require('../src/config/authHardening');
@@ -11,6 +13,8 @@ function fullyValidEnv() {
         OTP_HASH_PEPPER: 'a'.repeat(OTP_HASH_PEPPER_MIN_BYTES),
         REDIS_URL: 'redis://localhost:6379/0',
         TRUST_PROXY_HOPS: '0',
+        JWT_ISSUER: 'shanoo-api',
+        JWT_AUDIENCE: 'shanoo-clients',
     };
 }
 
@@ -106,8 +110,36 @@ describe('authHardening boot validators', () => {
         });
     });
 
+    describe('validateJwtIssuerConfig (SHA-57)', () => {
+        it('accepts a non-empty string', () => {
+            expect(() => validateJwtIssuerConfig({ JWT_ISSUER: 'shanoo-api' })).not.toThrow();
+        });
+
+        it('throws when JWT_ISSUER is missing', () => {
+            expect(() => validateJwtIssuerConfig({})).toThrow(/JWT_ISSUER/);
+        });
+
+        it('throws when JWT_ISSUER is empty', () => {
+            expect(() => validateJwtIssuerConfig({ JWT_ISSUER: '' })).toThrow(/JWT_ISSUER/);
+        });
+    });
+
+    describe('validateJwtAudienceConfig (SHA-57)', () => {
+        it('accepts a non-empty string', () => {
+            expect(() => validateJwtAudienceConfig({ JWT_AUDIENCE: 'shanoo-clients' })).not.toThrow();
+        });
+
+        it('throws when JWT_AUDIENCE is missing', () => {
+            expect(() => validateJwtAudienceConfig({})).toThrow(/JWT_AUDIENCE/);
+        });
+
+        it('throws when JWT_AUDIENCE is empty', () => {
+            expect(() => validateJwtAudienceConfig({ JWT_AUDIENCE: '' })).toThrow(/JWT_AUDIENCE/);
+        });
+    });
+
     describe('validateAuthHardeningConfig', () => {
-        it('passes when all three are valid', () => {
+        it('passes when all required envs are valid', () => {
             expect(() => validateAuthHardeningConfig(fullyValidEnv())).not.toThrow();
         });
 
@@ -127,6 +159,18 @@ describe('authHardening boot validators', () => {
             const env = fullyValidEnv();
             env.TRUST_PROXY_HOPS = 'abc';
             expect(() => validateAuthHardeningConfig(env)).toThrow(/TRUST_PROXY_HOPS/);
+        });
+
+        it('fails when JWT_ISSUER is missing (SHA-57)', () => {
+            const env = fullyValidEnv();
+            delete env.JWT_ISSUER;
+            expect(() => validateAuthHardeningConfig(env)).toThrow(/JWT_ISSUER/);
+        });
+
+        it('fails when JWT_AUDIENCE is missing (SHA-57)', () => {
+            const env = fullyValidEnv();
+            delete env.JWT_AUDIENCE;
+            expect(() => validateAuthHardeningConfig(env)).toThrow(/JWT_AUDIENCE/);
         });
     });
 });

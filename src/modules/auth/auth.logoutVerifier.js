@@ -1,13 +1,17 @@
-const jwt = require('jsonwebtoken');
+const { verifyAccessToken } = require('./auth.accessToken');
 
-// Logout has stricter access-token semantics than `authMiddleware`: it
-// also accepts a normally-signed-but-expired access token so a user
-// returning from an idle tab can still complete revocation, while
-// malformed bearers and bad signatures must always be rejected. The
-// caller treats the absence of an Authorization header as a third
-// state (`missing`) so the rollout flag can decide whether to fall
-// back to refresh-only logout (transition mode) or fail
-// (required mode).
+// Logout has stricter access-token semantics than `authMiddleware`:
+// it also accepts a normally-signed-but-expired access token so a
+// user returning from an idle tab can still complete revocation,
+// while malformed bearers and bad signatures are always rejected.
+// Callers treat the absence of an Authorization header as a third
+// state (`missing`) so the bearer-binding flag can decide whether to
+// fall back to refresh-only logout or fail.
+//
+// Algorithm pinning, issuer/audience scoping, and unscoped-token
+// acceptance are all owned by `auth.accessToken.verifyAccessToken`.
+// `ignoreExpiration: true` is passed through for the logout-after-
+// idle path; the rest of the verify contract is enforced regardless.
 //
 // Return shape:
 //   { state: 'missing' }
@@ -15,10 +19,9 @@ const jwt = require('jsonwebtoken');
 //   { state: 'valid',   user_id, session_id|null, expired: false }
 //   { state: 'expired', user_id, session_id|null, expired: true }
 //
-// `state: 'expired'` covers the documented expired-but-signed bearer
-// fallback — the caller still binds ownership against the session
-// row before revoking, so an attacker holding a stale bearer for a
-// different session cannot use this path to revoke their victim.
+// The caller still binds ownership against the session row before
+// revoking on the `expired` path, so a stale bearer for a different
+// session cannot be used to revoke a victim's session.
 
 const BEARER_PREFIX = 'Bearer ';
 
@@ -63,13 +66,8 @@ function verifyLogoutBearer(req) {
     return { state: 'invalid' };
   }
 
-  const secret = process.env.JWT_ACCESS_SECRET;
-  if (!secret) {
-    throw new Error('JWT_ACCESS_SECRET is not defined');
-  }
-
   try {
-    const decoded = jwt.verify(token, secret);
+    const decoded = verifyAccessToken(token);
     const claims = readClaims(decoded);
     if (claims === null) {
       return { state: 'invalid' };
@@ -83,7 +81,7 @@ function verifyLogoutBearer(req) {
   } catch (error) {
     if (error && error.name === 'TokenExpiredError') {
       try {
-        const decoded = jwt.verify(token, secret, { ignoreExpiration: true });
+        const decoded = verifyAccessToken(token, { ignoreExpiration: true });
         const claims = readClaims(decoded);
         if (claims === null) {
           return { state: 'invalid' };
