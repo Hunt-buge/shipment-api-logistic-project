@@ -33,10 +33,20 @@ function canExposeOtpCode() {
     return OTP_CODE_EXPOSURE_ENV_VALUES.has((process.env.NODE_ENV || '').toLowerCase());
 }
 
-// The refresh token may arrive in the httpOnly cookie (browser portal) or
-// in the JSON body (mobile bearer). The cookie wins when both are present
-// so a stale body value cannot override an active cookie session.
+// The refresh token arrives in the httpOnly cookie (browser portal) or
+// in the JSON body (mobile bearer). For mobile bearer callers
+// (`X-Client-Type: mobile`) the body is the authoritative source.
+// React Native's HTTP stack stores any Set-Cookie from
+// `/auth/verify-code` in its per-host cookie jar and ships it back on
+// subsequent /auth/* requests even though the mobile app never reads
+// it, so the cookie is not a reliable read of the current mobile
+// session token. For browser/cookie callers the cookie is
+// authoritative — a stray body value cannot override an active
+// cookie session.
 function resolveIncomingRefreshToken(req) {
+    if (isMobileBearerClient(req)) {
+        return req.body && req.body.refresh_token;
+    }
     const cookieValue = req.cookies && req.cookies[REFRESH_COOKIE_NAME];
     if (typeof cookieValue === 'string' && cookieValue.length > 0) {
         return cookieValue;
@@ -131,8 +141,21 @@ async function verifyCode(req, res) {
         for (const opts of buildAuthPathCsrfClearOptionsList()) {
             res.clearCookie(CSRF_COOKIE_NAME, opts);
         }
-        res.cookie(REFRESH_COOKIE_NAME, refreshToken, buildRefreshCookieOptions());
-        res.cookie(CSRF_COOKIE_NAME, generateCsrfToken(), buildCsrfCookieOptions());
+
+        if (isMobileBearerClient(req)) {
+            // Mobile bearer callers do not use the refresh or CSRF
+            // cookies — the refresh token is delivered in the JSON
+            // body. The server does not issue these cookies for
+            // mobile callers and clears any value the client cookie
+            // store may already hold so subsequent /auth/refresh
+            // requests do not resolve against an incidental cookie
+            // value.
+            res.clearCookie(REFRESH_COOKIE_NAME, buildRefreshClearCookieOptions());
+            res.clearCookie(CSRF_COOKIE_NAME, buildCsrfClearCookieOptions());
+        } else {
+            res.cookie(REFRESH_COOKIE_NAME, refreshToken, buildRefreshCookieOptions());
+            res.cookie(CSRF_COOKIE_NAME, generateCsrfToken(), buildCsrfCookieOptions());
+        }
 
         // Body refresh_token is included only for the mobile bearer flow
         // (signaled by `X-Client-Type: mobile`). Browser/cookie clients
@@ -207,17 +230,62 @@ async function verifyCode(req, res) {
 async function refresh(req, res) {
     try {
         const refreshToken = resolveIncomingRefreshToken(req);
+        const context = {
+            ip: req.ip,
+            user_agent: (req.headers && req.headers['user-agent']) || '',
+        };
 
-        const { accessToken } = await sessionsService.refreshAccessToken(refreshToken);
+        const { accessToken, refreshToken: rotatedRefreshToken } =
+            await sessionsService.refreshAccessToken(refreshToken, context);
+
+        const data = { access_token: accessToken };
+
+        // When the service returns a rotated refresh token, the wire
+        // surface splits by client type. Mobile bearer clients (signaled
+        // by `X-Client-Type: mobile`) take the rotated value in the JSON
+        // body so the existing bearer flow can persist it. Cookie/browser
+        // clients get a fresh httpOnly `Set-Cookie` only — the rotated
+        // refresh token must never appear in a JS-readable body for
+        // these callers.
+        if (typeof rotatedRefreshToken === 'string' && rotatedRefreshToken.length > 0) {
+            if (isMobileBearerClient(req)) {
+                data.refresh_token = rotatedRefreshToken;
+            } else {
+                res.cookie(REFRESH_COOKIE_NAME, rotatedRefreshToken, buildRefreshCookieOptions());
+            }
+        }
+
+        if (isMobileBearerClient(req)) {
+            // Mobile bearer callers do not use the refresh cookie.
+            // The response carries an explicit clear for the refresh
+            // cookie so any value the client cookie store may already
+            // hold is removed from the React Native cookie jar.
+            res.clearCookie(REFRESH_COOKIE_NAME, buildRefreshClearCookieOptions());
+        }
 
         return res.status(200).json({
             message: 'token_refreshed',
-            data: {
-                access_token: accessToken,
-            },
+            data,
         });
     } catch (error) {
-        if (error.message === 'invalid_refresh_token') {
+        if (error.message === 'invalid_refresh_token'
+            || error.message === 'successor_decrypt_failed') {
+            return res.status(401).json({
+                message_key: messageKeys.auth.invalidOrExpiredToken,
+                message: mapReadableMessage(messageKeys.auth.invalidOrExpiredToken),
+            });
+        }
+
+        if (error.message === 'replay_detected') {
+            // Confirmed previous-token-beyond-grace replay. The user's
+            // sessions have already been revoked at the service layer;
+            // the browser jar is emptied here so a victim coming back to
+            // the portal is forced through a fresh login.
+            res.clearCookie(REFRESH_COOKIE_NAME, buildRefreshClearCookieOptions());
+            res.clearCookie(CSRF_COOKIE_NAME, buildCsrfClearCookieOptions());
+            for (const opts of buildAuthPathCsrfClearOptionsList()) {
+                res.clearCookie(CSRF_COOKIE_NAME, opts);
+            }
             return res.status(401).json({
                 message_key: messageKeys.auth.invalidOrExpiredToken,
                 message: mapReadableMessage(messageKeys.auth.invalidOrExpiredToken),

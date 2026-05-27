@@ -35,6 +35,73 @@ describe('auth.csrf middleware', () => {
         expect(res.status).toBe(200);
     });
 
+    // React Native's HTTP stack stores the Set-Cookie issued by
+    // `/auth/verify-code` in its per-host cookie jar and ships it back
+    // on subsequent requests. Cookie presence alone is therefore not a
+    // reliable browser-caller signal — the `X-Client-Type: mobile` header
+    // is the authoritative bypass for bearer callers.
+    it('passes through when a refresh cookie is present but X-Client-Type=mobile (bearer flow)', async () => {
+        const res = await request(buildApp())
+            .post('/protected')
+            .set('Cookie', [`${REFRESH_COOKIE_NAME}=refresh-token`])
+            .set('X-Client-Type', 'mobile')
+            .send({});
+
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ ok: true });
+    });
+
+    it('still enforces CSRF when X-Client-Type is anything other than the literal "mobile"', async () => {
+        for (const value of ['MOBILE', 'browser', 'web', 'mobile-app', '']) {
+            const res = await request(buildApp())
+                .post('/protected')
+                .set('Cookie', [`${REFRESH_COOKIE_NAME}=refresh-token`])
+                .set('X-Client-Type', value)
+                .send({});
+
+            expect(res.status).toBe(403);
+            expect(res.body).toMatchObject({ message_key: 'auth.csrf_invalid' });
+        }
+    });
+
+    it('emits a structured one-line warn on rejection — diagnostic fields present, token/cookie/header bytes absent', async () => {
+        const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+            const COOKIE_VALUE = 'sensitive-csrf-cookie-value';
+            const HEADER_VALUE = 'different-csrf-header-value';
+            const REFRESH_VALUE = 'sensitive-refresh-token-value';
+
+            const res = await request(buildApp())
+                .post('/protected')
+                .set('Cookie', [
+                    `${REFRESH_COOKIE_NAME}=${REFRESH_VALUE}`,
+                    `${CSRF_COOKIE_NAME}=${COOKIE_VALUE}`,
+                ])
+                .set('X-CSRF-Token', HEADER_VALUE)
+                .set('User-Agent', 'jest-csrf-test')
+                .send({});
+
+            expect(res.status).toBe(403);
+            expect(warnSpy).toHaveBeenCalledTimes(1);
+            const line = warnSpy.mock.calls[0].join(' ');
+
+            // Diagnostic fields present.
+            expect(line).toContain('[auth.csrf] rejected');
+            expect(line).toMatch(/route=POST \/protected/);
+            expect(line).toContain('has_refresh_cookie=true');
+            expect(line).toContain('has_csrf_cookie=true');
+            expect(line).toContain('has_csrf_header=true');
+            expect(line).toContain('user_agent=jest-csrf-test');
+
+            // Cookie and header VALUES never appear in the warn line.
+            expect(line).not.toContain(COOKIE_VALUE);
+            expect(line).not.toContain(HEADER_VALUE);
+            expect(line).not.toContain(REFRESH_VALUE);
+        } finally {
+            warnSpy.mockRestore();
+        }
+    });
+
     it('rejects with 403 when refresh cookie is present but csrf cookie is missing', async () => {
         const res = await request(buildApp())
             .post('/protected')

@@ -1,8 +1,13 @@
 const crypto = require('crypto');
 const sessionsRepository = require('./sessions.repository');
 const { generateAccessToken } = require('../../utils/jwt');
+const { encryptSuccessor, decryptSuccessor } = require('../../config/refreshTokenCrypto');
 const { isDuplicateKeyError } = require('../../utils/mongoErrors');
+const { safeLogValue } = require('../../utils/safeLog');
 const { AUTH_CONSTANTS } = require('../../config/constants');
+
+const DEFAULT_GRACE_MS = 30000;
+const MAX_ROTATION_ATTEMPTS = 2;
 
 function generateRefreshToken() {
   return crypto.randomBytes(32).toString('hex');
@@ -29,6 +34,18 @@ function isSessionLive(session, now) {
     return false;
   }
   return true;
+}
+
+function isRotationEnabled() {
+  return process.env.REFRESH_TOKEN_ROTATION_ENABLED === 'true';
+}
+
+function getGraceMs() {
+  const raw = parseInt(process.env.REFRESH_TOKEN_GRACE_MS, 10);
+  if (Number.isFinite(raw) && raw > 0) {
+    return raw;
+  }
+  return DEFAULT_GRACE_MS;
 }
 
 // One create attempt. A successful attempt resolves to the raw refresh
@@ -78,7 +95,10 @@ async function createSession({ user_id, login_method }) {
   }
 }
 
-async function refreshAccessToken(refreshToken) {
+// Non-rotating refresh path: returns a fresh access token, the caller's
+// refresh token is unchanged. Preserved verbatim for the
+// `REFRESH_TOKEN_ROTATION_ENABLED=false` deploy.
+async function refreshAccessTokenWithoutRotation(refreshToken) {
   const refresh_token_hash = hashRefreshToken(refreshToken);
   const session = await sessionsRepository.findByRefreshTokenHash(refresh_token_hash);
   const now = new Date();
@@ -94,7 +114,110 @@ async function refreshAccessToken(refreshToken) {
   return { accessToken };
 }
 
+// Rotation path. The session row carries at most one previous refresh
+// token hash, so replay detection compares against the immediately
+// preceding rotation only. A refresh token older than one rotation
+// matches no row and is rejected as `invalid_refresh_token` — it is
+// not classified as a replay because we cannot distinguish "older than
+// one step" from "never issued by this server".
+async function refreshAccessTokenWithRotation(refreshToken, context) {
+  const incomingHash = hashRefreshToken(refreshToken);
+
+  for (let attempt = 0; attempt < MAX_ROTATION_ATTEMPTS; attempt += 1) {
+    const session = await sessionsRepository.findByRefreshTokenHashOrPrevious(incomingHash);
+    const now = new Date();
+
+    if (!isSessionLive(session, now)) {
+      throw new Error('invalid_refresh_token');
+    }
+
+    if (session.refresh_token_hash === incomingHash) {
+      const newRefreshToken = generateRefreshToken();
+      const newHash = hashRefreshToken(newRefreshToken);
+      const encryptedSuccessor = encryptSuccessor(newRefreshToken);
+
+      const rotated = await sessionsRepository.rotateRefreshTokenAtomic({
+        session_id: session._id,
+        expected_current_hash: incomingHash,
+        new_hash: newHash,
+        encrypted_successor: encryptedSuccessor,
+        rotated_at: now,
+        rotation_enabled_at: session.rotation_enabled_at || now,
+      });
+
+      if (rotated === null) {
+        // Another concurrent refresh won the compare-and-swap. The next
+        // lookup will match `previous_refresh_token_hash` and return the
+        // same successor through the in-grace branch.
+        continue;
+      }
+
+      await sessionsRepository.touchLastUsedById(session._id, now);
+      const accessToken = generateAccessToken({ user_id: session.user_id });
+      return { accessToken, refreshToken: newRefreshToken };
+    }
+
+    if (session.previous_refresh_token_hash === incomingHash) {
+      const rotatedAt = session.rotated_at instanceof Date
+        ? session.rotated_at
+        : (session.rotated_at ? new Date(session.rotated_at) : null);
+
+      if (rotatedAt === null) {
+        // A previous_refresh_token_hash set without a rotated_at
+        // timestamp is a corrupted row; reject the request rather than
+        // misclassify the situation as a replay.
+        throw new Error('invalid_refresh_token');
+      }
+
+      const deltaMs = now.getTime() - rotatedAt.getTime();
+      if (deltaMs <= getGraceMs()) {
+        let successorRefreshToken;
+        try {
+          successorRefreshToken = decryptSuccessor(session.successor_token_encrypted);
+        } catch (_) {
+          throw new Error('successor_decrypt_failed');
+        }
+        const accessToken = generateAccessToken({ user_id: session.user_id });
+        return { accessToken, refreshToken: successorRefreshToken };
+      }
+
+      await sessionsRepository.markAllUserSessionsRevoked(session.user_id, now);
+      // Caller-controlled values (ip via X-Forwarded-For when trust
+      // proxy is on, user_agent) flow through safeLogValue so an
+      // embedded CRLF cannot forge new log lines that would pollute
+      // the exact log a responder is greping after a security event.
+      console.warn(
+        `[auth.refresh] replay-detected session_id=${session._id} `
+        + `user_id=${session.user_id} ip=${safeLogValue(context.ip || '')} `
+        + `user_agent=${safeLogValue(context.user_agent || '')} delta_ms=${deltaMs}`
+      );
+      throw new Error('replay_detected');
+    }
+
+    throw new Error('invalid_refresh_token');
+  }
+
+  throw new Error('invalid_refresh_token');
+}
+
+async function refreshAccessToken(refreshToken, context = {}) {
+  if (typeof refreshToken !== 'string' || refreshToken.length === 0) {
+    throw new Error('invalid_refresh_token');
+  }
+  if (!isRotationEnabled()) {
+    return refreshAccessTokenWithoutRotation(refreshToken);
+  }
+  return refreshAccessTokenWithRotation(refreshToken, context);
+}
+
 async function revokeSession(refreshToken) {
+  if (typeof refreshToken !== 'string' || refreshToken.length === 0) {
+    // Logout with no refresh token attached is a no-op: there is no
+    // session to revoke. The controller clears the client jar
+    // regardless, so a missing input must not surface as a 500 the
+    // user cannot recover from.
+    return;
+  }
   const refresh_token_hash = hashRefreshToken(refreshToken);
   await sessionsRepository.markRevokedByRefreshTokenHash(refresh_token_hash, new Date());
 }

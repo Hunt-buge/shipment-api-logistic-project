@@ -4,6 +4,7 @@ const cookieParser = require('cookie-parser');
 const swaggerUi = require('swagger-ui-express');
 const swaggerSpec = require('./config/swagger');
 const { assertCorsAllowlistConfigured, buildCorsOriginFn } = require('./config/cors');
+const { assertRefreshTokenCryptoConfigured } = require('./config/refreshTokenCrypto');
 const { LABEL_STORAGE_ROOT } = require('./modules/shipments/label/storage/localLabelStorage');
 const accountsRoutes = require('./modules/accounts/accounts.routes');
 const authRoutes = require('./modules/auth/auth.routes');
@@ -18,6 +19,7 @@ const operatorPartnerRoutes = require('./modules/partners/operator_partner.route
 const serviceRoutesRoutes = require('./modules/service_routes/service_routes.routes');
 
 assertCorsAllowlistConfigured();
+assertRefreshTokenCryptoConfigured();
 
 const app = express();
 const storageDriver = (process.env.LABEL_STORAGE_DRIVER || 'local').toLowerCase();

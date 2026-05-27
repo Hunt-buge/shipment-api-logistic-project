@@ -207,6 +207,64 @@ describe('Auth cookie + CSRF endpoint requirements (spec suite)', () => {
             });
         });
 
+        // Codex review #2: mobile bearer callers carry no refresh or
+        // CSRF cookie — the refresh token is delivered in the JSON
+        // body. Issuing Set-Cookie here would put a value in React
+        // Native's per-host cookie jar that later resolves against
+        // /auth/refresh and silently shadows the legitimate body
+        // value once rotation is enabled. Verify-code for mobile
+        // must therefore emit no fresh refresh or CSRF cookie value
+        // and must additionally clear any stale value that a pre-fix
+        // install may still be holding.
+        it('REQ: verify-code with X-Client-Type=mobile emits NO fresh refresh or CSRF cookie value', async () => {
+            const res = await request(app)
+                .post('/auth/verify-code')
+                .set('X-Client-Type', 'mobile')
+                .send({ phone_number: '+963991234567', purpose: 'login', code: '1234' });
+
+            expect(res.status).toBe(200);
+            // Filter directly: a "fresh" Set-Cookie for these names
+            // has a non-empty value (everything before the first `;`).
+            const setCookies = res.headers['set-cookie'] || [];
+            const freshRefresh = setCookies.filter((h) => {
+                if (!h.startsWith(`${REFRESH_COOKIE_NAME}=`)) return false;
+                const v = h.split(';')[0].split('=')[1];
+                return typeof v === 'string' && v.length > 0;
+            });
+            const freshCsrf = setCookies.filter((h) => {
+                if (!h.startsWith(`${CSRF_COOKIE_NAME}=`)) return false;
+                const v = h.split(';')[0].split('=')[1];
+                return typeof v === 'string' && v.length > 0;
+            });
+            expect(freshRefresh).toEqual([]);
+            expect(freshCsrf).toEqual([]);
+        });
+
+        it('REQ: verify-code with X-Client-Type=mobile clears any stale refresh and CSRF cookies a pre-fix install may still hold', async () => {
+            const res = await request(app)
+                .post('/auth/verify-code')
+                .set('X-Client-Type', 'mobile')
+                .send({ phone_number: '+963991234567', purpose: 'login', code: '1234' });
+
+            expect(res.status).toBe(200);
+            const refreshClear = parseSetCookieHeader(
+                res.headers['set-cookie'],
+                REFRESH_COOKIE_NAME,
+                { includeClears: true }
+            );
+            const csrfClearAtRoot = parseSetCookieHeader(
+                res.headers['set-cookie'],
+                CSRF_COOKIE_NAME,
+                { includeClears: true, path: '/' }
+            );
+            expect(refreshClear).not.toBeNull();
+            expect(refreshClear.value).toBe('');
+            expect(refreshClear.attrs.path).toBe('/auth');
+            expect(csrfClearAtRoot).not.toBeNull();
+            expect(csrfClearAtRoot.value).toBe('');
+            expect(csrfClearAtRoot.attrs.path).toBe('/');
+        });
+
         it('REQ: omits body refresh_token when no X-Client-Type header is sent (browser/cookie clients)', async () => {
             const res = await request(app)
                 .post('/auth/verify-code')
@@ -273,7 +331,7 @@ describe('Auth cookie + CSRF endpoint requirements (spec suite)', () => {
                 message: 'token_refreshed',
                 data: { access_token: 'fresh-access-token' },
             });
-            expect(sessionsService.refreshAccessToken).toHaveBeenCalledWith('cookie-refresh-token');
+            expect(sessionsService.refreshAccessToken).toHaveBeenCalledWith('cookie-refresh-token', expect.any(Object));
         });
 
         it('REQ: does not Set-Cookie a new refresh token on refresh (refresh tokens are not rotated)', async () => {
@@ -325,7 +383,7 @@ describe('Auth cookie + CSRF endpoint requirements (spec suite)', () => {
                 .send({ refresh_token: 'mobile-refresh-token' });
 
             expect(res.status).toBe(200);
-            expect(sessionsService.refreshAccessToken).toHaveBeenCalledWith('mobile-refresh-token');
+            expect(sessionsService.refreshAccessToken).toHaveBeenCalledWith('mobile-refresh-token', expect.any(Object));
         });
 
         it('REQ: prefers the cookie refresh token over the body when both are present', async () => {
@@ -346,7 +404,7 @@ describe('Auth cookie + CSRF endpoint requirements (spec suite)', () => {
                 .send({ refresh_token: 'body-refresh-token' });
 
             expect(res.status).toBe(200);
-            expect(sessionsService.refreshAccessToken).toHaveBeenCalledWith('cookie-refresh-token');
+            expect(sessionsService.refreshAccessToken).toHaveBeenCalledWith('cookie-refresh-token', expect.any(Object));
         });
     });
 
@@ -377,7 +435,7 @@ describe('Auth cookie + CSRF endpoint requirements (spec suite)', () => {
                 .send({ refresh_token: '' });
 
             expect(res.status).toBe(200);
-            expect(sessionsService.refreshAccessToken).toHaveBeenCalledWith('cookie-refresh-token');
+            expect(sessionsService.refreshAccessToken).toHaveBeenCalledWith('cookie-refresh-token', expect.any(Object));
         });
 
         it('REQ: cookie is authoritative — a healthy cookie session with a null body refresh_token must NOT be rejected', async () => {
@@ -533,6 +591,248 @@ describe('Auth cookie + CSRF endpoint requirements (spec suite)', () => {
 
             expect(res.status).toBe(200);
             expect(sessionsService.revokeSession).toHaveBeenCalledWith('mobile-refresh-token');
+        });
+    });
+
+    // ─── refresh-token rotation wire surface ─────────────────────────────
+
+    describe('POST /auth/refresh — rotation wire surface', () => {
+        function authedCookies(refreshValue = 'cookie-refresh-token', csrfValue = 'csrf-token-value') {
+            return {
+                cookies: [
+                    `${REFRESH_COOKIE_NAME}=${refreshValue}`,
+                    `${CSRF_COOKIE_NAME}=${csrfValue}`,
+                ],
+                csrfHeader: csrfValue,
+            };
+        }
+
+        it('REQ: when rotation returns a new refresh token to a browser client, issues it as a fresh Set-Cookie and never in the body', async () => {
+            sessionsService.refreshAccessToken.mockResolvedValue({
+                accessToken: 'fresh-access-token',
+                refreshToken: 'rotated-refresh-token',
+            });
+            const { cookies, csrfHeader } = authedCookies();
+
+            const res = await request(app)
+                .post('/auth/refresh')
+                .set('Cookie', cookies)
+                .set('X-CSRF-Token', csrfHeader)
+                .send({});
+
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({
+                message: 'token_refreshed',
+                data: { access_token: 'fresh-access-token' },
+            });
+            expect(JSON.stringify(res.body)).not.toContain('rotated-refresh-token');
+
+            const cookie = parseSetCookieHeader(res.headers['set-cookie'], REFRESH_COOKIE_NAME);
+            expect(cookie).not.toBeNull();
+            expect(cookie.value).toBe('rotated-refresh-token');
+            expect(cookie.attrs.httponly).toBe(true);
+            expect(cookie.attrs.path).toBe('/auth');
+            expect(String(cookie.attrs.samesite).toLowerCase()).toBe('lax');
+        });
+
+        it('REQ: rotation to a mobile bearer client returns the rotated token in the JSON body and emits no fresh refresh cookie', async () => {
+            sessionsService.refreshAccessToken.mockResolvedValue({
+                accessToken: 'fresh-access-token',
+                refreshToken: 'rotated-refresh-token',
+            });
+
+            const res = await request(app)
+                .post('/auth/refresh')
+                .set('X-Client-Type', 'mobile')
+                .send({ refresh_token: 'old-mobile-refresh-token' });
+
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({
+                message: 'token_refreshed',
+                data: {
+                    access_token: 'fresh-access-token',
+                    refresh_token: 'rotated-refresh-token',
+                },
+            });
+            // No fresh refresh-cookie VALUE is emitted to the mobile
+            // caller. A Set-Cookie line with an empty value (the
+            // transitional clear) is acceptable; a non-empty value is
+            // not.
+            const setCookies = res.headers['set-cookie'] || [];
+            const freshRefresh = setCookies.filter((h) => {
+                if (!h.startsWith(`${REFRESH_COOKIE_NAME}=`)) return false;
+                const v = h.split(';')[0].split('=')[1];
+                return typeof v === 'string' && v.length > 0;
+            });
+            expect(freshRefresh).toEqual([]);
+        });
+
+        // Codex review #1: when a mobile bearer caller sends BOTH a
+        // stale refresh cookie (still in the React Native per-host
+        // cookie jar from a pre-fix install) and a current body
+        // refresh_token, the controller must resolve the body — not the
+        // stale cookie. Resolving the cookie would silently feed the
+        // pre-rotation token to the service and trigger
+        // replay-revoke-all once the rotation grace window elapsed.
+        it('REQ: mobile caller with BOTH a stale cookie and a current body token resolves the body, not the cookie', async () => {
+            sessionsService.refreshAccessToken.mockResolvedValue({
+                accessToken: 'fresh-access-token',
+                refreshToken: 'rotated-refresh-token',
+            });
+
+            const res = await request(app)
+                .post('/auth/refresh')
+                .set('Cookie', [`${REFRESH_COOKIE_NAME}=stale-cookie-token`])
+                .set('X-Client-Type', 'mobile')
+                .send({ refresh_token: 'current-body-token' });
+
+            expect(res.status).toBe(200);
+            // Service must have been called with the BODY value, not
+            // the cookie value.
+            expect(sessionsService.refreshAccessToken).toHaveBeenCalledWith(
+                'current-body-token',
+                expect.any(Object)
+            );
+            expect(sessionsService.refreshAccessToken).not.toHaveBeenCalledWith(
+                'stale-cookie-token',
+                expect.any(Object)
+            );
+        });
+
+        // Codex review #2: the refresh response for a mobile bearer
+        // caller must emit a clear for the refresh cookie at Path=/auth
+        // so any stale value in a React Native per-host cookie jar
+        // (pre-fix install) converges to empty on the first post-fix
+        // refresh. Subsequent refreshes then carry no cookie and the
+        // CSRF middleware short-circuits naturally.
+        it('REQ: refresh response for X-Client-Type=mobile emits a Path=/auth clear for the refresh cookie', async () => {
+            sessionsService.refreshAccessToken.mockResolvedValue({
+                accessToken: 'fresh-access-token',
+                refreshToken: 'rotated-refresh-token',
+            });
+
+            const res = await request(app)
+                .post('/auth/refresh')
+                .set('X-Client-Type', 'mobile')
+                .send({ refresh_token: 'current-body-token' });
+
+            expect(res.status).toBe(200);
+            const refreshClear = parseSetCookieHeader(
+                res.headers['set-cookie'],
+                REFRESH_COOKIE_NAME,
+                { includeClears: true }
+            );
+            expect(refreshClear).not.toBeNull();
+            expect(refreshClear.value).toBe('');
+            expect(refreshClear.attrs.path).toBe('/auth');
+        });
+
+        it('REQ: rotation off (service returns only accessToken) — refresh response stays flat with no Set-Cookie on the refresh cookie', async () => {
+            sessionsService.refreshAccessToken.mockResolvedValue({ accessToken: 'fresh-access-token' });
+            const { cookies, csrfHeader } = authedCookies();
+
+            const res = await request(app)
+                .post('/auth/refresh')
+                .set('Cookie', cookies)
+                .set('X-CSRF-Token', csrfHeader)
+                .send({});
+
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({
+                message: 'token_refreshed',
+                data: { access_token: 'fresh-access-token' },
+            });
+            const setCookies = res.headers['set-cookie'] || [];
+            const newRefreshCookie = setCookies.find((c) => c.startsWith(`${REFRESH_COOKIE_NAME}=`));
+            expect(newRefreshCookie).toBeUndefined();
+        });
+
+        it('REQ: beyond-grace replay through the cookie returns 401 and clears the refresh + CSRF cookies on every issued path', async () => {
+            sessionsService.refreshAccessToken.mockRejectedValue(new Error('replay_detected'));
+            const { cookies, csrfHeader } = authedCookies();
+
+            const res = await request(app)
+                .post('/auth/refresh')
+                .set('Cookie', cookies)
+                .set('X-CSRF-Token', csrfHeader)
+                .send({});
+
+            expect(res.status).toBe(401);
+            expect(res.body.message_key).toBe('auth.invalid_or_expired_token');
+
+            const setCookies = res.headers['set-cookie'] || [];
+            const refreshClear = parseSetCookieHeader(setCookies, REFRESH_COOKIE_NAME, { includeClears: true });
+            const csrfClearAtRoot = parseSetCookieHeader(setCookies, CSRF_COOKIE_NAME, { includeClears: true, path: '/' });
+            expect(refreshClear).not.toBeNull();
+            expect(refreshClear.attrs.path).toBe('/auth');
+            expect(csrfClearAtRoot).not.toBeNull();
+            expect(csrfClearAtRoot.attrs.path).toBe('/');
+            // Also clears any CSRF cookie at Path=/auth so the browser jar
+            // cannot retain a stale value that would shadow a fresh login.
+            const csrfPathAuthClears = setCookies.filter((h) =>
+                h.startsWith(`${CSRF_COOKIE_NAME}=;`) && /(^|;\s*)Path=\/auth(;|$)/i.test(h)
+            );
+            expect(csrfPathAuthClears.length).toBeGreaterThanOrEqual(1);
+        });
+
+        it('REQ: decryption failure on the encrypted successor returns 401 invalid_or_expired_token without the replay-class cookie clears', async () => {
+            sessionsService.refreshAccessToken.mockRejectedValue(new Error('successor_decrypt_failed'));
+            const { cookies, csrfHeader } = authedCookies();
+
+            const res = await request(app)
+                .post('/auth/refresh')
+                .set('Cookie', cookies)
+                .set('X-CSRF-Token', csrfHeader)
+                .send({});
+
+            expect(res.status).toBe(401);
+            expect(res.body.message_key).toBe('auth.invalid_or_expired_token');
+        });
+
+        // Codex review #4: validation allows the body refresh_token to
+        // be missing when the cookie is present (cookie is
+        // authoritative for browser callers). For a mobile bearer
+        // caller with no body the controller resolves to `undefined`,
+        // which used to reach `hashRefreshToken(undefined)` and throw
+        // a TypeError that mapped to a 500. The service-level guard
+        // now produces `invalid_refresh_token` and the caller sees
+        // 401, never 500.
+        it('REQ: mobile caller with a stale cookie but no body refresh_token returns 401, not 500', async () => {
+            // Mock the service to mimic the real input guard so the
+            // endpoint contract is exercised end-to-end: undefined
+            // input throws the typed `invalid_refresh_token` (the
+            // service-level guard is unit-tested separately).
+            sessionsService.refreshAccessToken.mockImplementation(async (token) => {
+                if (typeof token !== 'string' || token.length === 0) {
+                    throw new Error('invalid_refresh_token');
+                }
+                return { accessToken: 'fresh-access-token' };
+            });
+
+            const res = await request(app)
+                .post('/auth/refresh')
+                .set('Cookie', [`${REFRESH_COOKIE_NAME}=stale-cookie-token`])
+                .set('X-Client-Type', 'mobile')
+                .send({});
+
+            expect(res.status).toBe(401);
+            expect(res.body.message_key).toBe('auth.invalid_or_expired_token');
+            // Service was reached with `undefined`, proving the
+            // controller did NOT silently fall back to the stale
+            // cookie value.
+            expect(sessionsService.refreshAccessToken).toHaveBeenCalledWith(undefined, expect.any(Object));
+        });
+
+        it('REQ: mobile logout with no refresh token returns 200 logged_out (no-op revoke), not 500', async () => {
+            const res = await request(app)
+                .post('/auth/logout')
+                .set('Cookie', [`${REFRESH_COOKIE_NAME}=stale-cookie-token`])
+                .set('X-Client-Type', 'mobile')
+                .send({});
+
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({ message: 'logged_out' });
+            expect(sessionsService.revokeSession).toHaveBeenCalledWith(undefined);
         });
     });
 });

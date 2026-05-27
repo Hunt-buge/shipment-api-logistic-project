@@ -14,6 +14,22 @@ const sessionsSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    previous_refresh_token_hash: {
+      type: String,
+      default: null,
+    },
+    rotated_at: {
+      type: Date,
+      default: null,
+    },
+    successor_token_encrypted: {
+      type: String,
+      default: null,
+    },
+    rotation_enabled_at: {
+      type: Date,
+      default: null,
+    },
     login_method: {
       type: String,
       required: true,
@@ -54,6 +70,7 @@ const sessionsSchema = new mongoose.Schema(
 );
 
 sessionsSchema.index({ refresh_token_hash: 1 }, { unique: true });
+sessionsSchema.index({ previous_refresh_token_hash: 1 }, { sparse: true });
 sessionsSchema.index({ user_id: 1 });
 sessionsSchema.index({ expires_at: 1 }, { expireAfterSeconds: 0 });
 

@@ -703,10 +703,10 @@ describe('Auth endpoint requirements (spec suite)', () => {
                 message: 'token_refreshed',
                 data: { access_token: 'fresh-access-token' },
             });
-            expect(sessionsService.refreshAccessToken).toHaveBeenCalledWith('valid-refresh-token');
+            expect(sessionsService.refreshAccessToken).toHaveBeenCalledWith('valid-refresh-token', expect.any(Object));
         });
 
-        it('REQ: does not return a refresh token (stable refresh tokens are not rotated)', async () => {
+        it('REQ: with rotation off, the service returns only an access token and the body omits refresh_token entirely', async () => {
             sessionsService.refreshAccessToken.mockResolvedValue({ accessToken: 'fresh-access-token' });
 
             const res = await request(app)
@@ -716,6 +716,56 @@ describe('Auth endpoint requirements (spec suite)', () => {
             expect(res.status).toBe(200);
             expect(res.body.data).not.toHaveProperty('refresh_token');
             expect(JSON.stringify(res.body)).not.toContain('refresh_token');
+        });
+
+        it('REQ: with rotation on, a browser caller (no X-Client-Type) still gets only access_token in the body — rotated refresh stays in the cookie', async () => {
+            sessionsService.refreshAccessToken.mockResolvedValue({
+                accessToken: 'fresh-access-token',
+                refreshToken: 'rotated-refresh-token',
+            });
+
+            const res = await request(app)
+                .post('/auth/refresh')
+                .send({ refresh_token: 'valid-refresh-token' });
+
+            expect(res.status).toBe(200);
+            expect(res.body.data).toEqual({ access_token: 'fresh-access-token' });
+            expect(JSON.stringify(res.body)).not.toContain('rotated-refresh-token');
+        });
+
+        it('REQ: with rotation on and X-Client-Type=mobile, the body includes refresh_token (parity with verify-code mobile gating)', async () => {
+            sessionsService.refreshAccessToken.mockResolvedValue({
+                accessToken: 'fresh-access-token',
+                refreshToken: 'rotated-refresh-token',
+            });
+
+            const res = await request(app)
+                .post('/auth/refresh')
+                .set('X-Client-Type', 'mobile')
+                .send({ refresh_token: 'valid-refresh-token' });
+
+            expect(res.status).toBe(200);
+            expect(res.body.data).toEqual({
+                access_token: 'fresh-access-token',
+                refresh_token: 'rotated-refresh-token',
+            });
+        });
+
+        it('REQ: with rotation on and X-Client-Type set to anything other than the literal "mobile", body refresh_token stays omitted', async () => {
+            sessionsService.refreshAccessToken.mockResolvedValue({
+                accessToken: 'fresh-access-token',
+                refreshToken: 'rotated-refresh-token',
+            });
+
+            for (const value of ['MOBILE', 'browser', 'web', 'mobile-app', '']) {
+                const res = await request(app)
+                    .post('/auth/refresh')
+                    .set('X-Client-Type', value)
+                    .send({ refresh_token: 'valid-refresh-token' });
+
+                expect(res.status).toBe(200);
+                expect(res.body.data.refresh_token).toBeUndefined();
+            }
         });
 
         it('REQ: returns 401 with auth.invalid_or_expired_token when the refresh token is invalid', async () => {
