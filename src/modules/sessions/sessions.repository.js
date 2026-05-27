@@ -58,9 +58,9 @@ async function rotateRefreshTokenAtomic({
   );
 }
 
-async function markRevokedByRefreshTokenHash(refresh_token_hash, revoked_at) {
+async function markRevokedById(_id, revoked_at) {
   return SessionsModel.updateOne(
-    { refresh_token_hash, revoked_at: null },
+    { _id, revoked_at: null },
     { $set: { revoked_at } }
   );
 }
@@ -84,7 +84,7 @@ module.exports = {
   findByRefreshTokenHash,
   findByRefreshTokenHashOrPrevious,
   rotateRefreshTokenAtomic,
-  markRevokedByRefreshTokenHash,
+  markRevokedById,
   markAllUserSessionsRevoked,
   touchLastUsedById,
 };

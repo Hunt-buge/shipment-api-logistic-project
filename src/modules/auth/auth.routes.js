@@ -148,8 +148,37 @@ router.post('/refresh', csrfMiddleware, refreshTokenValidation, validateRequest,
  * @swagger
  * /auth/logout:
  *   post:
- *     summary: Revoke the session for the presented refresh token
+ *     summary: Revoke the session bound to the presented refresh token
+ *     description: |
+ *       SHA-51 access-token-bound logout. The controller:
+ *
+ *       1. Reads the refresh token (cookie for browser callers,
+ *          `refresh_token` body for `X-Client-Type: mobile`).
+ *       2. Inspects the optional `Authorization: Bearer <access>` and
+ *          accepts normally-signed tokens or expired-but-signed tokens
+ *          (documented idle-logout fallback). Malformed and bad-
+ *          signature bearers are rejected.
+ *       3. Loads the live session by the refresh-token hash, asserts
+ *          bearer ownership (`user_id` always; `session_id` when the
+ *          bearer carries one), and revokes by session `_id`.
+ *
+ *       Rollout flag `LOGOUT_ACCESS_BINDING_REQUIRED`:
+ *
+ *       - `false` (default, transition mode): refresh-token-only
+ *         logout is still accepted; a supplied bearer is still
+ *         ownership-checked and a mismatch fails 401.
+ *       - `true` (post-rollout): missing or invalid-signature bearer
+ *         fails 401; expired-but-signed bearer keeps the documented
+ *         fallback.
+ *
+ *       Cookies are cleared only on a successful revoke so a transient
+ *       failure does not force a logout the client cannot retry. All
+ *       authorization failures share one response body so the endpoint
+ *       cannot be used to probe whether a refresh token belongs to a
+ *       given user or session.
  *     tags: [Auth]
+ *     security:
+ *       - bearerAuth: []
  *     requestBody:
  *       required: true
  *       content:
@@ -163,7 +192,7 @@ router.post('/refresh', csrfMiddleware, refreshTokenValidation, validateRequest,
  *                 type: string
  *     responses:
  *       200:
- *         description: Session revoked
+ *         description: Session revoked (idempotent — unknown/already-revoked refresh tokens also return 200)
  *         content:
  *           application/json:
  *             schema:
@@ -174,6 +203,19 @@ router.post('/refresh', csrfMiddleware, refreshTokenValidation, validateRequest,
  *                   example: "logged_out"
  *       400:
  *         description: Missing or invalid refresh_token field
+ *       401:
+ *         description: Bearer rejected (missing in required mode, invalid signature, malformed, or ownership mismatch). Single body shape across every failure branch, emitted via the backend-owned `message_key` + localized `message` contract.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 message_key:
+ *                   type: string
+ *                   example: "auth.unauthorized_logout"
+ *                 message:
+ *                   type: string
+ *                   example: "We could not end your session. Please sign in again, then try again."
  */
 router.post('/logout', csrfMiddleware, refreshTokenValidation, validateRequest, authController.logout);
 

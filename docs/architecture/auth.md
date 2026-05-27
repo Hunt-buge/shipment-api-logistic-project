@@ -77,7 +77,7 @@ Current limitation:
 4. Re-check `verifiedOtpRequest.channel ∈ SUPPORTED_OTP_CHANNELS`; otherwise throw `validation.channel_invalid`.
 5. Mark `is_phone_verified = true` (idempotent).
 6. Create session: generate refresh token, store `sha256(refresh_token)` as `refresh_token_hash`, set `expires_at = now + 30d`, `login_method = ${channel}_otp`.
-7. Sign access token with `JWT_ACCESS_SECRET`, payload `{ user_id }`, expiry `ACCESS_TOKEN_EXPIRY`.
+7. Sign access token with `JWT_ACCESS_SECRET`, payload `{ user_id, session_id }`, expiry `ACCESS_TOKEN_EXPIRY`. `session_id` is the freshly persisted session `_id` and is included on every mint path (login, non-rotating refresh, rotating refresh success, rotating refresh in-grace successor) so a later bound logout can assert exact same-session ownership. Tokens issued before SHA-51 carry only `user_id`; consumers must treat the session claim as optional during the transition window.
 8. Response (200):
    ```json
    {
@@ -197,6 +197,55 @@ auth:otp:verify-lock:phone:<normalizedPhone> string, SET … EX 900 NX
 ```
 
 **Phone normalization.** `src/utils/phone.js::normalizePhoneNumber` + `isValidPhoneNumber` are the only canonical normalizers. Redis keys use the validated `+9639XXXXXXXX` form. `otp_requests.service.createOtpRequest` rejects invalid input early (`validation.phone_number_invalid`) — there is no fallback to raw input.
+
+## Logout integrity contract (SHA-51)
+
+`POST /auth/logout` binds revocation to the access token that owns the session, so an attacker who only holds a copy of the refresh token can no longer revoke a victim's session as a DoS and a flaky-network logout cannot leave the refresh token live server-side.
+
+**Access-token claim.** Every access-token mint path includes `session_id` alongside `user_id`: login (`auth.service.verifyCode`), non-rotating refresh, rotating-refresh success, and the rotating-refresh in-grace successor mint all pass the persisted session `_id`. Tokens minted before SHA-51 carry only `user_id`; downstream code treats the session claim as optional during the transition window so old tokens still authenticate.
+
+**Logout-specific bearer verifier.** `src/modules/auth/auth.logoutVerifier.js::verifyLogoutBearer(req)` is used instead of the generic `authMiddleware` because logout has stricter semantics:
+
+| Bearer state | Verifier result |
+| --- | --- |
+| No `Authorization` header | `{ state: 'missing' }` |
+| Malformed header / no Bearer prefix / empty token | `{ state: 'invalid' }` |
+| Signed with the wrong secret | `{ state: 'invalid' }` |
+| Signed token whose payload lacks `user_id` | `{ state: 'invalid' }` |
+| Normally signed | `{ state: 'valid', user_id, session_id|null, expired: false }` |
+| Expired but otherwise valid | `{ state: 'expired', user_id, session_id|null, expired: true }` |
+
+`expired` is the documented idle-logout fallback — the controller still binds ownership against the session before revoking, so a stale bearer for a different session cannot revoke the victim. `JWT_ACCESS_SECRET` is read lazily: a missing header never touches the secret.
+
+**Bound revocation flow.** `sessions.service.revokeSessionBound({ refreshToken, assertOwnership })` is the only revocation entry point:
+
+1. Hash the refresh token (`sha256`).
+2. Load the live session row by `refresh_token_hash`. Unknown or already-revoked → `{ outcome: 'no_session' }`.
+3. If `assertOwnership` was supplied, call it with the loaded session. A `false` result returns `{ outcome: 'mismatch' }` and no write happens.
+4. Revoke that exact row by `_id` via `sessions.repository.markRevokedById(_id, revoked_at)`, which filters by `revoked_at: null` to keep the write idempotent.
+
+The legacy hash-only revoke is gone — there is no path that revokes by `refresh_token_hash` without a same-process loaded-session reference.
+
+**Controller decision table.**
+
+| Bearer state \ Mode | Transition (`LOGOUT_ACCESS_BINDING_REQUIRED=false`, default) | Required (`true`) |
+| --- | --- | --- |
+| `missing` | Refresh-only logout via bound flow, no ownership assertion. 200 `logged_out`. | 401 `unauthorized_logout`, no revoke attempt. |
+| `invalid` | 401 `unauthorized_logout`, no revoke attempt. Never silently downgrades to refresh-only. | 401 `unauthorized_logout`. |
+| `valid` (ownership matches) | 200 `logged_out`. | 200 `logged_out`. |
+| `valid` (user or session mismatch) | 401 `unauthorized_logout`. | 401 `unauthorized_logout`. |
+| `expired` (ownership matches) | 200 `logged_out`. Ops log warns to track the expired-bearer fallback during rollout. | Same. |
+| `expired` (mismatch) | 401 `unauthorized_logout`. | Same. |
+
+Failure responses share a single body shape — `{ message_key: 'auth.unauthorized_logout', message: <localized> }` resolved through `mapReadableMessage(messageKeys.auth.unauthorizedLogout, resolveLocale(req))` per the Translation Ownership Laws — so the endpoint cannot be probed to learn whether a given refresh token belongs to a specific user or session.
+
+**Ownership comparison.** The controller compares `String(session.user_id) === String(claims.user_id)`. When `claims.session_id` is set (SHA-51+ token), `String(session._id) === String(claims.session_id)` must also hold. Older tokens with no `session_id` claim fall back to user-only ownership during the transition.
+
+**Cookie hygiene on failure.** Refresh and CSRF cookies are cleared only after a successful revoke. A `500` (revoke service threw) and a `401` (bearer rejected) both leave the existing cookies untouched so the SHA-51 portal/mobile await + retry contract can replay the request against the same browser jar. Cookie identities cleared on success are unchanged from the previous implementation (host-only + domain-scoped at `Path=/` and `Path=/auth`).
+
+**Mobile bearer flow preservation.** `X-Client-Type: mobile`, the JSON-body `refresh_token` transport, and the absence of cookies on mobile callers are preserved. Bearer Authorization is still attached by the mobile API client.
+
+**Rollout sequencing.** The API ships transition mode first. Portal and mobile then ship await-and-retry plus Authorization-attached logout. Once both clients are at parity, `LOGOUT_ACCESS_BINDING_REQUIRED` is flipped to `true` per environment. The `/auth/logout-by-refresh` escape hatch is intentionally deferred — see audit decisions in the SHA-51 implementation plan.
 
 ## Planned (next)
 

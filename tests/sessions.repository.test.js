@@ -36,18 +36,21 @@ describe('sessions.repository', () => {
         });
     });
 
-    describe('markRevokedByRefreshTokenHash', () => {
-        it('sets revoked_at only on a session that is still live (revoked_at null)', async () => {
+    describe('markRevokedById', () => {
+        it('sets revoked_at only on a session that is still live (revoked_at null), addressed by _id', async () => {
             jest.spyOn(SessionsModel, 'updateOne').mockResolvedValue({
                 matchedCount: 1,
                 modifiedCount: 1,
             });
             const revokedAt = new Date();
 
-            await sessionsRepository.markRevokedByRefreshTokenHash('hash-abc', revokedAt);
+            await sessionsRepository.markRevokedById('session-1', revokedAt);
 
+            // The `revoked_at: null` filter keeps the write idempotent
+            // and prevents an in-flight bound logout from re-stamping
+            // an already-revoked session.
             expect(SessionsModel.updateOne).toHaveBeenCalledWith(
-                { refresh_token_hash: 'hash-abc', revoked_at: null },
+                { _id: 'session-1', revoked_at: null },
                 { $set: { revoked_at: revokedAt } }
             );
         });
