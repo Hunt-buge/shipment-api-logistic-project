@@ -5,8 +5,16 @@ async function createOtpRequest(data) {
 }
 
 async function findValidOtp({ phone_number, purpose }) {
+    // Callers (auth.service.verifyCode) are required to pass an already-
+    // normalized phone. Defensive normalize here too so a stray direct
+    // caller cannot bypass the canonical form, but on normalization
+    // failure return no match — there is no fallback to raw input,
+    // which would silently shard OTP rows under two different keys.
     const { normalizePhoneNumber } = require('../../utils/phone');
-    const normalised = normalizePhoneNumber(phone_number) || phone_number;
+    const normalised = normalizePhoneNumber(phone_number);
+    if (!normalised) {
+        return null;
+    }
 
     return OtpRequestsModel.findOne({
         phone_number: normalised,

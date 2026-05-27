@@ -28,6 +28,20 @@ function buildApp() {
     return app;
 }
 
+// Build an app whose req.ip is forced to an empty string so we can
+// exercise the SHA-50 P1-10 fail-closed-on-missing-ip path without
+// having to break the supertest socket.
+function buildAppWithoutIp() {
+    const app = express();
+    app.use(express.json());
+    app.use((req, res, next) => {
+        Object.defineProperty(req, 'ip', { value: '', configurable: true });
+        next();
+    });
+    app.use('/auth', authRoutes);
+    return app;
+}
+
 const MOCK_OTP_RESPONSE = {
     otpRequest: {
         _id: 'otp-id-123',
@@ -264,6 +278,7 @@ describe('Auth endpoint requirements (spec suite)', () => {
                 phone_number: '+963991234567',
                 channel: 'whatsapp',
                 purpose: 'login',
+                ip: expect.any(String),
             });
         });
 
@@ -276,6 +291,7 @@ describe('Auth endpoint requirements (spec suite)', () => {
                 phone_number: '+963991234567',
                 channel: 'sms',
                 purpose: 'login',
+                ip: expect.any(String),
             });
         });
 
@@ -444,6 +460,7 @@ describe('Auth endpoint requirements (spec suite)', () => {
                 phone_number: '+963991234567',
                 purpose: 'login',
                 code: '123456',
+                ip: expect.any(String),
             });
         });
 
@@ -604,15 +621,38 @@ describe('Auth endpoint requirements (spec suite)', () => {
             expect(res.body.message_key).toBe('auth.otp_max_attempts_reached');
         });
 
-        it('REQ: returns 403 with message_key when user not found', async () => {
-            authService.verifyCode.mockRejectedValue(new Error('user_not_found'));
-
-            const res = await request(app)
+        it('REQ: collapses unknown phone into invalid_otp_code shape (no account enumeration)', async () => {
+            // SHA-50 P0-3: /auth/verify-code must not reveal whether a
+            // phone is registered. user_not_found from the service is
+            // mapped to the same 400 + auth.invalid_otp_code response
+            // as a wrong code, so an attacker cannot distinguish the
+            // two states by probing.
+            authService.verifyCode.mockRejectedValueOnce(new Error('user_not_found'));
+            const unknownRes = await request(app)
                 .post('/auth/verify-code')
                 .send({ phone_number: '+963990000000', purpose: 'login', code: '123456' });
 
-            expect(res.status).toBe(403);
-            expect(res.body.message_key).toBe('auth.user_not_found');
+            authService.verifyCode.mockRejectedValueOnce(new Error('invalid_otp_code'));
+            const wrongCodeRes = await request(app)
+                .post('/auth/verify-code')
+                .send({ phone_number: '+963991234567', purpose: 'login', code: '999999' });
+
+            expect(unknownRes.status).toBe(400);
+            expect(unknownRes.body.message_key).toBe('auth.invalid_otp_code');
+            expect(unknownRes.status).toBe(wrongCodeRes.status);
+            expect(unknownRes.body.message_key).toBe(wrongCodeRes.body.message_key);
+        });
+
+        it('REQ: returns 500 generic on an unhandled service error (no raw message echo)', async () => {
+            authService.verifyCode.mockRejectedValue(new Error('OTP_HASH_PEPPER is not configured.'));
+
+            const res = await request(app)
+                .post('/auth/verify-code')
+                .send({ phone_number: '+963991234567', purpose: 'login', code: '123456' });
+
+            expect(res.status).toBe(500);
+            expect(res.body).toEqual({ message: 'internal_server_error' });
+            expect(res.body.message).not.toContain('OTP_HASH_PEPPER');
         });
 
         it('REQ: returns 403 with message_key when user has no account access', async () => {
@@ -626,6 +666,32 @@ describe('Auth endpoint requirements (spec suite)', () => {
             expect(res.body.message_key).toBe('auth.no_account_access');
         });
 
+        it('REQ: returns 503 and does not call service when req.ip is missing (SHA-50 P1-10)', async () => {
+            const ipMissingApp = buildAppWithoutIp();
+
+            const res = await request(ipMissingApp)
+                .post('/auth/verify-code')
+                .send({ phone_number: '+963991234567', purpose: 'login', code: '123456' });
+
+            expect(res.status).toBe(503);
+            expect(res.body.message_key).toBe('auth.temporarily_unavailable');
+            expect(authService.verifyCode).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('POST /auth/request-code (SHA-50 fail-closed)', () => {
+        it('REQ: returns 503 and does not call service when req.ip is missing (SHA-50 P1-10)', async () => {
+            const ipMissingApp = buildAppWithoutIp();
+
+            const res = await request(ipMissingApp)
+                .post('/auth/request-code')
+                .send({ phone_number: '+963991234567', channel: 'whatsapp', purpose: 'login' });
+
+            expect(res.status).toBe(503);
+            expect(res.body.message_key).toBe('auth.temporarily_unavailable');
+            expect(authService.requestCode).not.toHaveBeenCalled();
+        });
+
         it('REQ: returns 400 with message_key when verify-code hits unsupported channel error', async () => {
             authService.verifyCode.mockRejectedValue(new Error('validation.channel_invalid'));
 
@@ -637,6 +703,109 @@ describe('Auth endpoint requirements (spec suite)', () => {
             expect(res.body).toMatchObject({
                 message_key: 'validation.channel_invalid',
                 message: 'Invalid OTP channel',
+            });
+        });
+    });
+
+    // ─── SHA-50 Fix 01: locale resolution for new auth response keys ──────
+    //
+    // Translation Ownership Laws require backend-owned response messages
+    // to resolve readable copy server-side using the request locale
+    // (Accept-Language). These tests pin the contract for the two new
+    // SHA-50 message keys.
+
+    describe('SHA-50 localized backend response messages', () => {
+        describe('auth.too_many_attempts', () => {
+            it('REQ: resolves English copy when Accept-Language is missing', async () => {
+                authService.verifyCode.mockRejectedValue(new Error('too_many_attempts:42'));
+
+                const res = await request(app)
+                    .post('/auth/verify-code')
+                    .send({ phone_number: '+963991234567', purpose: 'login', code: '123456' });
+
+                expect(res.status).toBe(429);
+                expect(res.headers['retry-after']).toBe('42');
+                expect(res.body.message_key).toBe('auth.too_many_attempts');
+                expect(res.body.message).toBe('Too many attempts. Please wait and try again.');
+                expect(res.body.retry_after_seconds).toBe(42);
+            });
+
+            it('REQ: resolves Arabic copy when Accept-Language: ar', async () => {
+                authService.verifyCode.mockRejectedValue(new Error('too_many_attempts:42'));
+
+                const res = await request(app)
+                    .post('/auth/verify-code')
+                    .set('Accept-Language', 'ar')
+                    .send({ phone_number: '+963991234567', purpose: 'login', code: '123456' });
+
+                expect(res.status).toBe(429);
+                expect(res.body.message_key).toBe('auth.too_many_attempts');
+                expect(res.body.message).toBe('عدد محاولات كبير. يرجى الانتظار ثم المحاولة مجدداً.');
+            });
+
+            it('REQ: also localizes on request-code (Arabic)', async () => {
+                authService.requestCode.mockRejectedValue(new Error('too_many_attempts:60'));
+
+                const res = await request(app)
+                    .post('/auth/request-code')
+                    .set('Accept-Language', 'ar')
+                    .send({ phone_number: '+963991234567', channel: 'whatsapp', purpose: 'login' });
+
+                expect(res.status).toBe(429);
+                expect(res.body.message).toBe('عدد محاولات كبير. يرجى الانتظار ثم المحاولة مجدداً.');
+            });
+        });
+
+        describe('auth.temporarily_unavailable', () => {
+            it('REQ: resolves English copy when Accept-Language is missing', async () => {
+                authService.verifyCode.mockRejectedValue(new Error('rate_limit_unavailable'));
+
+                const res = await request(app)
+                    .post('/auth/verify-code')
+                    .send({ phone_number: '+963991234567', purpose: 'login', code: '123456' });
+
+                expect(res.status).toBe(503);
+                expect(res.headers['retry-after']).toBeUndefined();
+                expect(res.body.message_key).toBe('auth.temporarily_unavailable');
+                expect(res.body.message).toBe('Authentication is temporarily unavailable. Please try again shortly.');
+            });
+
+            it('REQ: resolves Arabic copy when Accept-Language: ar', async () => {
+                authService.verifyCode.mockRejectedValue(new Error('rate_limit_unavailable'));
+
+                const res = await request(app)
+                    .post('/auth/verify-code')
+                    .set('Accept-Language', 'ar')
+                    .send({ phone_number: '+963991234567', purpose: 'login', code: '123456' });
+
+                expect(res.status).toBe(503);
+                expect(res.body.message_key).toBe('auth.temporarily_unavailable');
+                expect(res.body.message).toBe('خدمة المصادقة غير متاحة مؤقتاً. يرجى المحاولة بعد قليل.');
+            });
+
+            it('REQ: localized for the missing-ip 503 branch (Arabic)', async () => {
+                const ipMissingApp = buildAppWithoutIp();
+
+                const res = await request(ipMissingApp)
+                    .post('/auth/verify-code')
+                    .set('Accept-Language', 'ar')
+                    .send({ phone_number: '+963991234567', purpose: 'login', code: '123456' });
+
+                expect(res.status).toBe(503);
+                expect(res.body.message_key).toBe('auth.temporarily_unavailable');
+                expect(res.body.message).toBe('خدمة المصادقة غير متاحة مؤقتاً. يرجى المحاولة بعد قليل.');
+            });
+
+            it('REQ: prefers a supported locale from a multi-tag Accept-Language list', async () => {
+                authService.verifyCode.mockRejectedValue(new Error('rate_limit_unavailable'));
+
+                const res = await request(app)
+                    .post('/auth/verify-code')
+                    .set('Accept-Language', 'fr-FR,ar;q=0.8,en;q=0.5')
+                    .send({ phone_number: '+963991234567', purpose: 'login', code: '123456' });
+
+                expect(res.status).toBe(503);
+                expect(res.body.message).toBe('خدمة المصادقة غير متاحة مؤقتاً. يرجى المحاولة بعد قليل.');
             });
         });
     });

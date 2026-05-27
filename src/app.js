@@ -5,6 +5,8 @@ const swaggerUi = require('swagger-ui-express');
 const swaggerSpec = require('./config/swagger');
 const { assertCorsAllowlistConfigured, buildCorsOriginFn } = require('./config/cors');
 const { assertRefreshTokenCryptoConfigured } = require('./config/refreshTokenCrypto');
+const { validateAuthHardeningConfig } = require('./config/authHardening');
+const { pingRedis } = require('./config/redis');
 const { LABEL_STORAGE_ROOT } = require('./modules/shipments/label/storage/localLabelStorage');
 const accountsRoutes = require('./modules/accounts/accounts.routes');
 const authRoutes = require('./modules/auth/auth.routes');
@@ -20,9 +22,21 @@ const serviceRoutesRoutes = require('./modules/service_routes/service_routes.rou
 
 assertCorsAllowlistConfigured();
 assertRefreshTokenCryptoConfigured();
+// Run before `app.set('trust proxy', ...)` so we never compile a NaN
+// predicate into Express. Boot validation is coterminous with the
+// require of this module — any caller (server, worker, future script,
+// test) that loads `src/app.js` without the required env fails fast.
+validateAuthHardeningConfig();
 
 const app = express();
 const storageDriver = (process.env.LABEL_STORAGE_DRIVER || 'local').toLowerCase();
+
+// Trust the configured number of reverse-proxy hops in front of the API.
+// req.ip is the rightmost untrusted address in the X-Forwarded-For chain
+// once trust proxy is set. validateAuthHardeningConfig above guarantees
+// TRUST_PROXY_HOPS is a non-negative integer string at this point, so
+// Number() produces a non-NaN integer for app.set().
+app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS));
 
 // middleware first
 app.use(cors({ origin: buildCorsOriginFn(), credentials: true }));
@@ -35,12 +49,30 @@ if (storageDriver === 'local') {
 // swagger docs
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 
-// health check
+// Liveness — process is up. Cheap, no downstream probes. Use for
+// container liveness probes that only need to know whether to restart.
 app.get('/health', (req, res) => {
   res.status(200).json({
     status: 'ok',
     service: 'shanoo-api',
   });
+});
+
+// Readiness — process is up AND can serve auth traffic. Probes Redis
+// because OTP rate limits and lockout state depend on it; without
+// Redis the API cannot accept verify/request-code traffic safely.
+// Use for load-balancer readiness probes so an instance with a broken
+// Redis link is drained out of rotation.
+app.get('/health/ready', async (req, res) => {
+  try {
+    await pingRedis(500);
+    return res.status(200).json({ status: 'ready' });
+  } catch (err) {
+    return res.status(503).json({
+      status: 'not_ready',
+      reason: 'redis_unavailable',
+    });
+  }
 });
 
 // routes
