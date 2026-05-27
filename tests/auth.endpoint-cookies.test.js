@@ -10,7 +10,16 @@ jest.mock('../src/modules/auth/auth.service', () => ({
 
 jest.mock('../src/modules/sessions/sessions.service', () => ({
     refreshAccessToken: jest.fn(),
-    revokeSession: jest.fn(),
+    revokeSessionBound: jest.fn(),
+}));
+
+// SHA-51: the controller consults a logout-specific bearer verifier
+// before deciding the revoke path. The full suite mocks it so each
+// describe block can dial it to the bearer state under test. Default
+// state is `missing` so the legacy describe blocks (no Authorization)
+// keep the transition-mode refresh-only success behavior.
+jest.mock('../src/modules/auth/auth.logoutVerifier', () => ({
+    verifyLogoutBearer: jest.fn(() => ({ state: 'missing' })),
 }));
 
 jest.mock('../src/middleware/auth.middleware', () => (req, res, next) => {
@@ -97,7 +106,7 @@ describe('Auth cookie + CSRF endpoint requirements (spec suite)', () => {
         process.env.NODE_ENV = 'test';
         authService.verifyCode.mockResolvedValue(MOCK_VERIFY_RESPONSE);
         sessionsService.refreshAccessToken.mockResolvedValue({ accessToken: 'fresh-access-token' });
-        sessionsService.revokeSession.mockResolvedValue(undefined);
+        sessionsService.revokeSessionBound.mockResolvedValue({ outcome: 'revoked' });
     });
 
     afterAll(() => {
@@ -478,7 +487,8 @@ describe('Auth cookie + CSRF endpoint requirements (spec suite)', () => {
 
             expect(res.status).toBe(200);
             expect(res.body).toEqual({ message: 'logged_out' });
-            expect(sessionsService.revokeSession).toHaveBeenCalledWith('cookie-refresh-token');
+            expect(sessionsService.revokeSessionBound).toHaveBeenCalledTimes(1);
+            expect(sessionsService.revokeSessionBound.mock.calls[0][0].refreshToken).toBe('cookie-refresh-token');
 
             const setCookies = res.headers['set-cookie'] || [];
             const clearedRefresh = setCookies.find((c) => c.startsWith(`${REFRESH_COOKIE_NAME}=`));
@@ -534,9 +544,9 @@ describe('Auth cookie + CSRF endpoint requirements (spec suite)', () => {
             }
         });
 
-        it('REQ: still clears both cookies when revokeSession throws, but responds 500 so the failure surfaces to client + monitoring', async () => {
+        it('REQ: SHA-51 — does NOT clear cookies on 500 so the SHA-51 client-side await + retry can resend the same refresh token', async () => {
             const { cookies, csrfHeader } = authedCookies();
-            sessionsService.revokeSession.mockRejectedValue(new Error('boom'));
+            sessionsService.revokeSessionBound.mockRejectedValue(new Error('boom'));
 
             const res = await request(app)
                 .post('/auth/logout')
@@ -547,18 +557,20 @@ describe('Auth cookie + CSRF endpoint requirements (spec suite)', () => {
             expect(res.status).toBe(500);
             expect(res.body.message).toBe('internal_server_error');
             const setCookies = res.headers['set-cookie'] || [];
-            const clearedRefresh = setCookies.find((c) => c.startsWith(`${REFRESH_COOKIE_NAME}=`));
-            const clearedCsrf = setCookies.find((c) => c.startsWith(`${CSRF_COOKIE_NAME}=`));
-            expect(clearedRefresh).toBeDefined();
-            expect(clearedCsrf).toBeDefined();
-            expect(clearedRefresh).toMatch(/Expires=Thu, 01 Jan 1970|Max-Age=0/);
-            expect(clearedCsrf).toMatch(/Expires=Thu, 01 Jan 1970|Max-Age=0/);
+            // No Set-Cookie clears for either name. Clearing the
+            // refresh cookie on a retryable server failure would turn
+            // a transient blip into a forced logout and prevent the
+            // portal/mobile retry from succeeding.
+            const refreshHeaders = setCookies.filter((c) => c.startsWith(`${REFRESH_COOKIE_NAME}=`));
+            const csrfHeaders = setCookies.filter((c) => c.startsWith(`${CSRF_COOKIE_NAME}=`));
+            expect(refreshHeaders).toHaveLength(0);
+            expect(csrfHeaders).toHaveLength(0);
         });
 
         it('REQ: 500 logout body does not leak the underlying error message (no driver text in response)', async () => {
             const { cookies, csrfHeader } = authedCookies();
             const DRIVER_TEXT = 'E11000 duplicate key error collection: sessions index: refresh_token_hash';
-            sessionsService.revokeSession.mockRejectedValue(new Error(DRIVER_TEXT));
+            sessionsService.revokeSessionBound.mockRejectedValue(new Error(DRIVER_TEXT));
 
             const res = await request(app)
                 .post('/auth/logout')
@@ -581,7 +593,7 @@ describe('Auth cookie + CSRF endpoint requirements (spec suite)', () => {
                 .send({});
 
             expect(res.status).toBe(403);
-            expect(sessionsService.revokeSession).not.toHaveBeenCalled();
+            expect(sessionsService.revokeSessionBound).not.toHaveBeenCalled();
         });
 
         it('REQ: body-based logout (mobile) still works without cookies or CSRF header', async () => {
@@ -590,7 +602,8 @@ describe('Auth cookie + CSRF endpoint requirements (spec suite)', () => {
                 .send({ refresh_token: 'mobile-refresh-token' });
 
             expect(res.status).toBe(200);
-            expect(sessionsService.revokeSession).toHaveBeenCalledWith('mobile-refresh-token');
+            expect(sessionsService.revokeSessionBound).toHaveBeenCalledTimes(1);
+            expect(sessionsService.revokeSessionBound.mock.calls[0][0].refreshToken).toBe('mobile-refresh-token');
         });
     });
 
@@ -824,6 +837,8 @@ describe('Auth cookie + CSRF endpoint requirements (spec suite)', () => {
         });
 
         it('REQ: mobile logout with no refresh token returns 200 logged_out (no-op revoke), not 500', async () => {
+            sessionsService.revokeSessionBound.mockResolvedValue({ outcome: 'no_session' });
+
             const res = await request(app)
                 .post('/auth/logout')
                 .set('Cookie', [`${REFRESH_COOKIE_NAME}=stale-cookie-token`])
@@ -832,7 +847,277 @@ describe('Auth cookie + CSRF endpoint requirements (spec suite)', () => {
 
             expect(res.status).toBe(200);
             expect(res.body).toEqual({ message: 'logged_out' });
-            expect(sessionsService.revokeSession).toHaveBeenCalledWith(undefined);
+            // Mobile bearer client never consults the cookie jar for
+            // logout. The service is reached with `undefined` so the
+            // controller did NOT silently fall back to the stale cookie.
+            expect(sessionsService.revokeSessionBound).toHaveBeenCalledTimes(1);
+            expect(sessionsService.revokeSessionBound.mock.calls[0][0].refreshToken).toBeUndefined();
+        });
+    });
+});
+
+// SHA-51 logout access-token binding contract. These tests prove the
+// controller's bearer/refresh interaction across both rollout modes
+// against the mocked verifier and bound-revoke service.
+const { verifyLogoutBearer } = require('../src/modules/auth/auth.logoutVerifier');
+
+describe('SHA-51 /auth/logout — access-token binding', () => {
+    let app;
+    const previousFlag = process.env.LOGOUT_ACCESS_BINDING_REQUIRED;
+
+    beforeEach(() => {
+        app = buildApp();
+        jest.clearAllMocks();
+        delete process.env.LOGOUT_ACCESS_BINDING_REQUIRED;
+        sessionsService.revokeSessionBound.mockResolvedValue({ outcome: 'revoked' });
+        verifyLogoutBearer.mockReturnValue({ state: 'missing' });
+    });
+
+    afterAll(() => {
+        if (previousFlag === undefined) {
+            delete process.env.LOGOUT_ACCESS_BINDING_REQUIRED;
+        } else {
+            process.env.LOGOUT_ACCESS_BINDING_REQUIRED = previousFlag;
+        }
+    });
+
+    function postLogoutMobile(body) {
+        return request(app)
+            .post('/auth/logout')
+            .set('X-Client-Type', 'mobile')
+            .send(body);
+    }
+
+    function expectNoSetCookieClears(res) {
+        const setCookies = res.headers['set-cookie'] || [];
+        const refreshHeaders = setCookies.filter((c) => c.startsWith(`${REFRESH_COOKIE_NAME}=`));
+        const csrfHeaders = setCookies.filter((c) => c.startsWith(`${CSRF_COOKIE_NAME}=`));
+        expect(refreshHeaders).toHaveLength(0);
+        expect(csrfHeaders).toHaveLength(0);
+    }
+
+    describe('transition mode (default — LOGOUT_ACCESS_BINDING_REQUIRED unset/false)', () => {
+        it('REQ: refresh-only logout (no Authorization) revokes through the bound flow without an ownership assertion', async () => {
+            verifyLogoutBearer.mockReturnValue({ state: 'missing' });
+
+            const res = await postLogoutMobile({ refresh_token: 'rt-1' });
+
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({ message: 'logged_out' });
+            expect(sessionsService.revokeSessionBound).toHaveBeenCalledTimes(1);
+            const arg = sessionsService.revokeSessionBound.mock.calls[0][0];
+            expect(arg.refreshToken).toBe('rt-1');
+            expect(arg.assertOwnership).toBeUndefined();
+        });
+
+        it('REQ: valid bearer binds ownership against the loaded session — success returns 200 logged_out', async () => {
+            verifyLogoutBearer.mockReturnValue({
+                state: 'valid', user_id: 'u-1', session_id: 's-1', expired: false,
+            });
+            sessionsService.revokeSessionBound.mockImplementation(async ({ assertOwnership }) => {
+                const ok = assertOwnership({ _id: 's-1', user_id: 'u-1' });
+                expect(ok).toBe(true);
+                return { outcome: 'revoked' };
+            });
+
+            const res = await postLogoutMobile({ refresh_token: 'rt-2' });
+
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({ message: 'logged_out' });
+        });
+
+        it('REQ: valid bearer with user_id mismatch on the loaded session returns 401 unauthorized_logout, no cookie clears', async () => {
+            verifyLogoutBearer.mockReturnValue({
+                state: 'valid', user_id: 'attacker', session_id: 's-1', expired: false,
+            });
+            sessionsService.revokeSessionBound.mockImplementation(async ({ assertOwnership }) => {
+                const ok = assertOwnership({ _id: 's-1', user_id: 'victim' });
+                expect(ok).toBe(false);
+                return { outcome: 'mismatch', session: { _id: 's-1', user_id: 'victim' } };
+            });
+
+            const res = await postLogoutMobile({ refresh_token: 'rt-3' });
+
+            expect(res.status).toBe(401);
+            expect(res.body).toEqual({
+                message_key: 'auth.unauthorized_logout',
+                message: 'We could not end your session. Please sign in again, then try again.',
+            });
+            expectNoSetCookieClears(res);
+        });
+
+        it('REQ: valid bearer with session_id mismatch on the loaded session returns 401 unauthorized_logout', async () => {
+            verifyLogoutBearer.mockReturnValue({
+                state: 'valid', user_id: 'u-1', session_id: 's-other', expired: false,
+            });
+            sessionsService.revokeSessionBound.mockImplementation(async ({ assertOwnership }) => {
+                const ok = assertOwnership({ _id: 's-1', user_id: 'u-1' });
+                expect(ok).toBe(false);
+                return { outcome: 'mismatch' };
+            });
+
+            const res = await postLogoutMobile({ refresh_token: 'rt-4' });
+
+            expect(res.status).toBe(401);
+            expect(res.body).toEqual({
+                message_key: 'auth.unauthorized_logout',
+                message: 'We could not end your session. Please sign in again, then try again.',
+            });
+        });
+
+        it('REQ: legacy bearer without session_id falls back to user-only ownership and revokes on match', async () => {
+            verifyLogoutBearer.mockReturnValue({
+                state: 'valid', user_id: 'u-1', session_id: null, expired: false,
+            });
+            sessionsService.revokeSessionBound.mockImplementation(async ({ assertOwnership }) => {
+                const ok = assertOwnership({ _id: 's-1', user_id: 'u-1' });
+                expect(ok).toBe(true);
+                return { outcome: 'revoked' };
+            });
+
+            const res = await postLogoutMobile({ refresh_token: 'rt-5' });
+
+            expect(res.status).toBe(200);
+        });
+
+        it('REQ: invalid-signature bearer fails closed (401 unauthorized_logout) — no silent fall-back to refresh-only', async () => {
+            verifyLogoutBearer.mockReturnValue({ state: 'invalid' });
+
+            const res = await postLogoutMobile({ refresh_token: 'rt-6' });
+
+            expect(res.status).toBe(401);
+            expect(res.body).toEqual({
+                message_key: 'auth.unauthorized_logout',
+                message: 'We could not end your session. Please sign in again, then try again.',
+            });
+            // No revocation attempt — the controller never reached the service.
+            expect(sessionsService.revokeSessionBound).not.toHaveBeenCalled();
+            expectNoSetCookieClears(res);
+        });
+
+        it('REQ: expired-but-signed bearer takes the documented idle-logout fallback and revokes on ownership match', async () => {
+            verifyLogoutBearer.mockReturnValue({
+                state: 'expired', user_id: 'u-1', session_id: 's-1', expired: true,
+            });
+            sessionsService.revokeSessionBound.mockImplementation(async ({ assertOwnership }) => {
+                const ok = assertOwnership({ _id: 's-1', user_id: 'u-1' });
+                expect(ok).toBe(true);
+                return { outcome: 'revoked' };
+            });
+            const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+            const res = await postLogoutMobile({ refresh_token: 'rt-7' });
+
+            expect(res.status).toBe(200);
+            // Ops needs an observability handle on the expired-bearer
+            // path so the rollout can be watched.
+            expect(warnSpy).toHaveBeenCalled();
+            warnSpy.mockRestore();
+        });
+    });
+
+    describe('required mode (LOGOUT_ACCESS_BINDING_REQUIRED=true)', () => {
+        beforeEach(() => {
+            process.env.LOGOUT_ACCESS_BINDING_REQUIRED = 'true';
+        });
+
+        it('REQ: missing bearer fails 401 unauthorized_logout and never reaches the revoke service', async () => {
+            verifyLogoutBearer.mockReturnValue({ state: 'missing' });
+
+            const res = await postLogoutMobile({ refresh_token: 'rt-8' });
+
+            expect(res.status).toBe(401);
+            expect(res.body).toEqual({
+                message_key: 'auth.unauthorized_logout',
+                message: 'We could not end your session. Please sign in again, then try again.',
+            });
+            expect(sessionsService.revokeSessionBound).not.toHaveBeenCalled();
+            expectNoSetCookieClears(res);
+        });
+
+        it('REQ: invalid bearer fails 401 unauthorized_logout', async () => {
+            verifyLogoutBearer.mockReturnValue({ state: 'invalid' });
+
+            const res = await postLogoutMobile({ refresh_token: 'rt-9' });
+
+            expect(res.status).toBe(401);
+            expect(res.body).toEqual({
+                message_key: 'auth.unauthorized_logout',
+                message: 'We could not end your session. Please sign in again, then try again.',
+            });
+            expect(sessionsService.revokeSessionBound).not.toHaveBeenCalled();
+        });
+
+        it('REQ: expired-but-signed bearer remains accepted (documented fallback) when ownership matches', async () => {
+            verifyLogoutBearer.mockReturnValue({
+                state: 'expired', user_id: 'u-1', session_id: 's-1', expired: true,
+            });
+            sessionsService.revokeSessionBound.mockImplementation(async ({ assertOwnership }) => {
+                const ok = assertOwnership({ _id: 's-1', user_id: 'u-1' });
+                expect(ok).toBe(true);
+                return { outcome: 'revoked' };
+            });
+            const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+            const res = await postLogoutMobile({ refresh_token: 'rt-10' });
+
+            expect(res.status).toBe(200);
+            warnSpy.mockRestore();
+        });
+
+        it('REQ: valid bearer with user mismatch returns 401 unauthorized_logout (same shape as missing/invalid bearer)', async () => {
+            verifyLogoutBearer.mockReturnValue({
+                state: 'valid', user_id: 'attacker', session_id: 's-1', expired: false,
+            });
+            sessionsService.revokeSessionBound.mockResolvedValue({ outcome: 'mismatch' });
+
+            const res = await postLogoutMobile({ refresh_token: 'rt-11' });
+
+            expect(res.status).toBe(401);
+            // Same response body across every failure branch so an
+            // attacker cannot probe which check failed.
+            expect(res.body).toEqual({
+                message_key: 'auth.unauthorized_logout',
+                message: 'We could not end your session. Please sign in again, then try again.',
+            });
+        });
+    });
+
+    // Translation Ownership Laws: the unauthorized-logout response is
+    // backend-owned, so the readable `message` must come from the
+    // server-side dictionary keyed by the request locale. Clients
+    // must never re-render `message_key` locally.
+    describe('locale resolution on the unauthorized response', () => {
+        it('REQ: Arabic Accept-Language resolves the localized message through the backend dictionary', async () => {
+            verifyLogoutBearer.mockReturnValue({ state: 'invalid' });
+
+            const res = await request(app)
+                .post('/auth/logout')
+                .set('X-Client-Type', 'mobile')
+                .set('Accept-Language', 'ar')
+                .send({ refresh_token: 'rt-locale-ar' });
+
+            expect(res.status).toBe(401);
+            expect(res.body).toEqual({
+                message_key: 'auth.unauthorized_logout',
+                message: 'تعذّر تسجيل الخروج. يرجى تسجيل الدخول مرة أخرى ثم المحاولة مجدداً.',
+            });
+        });
+
+        it('REQ: unsupported Accept-Language falls back to the English dictionary entry', async () => {
+            verifyLogoutBearer.mockReturnValue({ state: 'invalid' });
+
+            const res = await request(app)
+                .post('/auth/logout')
+                .set('X-Client-Type', 'mobile')
+                .set('Accept-Language', 'fr-FR')
+                .send({ refresh_token: 'rt-locale-fr' });
+
+            expect(res.status).toBe(401);
+            expect(res.body).toEqual({
+                message_key: 'auth.unauthorized_logout',
+                message: 'We could not end your session. Please sign in again, then try again.',
+            });
         });
     });
 });

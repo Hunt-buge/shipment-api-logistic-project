@@ -9,7 +9,7 @@ jest.mock('../src/modules/auth/auth.service', () => ({
 
 jest.mock('../src/modules/sessions/sessions.service', () => ({
     refreshAccessToken: jest.fn(),
-    revokeSession: jest.fn(),
+    revokeSessionBound: jest.fn(),
 }));
 
 jest.mock('../src/middleware/auth.middleware', () => (req, res, next) => {
@@ -109,7 +109,7 @@ describe('Auth endpoint requirements (spec suite)', () => {
         authService.verifyCode.mockResolvedValue(MOCK_VERIFY_RESPONSE);
         authService.getMe.mockResolvedValue(MOCK_ME_RESPONSE);
         sessionsService.refreshAccessToken.mockResolvedValue({ accessToken: 'mock-access-token' });
-        sessionsService.revokeSession.mockResolvedValue(undefined);
+        sessionsService.revokeSessionBound.mockResolvedValue({ outcome: 'revoked' });
     });
 
     afterAll(() => {
@@ -983,8 +983,8 @@ describe('Auth endpoint requirements (spec suite)', () => {
     // ─── POST /auth/logout ────────────────────────────────────────────────
 
     describe('POST /auth/logout', () => {
-        it('REQ: returns 200 logged_out and revokes the presented session', async () => {
-            sessionsService.revokeSession.mockResolvedValue(undefined);
+        it('REQ: returns 200 logged_out and revokes through the bound flow on a known refresh token (transition mode, no bearer)', async () => {
+            sessionsService.revokeSessionBound.mockResolvedValue({ outcome: 'revoked' });
 
             const res = await request(app)
                 .post('/auth/logout')
@@ -992,11 +992,17 @@ describe('Auth endpoint requirements (spec suite)', () => {
 
             expect(res.status).toBe(200);
             expect(res.body).toEqual({ message: 'logged_out' });
-            expect(sessionsService.revokeSession).toHaveBeenCalledWith('valid-refresh-token');
+            // SHA-51: revocation goes through the load-then-revoke-by-id
+            // path, even when no Authorization bearer is attached.
+            expect(sessionsService.revokeSessionBound).toHaveBeenCalledTimes(1);
+            const callArg = sessionsService.revokeSessionBound.mock.calls[0][0];
+            expect(callArg.refreshToken).toBe('valid-refresh-token');
+            // Transition-mode refresh-only logout does NOT bind ownership.
+            expect(callArg.assertOwnership).toBeUndefined();
         });
 
         it('REQ: returns 200 logged_out for an unknown refresh token (idempotent)', async () => {
-            sessionsService.revokeSession.mockResolvedValue(undefined);
+            sessionsService.revokeSessionBound.mockResolvedValue({ outcome: 'no_session' });
 
             const res = await request(app)
                 .post('/auth/logout')
@@ -1007,7 +1013,7 @@ describe('Auth endpoint requirements (spec suite)', () => {
         });
 
         it('REQ: returns 200 logged_out for an already-revoked refresh token (idempotent)', async () => {
-            sessionsService.revokeSession.mockResolvedValue(undefined);
+            sessionsService.revokeSessionBound.mockResolvedValue({ outcome: 'no_session' });
 
             const res = await request(app)
                 .post('/auth/logout')
@@ -1027,7 +1033,7 @@ describe('Auth endpoint requirements (spec suite)', () => {
                     { field: 'refresh_token', message_key: 'validation.refresh_token_required' },
                 ],
             });
-            expect(sessionsService.revokeSession).not.toHaveBeenCalled();
+            expect(sessionsService.revokeSessionBound).not.toHaveBeenCalled();
         });
 
         it('REQ: rejects non-string refresh_token with validation_failed and does not call the service', async () => {
@@ -1042,7 +1048,7 @@ describe('Auth endpoint requirements (spec suite)', () => {
                     { field: 'refresh_token', message_key: 'validation.refresh_token_required' },
                 ],
             });
-            expect(sessionsService.revokeSession).not.toHaveBeenCalled();
+            expect(sessionsService.revokeSessionBound).not.toHaveBeenCalled();
         });
     });
 });

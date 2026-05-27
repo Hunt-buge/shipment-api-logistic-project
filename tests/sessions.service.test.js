@@ -3,7 +3,7 @@ jest.mock('../src/modules/sessions/sessions.repository', () => ({
     findByRefreshTokenHash: jest.fn(),
     findByRefreshTokenHashOrPrevious: jest.fn(),
     rotateRefreshTokenAtomic: jest.fn(),
-    markRevokedByRefreshTokenHash: jest.fn(),
+    markRevokedById: jest.fn(),
     markAllUserSessionsRevoked: jest.fn(),
     touchLastUsedById: jest.fn(),
 }));
@@ -61,7 +61,13 @@ describe('sessions.service refreshAccessToken', () => {
 
         const result = await sessionsService.refreshAccessToken(RAW_REFRESH_TOKEN);
 
-        expect(generateAccessToken).toHaveBeenCalledWith({ user_id: 'user-123' });
+        // SHA-51: new access tokens are minted with both the user id
+        // and the persisted session id so a later bound logout can
+        // assert exact same-session ownership.
+        expect(generateAccessToken).toHaveBeenCalledWith({
+            user_id: 'user-123',
+            session_id: 'session-123',
+        });
         expect(result).toEqual({ accessToken: 'new-access-token' });
     });
 
@@ -226,51 +232,6 @@ describe('sessions.service createSession duplicate-key hardening', () => {
     });
 });
 
-describe('sessions.service revokeSession', () => {
-    beforeEach(() => {
-        jest.clearAllMocks();
-    });
-
-    it('revokes the session matching the SHA-256 hash of the refresh token, never the raw token', async () => {
-        sessionsRepository.markRevokedByRefreshTokenHash.mockResolvedValue({
-            matchedCount: 1,
-            modifiedCount: 1,
-        });
-
-        await sessionsService.revokeSession(RAW_REFRESH_TOKEN);
-
-        expect(sessionsRepository.markRevokedByRefreshTokenHash).toHaveBeenCalledTimes(1);
-        const [hash, revokedAt] = sessionsRepository.markRevokedByRefreshTokenHash.mock.calls[0];
-        expect(hash).toBe(EXPECTED_HASH);
-        expect(hash).not.toBe(RAW_REFRESH_TOKEN);
-        expect(revokedAt).toBeInstanceOf(Date);
-    });
-
-    it('resolves without throwing when no live session matches (unknown or already-revoked token)', async () => {
-        sessionsRepository.markRevokedByRefreshTokenHash.mockResolvedValue({
-            matchedCount: 0,
-            modifiedCount: 0,
-        });
-
-        await expect(sessionsService.revokeSession(RAW_REFRESH_TOKEN)).resolves.not.toThrow();
-    });
-
-    // Codex review #4: a missing or empty refresh token on logout
-    // must not throw a raw TypeError from `hashRefreshToken(undefined)`
-    // that the controller maps to a 500. Logout is best-effort and
-    // the controller clears the client jar regardless, so a missing
-    // input is a noop at the service layer.
-    it.each([
-        ['undefined', undefined],
-        ['null', null],
-        ['empty string', ''],
-        ['non-string number', 42],
-    ])('revokeSession with %s input resolves without touching the repo', async (_label, value) => {
-        await expect(sessionsService.revokeSession(value)).resolves.toBeUndefined();
-        expect(sessionsRepository.markRevokedByRefreshTokenHash).not.toHaveBeenCalled();
-    });
-});
-
 describe('sessions.service refreshAccessToken — rotation enabled', () => {
     const NEW_REFRESH_TOKEN = 'b'.repeat(64);
     const NEW_HASH = crypto.createHash('sha256').update(NEW_REFRESH_TOKEN).digest('hex');
@@ -350,6 +311,12 @@ describe('sessions.service refreshAccessToken — rotation enabled', () => {
         expect(typeof result.refreshToken).toBe('string');
         expect(result.refreshToken.length).toBeGreaterThan(0);
         expect(result.refreshToken).not.toBe(RAW_REFRESH_TOKEN);
+        // SHA-51: rotation-success mint carries session_id so the
+        // client receives a session-bound access token.
+        expect(generateAccessToken).toHaveBeenCalledWith({
+            user_id: 'user-123',
+            session_id: 'session-123',
+        });
     });
 
     it('in-grace retry on the previous token returns the same successor refresh and a freshly minted access', async () => {
@@ -362,7 +329,13 @@ describe('sessions.service refreshAccessToken — rotation enabled', () => {
         expect(refreshTokenCrypto.decryptSuccessor).toHaveBeenCalledWith(ENCRYPTED_SUCCESSOR);
         expect(result.refreshToken).toBe(NEW_REFRESH_TOKEN);
         expect(result.accessToken).toBe('new-access-token');
-        expect(generateAccessToken).toHaveBeenCalledWith({ user_id: 'user-rot' });
+        // SHA-51: in-grace successor mint also carries session_id so
+        // the client that lost the rotation response still receives a
+        // session-bound access token.
+        expect(generateAccessToken).toHaveBeenCalledWith({
+            user_id: 'user-rot',
+            session_id: 'session-rot',
+        });
 
         // No DB write on the in-grace path.
         expect(sessionsRepository.rotateRefreshTokenAtomic).not.toHaveBeenCalled();
@@ -539,5 +512,98 @@ describe('sessions.service refreshAccessToken — rotation enabled', () => {
         expect(sessionsRepository.rotateRefreshTokenAtomic).not.toHaveBeenCalled();
         expect(result).toEqual({ accessToken: 'new-access-token' });
         expect(result).not.toHaveProperty('refreshToken');
+    });
+});
+
+// SHA-51: bound-logout flow. Logout no longer revokes by hash alone.
+// It loads the live session row, lets the caller assert bearer
+// ownership against that loaded row, and revokes by `_id` so the
+// revocation cannot drift onto a different session if the row
+// changes between load and write. Tests prove the load → assert →
+// revoke ordering and that the ownership assertion gates the write.
+describe('sessions.service revokeSessionBound', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
+    it('returns no_session and does not write when the refresh token does not match any row', async () => {
+        sessionsRepository.findByRefreshTokenHash.mockResolvedValue(null);
+
+        const result = await sessionsService.revokeSessionBound({
+            refreshToken: RAW_REFRESH_TOKEN,
+        });
+
+        expect(result).toEqual({ outcome: 'no_session' });
+        expect(sessionsRepository.findByRefreshTokenHash).toHaveBeenCalledWith(EXPECTED_HASH);
+        expect(sessionsRepository.markRevokedById).not.toHaveBeenCalled();
+    });
+
+    it('returns no_session and does not write when the matched session is already revoked', async () => {
+        sessionsRepository.findByRefreshTokenHash.mockResolvedValue(
+            liveSession({ revoked_at: new Date(Date.now() - 1000) })
+        );
+
+        const result = await sessionsService.revokeSessionBound({
+            refreshToken: RAW_REFRESH_TOKEN,
+        });
+
+        expect(result.outcome).toBe('no_session');
+        expect(sessionsRepository.markRevokedById).not.toHaveBeenCalled();
+    });
+
+    it('with no ownership assertion: revokes by session _id', async () => {
+        const session = liveSession();
+        sessionsRepository.findByRefreshTokenHash.mockResolvedValue(session);
+
+        const result = await sessionsService.revokeSessionBound({
+            refreshToken: RAW_REFRESH_TOKEN,
+        });
+
+        expect(result.outcome).toBe('revoked');
+        expect(result.session).toBe(session);
+        expect(sessionsRepository.markRevokedById).toHaveBeenCalledTimes(1);
+        const [id, revokedAt] = sessionsRepository.markRevokedById.mock.calls[0];
+        expect(id).toBe('session-123');
+        expect(revokedAt).toBeInstanceOf(Date);
+    });
+
+    it('returns mismatch and does not write when the ownership assertion rejects the loaded session', async () => {
+        sessionsRepository.findByRefreshTokenHash.mockResolvedValue(liveSession());
+
+        const result = await sessionsService.revokeSessionBound({
+            refreshToken: RAW_REFRESH_TOKEN,
+            assertOwnership: () => false,
+        });
+
+        expect(result.outcome).toBe('mismatch');
+        expect(sessionsRepository.markRevokedById).not.toHaveBeenCalled();
+    });
+
+    it('revokes when the ownership assertion accepts the loaded session', async () => {
+        const session = liveSession();
+        sessionsRepository.findByRefreshTokenHash.mockResolvedValue(session);
+        const assertOwnership = jest.fn(() => true);
+
+        const result = await sessionsService.revokeSessionBound({
+            refreshToken: RAW_REFRESH_TOKEN,
+            assertOwnership,
+        });
+
+        expect(assertOwnership).toHaveBeenCalledWith(session);
+        expect(result.outcome).toBe('revoked');
+        expect(sessionsRepository.markRevokedById).toHaveBeenCalledTimes(1);
+        expect(sessionsRepository.markRevokedById.mock.calls[0][0]).toBe('session-123');
+    });
+
+    it.each([
+        ['undefined', undefined],
+        ['null', null],
+        ['empty string', ''],
+        ['non-string', 42],
+    ])('returns no_session and does not touch the repo for %s refresh token input', async (_label, value) => {
+        const result = await sessionsService.revokeSessionBound({ refreshToken: value });
+        expect(result).toEqual({ outcome: 'no_session' });
+        expect(sessionsRepository.findByRefreshTokenHash).not.toHaveBeenCalled();
+        expect(sessionsRepository.markRevokedById).not.toHaveBeenCalled();
     });
 });

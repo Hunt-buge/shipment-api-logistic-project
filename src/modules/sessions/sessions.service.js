@@ -109,7 +109,10 @@ async function refreshAccessTokenWithoutRotation(refreshToken) {
 
   await sessionsRepository.touchLastUsedById(session._id, now);
 
-  const accessToken = generateAccessToken({ user_id: session.user_id });
+  const accessToken = generateAccessToken({
+    user_id: session.user_id,
+    session_id: session._id,
+  });
 
   return { accessToken };
 }
@@ -153,7 +156,10 @@ async function refreshAccessTokenWithRotation(refreshToken, context) {
       }
 
       await sessionsRepository.touchLastUsedById(session._id, now);
-      const accessToken = generateAccessToken({ user_id: session.user_id });
+      const accessToken = generateAccessToken({
+        user_id: session.user_id,
+        session_id: session._id,
+      });
       return { accessToken, refreshToken: newRefreshToken };
     }
 
@@ -177,7 +183,10 @@ async function refreshAccessTokenWithRotation(refreshToken, context) {
         } catch (_) {
           throw new Error('successor_decrypt_failed');
         }
-        const accessToken = generateAccessToken({ user_id: session.user_id });
+        const accessToken = generateAccessToken({
+          user_id: session.user_id,
+          session_id: session._id,
+        });
         return { accessToken, refreshToken: successorRefreshToken };
       }
 
@@ -210,21 +219,46 @@ async function refreshAccessToken(refreshToken, context = {}) {
   return refreshAccessTokenWithRotation(refreshToken, context);
 }
 
-async function revokeSession(refreshToken) {
+// SHA-51 bound-logout path. Loads the live session by refresh-token
+// hash, lets the caller assert bearer ownership against it, and then
+// revokes that exact session row by `_id`. The owner check stays in
+// the controller (it knows the bearer claims) while the service
+// guarantees that the row it revokes is the same row it loaded —
+// `markRevokedById` filters by `revoked_at: null` so an already-
+// revoked row stays untouched.
+//
+// Returns `{ outcome }`:
+//   { outcome: 'no_session' }              — unknown refresh token; idempotent success
+//   { outcome: 'revoked', session }        — session was live and was revoked
+//   { outcome: 'mismatch', session }       — bearer ownership check failed
+async function revokeSessionBound({ refreshToken, assertOwnership }) {
   if (typeof refreshToken !== 'string' || refreshToken.length === 0) {
-    // Logout with no refresh token attached is a no-op: there is no
-    // session to revoke. The controller clears the client jar
-    // regardless, so a missing input must not surface as a 500 the
-    // user cannot recover from.
-    return;
+    return { outcome: 'no_session' };
   }
+
   const refresh_token_hash = hashRefreshToken(refreshToken);
-  await sessionsRepository.markRevokedByRefreshTokenHash(refresh_token_hash, new Date());
+  const session = await sessionsRepository.findByRefreshTokenHash(refresh_token_hash);
+  if (!session) {
+    return { outcome: 'no_session' };
+  }
+  if (session.revoked_at) {
+    return { outcome: 'no_session' };
+  }
+
+  if (typeof assertOwnership === 'function') {
+    const ok = assertOwnership(session);
+    if (!ok) {
+      return { outcome: 'mismatch', session };
+    }
+  }
+
+  await sessionsRepository.markRevokedById(session._id, new Date());
+  return { outcome: 'revoked', session };
 }
 
 module.exports = {
   createSession,
   hashRefreshToken,
   refreshAccessToken,
-  revokeSession,
+  revokeSessionBound,
 };

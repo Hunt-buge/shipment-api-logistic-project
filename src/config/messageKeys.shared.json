@@ -383,7 +383,8 @@
         "noAccountAccess": "auth.no_account_access",
         "csrfInvalid": "auth.csrf_invalid",
         "tooManyAttempts": "auth.too_many_attempts",
-        "temporarilyUnavailable": "auth.temporarily_unavailable"
+        "temporarilyUnavailable": "auth.temporarily_unavailable",
+        "unauthorizedLogout": "auth.unauthorized_logout"
     },
     "shipmentView": {
         "restrictionMessage": "shipment.view.restriction_message",

@@ -4,6 +4,17 @@ const { messageKeys } = require('../../config/messageKeys');
 const { mapReadableMessage } = require('../../utils/responseMessages');
 const { resolveLocale } = require('../../utils/locale');
 const { RATE_LIMIT_UNAVAILABLE } = require('./rateLimit.service');
+const { verifyLogoutBearer } = require('./auth.logoutVerifier');
+
+// SHA-51 rollout flag for the access-token-bound logout contract.
+// `false` (default) is the transition window: refresh-token-only
+// logout is still accepted; any supplied Authorization bearer must be
+// valid and own the refresh-token session before revoke.
+// `true` is the post-rollout enforcement: missing or invalid bearer
+// fails (only the expired-but-signed bearer fallback remains).
+function isLogoutAccessBindingRequired() {
+    return process.env.LOGOUT_ACCESS_BINDING_REQUIRED === 'true';
+}
 
 const TOO_MANY_ATTEMPTS_PREFIX = 'too_many_attempts:';
 
@@ -395,23 +406,7 @@ async function refresh(req, res) {
     }
 }
 
-async function logout(req, res) {
-    const refreshToken = resolveIncomingRefreshToken(req);
-
-    // Client cookies are always cleared so the user is logged out locally
-    // regardless of whether server-side revocation succeeded. Server-side
-    // revocation failure (DB blip, etc.) is surfaced as a 500 so the
-    // client and monitoring both see that the refresh token may still be
-    // live server-side. A stolen refresh token must not outlive a clicked
-    // Logout silently.
-    let revokeError = null;
-    try {
-        await sessionsService.revokeSession(refreshToken);
-    } catch (error) {
-        revokeError = error;
-        console.warn('[auth.logout] revoke failed; clearing client cookies anyway:', error.message);
-    }
-
+function clearLogoutCookies(res) {
     res.clearCookie(REFRESH_COOKIE_NAME, buildRefreshClearCookieOptions());
     res.clearCookie(CSRF_COOKIE_NAME, buildCsrfClearCookieOptions());
     // Also clear any CSRF cookie at Path=/auth so the browser jar is
@@ -420,13 +415,112 @@ async function logout(req, res) {
     for (const opts of buildAuthPathCsrfClearOptionsList()) {
         res.clearCookie(CSRF_COOKIE_NAME, opts);
     }
+}
 
-    if (revokeError !== null) {
+// One response shape for every authorization failure on /auth/logout.
+// The body must not reveal which check failed (missing bearer, bad
+// signature, user mismatch, session mismatch) so an attacker cannot
+// probe the endpoint to learn whether a refresh token belongs to a
+// given user or session. Cookies are NOT cleared here — the client
+// retries against the same browser jar; clearing on failure would
+// turn a transient network/auth blip into a forced logout that the
+// SHA-51 client-side await + retry contract is meant to prevent.
+//
+// The body uses the backend-owned `message_key` + localized
+// `message` contract from `implementation-laws.md`. One key
+// (`auth.unauthorized_logout`) covers every failure branch so the
+// non-enumerating shape is preserved.
+function sendLogoutUnauthorized(req, res) {
+    const locale = resolveLocale(req);
+    return res.status(401).json({
+        message_key: messageKeys.auth.unauthorizedLogout,
+        message: mapReadableMessage(messageKeys.auth.unauthorizedLogout, locale),
+    });
+}
+
+function ownsSession(session, claims) {
+    if (!session || !claims) {
+        return false;
+    }
+    if (String(session.user_id) !== String(claims.user_id)) {
+        return false;
+    }
+    // Session-id binding is exact whenever the bearer carries one.
+    // Older access tokens minted before SHA-51 omit `session_id`; for
+    // those, user ownership is the strongest available comparison
+    // during the transition window.
+    if (claims.session_id !== null && claims.session_id !== undefined) {
+        if (String(session._id) !== String(claims.session_id)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+async function logout(req, res) {
+    const refreshToken = resolveIncomingRefreshToken(req);
+    const bearer = verifyLogoutBearer(req);
+    const requireBearer = isLogoutAccessBindingRequired();
+
+    if (bearer.state === 'invalid') {
+        // A malformed or invalid-signature bearer is a hard fail in
+        // both modes. A caller who attached Authorization is asking to
+        // be bound; we never silently downgrade to refresh-only.
+        return sendLogoutUnauthorized(req, res);
+    }
+
+    if (bearer.state === 'missing') {
+        if (requireBearer) {
+            return sendLogoutUnauthorized(req, res);
+        }
+        // Transition mode: refresh-only logout is still accepted for
+        // pre-SHA-51 clients. Revocation goes through the bound path
+        // with no ownership assertion — the existing same-process
+        // load-then-revoke-by-_id guarantees we touch the same row we
+        // matched.
+        try {
+            await sessionsService.revokeSessionBound({ refreshToken });
+        } catch (error) {
+            console.warn('[auth.logout] revoke failed (refresh-only):', error.message);
+            return res.status(500).json({
+                message: 'internal_server_error',
+            });
+        }
+        clearLogoutCookies(res);
+        return res.status(200).json({
+            message: 'logged_out',
+        });
+    }
+
+    // bearer.state === 'valid' or 'expired'. Both bind to the
+    // refresh-token session by ownership comparison; the only
+    // difference is that the expired path is the documented idle-
+    // logout fallback. Logging the expired path lets ops watch the
+    // rollout — it is expected during the transition.
+    if (bearer.state === 'expired') {
+        console.warn(
+            `[auth.logout] expired-bearer fallback user_id=${bearer.user_id}`
+        );
+    }
+
+    let result;
+    try {
+        result = await sessionsService.revokeSessionBound({
+            refreshToken,
+            assertOwnership: (session) => ownsSession(session, bearer),
+        });
+    } catch (error) {
+        console.warn('[auth.logout] revoke failed (bound):', error.message);
         return res.status(500).json({
             message: 'internal_server_error',
         });
     }
 
+    if (result.outcome === 'mismatch') {
+        return sendLogoutUnauthorized(req, res);
+    }
+
+    clearLogoutCookies(res);
     return res.status(200).json({
         message: 'logged_out',
     });

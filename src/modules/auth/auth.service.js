@@ -326,6 +326,7 @@ async function verifyCode({ phone_number, purpose, code, ip }) {
 
     const accessToken = generateAccessToken({
         user_id: user._id,
+        session_id: session._id,
     });
 
     // Clear the failed-verify counter only after a fully successful

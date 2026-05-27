@@ -279,7 +279,13 @@ describe('auth.service verifyCode', () => {
             user_id: user._id,
             login_method: 'sms_otp',
         });
-        expect(generateAccessToken).toHaveBeenCalledWith({ user_id: user._id });
+        // SHA-51: login mint carries the freshly persisted session
+        // id so future bound logout can assert exact same-session
+        // ownership.
+        expect(generateAccessToken).toHaveBeenCalledWith({
+            user_id: user._id,
+            session_id: 'session-1',
+        });
         expect(result).toMatchObject({
             refreshToken: 'refresh-token',
             accessToken: 'access-token',
