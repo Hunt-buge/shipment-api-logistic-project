@@ -304,3 +304,93 @@ describe('validateDevBypassConfig startup guard', () => {
         expect(() => validateDevBypassConfig()).not.toThrow();
     });
 });
+
+// ─── SHA-54 Fix-01: dev OTP bypass log safety ────────────────────────────────
+//
+// The dev OTP bypass branch in `authService.verifyCode` fires its
+// `[DEV OTP BYPASS] Bypass used` log line BEFORE the active-account
+// check. When a bypass user has no_account_access, SHA-54 collapses
+// the failure into the generic `401 auth.invalid_credentials` response,
+// so the bypass log is on a collapsed-failure path and must not carry
+// the raw phone number, OTP code, or any other forbidden value.
+describe('OTP bypass log safety (SHA-54)', () => {
+    const PHONE = '+963991234567';
+    let authService;
+    let warnSpy;
+
+    beforeEach(() => {
+        process.env.DEV_OTP_BYPASS_ENABLED = 'true';
+        process.env.DEV_OTP_BYPASS_CODE = BYPASS_CODE;
+        process.env.NODE_ENV = 'development';
+
+        jest.resetModules();
+        authService = require('../src/modules/auth/auth.service');
+
+        const otpSvc = require('../src/modules/otp_requests/otp_requests.service');
+        const usersSvc = require('../src/modules/users/users.service');
+        const sessionsSvc = require('../src/modules/sessions/sessions.service');
+        const rolesSvc = require('../src/modules/user_roles/user_roles.service');
+        const jwt = require('../src/utils/jwt');
+
+        otpSvc.SUPPORTED_OTP_CHANNELS = ['whatsapp', 'sms'];
+        usersSvc.getUserByPhoneNumber.mockResolvedValue(user);
+        usersSvc.markPhoneAsVerified.mockResolvedValue();
+        sessionsSvc.createSession.mockResolvedValue({
+            session: { _id: 'session-1' },
+            refreshToken: 'refresh-token',
+        });
+        jwt.generateAccessToken.mockReturnValue('access-token');
+
+        warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        warnSpy.mockRestore();
+    });
+
+    function joinAllWarnCalls() {
+        return warnSpy.mock.calls.map((call) => JSON.stringify(call)).join('\n');
+    }
+
+    it('the bypass log line does not include the raw phone number on a happy-path bypass', async () => {
+        const rolesSvc = require('../src/modules/user_roles/user_roles.service');
+        rolesSvc.getUserAccountsWithRoles.mockResolvedValue([
+            { account: { _id: 'account-1', is_active: true }, role: 'admin' },
+        ]);
+
+        await authService.verifyCode({
+            phone_number: PHONE,
+            purpose: 'login',
+            code: BYPASS_CODE,
+            ip: '203.0.113.1',
+        });
+
+        const corpus = joinAllWarnCalls();
+        expect(corpus).toContain('[DEV OTP BYPASS]');
+        expect(corpus).not.toContain(PHONE);
+        expect(corpus).not.toContain(BYPASS_CODE);
+    });
+
+    it('the bypass log line does not include the raw phone number on the SHA-54 collapsed no_account_access path', async () => {
+        const rolesSvc = require('../src/modules/user_roles/user_roles.service');
+        // Empty memberships → service throws no_account_access, which
+        // the controller collapses into the generic 401. The bypass log
+        // fires before this throw, so it lives on a collapsed-failure
+        // path.
+        rolesSvc.getUserAccountsWithRoles.mockResolvedValue([]);
+
+        await expect(
+            authService.verifyCode({
+                phone_number: PHONE,
+                purpose: 'login',
+                code: BYPASS_CODE,
+                ip: '203.0.113.1',
+            })
+        ).rejects.toThrow('no_account_access');
+
+        const corpus = joinAllWarnCalls();
+        expect(corpus).toContain('[DEV OTP BYPASS]');
+        expect(corpus).not.toContain(PHONE);
+        expect(corpus).not.toContain(BYPASS_CODE);
+    });
+});

@@ -379,6 +379,7 @@
         "forbidden": "auth.forbidden",
         "otpMaxAttemptsReached": "auth.otp_max_attempts_reached",
         "invalidOtpCode": "auth.invalid_otp_code",
+        "invalidCredentials": "auth.invalid_credentials",
         "userNotFound": "auth.user_not_found",
         "noAccountAccess": "auth.no_account_access",
         "csrfInvalid": "auth.csrf_invalid",

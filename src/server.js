@@ -23,9 +23,9 @@ function validateStorageConfig() {
 }
 
 // Returns the http.Server for shutdown registration. Validation of
-// SHA-50 auth hardening config runs as a side effect of requiring
-// `./app`; here we only own the dynamic bootstrap (storage, dev
-// bypass, DB, Redis readiness).
+// auth hardening config runs as a side effect of requiring `./app`;
+// here we only own the dynamic bootstrap (storage, dev bypass, DB,
+// Redis readiness).
 async function startServer() {
   validateStorageConfig();
   validateDevBypassConfig();

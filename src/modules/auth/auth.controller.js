@@ -6,12 +6,12 @@ const { resolveLocale } = require('../../utils/locale');
 const { RATE_LIMIT_UNAVAILABLE } = require('./rateLimit.service');
 const { verifyLogoutBearer } = require('./auth.logoutVerifier');
 
-// SHA-51 rollout flag for the access-token-bound logout contract.
-// `false` (default) is the transition window: refresh-token-only
-// logout is still accepted; any supplied Authorization bearer must be
-// valid and own the refresh-token session before revoke.
-// `true` is the post-rollout enforcement: missing or invalid bearer
-// fails (only the expired-but-signed bearer fallback remains).
+// Configuration flag for the access-token-bound logout contract.
+// `false` (default): refresh-token-only logout is still accepted; any
+// supplied Authorization bearer must be valid and own the refresh-token
+// session before revoke.
+// `true`: missing or invalid bearer fails; only the expired-but-signed
+// bearer fallback remains.
 function isLogoutAccessBindingRequired() {
     return process.env.LOGOUT_ACCESS_BINDING_REQUIRED === 'true';
 }
@@ -52,14 +52,37 @@ function hasUsableIp(req) {
     return typeof req.ip === 'string' && req.ip.length > 0;
 }
 
-// Constant-shape response for the unknown-phone branch in verify. Mirror
-// of the wrong-OTP response so an attacker cannot probe `/auth/verify-code`
-// to learn whether a phone has an account (SHA-50 P0-3).
-function sendInvalidOtpCode(req, res) {
+// Every auth-enumeration failure on `/auth/verify-code` collapses into
+// one byte-identical 401 response so an attacker cannot distinguish
+// unknown phone, wrong OTP, or no-account-access by status code,
+// message_key, or body shape. The internal reason is logged server-side
+// with the request id for operator debugging; the OTP code and the raw
+// phone number are intentionally not included in the log line.
+function getCollapsedFailureFloorMs() {
+    const fromEnv = Number.parseInt(process.env.AUTH_VERIFY_FAILURE_MIN_MS, 10);
+    if (Number.isFinite(fromEnv) && fromEnv >= 0) {
+        return fromEnv;
+    }
+    return 250;
+}
+
+async function delayUntilCollapsedFailureFloor(startedAt) {
+    const remaining = getCollapsedFailureFloorMs() - (Date.now() - startedAt);
+    if (remaining > 0) {
+        await new Promise((resolve) => setTimeout(resolve, remaining));
+    }
+}
+
+async function sendInvalidCredentials(req, res, { reason, startedAt }) {
+    console.warn('[auth.verify-code] collapsed_failure', {
+        request_id: req.id,
+        reason,
+    });
+    await delayUntilCollapsedFailureFloor(startedAt);
     const locale = resolveLocale(req);
-    return res.status(400).json({
-        message_key: messageKeys.auth.invalidOtpCode,
-        message: mapReadableMessage(messageKeys.auth.invalidOtpCode, locale),
+    return res.status(401).json({
+        message_key: messageKeys.auth.invalidCredentials,
+        message: mapReadableMessage(messageKeys.auth.invalidCredentials, locale),
     });
 }
 const {
@@ -200,6 +223,7 @@ async function requestCode(req, res) {
 }
 
 async function verifyCode(req, res) {
+    const startedAt = Date.now();
     if (!hasUsableIp(req)) {
         console.warn('[auth] verify-code received without req.ip; failing closed');
         return sendTemporarilyUnavailable(req, res);
@@ -283,18 +307,26 @@ async function verifyCode(req, res) {
             });
         }
 
-        // Collapse the unknown-phone and expired/no-active-OTP branches
-        // into the same 400 + auth.invalid_otp_code response as a wrong
-        // code. Without this, an attacker can distinguish "registered
-        // user / wrong code" from "unregistered phone" or "no live OTP"
-        // by status and key, enabling account/state enumeration via a
-        // single probe per phone. otp_max_attempts_reached keeps its
-        // own response because that path is reached only by a real
-        // user who has tried too many wrong codes against their own
-        // live OTP — the UX hint "request a new code" is genuinely
-        // useful and does not leak account-existence state.
-        if (error.message === 'user_not_found' || error.message === 'invalid_or_expired_otp') {
-            return sendInvalidOtpCode(req, res);
+        // Collapse every auth-enumeration failure mode into the generic
+        // 401 auth.invalid_credentials response. Without this, an attacker
+        // can distinguish unknown phone, expired/no-live OTP, wrong OTP,
+        // and no-account-access by status, key, or body shape and
+        // enumerate the registered-phone and access-state sets via a
+        // single probe per phone. otp_max_attempts_reached keeps its own
+        // response because that path is reached only by a real user who
+        // has tried too many wrong codes against their own live OTP —
+        // the UX hint "request a new code" is genuinely useful and does
+        // not leak account-existence state.
+        if (
+            error.message === 'user_not_found'
+            || error.message === 'invalid_or_expired_otp'
+            || error.message === 'invalid_otp_code'
+            || error.message === 'no_account_access'
+        ) {
+            return sendInvalidCredentials(req, res, {
+                reason: error.message,
+                startedAt,
+            });
         }
 
         if (error.message === 'otp_max_attempts_reached') {
@@ -304,21 +336,10 @@ async function verifyCode(req, res) {
             });
         }
 
-        if (error.message === 'invalid_otp_code') {
-            return sendInvalidOtpCode(req, res);
-        }
-
         if (error.message === 'validation.channel_invalid') {
             return res.status(400).json({
                 message_key: 'validation.channel_invalid',
                 message: mapReadableMessage('validation.channel_invalid'),
-            });
-        }
-
-        if (error.message === 'no_account_access') {
-            return res.status(403).json({
-                message_key: messageKeys.auth.noAccountAccess,
-                message: mapReadableMessage(messageKeys.auth.noAccountAccess),
             });
         }
 
@@ -424,7 +445,7 @@ function clearLogoutCookies(res) {
 // given user or session. Cookies are NOT cleared here — the client
 // retries against the same browser jar; clearing on failure would
 // turn a transient network/auth blip into a forced logout that the
-// SHA-51 client-side await + retry contract is meant to prevent.
+// client-side await + retry behavior is meant to prevent.
 //
 // The body uses the backend-owned `message_key` + localized
 // `message` contract from `implementation-laws.md`. One key
@@ -446,9 +467,8 @@ function ownsSession(session, claims) {
         return false;
     }
     // Session-id binding is exact whenever the bearer carries one.
-    // Older access tokens minted before SHA-51 omit `session_id`; for
-    // those, user ownership is the strongest available comparison
-    // during the transition window.
+    // Older access tokens may omit `session_id`; for those, user
+    // ownership is the strongest available comparison.
     if (claims.session_id !== null && claims.session_id !== undefined) {
         if (String(session._id) !== String(claims.session_id)) {
             return false;
@@ -473,11 +493,12 @@ async function logout(req, res) {
         if (requireBearer) {
             return sendLogoutUnauthorized(req, res);
         }
-        // Transition mode: refresh-only logout is still accepted for
-        // pre-SHA-51 clients. Revocation goes through the bound path
-        // with no ownership assertion — the existing same-process
-        // load-then-revoke-by-_id guarantees we touch the same row we
-        // matched.
+        // Refresh-only logout: when LOGOUT_ACCESS_BINDING_REQUIRED is
+        // false, callers without a bearer still get their session
+        // revoked. Revocation goes through the bound path with no
+        // ownership assertion — the existing same-process
+        // load-then-revoke-by-_id guarantees we touch the same row
+        // we matched.
         try {
             await sessionsService.revokeSessionBound({ refreshToken });
         } catch (error) {
@@ -537,8 +558,21 @@ async function getMe(req, res) {
             data: result,
         });
     } catch (error) {
-        return res.status(400).json({
-            message: error.message,
+        // Identity rejection (user_not_found, globally deactivated user)
+        // returns the same 401 invalid-or-expired-token shape clients
+        // already treat as a session-clearing signal. Unknown errors
+        // fail closed with a generic 500 — never echo the raw error
+        // message to the client.
+        if (error.message === 'user_not_found') {
+            const locale = resolveLocale(req);
+            return res.status(401).json({
+                message_key: messageKeys.auth.invalidOrExpiredToken,
+                message: mapReadableMessage(messageKeys.auth.invalidOrExpiredToken, locale),
+            });
+        }
+        console.warn('[auth.me] unhandled error:', error.message);
+        return res.status(500).json({
+            message: 'internal_server_error',
         });
     }
 }

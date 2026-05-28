@@ -150,7 +150,7 @@ router.post('/refresh', csrfMiddleware, refreshTokenValidation, validateRequest,
  *   post:
  *     summary: Revoke the session bound to the presented refresh token
  *     description: |
- *       SHA-51 access-token-bound logout. The controller:
+ *       Access-token-bound logout. The controller:
  *
  *       1. Reads the refresh token (cookie for browser callers,
  *          `refresh_token` body for `X-Client-Type: mobile`).

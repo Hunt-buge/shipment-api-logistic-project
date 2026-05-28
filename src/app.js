@@ -20,6 +20,7 @@ const partnersRoutes = require('./modules/partners/partners.routes');
 const operatorPartnerRoutes = require('./modules/partners/operator_partner.routes');
 const serviceRoutesRoutes = require('./modules/service_routes/service_routes.routes');
 const usersRoutes = require('./modules/users/users.routes');
+const requestId = require('./middleware/requestId');
 
 assertCorsAllowlistConfigured();
 assertRefreshTokenCryptoConfigured();
@@ -40,6 +41,7 @@ const storageDriver = (process.env.LABEL_STORAGE_DRIVER || 'local').toLowerCase(
 app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS));
 
 // middleware first
+app.use(requestId);
 app.use(cors({ origin: buildCorsOriginFn(), credentials: true }));
 app.use(cookieParser());
 app.use(express.json());

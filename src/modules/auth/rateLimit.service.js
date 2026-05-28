@@ -1,5 +1,5 @@
 /**
- * Sorted-set sliding-window limiter for SHA-50 auth hardening.
+ * Sorted-set sliding-window rate limiter.
  *
  * Each window is a Redis sorted set keyed by `key`. Members are unique
  * strings scored by ms-epoch insertion time. A single Lua script does
@@ -7,7 +7,7 @@
  * requests cannot both pass at the boundary.
  *
  * On any Redis failure the helper re-throws as Error('rate_limit_unavailable').
- * Callers map this to the SHA-50 503 `auth.temporarily_unavailable` response
+ * Callers map this to a 503 `auth.temporarily_unavailable` response
  * with no Retry-After. There is no rate-limit bypass on Redis outage.
  */
 
