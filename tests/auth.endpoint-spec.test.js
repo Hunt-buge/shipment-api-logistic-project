@@ -20,9 +20,11 @@ jest.mock('../src/middleware/auth.middleware', () => (req, res, next) => {
 const authService = require('../src/modules/auth/auth.service');
 const sessionsService = require('../src/modules/sessions/sessions.service');
 const authRoutes = require('../src/modules/auth/auth.routes');
+const requestId = require('../src/middleware/requestId');
 
 function buildApp() {
     const app = express();
+    app.use(requestId);
     app.use(express.json());
     app.use('/auth', authRoutes);
     return app;
@@ -33,6 +35,7 @@ function buildApp() {
 // having to break the supertest socket.
 function buildAppWithoutIp() {
     const app = express();
+    app.use(requestId);
     app.use(express.json());
     app.use((req, res, next) => {
         Object.defineProperty(req, 'ip', { value: '', configurable: true });
@@ -104,6 +107,11 @@ describe('Auth endpoint requirements (spec suite)', () => {
         app = buildApp();
         jest.clearAllMocks();
         process.env.NODE_ENV = 'test';
+        // Disable the SHA-54 collapsed-failure timing floor so endpoint
+        // tests do not pay the 250 ms equalization delay on every
+        // collapsed branch. Mock-driven tests do not have the real
+        // latency asymmetry the floor exists to mask in production.
+        process.env.AUTH_VERIFY_FAILURE_MIN_MS = '0';
         delete process.env.DEV_RETURN_OTP_CODE;
         authService.requestCode.mockResolvedValue(MOCK_OTP_RESPONSE);
         authService.verifyCode.mockResolvedValue(MOCK_VERIFY_RESPONSE);
@@ -599,15 +607,18 @@ describe('Auth endpoint requirements (spec suite)', () => {
             expect(authService.verifyCode).not.toHaveBeenCalled();
         });
 
-        it('REQ: returns 400 with message_key on invalid_otp_code', async () => {
+        it('REQ: collapses invalid_otp_code into the generic 401 auth.invalid_credentials response', async () => {
             authService.verifyCode.mockRejectedValue(new Error('invalid_otp_code'));
 
             const res = await request(app)
                 .post('/auth/verify-code')
                 .send({ phone_number: '+963991234567', purpose: 'login', code: 'wrong' });
 
-            expect(res.status).toBe(400);
-            expect(res.body.message_key).toBe('auth.invalid_otp_code');
+            expect(res.status).toBe(401);
+            expect(res.body).toEqual({
+                message_key: 'auth.invalid_credentials',
+                message: 'Invalid login details. Please check your phone number and code.',
+            });
         });
 
         it('REQ: returns 400 with message_key on otp_max_attempts_reached', async () => {
@@ -621,12 +632,10 @@ describe('Auth endpoint requirements (spec suite)', () => {
             expect(res.body.message_key).toBe('auth.otp_max_attempts_reached');
         });
 
-        it('REQ: collapses unknown phone into invalid_otp_code shape (no account enumeration)', async () => {
-            // SHA-50 P0-3: /auth/verify-code must not reveal whether a
-            // phone is registered. user_not_found from the service is
-            // mapped to the same 400 + auth.invalid_otp_code response
-            // as a wrong code, so an attacker cannot distinguish the
-            // two states by probing.
+        it('REQ: returns byte-identical 401 auth.invalid_credentials for user_not_found, invalid_otp_code, and no_account_access (SHA-54 no enumeration)', async () => {
+            // SHA-54: an attacker probing /auth/verify-code must not be
+            // able to distinguish unknown phone, wrong code, or no
+            // account access by status code, message_key, or body shape.
             authService.verifyCode.mockRejectedValueOnce(new Error('user_not_found'));
             const unknownRes = await request(app)
                 .post('/auth/verify-code')
@@ -637,10 +646,93 @@ describe('Auth endpoint requirements (spec suite)', () => {
                 .post('/auth/verify-code')
                 .send({ phone_number: '+963991234567', purpose: 'login', code: '999999' });
 
-            expect(unknownRes.status).toBe(400);
-            expect(unknownRes.body.message_key).toBe('auth.invalid_otp_code');
-            expect(unknownRes.status).toBe(wrongCodeRes.status);
-            expect(unknownRes.body.message_key).toBe(wrongCodeRes.body.message_key);
+            authService.verifyCode.mockRejectedValueOnce(new Error('no_account_access'));
+            const noAccessRes = await request(app)
+                .post('/auth/verify-code')
+                .send({ phone_number: '+963991234567', purpose: 'login', code: '123456' });
+
+            expect(unknownRes.status).toBe(401);
+            expect(unknownRes.body).toEqual({
+                message_key: 'auth.invalid_credentials',
+                message: 'Invalid login details. Please check your phone number and code.',
+            });
+            expect(wrongCodeRes.status).toBe(unknownRes.status);
+            expect(wrongCodeRes.body).toEqual(unknownRes.body);
+            expect(noAccessRes.status).toBe(unknownRes.status);
+            expect(noAccessRes.body).toEqual(unknownRes.body);
+        });
+
+        it('REQ: also collapses invalid_or_expired_otp into the same 401 auth.invalid_credentials response', async () => {
+            authService.verifyCode.mockRejectedValue(new Error('invalid_or_expired_otp'));
+
+            const res = await request(app)
+                .post('/auth/verify-code')
+                .send({ phone_number: '+963991234567', purpose: 'login', code: '123456' });
+
+            expect(res.status).toBe(401);
+            expect(res.body).toEqual({
+                message_key: 'auth.invalid_credentials',
+                message: 'Invalid login details. Please check your phone number and code.',
+            });
+        });
+
+        it('REQ: resolves Arabic copy for auth.invalid_credentials when Accept-Language: ar', async () => {
+            authService.verifyCode.mockRejectedValue(new Error('user_not_found'));
+
+            const res = await request(app)
+                .post('/auth/verify-code')
+                .set('Accept-Language', 'ar')
+                .send({ phone_number: '+963991234567', purpose: 'login', code: '123456' });
+
+            expect(res.status).toBe(401);
+            expect(res.body.message_key).toBe('auth.invalid_credentials');
+            expect(res.body.message).toBe('بيانات تسجيل الدخول غير صحيحة. يرجى التحقق من رقم الهاتف والرمز.');
+        });
+
+        it('REQ: logs the internal reason and request id for each collapsed failure; never logs OTP code or phone', async () => {
+            const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+            try {
+                authService.verifyCode.mockRejectedValueOnce(new Error('user_not_found'));
+                const r1 = await request(app)
+                    .post('/auth/verify-code')
+                    .send({ phone_number: '+963990000000', purpose: 'login', code: 'secret-otp-xyz' });
+
+                authService.verifyCode.mockRejectedValueOnce(new Error('invalid_otp_code'));
+                const r2 = await request(app)
+                    .post('/auth/verify-code')
+                    .send({ phone_number: '+963991234567', purpose: 'login', code: 'secret-otp-xyz' });
+
+                authService.verifyCode.mockRejectedValueOnce(new Error('no_account_access'));
+                const r3 = await request(app)
+                    .post('/auth/verify-code')
+                    .send({ phone_number: '+963991234567', purpose: 'login', code: 'secret-otp-xyz' });
+
+                const reasonsLogged = warnSpy.mock.calls
+                    .map((call) => JSON.stringify(call))
+                    .filter((entry) => entry.includes('auth.verify-code'));
+
+                expect(reasonsLogged.length).toBeGreaterThanOrEqual(3);
+                const joined = reasonsLogged.join('\n');
+                expect(joined).toContain('user_not_found');
+                expect(joined).toContain('invalid_otp_code');
+                expect(joined).toContain('no_account_access');
+
+                // Internal-reason logs must carry a correlation id so
+                // operators can match the log to the response.
+                expect(joined).toMatch(/request_id|x-request-id|X-Request-Id|reqId/);
+                // Each response must expose the same id on the header.
+                expect(r1.headers['x-request-id']).toBeTruthy();
+                expect(r2.headers['x-request-id']).toBeTruthy();
+                expect(r3.headers['x-request-id']).toBeTruthy();
+
+                // The OTP code and the raw phone number must never leak
+                // into the collapsed-failure logs.
+                expect(joined).not.toContain('secret-otp-xyz');
+                expect(joined).not.toContain('+963990000000');
+                expect(joined).not.toContain('+963991234567');
+            } finally {
+                warnSpy.mockRestore();
+            }
         });
 
         it('REQ: returns 500 generic on an unhandled service error (no raw message echo)', async () => {
@@ -655,15 +747,18 @@ describe('Auth endpoint requirements (spec suite)', () => {
             expect(res.body.message).not.toContain('OTP_HASH_PEPPER');
         });
 
-        it('REQ: returns 403 with message_key when user has no account access', async () => {
+        it('REQ: collapses no_account_access into the generic 401 auth.invalid_credentials response (SHA-54)', async () => {
             authService.verifyCode.mockRejectedValue(new Error('no_account_access'));
 
             const res = await request(app)
                 .post('/auth/verify-code')
                 .send({ phone_number: '+963991234567', purpose: 'login', code: '123456' });
 
-            expect(res.status).toBe(403);
-            expect(res.body.message_key).toBe('auth.no_account_access');
+            expect(res.status).toBe(401);
+            expect(res.body).toEqual({
+                message_key: 'auth.invalid_credentials',
+                message: 'Invalid login details. Please check your phone number and code.',
+            });
         });
 
         it('REQ: returns 503 and does not call service when req.ip is missing (SHA-50 P1-10)', async () => {
@@ -854,6 +949,32 @@ describe('Auth endpoint requirements (spec suite)', () => {
             expect(res.body.data).not.toHaveProperty('accounts');
             expect(res.body.data).not.toHaveProperty('active_account');
             expect(res.body.data).not.toHaveProperty('roles');
+        });
+
+        it('REQ: identity rejection (user_not_found) returns 401 auth.invalid_or_expired_token (SHA-54)', async () => {
+            authService.getMe.mockRejectedValue(new Error('user_not_found'));
+
+            const res = await request(app)
+                .get('/auth/me')
+                .set('Authorization', 'Bearer mock-token');
+
+            expect(res.status).toBe(401);
+            expect(res.body).toEqual({
+                message_key: 'auth.invalid_or_expired_token',
+                message: 'Your session has expired. Please log in again.',
+            });
+        });
+
+        it('REQ: unknown getMe errors return generic 500 without leaking the raw error message (SHA-54)', async () => {
+            authService.getMe.mockRejectedValue(new Error('mongo_pool_exhausted: internal detail'));
+
+            const res = await request(app)
+                .get('/auth/me')
+                .set('Authorization', 'Bearer mock-token');
+
+            expect(res.status).toBe(500);
+            expect(res.body).toEqual({ message: 'internal_server_error' });
+            expect(JSON.stringify(res.body)).not.toContain('mongo_pool_exhausted');
         });
     });
 

@@ -31,8 +31,8 @@ const router = express.Router();
  *           description: |
  *             Canonical key for icon mapping and count-aware cargo summaries.
  *             Lowercase, must start with a letter, may contain letters, digits,
- *             and underscores. Required for new writes; existing pre-SHA-66
- *             rows may surface as null until the rollout runbook backfills them.
+ *             and underscores. Required for new writes; existing rows may
+ *             surface as null until backfilled.
  *           example: box
  *         name:
  *           type: string
@@ -49,8 +49,8 @@ const router = express.Router();
  *           description: |
  *             English plural/display name used by the shipment-detail
  *             count-aware cargo summary (`${count} ${name_plural}`).
- *             Required for new writes; existing pre-SHA-66 rows may
- *             surface as null until the rollout runbook backfills them.
+ *             Required for new writes; existing rows may surface as
+ *             null until backfilled.
  *           example: Boxes
  *         name_plural_ar:
  *           type: string
@@ -231,8 +231,8 @@ router.get(
  *       match the canonical pattern, `name` / `name_plural` must be
  *       non-empty when supplied). This is the surface operators use to
  *       backfill `key` / `name_plural` / `name_plural_ar` on existing
- *       package types — see the SHA-66 rollout runbook
- *       (docs/deployment/runbooks/sha-66-package-types-rollout.md).
+ *       package types — see the runbook at
+ *       `docs/deployment/runbooks/sha-66-package-types-rollout.md`.
  *     tags: [Package Types]
  *     security:
  *       - bearerAuth: []

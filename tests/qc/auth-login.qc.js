@@ -212,18 +212,27 @@ describe('SHA-35 — QC: Auth & Login 360 Verification', () => {
             expect(res.body.data.tokens.refresh_token.length).toBeGreaterThan(0);
         });
 
-        it('rejects an unknown phone with auth.user_not_found', async () => {
+        // SHA-54: every auth-enumeration failure on /auth/verify-code
+        // must collapse into one byte-identical 401 auth.invalid_credentials
+        // response. The QC suite pins this against the live API so an
+        // attacker cannot use a real probe to distinguish unknown phone,
+        // wrong code, or no-account-access by status, key, or body shape.
+        it('rejects an unknown phone with the generic 401 auth.invalid_credentials response', async () => {
             const res = await verifyCodeWithBypass(QC.unknownPhone);
 
-            expect(res.status).toBe(403);
-            expect(res.body.message_key).toBe('auth.user_not_found');
+            expect(res.status).toBe(401);
+            expect(res.body.message_key).toBe('auth.invalid_credentials');
         });
 
-        maybeItNoAccount('rejects a known user with no account access via auth.no_account_access', async () => {
-            const res = await verifyCodeWithBypass(QC.noAccountPhone);
+        maybeItNoAccount('rejects a known user with no account access with the same generic 401 auth.invalid_credentials response', async () => {
+            const unknownRes = await verifyCodeWithBypass(QC.unknownPhone);
+            const noAccessRes = await verifyCodeWithBypass(QC.noAccountPhone);
 
-            expect(res.status).toBe(403);
-            expect(res.body.message_key).toBe('auth.no_account_access');
+            expect(noAccessRes.status).toBe(401);
+            expect(noAccessRes.body.message_key).toBe('auth.invalid_credentials');
+            // Indistinguishable from the unknown-phone response.
+            expect(noAccessRes.status).toBe(unknownRes.status);
+            expect(noAccessRes.body.message_key).toBe(unknownRes.body.message_key);
         });
     });
 

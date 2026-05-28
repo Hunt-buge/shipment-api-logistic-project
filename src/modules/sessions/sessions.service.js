@@ -240,13 +240,13 @@ async function refreshAccessToken(refreshToken, context = {}) {
   return refreshAccessTokenWithRotation(refreshToken, context);
 }
 
-// SHA-51 bound-logout path. Loads the live session by refresh-token
-// hash, lets the caller assert bearer ownership against it, and then
-// revokes that exact session row by `_id`. The owner check stays in
-// the controller (it knows the bearer claims) while the service
-// guarantees that the row it revokes is the same row it loaded —
-// `markRevokedById` filters by `revoked_at: null` so an already-
-// revoked row stays untouched.
+// Bound-logout path. Loads the live session by refresh-token hash,
+// lets the caller assert bearer ownership against it, and then revokes
+// that exact session row by `_id`. The owner check stays in the
+// controller (it knows the bearer claims) while the service guarantees
+// that the row it revokes is the same row it loaded — `markRevokedById`
+// filters by `revoked_at: null` so an already-revoked row stays
+// untouched.
 //
 // Returns `{ outcome }`:
 //   { outcome: 'no_session' }              — unknown refresh token; idempotent success

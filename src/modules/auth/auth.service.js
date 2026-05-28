@@ -249,8 +249,13 @@ async function verifyCode({ phone_number, purpose, code, ip }) {
 
         let verifiedOtpRequest;
         if (devBypassActive) {
+            // The bypass warning runs before account-access validation,
+            // so downstream failures may be collapsed by the controller
+            // into a generic response. The warning must not carry phone
+            // numbers, OTP codes, tokens, or secrets; only the event
+            // marker and non-sensitive env/time context are emitted.
             console.warn(
-                `[DEV OTP BYPASS] Bypass used | phone=${normalizedPhone} | env=${process.env.NODE_ENV || 'undefined'} | time=${new Date().toISOString()}`
+                `[DEV OTP BYPASS] Bypass used | env=${process.env.NODE_ENV || 'undefined'} | time=${new Date().toISOString()}`
             );
             verifiedOtpRequest = { channel: OTP_CHANNEL_WHATSAPP };
         } else {

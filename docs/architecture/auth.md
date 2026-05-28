@@ -32,7 +32,7 @@ Future requirement (do not implement yet, but do not block):
 
 Current limitation:
 
-- `/auth/verify-code` rejects users with no account access (`auth.no_account_access`).
+- `/auth/verify-code` rejects users with no account access. The rejection is delivered as the same generic `401 auth.invalid_credentials` response as an unknown phone or a wrong OTP code (see "Account enumeration collapse" below).
 - This is acceptable for now (operator-first system), but must be revisited later.
 
 ### Active endpoints
@@ -60,7 +60,7 @@ Current limitation:
 5. `code` is returned in the body as a development convenience; there is no SMS/WhatsApp delivery integration yet.
 
 ### OTP verify flow (`POST /auth/verify-code`)
-1. Find user by phone number; fail `user_not_found` (403) if missing. Users are never auto-created here.
+1. Find user by phone number; the service throws `user_not_found` if the phone has no record. The controller collapses this into the generic `401 auth.invalid_credentials` response — clients (and attackers) cannot distinguish unknown phone from a wrong code. Users are never auto-created here.
 2. Verify OTP, unless a dev bypass is matched (see below):
    - Latest unused, unexpired OTP for `(phone_number, purpose)` is fetched.
    - If `attempt_count >= OTP_MAX_ATTEMPTS`, the record is marked used and `otp_max_attempts_reached` is thrown.
@@ -69,7 +69,7 @@ Current limitation:
 3. Fetch user's (account, role) pairs and filter to active accounts.
 
    Current behavior:
-   - If no active accounts are found, request fails with `auth.no_account_access` (403).
+   - If no active accounts are found, the service throws `no_account_access`. The controller collapses this into the same generic `401 auth.invalid_credentials` response (see "Account enumeration collapse" below).
 
    Note:
    - This enforces organization-based access only.
@@ -112,12 +112,15 @@ Current limitation:
 
 ### Error response mapping on verify
 Mapped branches return `{ message_key, message }`:
+- `auth.invalid_credentials` (401) — every auth-enumeration failure collapses into one byte-identical response. The controller maps the service's `user_not_found`, `invalid_or_expired_otp`, `invalid_otp_code`, and `no_account_access` errors into this single shape (see "Account enumeration collapse" below).
 - `auth.otp_max_attempts_reached` (400)
-- `auth.invalid_otp_code` (400) — also covers the collapsed `user_not_found` and `invalid_or_expired_otp` paths (see "Account enumeration collapse" below).
 - `validation.channel_invalid` (400)
-- `auth.no_account_access` (403)
 
 Any unrecognized error from the service is logged at warn and surfaced as a generic `500 internal_server_error` — raw `error.message` is never echoed.
+
+### `/auth/me` identity rejection
+- Service identity failures (`user_not_found`, globally deactivated user) return `401 { message_key: 'auth.invalid_or_expired_token', message }`. Portal and mobile already classify any `401` as identity_invalid and clear the stored session, so a stale or deactivated session is forced through a fresh login.
+- Any unrecognized `/auth/me` error is logged at warn and surfaced as a generic `500 internal_server_error`. The raw `error.message` is never echoed.
 
 ### Session storage (`sessions.model.js`)
 Stored fields: `user_id`, `refresh_token_hash`, `login_method` (enum derived from `SUPPORTED_OTP_CHANNELS` — currently `whatsapp_otp|sms_otp`), optional `device_name|device_platform|user_agent|ip_address`, `expires_at`, `revoked_at`, `last_used_at`, `created_at`, `updated_at`.
@@ -163,7 +166,7 @@ At `10` failures in a `60`-minute sliding window, a lockout key is set with `SET
 
 **Successful verify clearance.** A non-bypass success after partial failures clears the `auth:otp:verify-fail:phone:<phone>` counter. The lock key auto-expires.
 
-**Account enumeration collapse.** `/auth/verify-code` does not reveal whether a phone is registered. The service-level `user_not_found` and `invalid_or_expired_otp` error paths are mapped to the same `400 { message_key: 'auth.invalid_otp_code', … }` response shape as a wrong code; an attacker probing with one bad code per phone cannot distinguish registered + wrong-code from unregistered. The `otp_max_attempts_reached` response keeps its own message_key because that path is only reachable by a real user who has tried too many wrong codes against their own live OTP — the "request a new code" hint is useful UX and does not leak account-existence.
+**Account enumeration collapse (SHA-54).** `/auth/verify-code` does not reveal whether a phone is registered, whether the OTP record was wrong/expired, or whether the user has account access. The service-level `user_not_found`, `invalid_or_expired_otp`, `invalid_otp_code`, and `no_account_access` error paths are all mapped to the same `401 { message_key: 'auth.invalid_credentials', message }` response in every environment — status code, message_key, and body shape are byte-identical across the four reasons. The `otp_max_attempts_reached` response keeps its own message_key because that path is only reachable by a real user who has tried too many wrong codes against their own live OTP — the "request a new code" hint is useful UX and does not leak account-existence. The internal reason and the `X-Request-Id` correlation id are logged server-side (`[auth.verify-code] collapsed_failure`) so operators can debug a specific failure without exposing the distinction on the wire. The OTP code, phone number, and any raw secret are intentionally excluded from that log line. A small minimum-latency floor (`AUTH_VERIFY_FAILURE_MIN_MS`, default `250` ms) is applied only to the collapsed branches so the four reasons are not distinguishable by response time either.
 
 **Bird send-failure refund.** If Bird send fails after a successful limiter consume + OTP row creation, the OTP is invalidated AND the per-phone + per-IP sorted-set members inserted by that call are removed (`ZREM`). The user keeps their hourly budget for an OTP that never delivered.
 

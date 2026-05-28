@@ -6,11 +6,10 @@ const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone'
 
 
 function generateOtpCode() {
-  // The keyspace is locked at 1000..9999 (9,000 codes) as a SHA-50
-  // product decision — see the issue body. crypto.randomInt(min, max)
-  // returns a uniform integer in [min, max). The result is always
-  // exactly OTP_LENGTH digits with the current locked range, so no
-  // leading-zero codes are emitted. If OTP_LENGTH ever changes, this
+  // The keyspace is 1000..9999 (9,000 codes) — a product decision.
+  // crypto.randomInt(min, max) returns a uniform integer in [min, max).
+  // The result is always exactly OTP_LENGTH digits with this range, so
+  // no leading-zero codes are emitted. If OTP_LENGTH ever changes, this
   // range must be re-considered alongside the product decision.
   const min = 10 ** (AUTH_CONSTANTS.OTP_LENGTH - 1);
   const maxExclusive = 10 ** AUTH_CONSTANTS.OTP_LENGTH;
