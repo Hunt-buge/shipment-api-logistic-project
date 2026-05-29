@@ -1,155 +1,478 @@
 # Auth Architecture
 
-Scope: phone + OTP authentication as implemented in `src/modules/auth`, `src/modules/otp_requests`, `src/modules/sessions`, `src/middleware/auth.middleware.js`, and `src/config/devBypass.js`.
+Scope: phone + OTP authentication as implemented in `src/modules/auth`, `src/modules/otp_requests`, `src/modules/sessions`, `src/middleware/auth.middleware.js`, `src/config/devBypass.js`, `src/config/authHardening.js`, `src/config/refreshTokenCrypto.js`, and the Bird OTP integration.
 
-## Current implemented state
+Code and tests are authoritative. This document records the current API contract and the known follow-up work; it must not be treated as a license to change wire contracts casually.
 
-## Identity Model Alignment (Important)
+## 1. Identity model alignment
 
-The authentication system must align with the current identity model:
+The authentication system follows the current identity model:
 
-- `users` = individual people (global, phone-based identity)
-- `accounts` = organizations (logistics companies, operators, business customers)
-- `user_roles` = user's role within an account (contextual, not global)
-- `contacts` = local relationships owned by an account (not part of auth directly)
+- `users` are individual people and global phone-based identities.
+- `accounts` are organizations such as logistics companies, operators, and business customers.
+- `user_roles` is the user-account membership and role binding.
+- `contacts` are account-owned local relationships and are not auth identities.
 
-> Canonical specifications: see [identity.md](identity.md) for identity structure and [contacts.md](contacts.md) for contact behavior. This section is a summary.
+Canonical specifications:
+
+- [identity.md](identity.md)
+- [contacts.md](contacts.md)
 
 Key rules:
 
-1. A `user` is created/identified by phone number via OTP.
-2. A `user` does NOT automatically belong to any `account`.
-3. Access to protected org routes requires `user_roles` linking the user to an `account`.
-4. A user may exist with **no account access** (future: personal mode).
-5. Auth should not assume that every verified user has an account.
-
-Future requirement (do not implement yet, but do not block):
-
-- Support a **personal mode** where a verified user can:
-  - log in
-  - access shipments linked to their `user_id`
-  - without belonging to any `account`
+1. A `user` is identified by phone number via OTP.
+2. A `user` does not automatically belong to an `account`.
+3. Account-scoped routes require `user_roles` membership plus the relevant account context checks.
+4. A user may exist with no account access in the data model, but personal mode is not implemented.
+5. Current login requires active account access.
 
 Current limitation:
 
-- `/auth/verify-code` rejects users with no account access. The rejection is delivered as the same generic `401 auth.invalid_credentials` response as an unknown phone or a wrong OTP code (see "Account enumeration collapse" below).
-- This is acceptable for now (operator-first system), but must be revisited later.
+- `/auth/verify-code` rejects users with no active account access.
+- That rejection is collapsed into the same generic `401 auth.invalid_credentials` response as unknown phone, expired/missing OTP, or wrong OTP. See "Account enumeration collapse".
 
-### Active endpoints
-- `POST /auth/request-code` — create OTP request
-- `POST /auth/verify-code` — verify OTP, return tokens
-- `GET /auth/me` — return profile, accounts, active_account, roles
+Future personal mode should allow a verified user to log in without account membership and access user-owned resources. That is not implemented today.
 
-### Supported OTP channels
-- `whatsapp`, `sms` (from `SUPPORTED_OTP_CHANNELS` in `otp_requests.constants.js`)
-- `login_method` persisted on session is derived as `${channel}_otp`. The session `login_method` enum is derived from `SUPPORTED_OTP_CHANNELS`, so the allowed persisted values are `whatsapp_otp` and `sms_otp`.
+## 2. Active endpoints
 
-### OTP rules and constants (`config/constants.js`)
+- `POST /auth/request-code` - create OTP request.
+- `POST /auth/verify-code` - verify OTP and create a session.
+- `POST /auth/refresh` - exchange a refresh token for a new access token; can rotate refresh tokens when enabled.
+- `POST /auth/logout` - revoke the presented refresh-token session through the bound logout flow.
+- `GET /auth/me` - return the authenticated user's membership context.
+
+`/auth/logout-all` is not exposed.
+
+## 3. Supported auth methods
+
+Implemented:
+
+- Phone OTP over WhatsApp request-code flow.
+- SMS is represented structurally in OTP/session constants but is not operationally deliverable through the current request-code flow.
+
+Not implemented:
+
+- Email/password login.
+- Personal mode login without active account access.
+- `/auth/logout-all`.
+
+## 4. Supported OTP channels
+
+`SUPPORTED_OTP_CHANNELS` includes:
+
+- `whatsapp`
+- `sms`
+
+Session `login_method` is derived as `${channel}_otp`, so the model accepts:
+
+- `whatsapp_otp`
+- `sms_otp`
+
+Operational delivery differs from structural support:
+
+- `whatsapp` is delivered through Bird.
+- `sms` currently returns `otp_delivery_channel_unavailable` from the request-code flow because no SMS delivery provider is wired.
+
+## 5. OTP constants
+
+From `config/constants.js`:
+
 - `OTP_LENGTH = 4`
 - `OTP_EXPIRY_MINUTES = 5`
 - `OTP_MAX_ATTEMPTS = 3`
 - `ACCESS_TOKEN_EXPIRY = process.env.JWT_ACCESS_EXPIRY || '15m'`
 - `SESSION_EXPIRY_DAYS = 30`
-- SHA-36 cutover (deferred): once the Portal and Mobile refresh clients are merged/released, deployed environments set `JWT_ACCESS_EXPIRY=1h` to shorten the access-token lifetime. The executable fallback stays `15m` until then.
 
-### OTP request flow (`POST /auth/request-code`)
-1. `requestCodeValidation` enforces `channel ∈ SUPPORTED_OTP_CHANNELS` (no validators on `phone_number` or `purpose` yet).
-2. Phone number is normalized in `otp_requests.service.createOtpRequest`.
-3. OTP code is generated, hashed (sha256), and stored with `expires_at = now + 5m`.
-4. Response (201): `{ message: "otp_request_created", data: { id, phone_number, channel, purpose, expires_at, code } }`.
-5. `code` is returned in the body as a development convenience; there is no SMS/WhatsApp delivery integration yet.
+SHA-36 cutover is deferred: deployed environments can set `JWT_ACCESS_EXPIRY=1h` once Portal and Mobile refresh clients are ready. The executable fallback remains `15m`.
 
-### OTP verify flow (`POST /auth/verify-code`)
-1. Find user by phone number; the service throws `user_not_found` if the phone has no record. The controller collapses this into the generic `401 auth.invalid_credentials` response — clients (and attackers) cannot distinguish unknown phone from a wrong code. Users are never auto-created here.
-2. Verify OTP, unless a dev bypass is matched (see below):
-   - Latest unused, unexpired OTP for `(phone_number, purpose)` is fetched.
-   - If `attempt_count >= OTP_MAX_ATTEMPTS`, the record is marked used and `otp_max_attempts_reached` is thrown.
-   - On hash mismatch, `attempt_count` is incremented; if it hits the cap, the record is marked used and `otp_max_attempts_reached` is thrown, otherwise `invalid_otp_code`.
-   - On match, the record is marked used.
-3. Fetch user's (account, role) pairs and filter to active accounts.
+## 6. Request code flow
 
-   Current behavior:
-   - If no active accounts are found, the service throws `no_account_access`. The controller collapses this into the same generic `401 auth.invalid_credentials` response (see "Account enumeration collapse" below).
+Endpoint: `POST /auth/request-code`
 
-   Note:
-   - This enforces organization-based access only.
-   - This will need to change when personal (non-org) user access is introduced.
-4. Re-check `verifiedOtpRequest.channel ∈ SUPPORTED_OTP_CHANNELS`; otherwise throw `validation.channel_invalid`.
-5. Mark `is_phone_verified = true` (idempotent).
-6. Create session: generate refresh token, store `sha256(refresh_token)` as `refresh_token_hash`, set `expires_at = now + 30d`, `login_method = ${channel}_otp`.
-7. Sign access token with `JWT_ACCESS_SECRET`, payload `{ user_id, session_id }`, expiry `ACCESS_TOKEN_EXPIRY`. `session_id` is the freshly persisted session `_id` and is included on every mint path (login, non-rotating refresh, rotating refresh success, rotating refresh in-grace successor) so a later bound logout can assert exact same-session ownership. Tokens issued before SHA-51 carry only `user_id`; consumers must treat the session claim as optional during the transition window.
-8. Response (200):
-   ```json
-   {
-     "message": "otp_verified",
-     "data": {
-       "user": { "id", "phone_number", "is_phone_verified", "email", "is_email_verified" },
-       "session": { "id", "expires_at" },
-       "tokens": { "access_token", "refresh_token" }
-     }
-   }
-   ```
+Route validation:
 
-### Dev OTP bypass (`config/devBypass.js`)
-- Controlled by `DEV_OTP_BYPASS_ENABLED=true` and `DEV_OTP_BYPASS_CODE=<secret>`.
-- `validateDevBypassConfig()` runs in `server.js` and hard-fails startup if bypass is enabled with `NODE_ENV=production|prod`.
-- When the submitted `code` equals `DEV_OTP_BYPASS_CODE` in a non-production environment, OTP verification is skipped. The synthetic verified record has `channel = 'whatsapp'`, so the session `login_method` becomes `whatsapp_otp` regardless of the real channel used.
-- Bypass usage logs `phone`, `env`, and timestamp. The bypass code itself is never logged.
-- Full operational notes live in `docs/auth/dev-otp-bypass.md`.
+- `phone_number` must be a valid normalized phone number.
+- `channel` must be in `SUPPORTED_OTP_CHANNELS`.
+- `purpose` must be in `SUPPORTED_OTP_PURPOSES`.
 
-### `GET /auth/me`
-- Requires `Authorization: Bearer <access_token>`.
-- Response (200): `{ message: "me", data: { user, accounts, active_account, roles } }`.
-  - `accounts`: all `(account, role)` pairs collapsed to accounts (`id, name, account_type, is_active`), including inactive ones.
-  - `active_account`: set only when `accounts.length === 1`; otherwise `null`. Multi-account users resolve an active account through the portal's `/select-account` + `x-account-id`, not through `/auth/me`.
-  - `roles`: roles for `active_account` only; empty when `active_account` is null.
+Flow:
 
-### Auth middleware (`middleware/auth.middleware.js`)
-- Requires header `Authorization: Bearer <token>`.
-- Verifies with `JWT_ACCESS_SECRET`; throws at boot if secret is missing.
+1. Controller fails closed with `503 auth.temporarily_unavailable` if `req.ip` is missing.
+2. Service validates `channel`, `purpose`, and normalized phone defensively.
+3. Non-WhatsApp channels currently throw `otp_delivery_channel_unavailable`.
+4. Per-phone and per-IP request rate limits are consumed.
+5. OTP request row is created with a HMAC-hashed code and 5-minute expiry.
+6. If Bird delivery is allowed for the phone, the OTP is sent through Bird.
+7. If Bird send fails after OTP creation, the OTP is invalidated and the rate-limit members inserted by that call are best-effort refunded.
+
+Success response:
+
+```json
+{
+  "message": "otp_request_created",
+  "data": {
+    "id": "...",
+    "phone_number": "+9639...",
+    "channel": "whatsapp",
+    "purpose": "login",
+    "expires_at": "..."
+  }
+}
+```
+
+Raw OTP code exposure:
+
+- `data.code` is included only when `DEV_RETURN_OTP_CODE=true` and `NODE_ENV` is `development` or `test`.
+- It is not returned in production, staging, QA, unset env, or typoed env values.
+
+Delivery failures:
+
+- Bird failure maps to `502 { "message": "otp_delivery_failed" }`.
+- SMS/unavailable delivery maps to `400 { "message": "otp_delivery_channel_unavailable" }`.
+
+## 7. Verify code flow
+
+Endpoint: `POST /auth/verify-code`
+
+Route validation:
+
+- `phone_number` must be a valid normalized phone number.
+- `purpose` must be in `SUPPORTED_OTP_PURPOSES`.
+- `code` must be a non-empty string.
+
+Flow:
+
+1. Controller fails closed with `503 auth.temporarily_unavailable` if `req.ip` is missing.
+2. Service normalizes the phone number.
+3. Unless dev bypass is active, service checks the per-phone lockout and consumes per-IP then per-phone verify limits.
+4. User is loaded by phone number.
+5. Missing or inactive users throw `user_not_found`.
+6. OTP is verified unless dev bypass is active.
+7. OTP channel is checked against `SUPPORTED_OTP_CHANNELS`.
+8. User phone is marked verified.
+9. Matching contacts are best-effort linked to the verified user.
+10. Active account-role pairs are loaded.
+11. No active account access throws `no_account_access`.
+12. Session is created with `refresh_token_hash`, `expires_at`, and `login_method`.
+13. Access token is signed with `user_id` and `session_id`.
+
+Success response:
+
+```json
+{
+  "message": "otp_verified",
+  "data": {
+    "user": {
+      "id": "...",
+      "phone_number": "+9639...",
+      "is_phone_verified": true,
+      "email": null,
+      "is_email_verified": false
+    },
+    "session": {
+      "id": "...",
+      "expires_at": "..."
+    },
+    "tokens": {
+      "access_token": "..."
+    }
+  }
+}
+```
+
+Refresh-token transport on verify:
+
+- Browser/cookie clients receive the refresh token in an httpOnly cookie only.
+- Mobile bearer clients, signaled by `X-Client-Type: mobile`, receive `data.tokens.refresh_token` in the JSON body and receive clears for stale auth cookies.
+
+## 8. Dev OTP bypass
+
+Controlled by:
+
+- `DEV_OTP_BYPASS_ENABLED=true`
+- `DEV_OTP_BYPASS_CODE=<secret>`
+
+Rules:
+
+- `validateDevBypassConfig()` runs in `server.js`.
+- Bypass is forbidden in `NODE_ENV=production|prod`.
+- Matching bypass code in a non-production environment skips OTP verification.
+- The synthetic verified OTP channel is `whatsapp`, so the session `login_method` is `whatsapp_otp`.
+- Bypass logs event context but must not log the OTP code, bypass code, phone number, tokens, or secrets.
+
+Operational notes:
+
+- [../auth/dev-otp-bypass.md](../auth/dev-otp-bypass.md)
+
+## 9. Account enumeration collapse
+
+`/auth/verify-code` must not reveal whether:
+
+- the phone number is registered;
+- the OTP is expired or missing;
+- the OTP code is wrong;
+- the verified user has no account access.
+
+The controller maps these service errors to one response:
+
+- `user_not_found`
+- `invalid_or_expired_otp`
+- `invalid_otp_code`
+- `no_account_access`
+
+Wire response:
+
+```json
+{
+  "message_key": "auth.invalid_credentials",
+  "message": "Invalid login details. Please check your phone number and code."
+}
+```
+
+The response is always `401` and the body shape is byte-identical across the collapsed reasons. Internal reason and request id are logged server-side through `[auth.verify-code] collapsed_failure`; OTP code, phone number, and secrets must not be logged.
+
+`AUTH_VERIFY_FAILURE_MIN_MS` applies a small latency floor to collapsed failures. Default is `250` ms.
+
+`otp_max_attempts_reached` keeps its own `400 auth.otp_max_attempts_reached` response because that state is reached only against an active OTP row and gives useful UX to a real user.
+
+## 10. `/auth/me`
+
+Endpoint: `GET /auth/me`
+
+Requires:
+
+- `Authorization: Bearer <access_token>`
+
+Success response:
+
+```json
+{
+  "message": "me",
+  "data": {
+    "user": {
+      "id": "...",
+      "phone_number": "+9639...",
+      "is_phone_verified": true,
+      "email": null,
+      "is_email_verified": false,
+      "is_active": true
+    },
+    "memberships": [],
+    "active_membership": null
+  }
+}
+```
+
+Current response contract:
+
+- `memberships` is the account membership list.
+- `active_membership` is set only when exactly one selectable membership exists.
+- The endpoint does not expose legacy top-level `accounts`, `active_account`, or `roles`.
+
+Identity rejection:
+
+- Missing user or globally deactivated user maps to `401 { message_key: 'auth.invalid_or_expired_token', message }`.
+- Clients already classify this as an invalid identity/session and clear local session state.
+
+Catch behavior:
+
+- Unknown `/auth/me` errors return generic `500 { "message": "internal_server_error" }`.
+- This path does not echo the raw error message, but it is still not message_key-first.
+
+## 11. Auth middleware
+
+`src/middleware/auth.middleware.js` protects normal bearer-authenticated routes.
+
+Rules:
+
+- Requires `Authorization: Bearer <token>`.
+- Verifies through `auth.accessToken.verifyAccessToken`.
+- Enforces HS256 algorithm pinning.
+- Enforces `JWT_ISSUER` and `JWT_AUDIENCE` unless the explicit unscoped-token transition flag is enabled and the token is fully unscoped.
 - Attaches `req.user = { user_id }`.
-- Error responses (401) return `{ message: <code> }` only, with codes `missing_authorization_header`, `invalid_authorization_format`, `invalid_or_expired_token`. No `message_key` is attached even though `auth.invalid_or_expired_token` exists in `messageKeys.shared.json`.
 
-### Error response mapping on verify
-Mapped branches return `{ message_key, message }`:
-- `auth.invalid_credentials` (401) — every auth-enumeration failure collapses into one byte-identical response. The controller maps the service's `user_not_found`, `invalid_or_expired_otp`, `invalid_otp_code`, and `no_account_access` errors into this single shape (see "Account enumeration collapse" below).
-- `auth.otp_max_attempts_reached` (400)
-- `validation.channel_invalid` (400)
+Current middleware 401 responses are message-only:
 
-Any unrecognized error from the service is logged at warn and surfaced as a generic `500 internal_server_error` — raw `error.message` is never echoed.
+- `{ "message": "missing_authorization_header" }`
+- `{ "message": "invalid_authorization_format" }`
+- `{ "message": "invalid_or_expired_token" }`
 
-### `/auth/me` identity rejection
-- Service identity failures (`user_not_found`, globally deactivated user) return `401 { message_key: 'auth.invalid_or_expired_token', message }`. Portal and mobile already classify any `401` as identity_invalid and clear the stored session, so a stale or deactivated session is forced through a fresh login.
-- Any unrecognized `/auth/me` error is logged at warn and surfaced as a generic `500 internal_server_error`. The raw `error.message` is never echoed.
+This is a known response-shape gap. `auth.invalid_or_expired_token` exists in `messageKeys.shared.json`.
 
-### Session storage (`sessions.model.js`)
-Stored fields: `user_id`, `refresh_token_hash`, `login_method` (enum derived from `SUPPORTED_OTP_CHANNELS` — currently `whatsapp_otp|sms_otp`), optional `device_name|device_platform|user_agent|ip_address`, `expires_at`, `revoked_at`, `last_used_at`, `created_at`, `updated_at`.
+## 12. Access-token signing and startup config
 
-## Partially implemented
+Access tokens:
 
-- Validators: `request-code` has only a `channel` check. `verify-code` has no validator chain; `phone_number`, `purpose`, and `code` are consumed directly in the controller.
-- Response shape consistency: `/auth/request-code`, `/auth/verify-code` (success), and `/auth/me` return `{ message, data }` using a raw string rather than the project's `{ message_key, message, data }` convention. Verify error branches already use the `message_key` shape.
-- Auth middleware returns `{ message }` only; does not yet emit `auth.invalid_or_expired_token` as `message_key`.
-- Session model supports `revoked_at` and `last_used_at`, but no refresh/logout/logout-all endpoints are exposed and `last_used_at` is never written.
-- `otp_requests.service.createOtpRequest` re-validates the channel even though the route validator already rejects invalid channels. This is defensive, not harmful.
+- Use HS256.
+- Include `user_id`.
+- Include `session_id` on current mint paths.
+- Include configured `issuer` and `audience`.
 
-## OTP hardening contract (SHA-50)
+Current boot-time auth hardening config validates:
 
-The OTP keyspace is locked at 4 digits as a product decision. SHA-50 hardens defenses around the small keyspace so brute-force and OTP-bombing are not viable.
+- `OTP_HASH_PEPPER`
+- `REDIS_URL`
+- `TRUST_PROXY_HOPS`
+- `JWT_ISSUER`
+- `JWT_AUDIENCE`
 
-**Code generation.** `crypto.randomInt(min, max)` only. `Math.random` is forbidden in `src/modules/otp_requests/**` and `src/modules/auth/**`. The locked range is `1000..9999` (9,000 codes — SHA-50 product decision); no leading-zero codes are emitted.
+`JWT_ACCESS_SECRET` is read by signing/verification helpers. Do not document a boot-fail guarantee for the access-token secret unless startup validation for that exact env is verified in code.
 
-**Code storage.** `crypto.createHmac('sha256', OTP_HASH_PEPPER)`. The raw `crypto.createHash('sha256')` path is removed entirely; there is no dual-read compatibility window for in-flight OTPs. A deploy should run during low-traffic so pre-deploy pending OTPs can be re-requested without user pain.
+## 13. Refresh
 
-**Required env.** All three are validated at boot. Missing or invalid → process exits before the listener opens:
+Endpoint: `POST /auth/refresh`
 
-| Env | Rule |
+Transport:
+
+- Browser/cookie flow uses `shanoo_rt` httpOnly refresh cookie plus matching CSRF cookie/header.
+- Mobile bearer flow sends `refresh_token` in the JSON body.
+- For browser callers, a present refresh cookie is authoritative over a body field.
+- For `X-Client-Type: mobile`, the body refresh token is authoritative and stale cookies are ignored.
+
+Validation:
+
+- If no refresh cookie is present, body `refresh_token` is required.
+- If a refresh cookie is present, malformed or empty body `refresh_token` does not block the cookie flow.
+
+Success response without rotation:
+
+```json
+{
+  "message": "token_refreshed",
+  "data": {
+    "access_token": "..."
+  }
+}
+```
+
+Rotation behavior:
+
+- `REFRESH_TOKEN_ROTATION_ENABLED=true` enables rotation.
+- Browser clients receive the rotated refresh token as a fresh httpOnly cookie only.
+- Mobile clients receive the rotated refresh token in `data.refresh_token`.
+- Mobile refresh responses emit a refresh-cookie clear to converge stale React Native cookie jars.
+
+Replay behavior:
+
+- In-grace reuse of the previous refresh token returns the same encrypted successor.
+- Beyond-grace replay revokes all live sessions for that user and returns `401 auth.invalid_or_expired_token`.
+- Replay responses clear refresh and CSRF cookies on issued paths.
+
+Inactive-user behavior:
+
+- Refresh loads the session user and rejects missing/inactive users as `invalid_refresh_token`.
+- The controller maps that to `401 auth.invalid_or_expired_token`.
+
+## 14. CSRF for browser auth endpoints
+
+CSRF protection applies when the refresh cookie is present for browser-style auth endpoints:
+
+- `/auth/refresh`
+- `/auth/logout`
+
+Requirements:
+
+- `shanoo_csrf` cookie must match `X-CSRF-Token`.
+- Missing or mismatched token returns `403 auth.csrf_invalid`.
+
+Mobile bearer callers use body refresh-token transport and do not depend on cookies or CSRF headers.
+
+## 15. Logout integrity contract
+
+Endpoint: `POST /auth/logout`
+
+`POST /auth/logout` revokes the session resolved from the presented refresh token through `sessions.service.revokeSessionBound`.
+
+Refresh-token source:
+
+- Browser/cookie clients use the refresh cookie.
+- Mobile bearer clients use body `refresh_token`.
+- `X-Client-Type: mobile` never falls back to a stale cookie jar value.
+
+Bound revocation flow:
+
+1. Hash the refresh token.
+2. Load the live session by `refresh_token_hash`.
+3. Optionally assert bearer ownership against the loaded session.
+4. Revoke that exact row by `_id`.
+
+The bound flow returns idempotent success for unknown or already-revoked refresh tokens.
+
+## 16. Logout bearer binding
+
+Logout uses `src/modules/auth/auth.logoutVerifier.js`, not the normal auth middleware.
+
+Bearer states:
+
+| Bearer state | Verifier result |
 | --- | --- |
-| `OTP_HASH_PEPPER` | Non-empty string, `>= 32` UTF-8 bytes. `openssl rand -base64 32` recommended. |
-| `REDIS_URL` | Non-empty, starts with `redis://` or `rediss://`. No split host/port/password/TLS envs. |
-| `TRUST_PROXY_HOPS` | Non-negative integer string. `0` for direct, otherwise the count of reverse-proxy hops in front of the API. |
+| Missing header | `{ state: 'missing' }` |
+| Malformed, bad signature, missing `user_id` | `{ state: 'invalid' }` |
+| Normally signed | `{ state: 'valid', user_id, session_id|null, expired: false }` |
+| Expired but otherwise valid | `{ state: 'expired', user_id, session_id|null, expired: true }` |
 
-**Rate limits.** All windows are Redis sorted-set sliding windows, atomic via a single Lua script:
+`LOGOUT_ACCESS_BINDING_REQUIRED=false` is transition mode:
+
+- Missing bearer still allows refresh-only logout.
+- Supplied invalid bearer fails.
+- Supplied valid/expired bearer must own the session.
+
+`LOGOUT_ACCESS_BINDING_REQUIRED=true` is required mode:
+
+- Missing bearer fails.
+- Invalid bearer fails.
+- Valid/expired bearer must own the session.
+
+Expired-but-signed bearer is accepted as the documented idle-logout fallback after ownership comparison.
+
+Logout authorization failures use one non-enumerating shape:
+
+```json
+{
+  "message_key": "auth.unauthorized_logout",
+  "message": "..."
+}
+```
+
+Cookies are cleared only after successful revoke. A `500` revoke failure and a `401` authorization failure leave existing cookies untouched so client retry behavior can replay against the same browser jar.
+
+## 17. Session storage
+
+`sessions.model.js` stores:
+
+- `user_id`
+- `refresh_token_hash`
+- `login_method`
+- `device_name`
+- `device_platform`
+- `user_agent`
+- `ip_address`
+- `expires_at`
+- `revoked_at`
+- `last_used_at`
+- rotation fields for current/previous refresh-token state
+- timestamps
+
+`last_used_at` is touched on refresh paths.
+
+`sessions.service.revokeAllSessionsForUser(user_id)` exists for policy callers such as deactivation workflows. It is not exposed as `/auth/logout-all`.
+
+## 18. OTP hardening contract
+
+The OTP keyspace is locked at 4 digits as a product decision. Hardening exists around that small keyspace.
+
+Code generation:
+
+- Uses `crypto.randomInt`.
+- Emits `1000..9999`.
+- No leading-zero codes.
+
+Code storage:
+
+- Uses HMAC SHA-256 with `OTP_HASH_PEPPER`.
+- There is no raw SHA-256 dual-read compatibility path.
+
+Rate limits:
 
 | Endpoint | Scope | Limit | Window |
 | --- | --- | --- | --- |
@@ -158,113 +481,160 @@ The OTP keyspace is locked at 4 digits as a product decision. SHA-50 hardens def
 | `/auth/verify-code` | per-IP (`req.ip`) | 60 | 1h |
 | `/auth/verify-code` | per-phone | 30 | 1h |
 
-The per-IP verify cap is consumed before the per-phone cap, so an attacker rotating phones from one IP is throttled at the IP layer first. When a window denies, the response is `429` with `Retry-After: <seconds>` header and body `{ message_key: 'auth.too_many_attempts', message, retry_after_seconds }`. The same key is used for both rate-limit denials and lockout to avoid phone-number enumeration via response-shape differences.
+Rate-limit denial response:
 
-**Failed-verify lockout.** A sliding window counts only failures that signal an attacker submitted a guess against an active OTP row: `invalid_otp_code` and `otp_max_attempts_reached`. Excluded by design: `invalid_or_expired_otp` and `user_not_found` (fire before any code is checked, so counting them lets a hostile caller permanently lock any phone — registered or not — by hammering it through lockout cycles), plus all `validation.*` errors (caller bugs, not brute-force signal).
-
-At `10` failures in a `60`-minute sliding window, a lockout key is set with `SET … EX 900 NX` AND the failed-verify counter is cleared in the same step. Subsequent calls within the 15-minute window get a `429 auth.too_many_attempts` response with `Retry-After` pointing at the lock TTL. Clearing the counter at lockout time prevents the prior 10-failure window from outliving the 15-minute lock and instantly re-locking on the first post-expiry attempt.
-
-**Successful verify clearance.** A non-bypass success after partial failures clears the `auth:otp:verify-fail:phone:<phone>` counter. The lock key auto-expires.
-
-**Account enumeration collapse (SHA-54).** `/auth/verify-code` does not reveal whether a phone is registered, whether the OTP record was wrong/expired, or whether the user has account access. The service-level `user_not_found`, `invalid_or_expired_otp`, `invalid_otp_code`, and `no_account_access` error paths are all mapped to the same `401 { message_key: 'auth.invalid_credentials', message }` response in every environment — status code, message_key, and body shape are byte-identical across the four reasons. The `otp_max_attempts_reached` response keeps its own message_key because that path is only reachable by a real user who has tried too many wrong codes against their own live OTP — the "request a new code" hint is useful UX and does not leak account-existence. The internal reason and the `X-Request-Id` correlation id are logged server-side (`[auth.verify-code] collapsed_failure`) so operators can debug a specific failure without exposing the distinction on the wire. The OTP code, phone number, and any raw secret are intentionally excluded from that log line. A small minimum-latency floor (`AUTH_VERIFY_FAILURE_MIN_MS`, default `250` ms) is applied only to the collapsed branches so the four reasons are not distinguishable by response time either.
-
-**Bird send-failure refund.** If Bird send fails after a successful limiter consume + OTP row creation, the OTP is invalidated AND the per-phone + per-IP sorted-set members inserted by that call are removed (`ZREM`). The user keeps their hourly budget for an OTP that never delivered.
-
-**Per-IP-denial refund.** If the per-phone window allowed the call but the per-IP window denied, the per-phone window's just-inserted member is also refunded. A user denied because they share an IP with someone else does not lose their personal budget.
-
-**Redis outage: fail closed.** Any Redis error from limiter helpers re-throws as `Error('rate_limit_unavailable')`. The controller maps this to `503 { message_key: 'auth.temporarily_unavailable', message }` with **no** `Retry-After`. There is no rate-limit bypass — when the rate-limiter cannot work, neither can OTP. Refund-path failures inside the Bird-send catch are swallowed (logged at warn) so the original delivery error is what the caller sees, not a 503; the lingering window entries self-expire within an hour.
-
-**Missing `req.ip` → fail closed.** Both `/auth/request-code` and `/auth/verify-code` return `503 auth.temporarily_unavailable` before any service call when `req.ip` is empty. A missing client IP indicates a trust-proxy / infrastructure misconfiguration; failing open would silently disable the per-IP cap, so we fail closed instead.
-
-**Trust proxy.** `validateAuthHardeningConfig()` runs at `src/app.js` module load (next to the existing CORS and refresh-token-crypto assertions) so `app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS))` never receives `NaN`. All IP-derived state (per-IP rate-limit keys, audit logs) consumes `req.ip`.
-
-**Hash comparison.** `otp_requests.service.verifyOtp` compares the submitted hash to the stored hash with `crypto.timingSafeEqual` after a length check (length-aware so a length mismatch does not throw inside `timingSafeEqual`).
-
-**Readiness probe.** `GET /health/ready` pings Redis with a 500 ms timeout and returns `200 { status: 'ready' }` or `503 { status: 'not_ready', reason: 'redis_unavailable' }`. Use it for load-balancer readiness so a fresh pod is drained out of rotation until Redis is reachable. `GET /health` stays a cheap liveness probe (no downstream checks).
-
-**Eager Redis ready at boot.** `startServer()` calls `pingRedis(5000)` after `connectDb()` and before `app.listen()`. An instance that cannot reach Redis at boot exits non-zero rather than starting and serving 503s for the first few seconds while ioredis still connects.
-
-**Graceful shutdown.** `process.on('SIGTERM' | 'SIGINT')` invokes a one-shot drain that calls `server.close()` then `disconnectRedis()`, with a 10-second force-exit safety net.
-
-**Dev OTP bypass interaction.** `isDevBypassAttempt(code)` continues to short-circuit OTP verification in non-production environments. When the bypass branch fires, verify rate-limit consume AND lockout check are skipped, and on a successful bypass verify the `auth:otp:verify-fail:phone:<phone>` counter is cleared. Behavior at the boundary (production guard, allowlists) is unchanged.
-
-**Redis key namespace (locked).**
-
-```
-auth:otp:request:phone:<normalizedPhone>    sorted set, 1h
-auth:otp:request:ip:<ip>                     sorted set, 1h
-auth:otp:verify:phone:<normalizedPhone>      sorted set, 1h
-auth:otp:verify:ip:<ip>                      sorted set, 1h
-auth:otp:verify-fail:phone:<normalizedPhone> sorted set, 1h (window) — lockout trigger at 10
-auth:otp:verify-lock:phone:<normalizedPhone> string, SET … EX 900 NX
+```json
+{
+  "message_key": "auth.too_many_attempts",
+  "message": "...",
+  "retry_after_seconds": 42
+}
 ```
 
-**Phone normalization.** `src/utils/phone.js::normalizePhoneNumber` + `isValidPhoneNumber` are the only canonical normalizers. Redis keys use the validated `+9639XXXXXXXX` form. `otp_requests.service.createOtpRequest` rejects invalid input early (`validation.phone_number_invalid`) — there is no fallback to raw input.
+`Retry-After` is also set.
 
-## Logout integrity contract (SHA-51)
+## 19. Failed-verify lockout
 
-`POST /auth/logout` binds revocation to the access token that owns the session, so an attacker who only holds a copy of the refresh token can no longer revoke a victim's session as a DoS and a flaky-network logout cannot leave the refresh token live server-side.
+Only errors that prove a guess against an active OTP row count toward failed-verify lockout:
 
-**Access-token claim.** Every access-token mint path includes `session_id` alongside `user_id`: login (`auth.service.verifyCode`), non-rotating refresh, rotating-refresh success, and the rotating-refresh in-grace successor mint all pass the persisted session `_id`. Tokens minted before SHA-51 carry only `user_id`; downstream code treats the session claim as optional during the transition window so old tokens still authenticate.
+- `invalid_otp_code`
+- `otp_max_attempts_reached`
 
-**Logout-specific bearer verifier.** `src/modules/auth/auth.logoutVerifier.js::verifyLogoutBearer(req)` is used instead of the generic `authMiddleware` because logout has stricter semantics:
+Excluded:
 
-| Bearer state | Verifier result |
-| --- | --- |
-| No `Authorization` header | `{ state: 'missing' }` |
-| Malformed header / no Bearer prefix / empty token | `{ state: 'invalid' }` |
-| Signed with the wrong secret | `{ state: 'invalid' }` |
-| Signed token whose payload lacks `user_id` | `{ state: 'invalid' }` |
-| Normally signed | `{ state: 'valid', user_id, session_id|null, expired: false }` |
-| Expired but otherwise valid | `{ state: 'expired', user_id, session_id|null, expired: true }` |
+- `invalid_or_expired_otp`
+- `user_not_found`
+- validation errors
 
-`expired` is the documented idle-logout fallback — the controller still binds ownership against the session before revoking, so a stale bearer for a different session cannot revoke the victim. `JWT_ACCESS_SECRET` is read lazily: a missing header never touches the secret.
+At 10 counted failures in 60 minutes:
 
-**Bound revocation flow.** `sessions.service.revokeSessionBound({ refreshToken, assertOwnership })` is the only revocation entry point:
+- a 15-minute lock key is set;
+- the failed-verify counter is cleared;
+- subsequent calls return `429 auth.too_many_attempts` with `Retry-After`.
 
-1. Hash the refresh token (`sha256`).
-2. Load the live session row by `refresh_token_hash`. Unknown or already-revoked → `{ outcome: 'no_session' }`.
-3. If `assertOwnership` was supplied, call it with the loaded session. A `false` result returns `{ outcome: 'mismatch' }` and no write happens.
-4. Revoke that exact row by `_id` via `sessions.repository.markRevokedById(_id, revoked_at)`, which filters by `revoked_at: null` to keep the write idempotent.
+Successful non-bypass verify clears the failed-verify counter after session creation succeeds.
 
-The legacy hash-only revoke is gone — there is no path that revokes by `refresh_token_hash` without a same-process loaded-session reference.
+## 20. Redis and readiness
 
-**Controller decision table.**
+Auth hardening depends on Redis for OTP request/verify limits and lockout.
 
-| Bearer state \ Mode | Transition (`LOGOUT_ACCESS_BINDING_REQUIRED=false`, default) | Required (`true`) |
-| --- | --- | --- |
-| `missing` | Refresh-only logout via bound flow, no ownership assertion. 200 `logged_out`. | 401 `unauthorized_logout`, no revoke attempt. |
-| `invalid` | 401 `unauthorized_logout`, no revoke attempt. Never silently downgrades to refresh-only. | 401 `unauthorized_logout`. |
-| `valid` (ownership matches) | 200 `logged_out`. | 200 `logged_out`. |
-| `valid` (user or session mismatch) | 401 `unauthorized_logout`. | 401 `unauthorized_logout`. |
-| `expired` (ownership matches) | 200 `logged_out`. Ops log warns to track the expired-bearer fallback during rollout. | Same. |
-| `expired` (mismatch) | 401 `unauthorized_logout`. | Same. |
+Redis outage behavior:
 
-Failure responses share a single body shape — `{ message_key: 'auth.unauthorized_logout', message: <localized> }` resolved through `mapReadableMessage(messageKeys.auth.unauthorizedLogout, resolveLocale(req))` per the Translation Ownership Laws — so the endpoint cannot be probed to learn whether a given refresh token belongs to a specific user or session.
+- Limiter helper errors surface as `rate_limit_unavailable`.
+- Controllers map that to `503 auth.temporarily_unavailable`.
+- There is no rate-limit bypass.
+- No `Retry-After` is set for Redis outage.
 
-**Ownership comparison.** The controller compares `String(session.user_id) === String(claims.user_id)`. When `claims.session_id` is set (SHA-51+ token), `String(session._id) === String(claims.session_id)` must also hold. Older tokens with no `session_id` claim fall back to user-only ownership during the transition.
+Missing `req.ip`:
 
-**Cookie hygiene on failure.** Refresh and CSRF cookies are cleared only after a successful revoke. A `500` (revoke service threw) and a `401` (bearer rejected) both leave the existing cookies untouched so the SHA-51 portal/mobile await + retry contract can replay the request against the same browser jar. Cookie identities cleared on success are unchanged from the previous implementation (host-only + domain-scoped at `Path=/` and `Path=/auth`).
+- `/auth/request-code` and `/auth/verify-code` fail closed with `503 auth.temporarily_unavailable`.
 
-**Mobile bearer flow preservation.** `X-Client-Type: mobile`, the JSON-body `refresh_token` transport, and the absence of cookies on mobile callers are preserved. Bearer Authorization is still attached by the mobile API client.
+Readiness:
 
-**Rollout sequencing.** The API ships transition mode first. Portal and mobile then ship await-and-retry plus Authorization-attached logout. Once both clients are at parity, `LOGOUT_ACCESS_BINDING_REQUIRED` is flipped to `true` per environment. The `/auth/logout-by-refresh` escape hatch is intentionally deferred — see audit decisions in the SHA-51 implementation plan.
+- `GET /health/ready` pings Redis with a 500 ms timeout.
+- Ready response: `200 { "status": "ready" }`.
+- Not ready response: `503 { "status": "not_ready", "reason": "redis_unavailable" }`.
 
-## Planned (next)
+Startup:
 
-1. Add validators for `request-code` (`phone_number`, `purpose`) and `verify-code` (`phone_number`, `purpose`, `code`).
-2. Align success responses (`otp_request_created`, `otp_verified`, `me`) with the `{ message_key, message, data }` shape and move the literals into `messageKeys.shared.json` / `responseMessages.js` (keys already exist under `success.otpRequestCreated`, `success.otpVerified`, `success.me`).
-3. Align auth middleware 401 responses with `message_key` + `message`.
-4. Stop returning the generated OTP `code` in the `/auth/request-code` response once a real WhatsApp/SMS delivery path exists.
-5. Expose `POST /auth/refresh` with refresh-token rotation against `refresh_token_hash`.
-6. Expose `POST /auth/logout` and `POST /auth/logout-all` backed by `revoked_at`.
-7. Introduce "personal auth mode":
-   - Allow OTP-verified users to access the system without requiring account membership.
-   - `/auth/me` should support returning user-only context when no accounts exist.
-   - Authorization middleware and downstream services must support both:
-     - org-context (current)
-     - user-only context (future)
+- `startServer()` pings Redis after database connect and before `app.listen()`.
+- Failure exits non-zero instead of briefly serving broken auth traffic.
 
-## Deprecated / legacy
+## 21. Bird OTP delivery
 
-- Refresh, logout, and logout-all endpoints do not exist today; any external reference describing them (for example `docs/archived/auth-spec-v1.md`) is historical.
+Bird is the current WhatsApp OTP provider.
+
+Rules:
+
+- Bird is used only for WhatsApp auth OTP delivery.
+- SMS delivery is intentionally unavailable today.
+- `DEV_APPROVED_OTP_PHONES` can restrict Bird sends by phone.
+- When the allowlist is present and the phone is not allowed, the OTP row is still created and request-code succeeds, but Bird send is skipped.
+- Bird failure after OTP creation invalidates the OTP row and best-effort refunds rate-limit consumes.
+
+See [integrations-architecture.md](integrations-architecture.md) for provider configuration and operational details.
+
+## 22. Client transport boundaries
+
+Portal/browser auth:
+
+- Uses httpOnly refresh cookie.
+- Requires CSRF cookie/header for refresh/logout when the refresh cookie is present.
+- Must use credentialed CORS for browser cookie transport.
+
+Mobile auth:
+
+- Uses bearer/body refresh-token transport.
+- Sends `X-Client-Type: mobile`.
+- Does not rely on refresh cookies.
+- API responses explicitly clear stale auth cookies for mobile callers where needed.
+
+Account resolution policies differ between Portal and Mobile and should remain explicitly documented in client architecture docs. Backend `/auth/me` exposes membership context; account-scoped UI gating should continue converging on backend-provided capabilities as the authority.
+
+## 23. Response-shape status
+
+Aligned message-key responses:
+
+- verify-code collapsed auth failures
+- verify-code max attempts
+- rate-limit denials
+- temporary auth unavailable
+- `/auth/me` identity rejection
+- refresh invalid/expired token
+- refresh replay detection
+- CSRF failures
+- logout authorization failures
+- many validation failures through `validateRequest`
+
+Known message-only responses still present:
+
+- auth success responses: `otp_request_created`, `otp_verified`, `token_refreshed`, `logged_out`, `me`
+- auth middleware 401 responses
+- request-code delivery failures: `otp_delivery_channel_unavailable`, `otp_delivery_failed`
+- generic internal error responses: `internal_server_error`
+
+Response-shape changes are client-visible and must be deliberate.
+
+## 24. Known gaps and planned work
+
+Current known gaps:
+
+1. Auth success responses are not consistently message_key-first.
+2. Auth middleware still returns raw message errors.
+3. `/auth/me` controller catch path still returns a generic message-only response rather than message_key-first.
+4. SMS is structurally supported but not operationally deliverable through the current request-code flow.
+5. Email/password login is not implemented.
+6. `/auth/logout-all` is not implemented.
+7. Personal mode is not implemented; login currently requires active account access.
+8. Portal and mobile account-resolution policies differ and should remain explicitly documented.
+9. Portal should continue converging on backend capabilities as the authority for account-scoped UI gating.
+10. Access-token secret startup validation should be verified before documenting any boot-fail guarantee outside the middleware request-time check.
+
+Completed work that should not appear as future/planned:
+
+- request-code and verify-code validators exist;
+- `/auth/refresh` exists;
+- `/auth/logout` exists;
+- OTP code exposure is gated by dev/test controls;
+- WhatsApp/Bird delivery integration exists;
+- CSRF browser refresh/logout protection exists;
+- refresh-token rotation and replay detection exist.
+
+## 25. Change discipline
+
+When changing auth behavior:
+
+1. Update API implementation and tests first.
+2. Verify portal/mobile transport assumptions.
+3. Update this architecture doc in the same change.
+4. Keep archived docs archived.
+5. Make response-shape changes deliberately because clients depend on current wire contracts.
+6. Preserve the identity/account-context boundary:
+   - auth proves identity and session;
+   - account context proves active account and capabilities.
+
+## 26. Deprecated and archived docs
+
+Archived auth specs are historical. They must not be treated as current endpoint truth when they conflict with this document, live code, or tests.
+
+In particular, `docs/archived/auth-spec-v1.md` may describe older planned endpoints or response shapes that have since changed.
