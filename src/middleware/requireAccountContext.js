@@ -1,5 +1,10 @@
 const accountsService = require('../modules/accounts/accounts.service');
 const userRolesService = require('../modules/user_roles/user_roles.service');
+const { messageKeys } = require('../config/messageKeys');
+const { mapReadableMessage } = require('../utils/responseMessages');
+const { resolveLocale } = require('../utils/locale');
+
+const OBJECT_ID_PATTERN = /^[a-fA-F0-9]{24}$/;
 
 async function requireAccountContext(req, res, next) {
     try {
@@ -10,6 +15,17 @@ async function requireAccountContext(req, res, next) {
             return res.status(400).json({
                 message_key: 'account_context.missing_account_id',
                 message: 'Missing account context',
+            });
+        }
+
+        // Reject malformed account ids before any service call so
+        // invalid input never reaches Mongo's ObjectId cast and never
+        // surfaces as a generic 500.
+        if (!OBJECT_ID_PATTERN.test(accountId)) {
+            const locale = resolveLocale(req);
+            return res.status(400).json({
+                message_key: messageKeys.validation.accountIdInvalid,
+                message: mapReadableMessage(messageKeys.validation.accountIdInvalid, locale),
             });
         }
 

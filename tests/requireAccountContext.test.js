@@ -18,8 +18,8 @@ function createResponse() {
 }
 
 const USER_ID = 'user-1';
-const ACCOUNT_ID = 'account-1';
-const OTHER_ACCOUNT_ID = 'account-other';
+const ACCOUNT_ID = '6650f0a1c8b9d4e2f3a1b2c3';
+const OTHER_ACCOUNT_ID = '6650f0a1c8b9d4e2f3a1b2c4';
 
 function buildReq({ accountId = ACCOUNT_ID, user_id = USER_ID } = {}) {
     return {
@@ -56,6 +56,26 @@ describe('requireAccountContext middleware', () => {
         }));
         expect(next).not.toHaveBeenCalled();
         expect(accountsService.getAccountById).not.toHaveBeenCalled();
+    });
+
+    it('returns 400 validation.account_id_invalid when x-account-id is not a 24-hex ObjectId and never reaches the service layer (SHA-60)', async () => {
+        const req = {
+            headers: { 'x-account-id': 'not-a-valid-id' },
+            user: { user_id: USER_ID },
+        };
+        const res = createResponse();
+        const next = jest.fn();
+
+        await requireAccountContext(req, res, next);
+
+        expect(res.status).toHaveBeenCalledWith(400);
+        expect(res.json).toHaveBeenCalledWith({
+            message_key: 'validation.account_id_invalid',
+            message: 'Invalid account ID',
+        });
+        expect(next).not.toHaveBeenCalled();
+        expect(accountsService.getAccountById).not.toHaveBeenCalled();
+        expect(userRolesService.getUserRolesByUserId).not.toHaveBeenCalled();
     });
 
     it('returns 404 account_context.account_not_found when the account does not exist', async () => {

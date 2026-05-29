@@ -951,7 +951,7 @@ describe('Auth endpoint requirements (spec suite)', () => {
             expect(res.body.data).not.toHaveProperty('roles');
         });
 
-        it('REQ: identity rejection (user_not_found) returns 401 auth.invalid_or_expired_token (SHA-54)', async () => {
+        it('REQ: identity rejection (user_not_found) returns 401 auth.user_not_found (SHA-60)', async () => {
             authService.getMe.mockRejectedValue(new Error('user_not_found'));
 
             const res = await request(app)
@@ -960,8 +960,23 @@ describe('Auth endpoint requirements (spec suite)', () => {
 
             expect(res.status).toBe(401);
             expect(res.body).toEqual({
-                message_key: 'auth.invalid_or_expired_token',
+                message_key: 'auth.user_not_found',
                 message: 'Your session has expired. Please log in again.',
+            });
+        });
+
+        it('REQ: identity rejection (user_not_found) returns Arabic copy when Accept-Language: ar (SHA-60)', async () => {
+            authService.getMe.mockRejectedValue(new Error('user_not_found'));
+
+            const res = await request(app)
+                .get('/auth/me')
+                .set('Authorization', 'Bearer mock-token')
+                .set('Accept-Language', 'ar');
+
+            expect(res.status).toBe(401);
+            expect(res.body).toEqual({
+                message_key: 'auth.user_not_found',
+                message: 'انتهت صلاحية جلستك. يرجى تسجيل الدخول مرة أخرى.',
             });
         });
 
