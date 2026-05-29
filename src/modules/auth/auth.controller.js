@@ -559,15 +559,17 @@ async function getMe(req, res) {
         });
     } catch (error) {
         // Identity rejection (user_not_found, globally deactivated user)
-        // returns the same 401 invalid-or-expired-token shape clients
-        // already treat as a session-clearing signal. Unknown errors
-        // fail closed with a generic 500 — never echo the raw error
-        // message to the client.
+        // returns 401 with the dedicated auth.user_not_found key.
+        // Clients treat any 401 from /auth/me as a session-clearing
+        // signal, so the distinct key is purely diagnostic and does
+        // not change client behavior. Unknown errors fail closed with
+        // a generic 500 — never echo the raw error message to the
+        // client.
         if (error.message === 'user_not_found') {
             const locale = resolveLocale(req);
             return res.status(401).json({
-                message_key: messageKeys.auth.invalidOrExpiredToken,
-                message: mapReadableMessage(messageKeys.auth.invalidOrExpiredToken, locale),
+                message_key: messageKeys.auth.userNotFound,
+                message: mapReadableMessage(messageKeys.auth.userNotFound, locale),
             });
         }
         console.warn('[auth.me] unhandled error:', error.message);
