@@ -17,12 +17,13 @@ function isLogoutAccessBindingRequired() {
 }
 
 const TOO_MANY_ATTEMPTS_PREFIX = 'too_many_attempts:';
+const RESEND_COOLDOWN_PREFIX = 'resend_cooldown:';
 
-function extractTooManyAttemptsSeconds(message) {
-    if (typeof message !== 'string' || !message.startsWith(TOO_MANY_ATTEMPTS_PREFIX)) {
+function extractPrefixedSeconds(message, prefix) {
+    if (typeof message !== 'string' || !message.startsWith(prefix)) {
         return null;
     }
-    const raw = message.slice(TOO_MANY_ATTEMPTS_PREFIX.length);
+    const raw = message.slice(prefix.length);
     const seconds = Number(raw);
     if (!Number.isFinite(seconds) || seconds <= 0) {
         return null;
@@ -30,14 +31,34 @@ function extractTooManyAttemptsSeconds(message) {
     return Math.ceil(seconds);
 }
 
-function sendTooManyAttempts(req, res, retryAfterSeconds) {
+function extractTooManyAttemptsSeconds(message) {
+    return extractPrefixedSeconds(message, TOO_MANY_ATTEMPTS_PREFIX);
+}
+
+function extractResendCooldownSeconds(message) {
+    return extractPrefixedSeconds(message, RESEND_COOLDOWN_PREFIX);
+}
+
+// Shared 429 throttle response. The message_key distinguishes a real
+// abuse/rate-limit trip (auth.too_many_attempts) from a normal login
+// resend cooldown (auth.resend_cooldown) while keeping the same
+// retry_after_seconds + Retry-After shape.
+function sendThrottled(req, res, retryAfterSeconds, messageKey) {
     const locale = resolveLocale(req);
     res.set('Retry-After', String(retryAfterSeconds));
     return res.status(429).json({
-        message_key: messageKeys.auth.tooManyAttempts,
-        message: mapReadableMessage(messageKeys.auth.tooManyAttempts, locale),
+        message_key: messageKey,
+        message: mapReadableMessage(messageKey, locale),
         retry_after_seconds: retryAfterSeconds,
     });
+}
+
+function sendTooManyAttempts(req, res, retryAfterSeconds) {
+    return sendThrottled(req, res, retryAfterSeconds, messageKeys.auth.tooManyAttempts);
+}
+
+function sendResendCooldown(req, res, retryAfterSeconds) {
+    return sendThrottled(req, res, retryAfterSeconds, messageKeys.auth.resendCooldown);
 }
 
 function sendTemporarilyUnavailable(req, res) {
@@ -149,7 +170,7 @@ async function requestCode(req, res) {
     try {
         const { phone_number, channel, purpose } = req.body;
 
-        const { otpRequest, code } = await authService.requestCode({
+        const { otpRequest, code, resendAfterSeconds } = await authService.requestCode({
             phone_number,
             channel,
             purpose,
@@ -164,6 +185,13 @@ async function requestCode(req, res) {
             expires_at: otpRequest.expires_at,
         };
 
+        // The auth service owns the resend cooldown policy and returns the
+        // wait value only when one applies (login). The controller maps it
+        // into the snake_case response field without re-deciding policy.
+        if (typeof resendAfterSeconds === 'number') {
+            data.resend_after_seconds = resendAfterSeconds;
+        }
+
         if (canExposeOtpCode()) {
             data.code = code;
         }
@@ -173,6 +201,14 @@ async function requestCode(req, res) {
             data,
         });
     } catch (error) {
+        // A login resend cooldown is a distinct, non-abuse 429 so clients
+        // can show "code already sent" copy instead of the abuse-flavored
+        // too_many_attempts message. Checked before the abuse branch.
+        const resendCooldownAfter = extractResendCooldownSeconds(error.message);
+        if (resendCooldownAfter !== null) {
+            return sendResendCooldown(req, res, resendCooldownAfter);
+        }
+
         const retryAfter = extractTooManyAttemptsSeconds(error.message);
         if (retryAfter !== null) {
             return sendTooManyAttempts(req, res, retryAfter);

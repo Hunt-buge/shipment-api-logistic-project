@@ -18,6 +18,10 @@ const ONE_HOUR_MS = 60 * 60 * 1000;
 
 const REQUEST_PHONE_LIMIT = 5;
 const REQUEST_IP_LIMIT = 20;
+// Fixed backend-owned resend cooldown for login OTP request-code calls.
+// A successful login request blocks the next login request for this many
+// seconds per normalized phone, independent of the hourly request caps.
+const LOGIN_RESEND_COOLDOWN_SECONDS = 60;
 const VERIFY_PHONE_LIMIT = 30;
 const VERIFY_IP_LIMIT = 60;
 const VERIFY_FAIL_LIMIT = 10;
@@ -43,6 +47,10 @@ function requestIpKey(ip) {
     return `auth:otp:request:ip:${ip}`;
 }
 
+function requestLoginCooldownKey(normalizedPhone) {
+    return `auth:otp:request:cooldown:login:${normalizedPhone}`;
+}
+
 function verifyPhoneKey(normalizedPhone) {
     return `auth:otp:verify:phone:${normalizedPhone}`;
 }
@@ -64,6 +72,15 @@ function tooManyAttemptsError(retryAfterSeconds) {
     return new Error(`too_many_attempts:${seconds}`);
 }
 
+// Distinct from tooManyAttemptsError: a login OTP was already sent and the
+// fixed resend cooldown is still active. The controller maps this to the
+// auth.resend_cooldown message so clients show "code already sent" copy
+// instead of the abuse-flavored too_many_attempts message.
+function resendCooldownError(retryAfterSeconds) {
+    const seconds = Math.max(1, Math.ceil(Number(retryAfterSeconds) || 0));
+    return new Error(`resend_cooldown:${seconds}`);
+}
+
 function assertIpPresent(ip) {
     if (typeof ip !== 'string' || ip.length === 0) {
         // The controller guards req.ip presence and surfaces 503. This
@@ -83,6 +100,27 @@ async function bestEffortRefund(key, member, label) {
         // Refund failures must not mask the original error (e.g., the
         // Bird delivery failure). Log and move on.
         console.warn(`[auth] ${label} refund failed:`, refundErr.message);
+    }
+}
+
+async function bestEffortInvalidateOtp(otpRequestId) {
+    try {
+        await otpRequestsService.invalidateOtpRequest(otpRequestId);
+    } catch (invalidateErr) {
+        console.warn('[auth] otp invalidate after request failure failed:', invalidateErr.message);
+    }
+}
+
+async function bestEffortClearCooldown(cooldownKey, label) {
+    if (!cooldownKey) {
+        return;
+    }
+    try {
+        await rateLimit.clearKey(cooldownKey);
+    } catch (clearErr) {
+        // Clearing the cooldown is cleanup after a failed request; a
+        // failure here must not mask the original error.
+        console.warn(`[auth] ${label} cooldown clear failed:`, clearErr.message);
     }
 }
 
@@ -128,19 +166,78 @@ async function requestCode({ phone_number, channel, purpose, ip }) {
 
     assertIpPresent(ip);
 
-    // Per-phone first, then per-IP. If either denies we never insert the
-    // other window's member, so no refund bookkeeping is needed on the
-    // throttle path. Refunds only matter when both consumes succeed and
-    // the downstream Bird send then fails.
     const phoneKey = requestPhoneKey(normalizedPhone);
     const ipKey = requestIpKey(ip);
+    const isLogin = purpose === 'login';
+    const cooldownKey = isLogin ? requestLoginCooldownKey(normalizedPhone) : null;
 
+    // Inspect the hourly windows WITHOUT consuming budget. A request
+    // denied by an exhausted hourly window must not burn the phone or IP
+    // budget, and it must be rejected before the cooldown gate so we never
+    // claim a cooldown for a request the hourly cap already refused. When
+    // both windows are blocked the client must honor the longest wait.
+    const hourlyWaitSeconds = [];
+
+    const phonePeek = await rateLimit.peekSlidingWindow({
+        key: phoneKey,
+        windowMs: ONE_HOUR_MS,
+        limit: REQUEST_PHONE_LIMIT,
+    });
+    if (phonePeek.blocked) {
+        hourlyWaitSeconds.push(phonePeek.retryAfterSeconds);
+    }
+
+    const ipPeek = await rateLimit.peekSlidingWindow({
+        key: ipKey,
+        windowMs: ONE_HOUR_MS,
+        limit: REQUEST_IP_LIMIT,
+    });
+    if (ipPeek.blocked) {
+        hourlyWaitSeconds.push(ipPeek.retryAfterSeconds);
+    }
+
+    if (hourlyWaitSeconds.length > 0) {
+        // An hourly window already denies this request, so we must not
+        // acquire or refresh a cooldown for it. For login, read any
+        // already-active cooldown TTL read-only and honor the longest
+        // active wait — otherwise a short hourly wait could mask a longer
+        // cooldown the backend still enforces.
+        const blockingWaitSeconds = [...hourlyWaitSeconds];
+        if (cooldownKey) {
+            const cooldownTtl = await rateLimit.getLockTtlSeconds(cooldownKey);
+            if (cooldownTtl > 0) {
+                blockingWaitSeconds.push(cooldownTtl);
+            }
+        }
+        throw tooManyAttemptsError(Math.max(...blockingWaitSeconds));
+    }
+
+    // No hourly window blocks — login resend cooldown gate. The acquire is
+    // atomic (`SET NX`), so of any concurrent login requests for this
+    // phone exactly one wins and the rest are rejected with the holder's
+    // remaining TTL — closing the read-then-write race where several
+    // callers could all pass and send OTPs before a cooldown is written.
+    if (cooldownKey) {
+        const cooldownGate = await rateLimit.acquireExpiringFlag({
+            key: cooldownKey,
+            ttlSeconds: LOGIN_RESEND_COOLDOWN_SECONDS,
+        });
+        if (!cooldownGate.acquired) {
+            throw resendCooldownError(cooldownGate.retryAfterSeconds);
+        }
+    }
+
+    // Cooldown held (login) and hourly windows open — consume them.
+    // Per-phone first, then per-IP; on a denial (a race filled a window
+    // between peek and consume) refund any prior consume and release the
+    // cooldown so a denied request leaves no budget or cooldown behind.
     const phoneConsume = await rateLimit.consumeSlidingWindow({
         key: phoneKey,
         windowMs: ONE_HOUR_MS,
         limit: REQUEST_PHONE_LIMIT,
     });
     if (!phoneConsume.allowed) {
+        await bestEffortClearCooldown(cooldownKey, 'request (phone-denied)');
         throw tooManyAttemptsError(phoneConsume.retryAfterSeconds);
     }
 
@@ -150,18 +247,31 @@ async function requestCode({ phone_number, channel, purpose, ip }) {
         limit: REQUEST_IP_LIMIT,
     });
     if (!ipConsume.allowed) {
-        // Refund the phone consume so a denied-by-IP request does not
-        // also burn the phone's hourly budget for the legitimate user
-        // who shares the IP.
         await bestEffortRefund(phoneKey, phoneConsume.member, 'request phone (ip-denied)');
+        await bestEffortClearCooldown(cooldownKey, 'request (ip-denied)');
         throw tooManyAttemptsError(ipConsume.retryAfterSeconds);
     }
 
-    const result = await otpRequestsService.createOtpRequest({
-        phone_number: normalizedPhone,
-        channel,
-        purpose,
-    });
+    let result;
+    try {
+        result = await otpRequestsService.createOtpRequest({
+            phone_number: normalizedPhone,
+            channel,
+            purpose,
+        });
+    } catch (createErr) {
+        // The cooldown is already held and the hourly budgets consumed.
+        // A request that never produced an OTP must not leave either
+        // behind, so release them before surfacing the create failure.
+        await bestEffortClearCooldown(cooldownKey, 'request (create-failed)');
+        await bestEffortRefund(phoneKey, phoneConsume.member, 'request phone (create-failed)');
+        await bestEffortRefund(ipKey, ipConsume.member, 'request ip (create-failed)');
+        throw createErr;
+    }
+
+    if (cooldownKey) {
+        result.resendAfterSeconds = LOGIN_RESEND_COOLDOWN_SECONDS;
+    }
 
     if (isBirdDeliveryAllowed(result.otpRequest.phone_number)) {
         try {
@@ -170,15 +280,13 @@ async function requestCode({ phone_number, channel, purpose, ip }) {
                 otp_code: result.code,
             });
         } catch (error) {
-            // Invalidate the OTP row first, then best-effort refund. Each
-            // refund is wrapped so a Redis blip cannot replace the
-            // original Bird delivery error with rate_limit_unavailable —
-            // the caller must see the real 502 reason.
-            try {
-                await otpRequestsService.invalidateOtpRequest(result.otpRequest._id);
-            } catch (invalidateErr) {
-                console.warn('[auth] otp invalidate after bird failure failed:', invalidateErr.message);
-            }
+            // Invalidate the OTP row first, then best-effort undo the
+            // cooldown and hourly budgets. Each cleanup is wrapped so a
+            // Redis blip cannot replace the original Bird delivery error
+            // with rate_limit_unavailable — the caller must see the real
+            // 502 reason, and no cooldown may outlive a failed delivery.
+            await bestEffortInvalidateOtp(result.otpRequest._id);
+            await bestEffortClearCooldown(cooldownKey, 'request (bird-failed)');
             await bestEffortRefund(phoneKey, phoneConsume.member, 'request phone (bird-failed)');
             await bestEffortRefund(ipKey, ipConsume.member, 'request ip (bird-failed)');
             throw error;
@@ -417,12 +525,14 @@ module.exports = {
     _testing: {
         requestPhoneKey,
         requestIpKey,
+        requestLoginCooldownKey,
         verifyPhoneKey,
         verifyIpKey,
         verifyFailKey,
         verifyLockKey,
         REQUEST_PHONE_LIMIT,
         REQUEST_IP_LIMIT,
+        LOGIN_RESEND_COOLDOWN_SECONDS,
         VERIFY_PHONE_LIMIT,
         VERIFY_IP_LIMIT,
         VERIFY_FAIL_LIMIT,
