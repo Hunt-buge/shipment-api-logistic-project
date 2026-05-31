@@ -2,7 +2,9 @@ const accountsService = require('./accounts.service');
 const { resolveCapabilities } = require('../capabilities/capabilities.service');
 const { messageKeys } = require('../../config/messageKeys');
 const { mapReadableMessage } = require('../../utils/responseMessages');
+const { resolveLocale } = require('../../utils/locale');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
+const { formatAccountTypeDisplayValue } = require('./accounts.display_values');
 
 function toAccountResponse(account) {
     return {
@@ -438,6 +440,7 @@ async function getCurrentAccountMembers(req, res) {
 async function getAccountContext(req, res) {
     const membership = req.activeMembership;
     const defaultLocationRaw = membership?.default_location_id || null;
+    const locale = resolveLocale(req);
     const capabilities = resolveCapabilities({
         account: req.account,
         membership,
@@ -451,6 +454,7 @@ async function getAccountContext(req, res) {
                 id: req.account._id,
                 name: req.account.name,
                 account_type: req.account.account_type,
+                account_type_display: formatAccountTypeDisplayValue(req.account.account_type, locale),
                 is_active: req.account.is_active,
             },
             membership: {

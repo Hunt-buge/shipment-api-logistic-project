@@ -374,6 +374,12 @@
         "accountNotFound": "account_context.account_not_found",
         "forbiddenAccount": "account_context.forbidden_account"
     },
+    "account_type": {
+        "customer": "account_type.customer",
+        "logistics": "account_type.logistics",
+        "operator": "account_type.operator",
+        "unavailable": "account_type.unavailable"
+    },
     "auth": {
         "invalidOrExpiredToken": "auth.invalid_or_expired_token",
         "forbidden": "auth.forbidden",

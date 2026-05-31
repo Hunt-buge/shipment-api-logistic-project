@@ -15,6 +15,14 @@ const arMessages = {
     'shipment.read_only.not_your_turn': 'لا يلزم أي إجراء من حسابك حالياً.',
     'shipment.read_only.wrong_location': 'هذه الشحنة مرتبطة بحسابك، لكن ليس بهذا الموقع.',
 
+    // Backend-owned account-type labels (customer | logistics | operator)
+    // emitted as DisplayValues by the account/membership payloads
+    // (Translation Ownership Law 2/3) — clients render verbatim.
+    'account_type.customer': 'عميل',
+    'account_type.logistics': 'لوجستي',
+    'account_type.operator': 'مشغّل',
+    'account_type.unavailable': 'نوع الحساب غير متاح',
+
     'shipment.status.unavailable': 'حالة الشحنة غير متاحة',
     'shipment.status.created': 'تم إنشاء الشحنة',
     'shipment.status.awaiting_pickup': 'بانتظار الاستلام',
@@ -530,6 +538,14 @@ function mapReadableMessage(key, locale) {
         'shipment.read_only.not_involved': 'You can view tracking details, but this shipment is handled by another account.',
         'shipment.read_only.not_your_turn': 'No action is needed from your account right now.',
         'shipment.read_only.wrong_location': 'This shipment is linked to your account, but not this location.',
+        // Backend-owned account-type labels (customer | logistics | operator)
+        // emitted as DisplayValues by the account/membership payloads
+        // (Translation Ownership Law 2/3) — clients render verbatim.
+        'account_type.customer': 'Customer',
+        'account_type.logistics': 'Logistics',
+        'account_type.operator': 'Operator',
+        'account_type.unavailable': 'Account type unavailable',
+
         'shipment.status.unavailable': 'Shipment status unavailable',
         'shipment.delivery_requirement.cod_required': 'COD required',
         'shipment.city.origin_unavailable': 'Origin unavailable',

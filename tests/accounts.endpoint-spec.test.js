@@ -281,6 +281,7 @@ describe('Accounts endpoint requirements (spec suite)', () => {
         expect(response.body.data.account).toMatchObject({
             id: '69e3fe91f104639da44ca2af',
             account_type: 'operator',
+            account_type_display: { key: 'operator', label: 'Operator' },
         });
         expect(response.body.data.account).not.toHaveProperty('account_profile');
         expect(response.body.data.membership).toMatchObject({

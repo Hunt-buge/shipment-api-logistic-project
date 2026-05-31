@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const userRolesRepository = require('./user_roles.repository');
+const { formatAccountTypeDisplayValue } = require('../accounts/accounts.display_values');
 
 // Selection priority used when more than one non-deleted user_roles row exists
 // for the same (user_id, account_id) pair. The contract is one membership per
@@ -90,7 +91,7 @@ function buildDefaultLocation(locationDoc) {
     return result;
 }
 
-function buildMembership(userRoleDoc) {
+function buildMembership(userRoleDoc, locale) {
     const account = userRoleDoc.account_id;
     return {
         id: userRoleDoc._id,
@@ -98,6 +99,7 @@ function buildMembership(userRoleDoc) {
             id: account._id,
             name: account.name,
             account_type: account.account_type,
+            account_type_display: formatAccountTypeDisplayValue(account.account_type, locale),
             is_active: account.is_active,
         },
         role: userRoleDoc.role,
@@ -143,7 +145,7 @@ async function findNonDeletedMembership({ user_id, account_id }) {
 // ROLE_PRIORITY (admin > operations > driver) with deterministic tie-break by
 // created_at then _id. Rows whose account did not populate are skipped — the
 // account is unreachable from this membership view.
-async function getUserMemberships(userId) {
+async function getUserMemberships(userId, locale) {
     const userRoles = await userRolesRepository.findUserRolesByUserId(userId);
 
     const groups = new Map();
@@ -162,7 +164,7 @@ async function getUserMemberships(userId) {
     const memberships = [];
     for (const rows of groups.values()) {
         const [selected] = rows.slice().sort(compareForSelection);
-        memberships.push(buildMembership(selected));
+        memberships.push(buildMembership(selected, locale));
     }
     return memberships;
 }
