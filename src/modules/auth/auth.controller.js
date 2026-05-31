@@ -586,8 +586,9 @@ async function logout(req, res) {
 async function getMe(req, res) {
     try {
         const { user_id } = req.user;
+        const locale = resolveLocale(req);
 
-        const result = await authService.getMe({ user_id });
+        const result = await authService.getMe({ user_id, locale });
 
         return res.status(200).json({
             message: 'me',

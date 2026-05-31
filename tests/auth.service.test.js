@@ -451,6 +451,18 @@ describe('auth.service getMe', () => {
         });
     });
 
+    it('emits account_type_display alongside the raw account_type, localized by request locale', async () => {
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([buildUserRoleRow()]);
+
+        const en = await authService.getMe({ user_id: USER._id, locale: 'en' });
+        expect(en.memberships[0].account.account_type).toBe('logistics');
+        expect(en.memberships[0].account.account_type_display).toEqual({ key: 'logistics', label: 'Logistics' });
+
+        const ar = await authService.getMe({ user_id: USER._id, locale: 'ar' });
+        expect(ar.memberships[0].account.account_type).toBe('logistics');
+        expect(ar.memberships[0].account.account_type_display).toEqual({ key: 'logistics', label: 'لوجستي' });
+    });
+
     it('collapses three duplicate role rows on the same account to exactly one membership', async () => {
         const accountDoc = buildAccount({ _id: 'account-1', name: 'Acme' });
         userRolesRepository.findUserRolesByUserId.mockResolvedValue([

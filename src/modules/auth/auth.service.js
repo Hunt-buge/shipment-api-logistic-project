@@ -483,7 +483,7 @@ function isSelectableMembership(membership) {
     );
 }
 
-async function getMe({ user_id }) {
+async function getMe({ user_id, locale }) {
     const user = await usersService.getUserById(user_id);
 
     if (!user) {
@@ -499,7 +499,7 @@ async function getMe({ user_id }) {
         throw new Error('user_not_found');
     }
 
-    const memberships = await userRolesService.getUserMemberships(user_id);
+    const memberships = await userRolesService.getUserMemberships(user_id, locale);
     memberships.sort(compareMembershipsForResponse);
 
     const selectable = memberships.filter(isSelectableMembership);

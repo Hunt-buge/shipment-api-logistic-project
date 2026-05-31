@@ -967,7 +967,7 @@ describe('Auth endpoint requirements (spec suite)', () => {
 
             expect(res.status).toBe(200);
             expect(res.body).toMatchObject({ message: 'me' });
-            expect(authService.getMe).toHaveBeenCalledWith({ user_id: 'test-user-id' });
+            expect(authService.getMe).toHaveBeenCalledWith({ user_id: 'test-user-id', locale: 'en' });
         });
 
         it('REQ: emits the membership-first contract: user, memberships, active_membership', async () => {
