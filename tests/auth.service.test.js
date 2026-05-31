@@ -105,6 +105,29 @@ describe('auth.service requestCode', () => {
         expect(result.code).toBe('1234');
     });
 
+    it('returns the login resend wait on a successful login request-code', async () => {
+        const result = await authService.requestCode({
+            phone_number: '0991234567',
+            channel: OTP_CHANNEL_WHATSAPP,
+            purpose: 'login',
+            ip: '203.0.113.1',
+        });
+
+        expect(result.resendAfterSeconds).toBe(authService._testing.LOGIN_RESEND_COOLDOWN_SECONDS);
+        expect(result.resendAfterSeconds).toBe(60);
+    });
+
+    it('does not return a resend wait for non-login purposes', async () => {
+        const result = await authService.requestCode({
+            phone_number: '0991234567',
+            channel: OTP_CHANNEL_WHATSAPP,
+            purpose: 'verify_phone',
+            ip: '203.0.113.1',
+        });
+
+        expect(result.resendAfterSeconds).toBeUndefined();
+    });
+
     it('rejects SMS request-code before OTP creation and does not call Bird', async () => {
         await expect(
             authService.requestCode({

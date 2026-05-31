@@ -52,6 +52,11 @@ function tooManyAttemptsSeconds(error) {
     return Number(error.message.split(':')[1]);
 }
 
+function resendCooldownSeconds(error) {
+    expect(error.message).toMatch(/^resend_cooldown:/);
+    return Number(error.message.split(':')[1]);
+}
+
 async function happyOtpCreate() {
     otpRequestsService.createOtpRequest.mockResolvedValue({
         otpRequest: {
@@ -84,6 +89,10 @@ describe('requestCode sliding-window rate limits', () => {
                 purpose: 'login',
                 ip: `203.0.113.${i + 10}`, // distinct IPs so per-IP limit is not the trigger
             });
+            // Clear the login resend cooldown between iterations so this
+            // test exercises the per-phone hourly window and not the
+            // 60s cooldown, which would otherwise trip on the 2nd call.
+            await getRedisClient().del(KEYS.requestLoginCooldownKey(PHONE));
         }
 
         let captured;
@@ -159,6 +168,233 @@ describe('requestCode sliding-window rate limits', () => {
         const phoneKey = KEYS.requestPhoneKey(PHONE);
         const remaining = await getRedisClient().zcard(phoneKey);
         expect(remaining).toBe(0);
+    });
+});
+
+describe('requestCode login resend cooldown', () => {
+    beforeEach(async () => {
+        jest.clearAllMocks();
+        await flushTestRedis();
+        delete process.env.DEV_APPROVED_OTP_PHONES;
+        happyOtpCreate();
+    });
+
+    it('rejects a repeated login request-code within the cooldown window', async () => {
+        await authService.requestCode({
+            phone_number: PHONE,
+            channel: 'whatsapp',
+            purpose: 'login',
+            ip: IP,
+        });
+
+        let captured;
+        try {
+            await authService.requestCode({
+                phone_number: PHONE,
+                channel: 'whatsapp',
+                purpose: 'login',
+                ip: IP,
+            });
+        } catch (err) {
+            captured = err;
+        }
+        expect(captured).toBeDefined();
+        // A normal early resend is the cooldown, not abuse — distinct error.
+        const retry = resendCooldownSeconds(captured);
+        expect(retry).toBeGreaterThan(0);
+        expect(retry).toBeLessThanOrEqual(KEYS.LOGIN_RESEND_COOLDOWN_SECONDS);
+
+        // The blocked resend must not have created a second OTP or burned
+        // the phone's hourly budget beyond the single successful call.
+        expect(otpRequestsService.createOtpRequest).toHaveBeenCalledTimes(1);
+        const phoneCount = await getRedisClient().zcard(KEYS.requestPhoneKey(PHONE));
+        expect(phoneCount).toBe(1);
+    });
+
+    it('returns the longer wait when both the cooldown and the hourly cap are active', async () => {
+        // Fill the per-phone hourly window to its limit, clearing the
+        // cooldown between calls so the loop is not the thing under test.
+        for (let i = 0; i < KEYS.REQUEST_PHONE_LIMIT; i++) {
+            await authService.requestCode({
+                phone_number: PHONE,
+                channel: 'whatsapp',
+                purpose: 'login',
+                ip: `203.0.113.${i + 10}`,
+            });
+            if (i < KEYS.REQUEST_PHONE_LIMIT - 1) {
+                await getRedisClient().del(KEYS.requestLoginCooldownKey(PHONE));
+            }
+        }
+
+        // Cooldown from the final call is active (~60s) and the hourly
+        // window is now exhausted (~3600s). The authoritative wait is the
+        // longer hourly value.
+        let captured;
+        try {
+            await authService.requestCode({
+                phone_number: PHONE,
+                channel: 'whatsapp',
+                purpose: 'login',
+                ip: '203.0.113.99',
+            });
+        } catch (err) {
+            captured = err;
+        }
+        expect(captured).toBeDefined();
+        const retry = tooManyAttemptsSeconds(captured);
+        expect(retry).toBeGreaterThan(KEYS.LOGIN_RESEND_COOLDOWN_SECONDS);
+    });
+
+    it('returns the cooldown wait when an hourly window blocks for a shorter wait than the active cooldown', async () => {
+        const client = getRedisClient();
+        const now = Date.now();
+
+        // Seed a full per-phone hourly window whose oldest entry is about
+        // to age out, so the hourly retry is small (~50s).
+        const phoneKey = KEYS.requestPhoneKey(PHONE);
+        const nearExpiryScore = now - (KEYS.ONE_HOUR_MS - 50_000);
+        for (let i = 0; i < KEYS.REQUEST_PHONE_LIMIT; i++) {
+            await client.zadd(phoneKey, nearExpiryScore, `seed-${i}:${now}`);
+        }
+
+        // An active login cooldown with a longer remaining wait (~60s).
+        await client.set(KEYS.requestLoginCooldownKey(PHONE), '1', 'EX', 60);
+
+        // The hourly-denied path must NOT acquire or refresh a cooldown.
+        const acquireSpy = jest.spyOn(rateLimit, 'acquireExpiringFlag');
+
+        let captured;
+        try {
+            await authService.requestCode({
+                phone_number: PHONE,
+                channel: 'whatsapp',
+                purpose: 'login',
+                ip: IP,
+            });
+        } catch (err) {
+            captured = err;
+        }
+
+        expect(captured).toBeDefined();
+        const retry = tooManyAttemptsSeconds(captured);
+        // The longer cooldown wait wins over the shorter hourly wait.
+        expect(retry).toBeGreaterThan(50);
+        expect(retry).toBeLessThanOrEqual(KEYS.LOGIN_RESEND_COOLDOWN_SECONDS);
+
+        // No cooldown acquisition/refresh, and no OTP work on a denied path.
+        expect(acquireSpy).not.toHaveBeenCalled();
+        expect(otpRequestsService.createOtpRequest).not.toHaveBeenCalled();
+        expect(birdService.sendAuthOtp).not.toHaveBeenCalled();
+
+        acquireSpy.mockRestore();
+    });
+
+    it('does not apply the login cooldown to non-login purposes', async () => {
+        await authService.requestCode({
+            phone_number: PHONE,
+            channel: 'whatsapp',
+            purpose: 'verify_phone',
+            ip: IP,
+        });
+
+        // A second verify_phone request for the same phone is not blocked
+        // by the login cooldown, and no login cooldown key is set.
+        await expect(
+            authService.requestCode({
+                phone_number: PHONE,
+                channel: 'whatsapp',
+                purpose: 'verify_phone',
+                ip: IP,
+            })
+        ).resolves.toBeDefined();
+
+        expect(otpRequestsService.createOtpRequest).toHaveBeenCalledTimes(2);
+        const cooldownTtl = await getRedisClient().pttl(KEYS.requestLoginCooldownKey(PHONE));
+        expect(cooldownTtl).toBe(-2); // key never created
+    });
+
+    it('does not leave a cooldown behind when Bird delivery fails', async () => {
+        otpRequestsService.invalidateOtpRequest.mockResolvedValue();
+        birdService.sendAuthOtp.mockRejectedValue(new Error('bird_otp_send_failed'));
+
+        await expect(
+            authService.requestCode({
+                phone_number: PHONE,
+                channel: 'whatsapp',
+                purpose: 'login',
+                ip: IP,
+            })
+        ).rejects.toThrow('bird_otp_send_failed');
+
+        // Cooldown is set before delivery, then cleared when delivery
+        // fails, so no cooldown outlives a failed Bird send.
+        const cooldownTtl = await getRedisClient().pttl(KEYS.requestLoginCooldownKey(PHONE));
+        expect(cooldownTtl).toBe(-2);
+        const phoneCount = await getRedisClient().zcard(KEYS.requestPhoneKey(PHONE));
+        const ipCount = await getRedisClient().zcard(KEYS.requestIpKey(IP));
+        expect(phoneCount).toBe(0);
+        expect(ipCount).toBe(0);
+    });
+
+    it('fails closed and sends no OTP when the cooldown gate cannot be acquired (Redis down)', async () => {
+        const acquireSpy = jest
+            .spyOn(rateLimit, 'acquireExpiringFlag')
+            .mockRejectedValue(new Error('rate_limit_unavailable'));
+
+        let captured;
+        try {
+            await authService.requestCode({
+                phone_number: PHONE,
+                channel: 'whatsapp',
+                purpose: 'login',
+                ip: IP,
+            });
+        } catch (err) {
+            captured = err;
+        }
+
+        // No success: the limiter failure propagates so the controller
+        // maps it to the existing 503 rate_limit_unavailable contract.
+        expect(captured).toBeDefined();
+        expect(captured.message).toBe('rate_limit_unavailable');
+
+        // The gate is checked before any OTP is created or budget is
+        // consumed, so a gate failure has nothing to undo.
+        expect(otpRequestsService.createOtpRequest).not.toHaveBeenCalled();
+        expect(birdService.sendAuthOtp).not.toHaveBeenCalled();
+        expect(await getRedisClient().zcard(KEYS.requestPhoneKey(PHONE))).toBe(0);
+        expect(await getRedisClient().zcard(KEYS.requestIpKey(IP))).toBe(0);
+
+        acquireSpy.mockRestore();
+    });
+
+    it('lets only one of two concurrent login resends past the cooldown gate', async () => {
+        const settled = await Promise.allSettled([
+            authService.requestCode({
+                phone_number: PHONE,
+                channel: 'whatsapp',
+                purpose: 'login',
+                ip: IP,
+            }),
+            authService.requestCode({
+                phone_number: PHONE,
+                channel: 'whatsapp',
+                purpose: 'login',
+                ip: IP,
+            }),
+        ]);
+
+        const fulfilled = settled.filter((r) => r.status === 'fulfilled');
+        const rejected = settled.filter((r) => r.status === 'rejected');
+
+        // The atomic gate admits exactly one; the loser hits the cooldown.
+        expect(fulfilled).toHaveLength(1);
+        expect(rejected).toHaveLength(1);
+        expect(rejected[0].reason.message).toMatch(/^resend_cooldown:/);
+
+        // Only the winner created and delivered an OTP.
+        expect(otpRequestsService.createOtpRequest).toHaveBeenCalledTimes(1);
+        expect(birdService.sendAuthOtp).toHaveBeenCalledTimes(1);
     });
 });
 
@@ -368,5 +604,42 @@ describe('Redis outage fails closed (rate_limit_unavailable)', () => {
         ).rejects.toThrow('rate_limit_unavailable');
 
         evalSpy.mockRestore();
+    });
+});
+
+describe('acquireExpiringFlag atomic gate', () => {
+    const KEY = 'auth:test:gate';
+
+    beforeEach(async () => {
+        jest.clearAllMocks();
+        await flushTestRedis();
+    });
+
+    it('acquires an absent flag and reports no wait', async () => {
+        const result = await rateLimit.acquireExpiringFlag({ key: KEY, ttlSeconds: 60 });
+        expect(result.acquired).toBe(true);
+        expect(result.retryAfterSeconds).toBe(0);
+    });
+
+    it('refuses a second acquire and reports the holder remaining TTL', async () => {
+        await rateLimit.acquireExpiringFlag({ key: KEY, ttlSeconds: 60 });
+
+        const second = await rateLimit.acquireExpiringFlag({ key: KEY, ttlSeconds: 60 });
+        expect(second.acquired).toBe(false);
+        expect(second.retryAfterSeconds).toBeGreaterThan(0);
+        expect(second.retryAfterSeconds).toBeLessThanOrEqual(60);
+    });
+
+    it('fails closed as rate_limit_unavailable when Redis set throws', async () => {
+        const client = getRedisClient();
+        const setSpy = jest.spyOn(client, 'set').mockImplementation(async () => {
+            throw new Error('boom');
+        });
+
+        await expect(
+            rateLimit.acquireExpiringFlag({ key: KEY, ttlSeconds: 60 })
+        ).rejects.toThrow('rate_limit_unavailable');
+
+        setSpy.mockRestore();
     });
 });

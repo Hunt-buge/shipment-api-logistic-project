@@ -154,6 +154,29 @@ describe('Auth endpoint requirements (spec suite)', () => {
             });
         });
 
+        it('REQ: exposes data.resend_after_seconds on a login success when the service returns it', async () => {
+            authService.requestCode.mockResolvedValue({
+                ...MOCK_OTP_RESPONSE,
+                resendAfterSeconds: 60,
+            });
+
+            const res = await request(app)
+                .post('/auth/request-code')
+                .send({ phone_number: '+963991234567', channel: 'whatsapp', purpose: 'login' });
+
+            expect(res.status).toBe(201);
+            expect(res.body.data.resend_after_seconds).toBe(60);
+        });
+
+        it('REQ: omits resend_after_seconds when the service does not return it', async () => {
+            const res = await request(app)
+                .post('/auth/request-code')
+                .send({ phone_number: '+963991234567', channel: 'whatsapp', purpose: 'verify_phone' });
+
+            expect(res.status).toBe(201);
+            expect(res.body.data.resend_after_seconds).toBeUndefined();
+        });
+
         it('REQ: returns raw OTP code in dev/test only when DEV_RETURN_OTP_CODE=true', async () => {
             process.env.DEV_RETURN_OTP_CODE = 'true';
 
@@ -848,6 +871,35 @@ describe('Auth endpoint requirements (spec suite)', () => {
 
                 expect(res.status).toBe(429);
                 expect(res.body.message).toBe('عدد محاولات كبير. يرجى الانتظار ثم المحاولة مجدداً.');
+            });
+        });
+
+        describe('auth.resend_cooldown', () => {
+            it('REQ: login resend cooldown returns a distinct 429 with Retry-After (English)', async () => {
+                authService.requestCode.mockRejectedValue(new Error('resend_cooldown:45'));
+
+                const res = await request(app)
+                    .post('/auth/request-code')
+                    .send({ phone_number: '+963991234567', channel: 'whatsapp', purpose: 'login' });
+
+                expect(res.status).toBe(429);
+                expect(res.headers['retry-after']).toBe('45');
+                expect(res.body.message_key).toBe('auth.resend_cooldown');
+                expect(res.body.message).toBe('A code was already sent. You can request another one shortly.');
+                expect(res.body.retry_after_seconds).toBe(45);
+            });
+
+            it('REQ: localizes the resend cooldown copy (Arabic)', async () => {
+                authService.requestCode.mockRejectedValue(new Error('resend_cooldown:45'));
+
+                const res = await request(app)
+                    .post('/auth/request-code')
+                    .set('Accept-Language', 'ar')
+                    .send({ phone_number: '+963991234567', channel: 'whatsapp', purpose: 'login' });
+
+                expect(res.status).toBe(429);
+                expect(res.body.message_key).toBe('auth.resend_cooldown');
+                expect(res.body.message).toBe('تم إرسال رمز بالفعل. يمكنك طلب رمز آخر بعد قليل.');
             });
         });
 
