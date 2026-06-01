@@ -49,6 +49,8 @@ const usersService = require('../src/modules/users/users.service');
 const sessionsService = require('../src/modules/sessions/sessions.service');
 const userRolesService = require('../src/modules/user_roles/user_roles.service');
 const userRolesRepository = require('../src/modules/user_roles/user_roles.repository');
+const accountsController = require('../src/modules/accounts/accounts.controller');
+const { resolveCapabilities } = require('../src/modules/capabilities/capabilities.service');
 const { generateAccessToken } = require('../src/utils/jwt');
 const {
     OTP_CHANNEL_WHATSAPP,
@@ -819,5 +821,134 @@ describe('auth.service getMe', () => {
         expect(names).toEqual(['Alpha', 'Mid', 'Mid', 'Zeta']);
         expect(ids[1]).toBe('account-m-aaa');
         expect(ids[2]).toBe('account-m-bbb');
+    });
+
+    it('attaches server-resolved capabilities to every membership and to active_membership', async () => {
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({
+                _id: 'ur-1',
+                role: 'admin',
+                account_id: buildAccount({ _id: 'account-1', account_type: 'logistics' }),
+            }),
+        ]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        const expected = resolveCapabilities({
+            account: { account_type: 'logistics' },
+            membership: { role: 'admin' },
+        });
+        expect(result.memberships[0].capabilities).toEqual(expected);
+        expect(result.active_membership.capabilities).toEqual(expected);
+        // The single source of truth grants admin-on-logistics the full set.
+        expect(result.memberships[0].capabilities['account.manage']).toBe(true);
+    });
+
+    it('returns capabilities equal to GET /accounts/context/current for the same account/role', async () => {
+        const accountDoc = buildAccount({ _id: 'account-1', account_type: 'logistics' });
+        const userRoleDoc = buildUserRoleRow({ _id: 'ur-1', role: 'operations', account_id: accountDoc });
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([userRoleDoc]);
+
+        const me = await authService.getMe({ user_id: USER._id });
+
+        // Drive the account-context controller with the same account/role and
+        // capture its JSON body. Both endpoints call resolveCapabilities with
+        // the same inputs, so the capability bags must be byte-equal.
+        let contextBody;
+        const res = {
+            status: () => ({ json: (body) => { contextBody = body; } }),
+        };
+        await accountsController.getAccountContext(
+            { account: accountDoc, activeMembership: userRoleDoc },
+            res,
+        );
+
+        expect(me.memberships[0].capabilities).toEqual(contextBody.data.capabilities);
+    });
+
+    it('fail-closed: an unknown account_type/role yields an all-denied capability bag', async () => {
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({
+                _id: 'ur-1',
+                role: 'admin',
+                account_id: buildAccount({ _id: 'account-1', account_type: 'not_a_real_type' }),
+            }),
+        ]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        const caps = result.memberships[0].capabilities;
+        expect(Object.keys(caps).length).toBeGreaterThan(0);
+        expect(Object.values(caps).every((granted) => granted === false)).toBe(true);
+    });
+
+    it('emits default_location_id as the bare location id when a location is populated', async () => {
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({
+                default_location_id: {
+                    _id: 'loc-1',
+                    name: 'Damascus HQ',
+                    name_ar: 'دمشق',
+                    is_active: true,
+                    destination_id: null,
+                },
+            }),
+        ]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        // The bare id comes from the persisted default_location_id authority,
+        // and is also surfaced on active_membership.
+        expect(result.memberships[0].default_location_id).toBe('loc-1');
+        expect(result.active_membership.default_location_id).toBe('loc-1');
+        // The hydrated alias remains an object.
+        expect(result.memberships[0].default_location.id).toBe('loc-1');
+    });
+
+    it('emits default_location_id as null when the membership has no default location', async () => {
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([
+            buildUserRoleRow({ default_location_id: null }),
+        ]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        expect(result.memberships[0].default_location_id).toBeNull();
+        expect(result.memberships[0].default_location).toBeNull();
+    });
+
+    it('does not derive default_location_id from a hydrated default_location alias that lacks the bare authority', async () => {
+        // A membership that carries only a display alias (no persisted bare
+        // default_location_id) must report default_location_id null — the
+        // authority is the bare field, never the alias's id. Inject the
+        // membership directly so the alias and bare authority can diverge.
+        const aliasOnlyMembership = {
+            id: 'ur-1',
+            account: {
+                id: 'account-1',
+                name: 'Acme',
+                account_type: 'logistics',
+                account_type_display: { key: 'logistics', label: 'Logistics' },
+                is_active: true,
+            },
+            role: 'admin',
+            is_active: true,
+            default_location_id: null,
+            default_location: { id: 'loc-1', name: 'Damascus HQ', name_ar: 'دمشق', is_active: true },
+        };
+        const spy = jest
+            .spyOn(userRolesService, 'getUserMemberships')
+            .mockResolvedValue([aliasOnlyMembership]);
+
+        try {
+            const result = await authService.getMe({ user_id: USER._id });
+
+            // Bare authority is absent → null, even though the alias is populated.
+            expect(result.memberships[0].default_location_id).toBeNull();
+            expect(result.active_membership.default_location_id).toBeNull();
+            // The hydrated alias is still surfaced for display.
+            expect(result.memberships[0].default_location).toEqual(aliasOnlyMembership.default_location);
+        } finally {
+            spy.mockRestore();
+        }
     });
 });

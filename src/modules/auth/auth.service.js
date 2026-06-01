@@ -8,6 +8,7 @@ const usersService = require('../users/users.service');
 const sessionsService = require('../sessions/sessions.service');
 const { generateAccessToken } = require('../../utils/jwt');
 const userRolesService = require('../user_roles/user_roles.service');
+const { resolveCapabilities } = require('../capabilities/capabilities.service');
 const contactsService = require('../contacts/contacts.service');
 const { isDevBypassAttempt } = require('../../config/devBypass');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
@@ -483,6 +484,23 @@ function isSelectableMembership(membership) {
     );
 }
 
+// Attach the authority a cold-load client needs to seed account context
+// without a second account-context round trip: the server-resolved
+// capabilities for this account/role, and the bare default-location id.
+// Capabilities come only from the capabilities service (the single source
+// of truth) — getMe never derives them from account_type/role itself.
+// The default-location authority is the membership's persisted bare
+// default_location_id; the hydrated default_location alias is display-only
+// and must not by itself produce a non-null id, so an alias present without
+// the bare authority resolves to null.
+function attachMembershipAuthority(membership) {
+    return {
+        ...membership,
+        capabilities: resolveCapabilities({ account: membership.account, membership }),
+        default_location_id: membership.default_location_id ?? null,
+    };
+}
+
 async function getMe({ user_id, locale }) {
     const user = await usersService.getUserById(user_id);
 
@@ -499,7 +517,8 @@ async function getMe({ user_id, locale }) {
         throw new Error('user_not_found');
     }
 
-    const memberships = await userRolesService.getUserMemberships(user_id, locale);
+    const memberships = (await userRolesService.getUserMemberships(user_id, locale))
+        .map(attachMembershipAuthority);
     memberships.sort(compareMembershipsForResponse);
 
     const selectable = memberships.filter(isSelectableMembership);

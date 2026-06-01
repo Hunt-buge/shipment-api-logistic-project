@@ -72,6 +72,22 @@ function buildDestination(destinationDoc) {
     };
 }
 
+// The persisted bare default-location id authority: the userRole's
+// default_location_id field, independent of the hydrated default_location
+// alias. A populated location ref collapses to its _id; an unpopulated id
+// passes through; absent resolves to null. Mirrors the account-context
+// endpoint's id extraction so /auth/me and /accounts/context/current report
+// the same authority for the same membership.
+function buildDefaultLocationId(defaultLocationRef) {
+    if (!defaultLocationRef) {
+        return null;
+    }
+    if (typeof defaultLocationRef === 'object') {
+        return defaultLocationRef._id || null;
+    }
+    return defaultLocationRef;
+}
+
 function buildDefaultLocation(locationDoc) {
     if (!isPopulatedLocation(locationDoc)) {
         return null;
@@ -104,6 +120,7 @@ function buildMembership(userRoleDoc, locale) {
         },
         role: userRoleDoc.role,
         is_active: userRoleDoc.is_active,
+        default_location_id: buildDefaultLocationId(userRoleDoc.default_location_id),
         default_location: buildDefaultLocation(userRoleDoc.default_location_id),
     };
 }
