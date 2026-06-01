@@ -1191,6 +1191,15 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             });
             expect(response.body.data.members[0]).not.toHaveProperty('default_ship_from_city_id');
             expect(response.body.data.members[0]).not.toHaveProperty('default_ship_from_city');
+            // Role is emitted as a backend DisplayValue alongside the raw enum.
+            expect(response.body.data.members[0].role).toBe('operations');
+            expect(response.body.data.members[0].role_display).toEqual({ key: 'operations', label: 'Operations' });
+            // The selectable role options ride on the list for the picker.
+            expect(response.body.data.role_options).toEqual([
+                { key: 'admin', label: 'Admin' },
+                { key: 'operations', label: 'Operations' },
+                { key: 'driver', label: 'Driver' },
+            ]);
         });
 
         it('GET /accounts/users returns hydrated default_location and not the retired city fields', async () => {
@@ -1211,6 +1220,13 @@ describe('Accounts endpoint requirements (spec suite)', () => {
             });
             expect(response.body.data.members[0]).not.toHaveProperty('default_ship_from_city_id');
             expect(response.body.data.members[0]).not.toHaveProperty('default_ship_from_city');
+            // role_display per row + role_options on the list for the picker.
+            expect(response.body.data.members[0].role_display).toEqual({ key: 'operations', label: 'Operations' });
+            expect(response.body.data.role_options).toEqual([
+                { key: 'admin', label: 'Admin' },
+                { key: 'operations', label: 'Operations' },
+                { key: 'driver', label: 'Driver' },
+            ]);
         });
 
         it('GET /accounts/users returns null default_location when membership has none', async () => {

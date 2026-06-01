@@ -380,6 +380,12 @@
         "operator": "account_type.operator",
         "unavailable": "account_type.unavailable"
     },
+    "role": {
+        "admin": "role.admin",
+        "operations": "role.operations",
+        "driver": "role.driver",
+        "unavailable": "role.unavailable"
+    },
     "auth": {
         "invalidOrExpiredToken": "auth.invalid_or_expired_token",
         "forbidden": "auth.forbidden",

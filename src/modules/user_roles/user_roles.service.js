@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const userRolesRepository = require('./user_roles.repository');
 const { formatAccountTypeDisplayValue } = require('../accounts/accounts.display_values');
+const { formatRoleDisplayValue } = require('./user_roles.display_values');
 
 // Selection priority used when more than one non-deleted user_roles row exists
 // for the same (user_id, account_id) pair. The contract is one membership per
@@ -119,6 +120,7 @@ function buildMembership(userRoleDoc, locale) {
             is_active: account.is_active,
         },
         role: userRoleDoc.role,
+        role_display: formatRoleDisplayValue(userRoleDoc.role, locale),
         is_active: userRoleDoc.is_active,
         default_location_id: buildDefaultLocationId(userRoleDoc.default_location_id),
         default_location: buildDefaultLocation(userRoleDoc.default_location_id),

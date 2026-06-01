@@ -23,6 +23,14 @@ const arMessages = {
     'account_type.operator': 'مشغّل',
     'account_type.unavailable': 'نوع الحساب غير متاح',
 
+    // Backend-owned member-role labels (admin | operations | driver) emitted
+    // as DisplayValues by the member/membership payloads (Translation
+    // Ownership Law 2/3) — clients render verbatim, never title-case the enum.
+    'role.admin': 'مدير',
+    'role.operations': 'العمليات',
+    'role.driver': 'سائق',
+    'role.unavailable': 'الدور غير متاح',
+
     'shipment.status.unavailable': 'حالة الشحنة غير متاحة',
     'shipment.status.created': 'تم إنشاء الشحنة',
     'shipment.status.awaiting_pickup': 'بانتظار الاستلام',
@@ -545,6 +553,11 @@ function mapReadableMessage(key, locale) {
         'account_type.logistics': 'Logistics',
         'account_type.operator': 'Operator',
         'account_type.unavailable': 'Account type unavailable',
+
+        'role.admin': 'Admin',
+        'role.operations': 'Operations',
+        'role.driver': 'Driver',
+        'role.unavailable': 'Role unavailable',
 
         'shipment.status.unavailable': 'Shipment status unavailable',
         'shipment.delivery_requirement.cod_required': 'COD required',

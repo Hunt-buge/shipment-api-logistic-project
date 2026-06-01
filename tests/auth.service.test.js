@@ -483,6 +483,20 @@ describe('auth.service getMe', () => {
         expect(ar.memberships[0].account.account_type_display).toEqual({ key: 'logistics', label: 'لوجستي' });
     });
 
+    it('emits role_display alongside the raw role, localized by request locale, with raw role unchanged', async () => {
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([buildUserRoleRow({ role: 'admin' })]);
+
+        const en = await authService.getMe({ user_id: USER._id, locale: 'en' });
+        expect(en.memberships[0].role).toBe('admin');
+        expect(en.memberships[0].role_display).toEqual({ key: 'admin', label: 'Admin' });
+        // active_membership carries the same DisplayValue.
+        expect(en.active_membership.role_display).toEqual({ key: 'admin', label: 'Admin' });
+
+        const ar = await authService.getMe({ user_id: USER._id, locale: 'ar' });
+        expect(ar.memberships[0].role).toBe('admin');
+        expect(ar.memberships[0].role_display).toEqual({ key: 'admin', label: 'مدير' });
+    });
+
     it('collapses three duplicate role rows on the same account to exactly one membership', async () => {
         const accountDoc = buildAccount({ _id: 'account-1', name: 'Acme' });
         userRolesRepository.findUserRolesByUserId.mockResolvedValue([
