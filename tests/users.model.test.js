@@ -22,4 +22,14 @@ describe('users.model schema', () => {
         expect(paths.last_name).toBeTruthy();
         expect(paths.is_active).toBeTruthy();
     });
+
+    it('requires first_name and last_name as trimmed strings', () => {
+        expect(paths.first_name.instance).toBe('String');
+        expect(paths.first_name.options.required).toBe(true);
+        expect(paths.first_name.options.trim).toBe(true);
+
+        expect(paths.last_name.instance).toBe('String');
+        expect(paths.last_name.options.required).toBe(true);
+        expect(paths.last_name.options.trim).toBe(true);
+    });
 });

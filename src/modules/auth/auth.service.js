@@ -512,6 +512,8 @@ async function getMe({ user_id, locale }) {
             is_phone_verified: user.is_phone_verified,
             email: user.email,
             is_email_verified: user.is_email_verified,
+            first_name: user.first_name ?? null,
+            last_name: user.last_name ?? null,
             is_active: user.is_active,
         },
         memberships,

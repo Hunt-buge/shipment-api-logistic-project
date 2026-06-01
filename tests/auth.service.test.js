@@ -383,6 +383,8 @@ describe('auth.service getMe', () => {
         is_phone_verified: true,
         email: 'a@example.com',
         is_email_verified: false,
+        first_name: 'Layla',
+        last_name: 'Hassan',
         is_active: true,
     };
 
@@ -447,8 +449,24 @@ describe('auth.service getMe', () => {
             is_phone_verified: USER.is_phone_verified,
             email: USER.email,
             is_email_verified: USER.is_email_verified,
+            first_name: USER.first_name,
+            last_name: USER.last_name,
             is_active: USER.is_active,
         });
+    });
+
+    it('emits first_name and last_name as null for a user whose name is not set', async () => {
+        usersService.getUserById.mockResolvedValue({
+            ...USER,
+            first_name: undefined,
+            last_name: undefined,
+        });
+        userRolesRepository.findUserRolesByUserId.mockResolvedValue([buildUserRoleRow()]);
+
+        const result = await authService.getMe({ user_id: USER._id });
+
+        expect(result.user.first_name).toBeNull();
+        expect(result.user.last_name).toBeNull();
     });
 
     it('emits account_type_display alongside the raw account_type, localized by request locale', async () => {

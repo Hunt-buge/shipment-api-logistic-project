@@ -255,6 +255,8 @@ Success response:
       "is_phone_verified": true,
       "email": null,
       "is_email_verified": false,
+      "first_name": "Layla",
+      "last_name": "Hassan",
       "is_active": true
     },
     "memberships": [],
@@ -265,6 +267,7 @@ Success response:
 
 Current response contract:
 
+- `first_name` and `last_name` are the user's raw name fields, passed through as dynamic user data; clients compose any display name themselves. They are `null` when unset.
 - `memberships` is the account membership list.
 - `active_membership` is set only when exactly one selectable membership exists.
 - The endpoint does not expose legacy top-level `accounts`, `active_account`, or `roles`.

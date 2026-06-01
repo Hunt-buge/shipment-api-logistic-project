@@ -79,6 +79,8 @@ const MOCK_ME_RESPONSE = {
         is_phone_verified: true,
         email: null,
         is_email_verified: false,
+        first_name: 'Layla',
+        last_name: 'Hassan',
         is_active: true,
     },
     memberships: [

@@ -26,10 +26,12 @@ const usersSchema = new mongoose.Schema(
     },
     first_name: {
       type: String,
+      required: true,
       trim: true,
     },
     last_name: {
       type: String,
+      required: true,
       trim: true,
     },
     is_active: {
