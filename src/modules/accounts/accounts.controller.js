@@ -1,5 +1,6 @@
 const accountsService = require('./accounts.service');
 const { resolveCapabilities } = require('../capabilities/capabilities.service');
+const { formatRoleDisplayValue, getRoleDisplayOptions } = require('../user_roles/user_roles.display_values');
 const { messageKeys } = require('../../config/messageKeys');
 const { mapReadableMessage } = require('../../utils/responseMessages');
 const { resolveLocale } = require('../../utils/locale');
@@ -382,10 +383,11 @@ async function addUserToCurrentAccount(req, res) {
     }
 }
 
-function toMemberResponse(ur) {
+function toMemberResponse(ur, locale) {
     return {
         user_role_id: ur._id,
         role: ur.role,
+        role_display: formatRoleDisplayValue(ur.role, locale),
         is_active: ur.is_active,
         default_location_id: toDefaultLocationId(ur.default_location_id),
         default_location: toDefaultLocationRef(ur.default_location_id),
@@ -404,12 +406,14 @@ async function getAccountMembers(req, res) {
     try {
         const { accountId } = req.params;
         const members = await accountsService.getAccountMembers(accountId);
+        const locale = resolveLocale(req);
 
         return res.status(200).json({
             message_key: messageKeys.success.membersFetched,
             message: mapReadableMessage(messageKeys.success.membersFetched),
             data: {
-                members: members.map(toMemberResponse),
+                members: members.map((ur) => toMemberResponse(ur, locale)),
+                role_options: getRoleDisplayOptions(locale),
             },
         });
     } catch (error) {
@@ -422,12 +426,14 @@ async function getAccountMembers(req, res) {
 async function getCurrentAccountMembers(req, res) {
     try {
         const members = await accountsService.getAccountMembers(req.account._id);
+        const locale = resolveLocale(req);
 
         return res.status(200).json({
             message_key: messageKeys.success.membersFetched,
             message: mapReadableMessage(messageKeys.success.membersFetched),
             data: {
-                members: members.map(toMemberResponse),
+                members: members.map((ur) => toMemberResponse(ur, locale)),
+                role_options: getRoleDisplayOptions(locale),
             },
         });
     } catch (error) {
