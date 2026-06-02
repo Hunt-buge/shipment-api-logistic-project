@@ -43,6 +43,13 @@ function buildContext(overrides = {}) {
 
 const EMPTY_ENVELOPE = {
     buckets: { incoming: [], at_facility: [], on_route: [], last_mile: [], completed: [] },
+    bucket_options: [
+        { key: 'incoming', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketIncoming, 'en') },
+        { key: 'at_facility', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketAtFacility, 'en') },
+        { key: 'on_route', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketOnRoute, 'en') },
+        { key: 'last_mile', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketLastMile, 'en') },
+        { key: 'completed', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketCompleted, 'en') },
+    ],
     counts: { incoming: 0, at_facility: 0, on_route: 0, last_mile: 0, completed: 0 },
 };
 
@@ -633,6 +640,33 @@ describe('getLogisticsWorkspace — Translation Ownership (backend EN/AR labels)
             makeShipment({ _id: 'A1', current_account_id: ACTIVE, current_status: 'in_transit', current_holder: { holder_type: 'account', account_id: { _id: ACTIVE, name: 'Us' } } }),
         ];
     }
+    it('empty buckets still emit ordered backend bucket DisplayValues', async () => {
+        installFixtures([]);
+        const result = await getLogisticsWorkspace(buildContext({ locale: 'en' }));
+        expect(result.bucket_options).toEqual([
+            { key: 'incoming', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketIncoming, 'en') },
+            { key: 'at_facility', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketAtFacility, 'en') },
+            { key: 'on_route', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketOnRoute, 'en') },
+            { key: 'last_mile', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketLastMile, 'en') },
+            { key: 'completed', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketCompleted, 'en') },
+        ]);
+        expect(result.buckets).toEqual(EMPTY_ENVELOPE.buckets);
+        expect(result.counts).toEqual(EMPTY_ENVELOPE.counts);
+    });
+    it('bucket DisplayValues localize through the backend dictionary for Arabic', async () => {
+        installFixtures([]);
+        const result = await getLogisticsWorkspace(buildContext({ locale: 'ar' }));
+        expect(result.bucket_options).toEqual([
+            { key: 'incoming', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketIncoming, 'ar') },
+            { key: 'at_facility', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketAtFacility, 'ar') },
+            { key: 'on_route', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketOnRoute, 'ar') },
+            { key: 'last_mile', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketLastMile, 'ar') },
+            { key: 'completed', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketCompleted, 'ar') },
+        ]);
+        expect(result.bucket_options[0].label).not.toBe(
+            mapReadableMessage(messageKeys.shipmentWorkspace.bucketIncoming, 'en')
+        );
+    });
     it('English bucket/state/attention labels resolve through the backend dictionary', async () => {
         installFixtures(labelFixtures());
         const result = await getLogisticsWorkspace(buildContext({ locale: 'en' }));

@@ -95,6 +95,13 @@ function setContext(account_type, role, is_active = true) {
 
 const EMPTY_ENVELOPE = {
     buckets: { incoming: [], at_facility: [], on_route: [], last_mile: [], completed: [] },
+    bucket_options: [
+        { key: 'incoming', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketIncoming, 'en') },
+        { key: 'at_facility', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketAtFacility, 'en') },
+        { key: 'on_route', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketOnRoute, 'en') },
+        { key: 'last_mile', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketLastMile, 'en') },
+        { key: 'completed', label: mapReadableMessage(messageKeys.shipmentWorkspace.bucketCompleted, 'en') },
+    ],
     counts: { incoming: 0, at_facility: 0, on_route: 0, last_mile: 0, completed: 0 },
 };
 

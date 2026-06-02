@@ -243,6 +243,13 @@ Descriptor shape:
     last_mile: [],
     completed: []
   },
+  bucket_options: [
+    { key: 'incoming', label: 'Incoming' },
+    { key: 'at_facility', label: 'At facility' },
+    { key: 'on_route', label: 'On route' },
+    { key: 'last_mile', label: 'Last mile' },
+    { key: 'completed', label: 'Completed' }
+  ],
   counts: {
     incoming: 0,
     at_facility: 0,
@@ -253,7 +260,7 @@ Descriptor shape:
 }
 ```
 
-Counts are full bucket totals inside the active account scope, not a page size. Non-completed buckets are not display-capped; every classified scoped row is counted and returned.
+`bucket_options` is emitted for every bucket in canonical order, independent of whether the bucket has rows. Counts are full bucket totals inside the active account scope, not a page size. Non-completed buckets are not display-capped; every classified scoped row is counted and returned.
 
 Row shape:
 
@@ -320,7 +327,7 @@ route: { from_city: { id, label }, to_city: { id, label } }
 
 ## Translation Ownership
 
-Workspace bucket labels, queue-state labels, and attention labels are backend-owned workspace copy under the `messageKeys.shipmentWorkspace.*` family in `src/config/messageKeys.shared.json`, resolved through `mapReadableMessage` in `src/utils/responseMessages.js`. Each is emitted as a DisplayValue `{ key, label }`. Task labels and disabled reasons come from the next-action resolver descriptor and are emitted verbatim.
+Workspace bucket labels, queue-state labels, and attention labels are backend-owned workspace copy under the `messageKeys.shipmentWorkspace.*` family in `src/config/messageKeys.shared.json`, resolved through `mapReadableMessage` in `src/utils/responseMessages.js`. Each is emitted as a DisplayValue `{ key, label }`. Bucket tab labels come from envelope-level `bucket_options`; row-level `bucket` labels remain row metadata. Task labels and disabled reasons come from the next-action resolver descriptor and are emitted verbatim.
 
 Clients render labels verbatim and may use `key` only for icons, branching, analytics, and tests. They must not title-case keys or translate workspace lifecycle keys. EN/AR resolution is test-backed (`tests/shipments.logistics-workspace.service.test.js`, `tests/shipments.logistics-workspace.endpoint-spec.test.js`).
 
