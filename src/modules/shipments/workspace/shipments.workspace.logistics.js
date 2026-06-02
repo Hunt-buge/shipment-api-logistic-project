@@ -96,6 +96,12 @@ function buildDisplayValue(key, messageKey, locale) {
     return { key, label: mapReadableMessage(messageKey, locale) };
 }
 
+function buildBucketOptions(locale) {
+    return Object.values(BUCKET).map((key) =>
+        buildDisplayValue(key, BUCKET_MESSAGE_KEY[key], locale)
+    );
+}
+
 function buildEmptyBuckets() {
     return {
         [BUCKET.INCOMING]: [],
@@ -420,6 +426,7 @@ async function getLogisticsWorkspace(context = {}) {
 
     return {
         buckets,
+        bucket_options: buildBucketOptions(locale),
         counts: {
             [BUCKET.INCOMING]: buckets[BUCKET.INCOMING].length,
             [BUCKET.AT_FACILITY]: buckets[BUCKET.AT_FACILITY].length,
