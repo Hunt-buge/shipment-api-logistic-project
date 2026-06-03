@@ -569,6 +569,7 @@ describe('shipments practical flows - logistics to logistics', () => {
         const created = await createLogisticsShipment(harness, {
             delivery_type: 'collection_location',
             service_route_id: IDS.logisticsToRegularPartnerRoute,
+            collection_partner_id: IDS.regularPartner,
         });
         const shipmentId = created.shipment._id;
 
@@ -584,7 +585,7 @@ describe('shipments practical flows - logistics to logistics', () => {
         );
 
         expect(latestShipment(harness.db, shipmentId)).toEqual(expect.objectContaining({
-            current_status: 'in_transit',
+            current_status: 'ready_for_collection',
             current_account_id: IDS.carrierA,
             current_holder: expect.objectContaining({
                 holder_type: 'partner',
