@@ -8,6 +8,17 @@ async function findById(id) {
     return await DestinationsModel.findById(id);
 }
 
+// Batch id-set resolver for read models that hydrate many rows at once
+// (e.g. the service-routes display read model). Returns whatever exists;
+// missing ids are simply absent, so callers build a map and fail neutral
+// on a miss rather than echoing a raw id.
+async function findByIds(ids) {
+    if (!Array.isArray(ids) || ids.length === 0) {
+        return [];
+    }
+    return await DestinationsModel.find({ _id: { $in: ids } });
+}
+
 async function findByNameParentAndType({ name, parent_id, type, excludeId } = {}) {
     const query = {
         name,
@@ -55,6 +66,7 @@ async function updateById(id, update) {
 module.exports = {
     createDestination,
     findById,
+    findByIds,
     findByNameParentAndType,
     findChildrenByParentId,
     findAll,

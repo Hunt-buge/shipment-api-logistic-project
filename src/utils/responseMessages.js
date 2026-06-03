@@ -221,6 +221,16 @@ const arMessages = {
     'success.service_route_updated': 'تم تحديث مسار الخدمة بنجاح',
     'success.service_route_deactivated': 'تم إلغاء تفعيل مسار الخدمة بنجاح',
     'success.service_route_availability_fetched': 'تم جلب مسارات الخدمة المتاحة بنجاح',
+
+    // Backend-owned service-route list DisplayValues (handler type, the
+    // official-partner badge, and active/inactive status) emitted by
+    // GET /service-routes (Translation Ownership Law 3) — clients render
+    // `.label` verbatim and use `key` only for branching/icons/tests.
+    'service_route.handler_type.location': 'موقع',
+    'service_route.handler_type.partner': 'شريك شحن',
+    'service_route.official': 'شريك رسمي',
+    'service_route.status.active': 'نشط',
+    'service_route.status.inactive': 'غير نشط',
     'validation.otp_purpose_invalid': 'نوع طلب رمز التحقق غير صالح',
     'validation.otp_code_required': 'رمز التحقق مطلوب',
     'validation.refresh_token_required': 'رمز التحديث مطلوب',
@@ -769,6 +779,16 @@ function mapReadableMessage(key, locale) {
         'success.service_route_updated': 'Service route updated successfully',
         'success.service_route_deactivated': 'Service route deactivated successfully',
         'success.service_route_availability_fetched': 'Service route availability fetched successfully',
+
+        // Backend-owned service-route list DisplayValues (handler type,
+        // the official-partner badge, and active/inactive status) emitted
+        // by GET /service-routes (Translation Ownership Law 3) — clients
+        // render `.label` verbatim and use `key` only for branching/icons.
+        'service_route.handler_type.location': 'Location',
+        'service_route.handler_type.partner': 'Shipping Partner',
+        'service_route.official': 'Official Partner',
+        'service_route.status.active': 'Active',
+        'service_route.status.inactive': 'Inactive',
     };
 
     return messages[key] || key;

@@ -386,6 +386,13 @@
         "driver": "role.driver",
         "unavailable": "role.unavailable"
     },
+    "serviceRoute": {
+        "handlerTypeLocation": "service_route.handler_type.location",
+        "handlerTypePartner": "service_route.handler_type.partner",
+        "official": "service_route.official",
+        "statusActive": "service_route.status.active",
+        "statusInactive": "service_route.status.inactive"
+    },
     "auth": {
         "invalidOrExpiredToken": "auth.invalid_or_expired_token",
         "forbidden": "auth.forbidden",

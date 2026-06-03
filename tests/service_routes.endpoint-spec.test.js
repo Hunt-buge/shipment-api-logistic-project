@@ -17,6 +17,7 @@ jest.mock('../src/middleware/requireAccountRoles', () => () => (req, res, next) 
 jest.mock('../src/modules/service_routes/service_routes.service', () => ({
     createRoute: jest.fn(),
     listRoutesForAccount: jest.fn(),
+    listRoutesForDisplay: jest.fn(),
     getRouteById: jest.fn(),
     updateRoute: jest.fn(),
     deactivateRoute: jest.fn(),
@@ -59,6 +60,23 @@ describe('Service routes endpoint requirements (spec suite)', () => {
         jest.clearAllMocks();
         serviceRoutesService.createRoute.mockResolvedValue(MOCK_ROUTE);
         serviceRoutesService.listRoutesForAccount.mockResolvedValue([MOCK_ROUTE]);
+        serviceRoutesService.listRoutesForDisplay.mockResolvedValue([
+            {
+                route: MOCK_ROUTE,
+                display: {
+                    origin: { id: OWNER_LOCATION, label: 'Origin', city: { id: FROM_CITY, label: 'Damascus' } },
+                    destination: { id: TO_CITY, label: 'Aleppo' },
+                    handler_type: { key: 'partner', label: 'Shipping Partner' },
+                    handler: {
+                        id: '507f1f77bcf86cd799430077',
+                        label: 'Linked Partner',
+                        official: { key: 'official', label: 'Official Partner' },
+                        branch: null,
+                    },
+                    is_active: { key: 'active', label: 'Active' },
+                },
+            },
+        ]);
         serviceRoutesService.getRouteById.mockResolvedValue(MOCK_ROUTE);
         serviceRoutesService.updateRoute.mockResolvedValue({ ...MOCK_ROUTE, is_active: false });
         serviceRoutesService.deactivateRoute.mockResolvedValue({ ...MOCK_ROUTE, is_active: false });
@@ -235,13 +253,37 @@ describe('Service routes endpoint requirements (spec suite)', () => {
     });
 
     describe('GET /service-routes', () => {
-        it('REQ: returns 200 with routes for the requested account', async () => {
-            const res = await request(app).get('/service-routes').query({ account_id: OWNER_ACCOUNT });
+        it('REQ: returns 200 with display-hydrated rows that preserve raw fields and add a display block', async () => {
+            const res = await request(app)
+                .get('/service-routes')
+                .set('Accept-Language', 'en')
+                .query({ account_id: OWNER_ACCOUNT });
             expect(res.status).toBe(200);
             expect(res.body.message_key).toBe('success.service_routes_fetched');
             expect(res.body.data).toHaveLength(1);
-            expect(serviceRoutesService.listRoutesForAccount).toHaveBeenCalledWith(
-                { account_id: OWNER_ACCOUNT },
+            const row = res.body.data[0];
+            // Raw fields preserved (additive, non-breaking).
+            expect(row.id).toBe(ROUTE_ID);
+            expect(row.origin_location_id).toBe(OWNER_LOCATION);
+            expect(row.destination_city_id).toBe(TO_CITY);
+            expect(row.is_active).toBe(true);
+            expect(row.hops).toEqual([{ index: 0, type: 'account', account_id: TARGET_ACCOUNT, location_id: null, partner_id: null }]);
+            // Display block emitted verbatim from the read model.
+            expect(row.display.handler_type).toEqual({ key: 'partner', label: 'Shipping Partner' });
+            expect(row.display.is_active).toEqual({ key: 'active', label: 'Active' });
+            expect(serviceRoutesService.listRoutesForDisplay).toHaveBeenCalledWith(
+                { account_id: OWNER_ACCOUNT, locale: 'en' },
+                { user_id: '507f1f77bcf86cd799439999' }
+            );
+        });
+
+        it('REQ: resolves the request locale from Accept-Language and passes it to the read model', async () => {
+            await request(app)
+                .get('/service-routes')
+                .set('Accept-Language', 'ar')
+                .query({ account_id: OWNER_ACCOUNT });
+            expect(serviceRoutesService.listRoutesForDisplay).toHaveBeenCalledWith(
+                { account_id: OWNER_ACCOUNT, locale: 'ar' },
                 { user_id: '507f1f77bcf86cd799439999' }
             );
         });
