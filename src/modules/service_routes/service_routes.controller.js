@@ -119,11 +119,20 @@ async function listServiceRoutes(req, res) {
     try {
         const user_id = req.user && req.user.user_id;
         const { account_id } = req.query;
-        const rows = await serviceRoutesService.listRoutesForAccount({ account_id }, { user_id });
+        // List rows are display-hydrated server-side (Translation Ownership
+        // §2.3): the service resolves locale-owned labels + DisplayValues and
+        // returns `{ route, display }`. The controller stays a dumb serializer
+        // (§1.3) — it emits the raw route via mapRoute and attaches `display`
+        // verbatim. Other endpoints keep the raw-only shape.
+        const locale = resolveLocale(req);
+        const rows = await serviceRoutesService.listRoutesForDisplay(
+            { account_id, locale },
+            { user_id }
+        );
         return res.status(200).json({
             message_key: messageKeys.success.serviceRoutesFetched,
-            message: mapReadableMessage(messageKeys.success.serviceRoutesFetched),
-            data: rows.map(mapRoute),
+            message: mapReadableMessage(messageKeys.success.serviceRoutesFetched, locale),
+            data: rows.map(({ route, display }) => ({ ...mapRoute(route), display })),
         });
     } catch (error) {
         return handleError(req, res, error);

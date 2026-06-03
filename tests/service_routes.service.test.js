@@ -10,11 +10,13 @@ jest.mock('../src/modules/service_routes/service_routes.repository', () => ({
 
 jest.mock('../src/modules/locations/locations.repository', () => ({
     findById: jest.fn(),
+    findByIds: jest.fn(),
     findAll: jest.fn(),
 }));
 
 jest.mock('../src/modules/destinations/destinations.repository', () => ({
     findById: jest.fn(),
+    findByIds: jest.fn(),
 }));
 
 jest.mock('../src/modules/accounts/accounts.repository', () => ({
@@ -23,6 +25,7 @@ jest.mock('../src/modules/accounts/accounts.repository', () => ({
 
 jest.mock('../src/modules/partners/partners.repository', () => ({
     findById: jest.fn(),
+    findActiveByAccount: jest.fn(),
 }));
 
 jest.mock('../src/modules/user_roles/user_roles.repository', () => ({
@@ -193,6 +196,55 @@ function defaultMocks() {
             };
         }
         return null;
+    });
+
+    // Batch id-set resolvers used by the display read model. They reuse
+    // the single-id mocks above so fixtures stay defined in one place.
+    locationsRepository.findByIds.mockImplementation(async (ids) => {
+        const out = [];
+        for (const id of ids || []) {
+            const doc = await locationsRepository.findById(id);
+            if (doc) out.push(doc);
+        }
+        return out;
+    });
+    destinationsRepository.findByIds.mockImplementation(async (ids) => {
+        const out = [];
+        for (const id of ids || []) {
+            const doc = await destinationsRepository.findById(id);
+            if (doc) out.push(doc);
+        }
+        return out;
+    });
+
+    // Owner's partner directory used by the display read model to resolve
+    // a linked partner from a converted `location`/`account` hop and to
+    // name an off-platform `partner` hop. Mirrors findActiveByAccount:
+    // non-deleted rows for the account, inactive included when asked.
+    partnersRepository.findActiveByAccount.mockImplementation(async ({ account_id, linked_account_id } = {}) => {
+        if (String(account_id) !== OWNER_ACCOUNT) return [];
+        const all = [
+            {
+                _id: OFF_PLATFORM_PARTNER,
+                account_id: OWNER_ACCOUNT,
+                name: 'Off-Platform Carrier',
+                is_active: true,
+                is_deleted: false,
+                linked_account_id: null,
+            },
+            {
+                _id: LINKED_PARTNER,
+                account_id: OWNER_ACCOUNT,
+                name: 'Linked Partner',
+                is_active: true,
+                is_deleted: false,
+                linked_account_id: TARGET_ACCOUNT,
+            },
+        ];
+        if (linked_account_id) {
+            return all.filter((p) => String(p.linked_account_id) === String(linked_account_id));
+        }
+        return all;
     });
 
     serviceRoutesRepository.createRoute.mockImplementation(async (data) => ({
@@ -1102,6 +1154,366 @@ describe('service_routes.service', () => {
             await expect(
                 serviceRoutesService.listRoutesForAccount(
                     { account_id: OWNER_ACCOUNT },
+                    { user_id: OUTSIDE_USER }
+                )
+            ).rejects.toThrow('service_route_forbidden');
+        });
+    });
+
+    describe('listRoutesForDisplay', () => {
+        // The owner's own branch in the destination city. Owned by
+        // OWNER_ACCOUNT, so a location hop pointing here is an own-network
+        // handler (handler_type=location), not a linked partner.
+        const OWNER_BRANCH = '507f1f77bcf86cd79943000b';
+
+        function withOwnerLocationLookup() {
+            // listRoutesForAccount loads owner locations to find anchored
+            // routes; the display read model resolves origin + branch names
+            // by id. Both go through the same locations mocks.
+            const baseFindById = locationsRepository.findById.getMockImplementation();
+            locationsRepository.findById.mockImplementation(async (id) => {
+                if (String(id) === OWNER_BRANCH) {
+                    return {
+                        _id: OWNER_BRANCH,
+                        account_id: OWNER_ACCOUNT,
+                        destination_id: TO_CITY,
+                        is_active: true,
+                        name: 'Owner Aleppo Branch',
+                        name_ar: 'فرع حلب',
+                    };
+                }
+                return baseFindById(id);
+            });
+        }
+
+        function singleRoute(route) {
+            locationsRepository.findAll.mockImplementation(async (filter) => {
+                if (
+                    filter
+                    && String(filter.account_id) === OWNER_ACCOUNT
+                    && filter.destination_id === undefined
+                    && filter.is_active === undefined
+                ) {
+                    return [{ _id: OWNER_LOCATION, account_id: OWNER_ACCOUNT, is_active: true }];
+                }
+                return [];
+            });
+            serviceRoutesRepository.findByOriginLocation.mockResolvedValue([route]);
+        }
+
+        const baseRoute = (overrides = {}) => ({
+            _id: ROUTE_ID,
+            origin_location_id: OWNER_LOCATION,
+            destination_city_id: TO_CITY,
+            is_active: true,
+            hops: [{ index: 0, type: 'partner', partner_id: OFF_PLATFORM_PARTNER }],
+            created_by: ADMIN_USER,
+            created_at: new Date('2026-05-12T00:00:00Z'),
+            updated_at: new Date('2026-05-12T00:00:00Z'),
+            ...overrides,
+        });
+
+        it('preserves every raw field and adds an additive display block', async () => {
+            singleRoute(baseRoute());
+            const rows = await serviceRoutesService.listRoutesForDisplay(
+                { account_id: OWNER_ACCOUNT, locale: 'en' },
+                { user_id: ADMIN_USER }
+            );
+            expect(rows).toHaveLength(1);
+            const { route, display } = rows[0];
+            // Raw route untouched.
+            expect(route.origin_location_id).toBe(OWNER_LOCATION);
+            expect(route.destination_city_id).toBe(TO_CITY);
+            expect(route.is_active).toBe(true);
+            expect(route.hops).toEqual([{ index: 0, type: 'partner', partner_id: OFF_PLATFORM_PARTNER }]);
+            expect(display).toBeDefined();
+        });
+
+        it('resolves origin location + its city, and destination city, as labels (never raw ids)', async () => {
+            singleRoute(baseRoute());
+            const [{ display }] = await serviceRoutesService.listRoutesForDisplay(
+                { account_id: OWNER_ACCOUNT, locale: 'en' },
+                { user_id: ADMIN_USER }
+            );
+            expect(display.origin).toEqual({
+                id: OWNER_LOCATION,
+                label: 'Owner Origin',
+                city: { id: FROM_CITY, label: 'Damascus' },
+            });
+            expect(display.destination).toEqual({ id: TO_CITY, label: 'Aleppo' });
+        });
+
+        it('locale-selects the Arabic dynamic name for the origin location', async () => {
+            singleRoute(baseRoute());
+            const [{ display }] = await serviceRoutesService.listRoutesForDisplay(
+                { account_id: OWNER_ACCOUNT, locale: 'ar' },
+                { user_id: ADMIN_USER }
+            );
+            expect(display.origin.label).toBe('موقع الانطلاق');
+        });
+
+        it('emits a location handler for an own-network location hop (no linked partner)', async () => {
+            withOwnerLocationLookup();
+            singleRoute(
+                baseRoute({
+                    hops: [{ index: 0, type: 'location', account_id: OWNER_ACCOUNT, location_id: OWNER_BRANCH }],
+                })
+            );
+            const [{ display }] = await serviceRoutesService.listRoutesForDisplay(
+                { account_id: OWNER_ACCOUNT, locale: 'en' },
+                { user_id: ADMIN_USER }
+            );
+            expect(display.handler_type).toEqual({ key: 'location', label: 'Location' });
+            expect(display.handler).toEqual({
+                id: OWNER_BRANCH,
+                label: 'Owner Aleppo Branch',
+                official: null,
+                branch: null,
+            });
+        });
+
+        it('emits a partner handler with an official badge + branch for a linked-partner location hop', async () => {
+            singleRoute(
+                baseRoute({
+                    hops: [{ index: 0, type: 'location', account_id: TARGET_ACCOUNT, location_id: TARGET_LOCATION }],
+                })
+            );
+            const [{ display }] = await serviceRoutesService.listRoutesForDisplay(
+                { account_id: OWNER_ACCOUNT, locale: 'en' },
+                { user_id: ADMIN_USER }
+            );
+            expect(display.handler_type).toEqual({ key: 'partner', label: 'Shipping Partner' });
+            expect(display.handler).toEqual({
+                id: LINKED_PARTNER,
+                label: 'Linked Partner',
+                official: { key: 'official', label: 'Official Partner' },
+                branch: { id: TARGET_LOCATION, label: 'Target Branch' },
+            });
+        });
+
+        it('emits a partner handler with no official badge for an off-platform partner hop', async () => {
+            singleRoute(baseRoute());
+            const [{ display }] = await serviceRoutesService.listRoutesForDisplay(
+                { account_id: OWNER_ACCOUNT, locale: 'en' },
+                { user_id: ADMIN_USER }
+            );
+            expect(display.handler_type).toEqual({ key: 'partner', label: 'Shipping Partner' });
+            expect(display.handler).toEqual({
+                id: OFF_PLATFORM_PARTNER,
+                label: 'Off-Platform Carrier',
+                official: null,
+                branch: null,
+            });
+        });
+
+        it('resolves an account hop that maps to a linked partner as an official partner handler', async () => {
+            singleRoute(
+                baseRoute({
+                    hops: [{ index: 0, type: 'account', account_id: TARGET_ACCOUNT }],
+                })
+            );
+            const [{ display }] = await serviceRoutesService.listRoutesForDisplay(
+                { account_id: OWNER_ACCOUNT, locale: 'en' },
+                { user_id: ADMIN_USER }
+            );
+            expect(display.handler_type).toEqual({ key: 'partner', label: 'Shipping Partner' });
+            expect(display.handler.label).toBe('Linked Partner');
+            expect(display.handler.official).toEqual({ key: 'official', label: 'Official Partner' });
+            expect(display.handler.branch).toBeNull();
+        });
+
+        it('fails neutral (null handler) for an anomalous account hop with no matching linked partner', async () => {
+            const ORPHAN_ACCOUNT = '507f1f77bcf86cd7994300c1';
+            singleRoute(
+                baseRoute({
+                    hops: [{ index: 0, type: 'account', account_id: ORPHAN_ACCOUNT }],
+                })
+            );
+            const [{ display }] = await serviceRoutesService.listRoutesForDisplay(
+                { account_id: OWNER_ACCOUNT, locale: 'en' },
+                { user_id: ADMIN_USER }
+            );
+            expect(display.handler_type).toBeNull();
+            expect(display.handler).toBeNull();
+        });
+
+        it('emits is_active as a localized DisplayValue in en and ar', async () => {
+            singleRoute(baseRoute({ is_active: false }));
+            const [{ display: en }] = await serviceRoutesService.listRoutesForDisplay(
+                { account_id: OWNER_ACCOUNT, locale: 'en' },
+                { user_id: ADMIN_USER }
+            );
+            expect(en.is_active).toEqual({ key: 'inactive', label: 'Inactive' });
+
+            singleRoute(baseRoute({ is_active: true }));
+            const [{ display: ar }] = await serviceRoutesService.listRoutesForDisplay(
+                { account_id: OWNER_ACCOUNT, locale: 'ar' },
+                { user_id: ADMIN_USER }
+            );
+            expect(ar.is_active).toEqual({ key: 'active', label: 'نشط' });
+        });
+
+        it('localizes handler_type + official labels from the dictionary in ar (no title-cased keys)', async () => {
+            singleRoute(
+                baseRoute({
+                    hops: [{ index: 0, type: 'location', account_id: TARGET_ACCOUNT, location_id: TARGET_LOCATION }],
+                })
+            );
+            const [{ display }] = await serviceRoutesService.listRoutesForDisplay(
+                { account_id: OWNER_ACCOUNT, locale: 'ar' },
+                { user_id: ADMIN_USER }
+            );
+            expect(display.handler_type).toEqual({ key: 'partner', label: 'شريك شحن' });
+            expect(display.handler.official).toEqual({ key: 'official', label: 'شريك رسمي' });
+        });
+
+        it('shows a null label rather than a raw id when the destination city is unresolvable', async () => {
+            const GHOST_CITY = '507f1f77bcf86cd7994300d1';
+            singleRoute(baseRoute({ destination_city_id: GHOST_CITY }));
+            const [{ display }] = await serviceRoutesService.listRoutesForDisplay(
+                { account_id: OWNER_ACCOUNT, locale: 'en' },
+                { user_id: ADMIN_USER }
+            );
+            expect(display.destination).toEqual({ id: GHOST_CITY, label: null });
+        });
+
+        it('fails neutral for a cross-account location hop whose linked partner cannot be resolved (no location masquerade, no id leak)', async () => {
+            // account_id is another account that is NOT the owner and is NOT
+            // any owner partner's linked_account_id — i.e. a converted
+            // linked-partner branch whose partner was unlinked/deleted.
+            singleRoute(
+                baseRoute({
+                    hops: [
+                        { index: 0, type: 'location', account_id: TARGET_LOCATION_OWNER, location_id: TARGET_LOCATION },
+                    ],
+                })
+            );
+            const [{ display }] = await serviceRoutesService.listRoutesForDisplay(
+                { account_id: OWNER_ACCOUNT, locale: 'en' },
+                { user_id: ADMIN_USER }
+            );
+            // Must NOT masquerade as an own-location handler.
+            expect(display.handler_type).toBeNull();
+            expect(display.handler).toBeNull();
+            // No ObjectId may leak anywhere in the handler display.
+            const serialized = JSON.stringify({ handler_type: display.handler_type, handler: display.handler });
+            expect(serialized).not.toContain(TARGET_LOCATION_OWNER);
+            expect(serialized).not.toContain(TARGET_LOCATION);
+        });
+
+        it('shows the real name for an INACTIVE referenced own-location (record exists but inactive)', async () => {
+            const INACTIVE_OWNER_LOC = '507f1f77bcf86cd79943000e';
+            const baseFindById = locationsRepository.findById.getMockImplementation();
+            locationsRepository.findById.mockImplementation(async (id) => {
+                if (String(id) === INACTIVE_OWNER_LOC) {
+                    return {
+                        _id: INACTIVE_OWNER_LOC,
+                        account_id: OWNER_ACCOUNT,
+                        destination_id: TO_CITY,
+                        is_active: false,
+                        name: 'Retired Branch',
+                        name_ar: 'فرع متوقف',
+                    };
+                }
+                return baseFindById(id);
+            });
+            singleRoute(
+                baseRoute({
+                    hops: [{ index: 0, type: 'location', account_id: OWNER_ACCOUNT, location_id: INACTIVE_OWNER_LOC }],
+                })
+            );
+            const [{ display }] = await serviceRoutesService.listRoutesForDisplay(
+                { account_id: OWNER_ACCOUNT, locale: 'en' },
+                { user_id: ADMIN_USER }
+            );
+            expect(display.handler_type).toEqual({ key: 'location', label: 'Location' });
+            expect(display.handler.label).toBe('Retired Branch');
+        });
+
+        it('shows the real name for an INACTIVE off-platform partner hop (record exists but inactive)', async () => {
+            const INACTIVE_PARTNER = '507f1f77bcf86cd79943000f';
+            partnersRepository.findActiveByAccount.mockImplementation(async ({ account_id } = {}) => {
+                if (String(account_id) !== OWNER_ACCOUNT) return [];
+                return [
+                    {
+                        _id: INACTIVE_PARTNER,
+                        account_id: OWNER_ACCOUNT,
+                        name: 'Dormant Carrier',
+                        is_active: false,
+                        is_deleted: false,
+                        linked_account_id: null,
+                    },
+                ];
+            });
+            singleRoute(
+                baseRoute({
+                    hops: [{ index: 0, type: 'partner', partner_id: INACTIVE_PARTNER }],
+                })
+            );
+            const [{ display }] = await serviceRoutesService.listRoutesForDisplay(
+                { account_id: OWNER_ACCOUNT, locale: 'en' },
+                { user_id: ADMIN_USER }
+            );
+            expect(display.handler_type).toEqual({ key: 'partner', label: 'Shipping Partner' });
+            expect(display.handler.label).toBe('Dormant Carrier');
+        });
+
+        it('localizes the location handler_type label from the dictionary in ar', async () => {
+            withOwnerLocationLookup();
+            singleRoute(
+                baseRoute({
+                    hops: [{ index: 0, type: 'location', account_id: OWNER_ACCOUNT, location_id: OWNER_BRANCH }],
+                })
+            );
+            const [{ display }] = await serviceRoutesService.listRoutesForDisplay(
+                { account_id: OWNER_ACCOUNT, locale: 'ar' },
+                { user_id: ADMIN_USER }
+            );
+            expect(display.handler_type).toEqual({ key: 'location', label: 'موقع' });
+            expect(display.handler.label).toBe('فرع حلب');
+        });
+
+        it('emits a null branch label (never a raw id) when a linked-partner branch location is unresolvable', async () => {
+            const GHOST_LOCATION = '507f1f77bcf86cd7994300e1';
+            singleRoute(
+                baseRoute({
+                    hops: [{ index: 0, type: 'location', account_id: TARGET_ACCOUNT, location_id: GHOST_LOCATION }],
+                })
+            );
+            const [{ display }] = await serviceRoutesService.listRoutesForDisplay(
+                { account_id: OWNER_ACCOUNT, locale: 'en' },
+                { user_id: ADMIN_USER }
+            );
+            // Linked partner still resolves; only the branch location is gone.
+            expect(display.handler_type).toEqual({ key: 'partner', label: 'Shipping Partner' });
+            expect(display.handler.label).toBe('Linked Partner');
+            expect(display.handler.branch).toEqual({ id: GHOST_LOCATION, label: null });
+        });
+
+        it('emits a null handler label (never a raw id) when an own-location handler location is unresolvable', async () => {
+            const GHOST_OWNER_LOC = '507f1f77bcf86cd7994300e2';
+            singleRoute(
+                baseRoute({
+                    hops: [{ index: 0, type: 'location', account_id: OWNER_ACCOUNT, location_id: GHOST_OWNER_LOC }],
+                })
+            );
+            const [{ display }] = await serviceRoutesService.listRoutesForDisplay(
+                { account_id: OWNER_ACCOUNT, locale: 'en' },
+                { user_id: ADMIN_USER }
+            );
+            expect(display.handler_type).toEqual({ key: 'location', label: 'Location' });
+            expect(display.handler).toEqual({
+                id: GHOST_OWNER_LOC,
+                label: null,
+                official: null,
+                branch: null,
+            });
+        });
+
+        it('rejects callers without authority on the account', async () => {
+            await expect(
+                serviceRoutesService.listRoutesForDisplay(
+                    { account_id: OWNER_ACCOUNT, locale: 'en' },
                     { user_id: OUTSIDE_USER }
                 )
             ).rejects.toThrow('service_route_forbidden');

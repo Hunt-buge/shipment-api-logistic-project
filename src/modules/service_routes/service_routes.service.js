@@ -13,6 +13,11 @@ const {
 } = require('./service_routes.constants');
 const computeRouteSignature = require('./service_routes.signature');
 const {
+    formatHandlerTypeDisplayValue,
+    formatOfficialDisplayValue,
+    formatRouteStatusDisplayValue,
+} = require('./service_routes.display_values');
+const {
     SHIPMENT_ROUTE_CHAIN_MAX_HOPS,
 } = require('../shipments/lifecycle/shipments.lifecycle.constants');
 
@@ -968,9 +973,234 @@ function assertConvertedTemplateInvariants({
     }
 }
 
+// ---------------------------------------------------------------------------
+// Display read model for GET /service-routes (list).
+//
+// Backend-owned, locale-resolved hydration so the portal renders verbatim
+// instead of re-fetching /locations + /destinations + /partners and joining
+// them client-side, and instead of translating handler/status enums itself
+// (Translation Ownership §2.3, §1.3). Additive: the raw route doc is
+// preserved untouched; a `display` block is attached alongside it.
+//
+// Dynamic names (origin/branch location names, city names) are data-owned and
+// locale-selected here (Law 6). handler_type, the official-partner badge, and
+// active/inactive status are enum/status DisplayValues resolved through the
+// shared dictionary (Law 3) — never title-cased from a key.
+// ---------------------------------------------------------------------------
+
+// Selects the locale-appropriate dynamic name from a record. Arabic falls
+// back to the canonical name when no `name_ar` is stored (e.g. cities, or any
+// record without an Arabic variant). Never returns an id.
+function selectLocaleName(doc, locale) {
+    if (!doc) return null;
+    if (locale === 'ar' && doc.name_ar) return doc.name_ar;
+    return doc.name || null;
+}
+
+// The first hop by canonical index is the effective handler. Portal v1 (and
+// the create contract today) treats a route as a single-handler route; raw
+// `hops[]` is preserved on the row, but only this handler is hydrated.
+function effectiveHop(route) {
+    const hops = Array.isArray(route.hops) ? route.hops : [];
+    if (hops.length === 0) return null;
+    return [...hops].sort((a, b) => Number(a.index) - Number(b.index))[0] || null;
+}
+
+// Resolves the effective handler into the display contract. `linkedPartner`
+// derivation mirrors the portal's resolveHandlerDisplay: a hop whose account
+// matches an owner partner's `linked_account_id` is an official (on-platform)
+// partner — surfaced as a `partner` handler carrying the official badge, with
+// the converted branch as its `branch`. An off-platform `partner` hop is a
+// plain partner handler (no badge). An own-network `location` hop is a
+// `location` handler. An `account` hop that resolves to no linked partner is
+// anomalous and fails neutral (null), never an invented `account` type.
+function buildHandlerDisplay(hop, ctx, locale) {
+    if (!hop) {
+        return { handler_type: null, handler: null };
+    }
+
+    const officialBadge = () => formatOfficialDisplayValue(locale);
+    const partnerType = () => formatHandlerTypeDisplayValue(ROUTE_HOP_TYPE_PARTNER, locale);
+    const locationType = () => formatHandlerTypeDisplayValue(ROUTE_HOP_TYPE_LOCATION, locale);
+
+    if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
+        // Own-network handler ONLY when the hop's account is the route
+        // owner. A cross-account location hop is a converted linked-partner
+        // branch — it must resolve to the owner's linked partner, never
+        // masquerade as an own-location handler (§1.4: no fallback masking a
+        // missing decision).
+        const isOwnNetwork = String(hop.account_id) === String(ctx.owner_account_id);
+        if (isOwnNetwork) {
+            const loc = ctx.locationsById.get(String(hop.location_id));
+            return {
+                handler_type: locationType(),
+                handler: {
+                    id: hop.location_id || null,
+                    label: selectLocaleName(loc, locale),
+                    official: null,
+                    branch: null,
+                },
+            };
+        }
+        const linkedPartner = ctx.partnersByLinkedAccount.get(String(hop.account_id));
+        if (!linkedPartner) {
+            // Cross-account hop whose linked partner can't be resolved
+            // (deleted/unlinked): fail neutral. No `location` masquerade, no
+            // ObjectId leaked.
+            return { handler_type: null, handler: null };
+        }
+        const branchLoc = ctx.locationsById.get(String(hop.location_id));
+        return {
+            handler_type: partnerType(),
+            handler: {
+                id: linkedPartner._id,
+                label: linkedPartner.name || null,
+                official: officialBadge(),
+                branch: branchLoc
+                    ? { id: branchLoc._id, label: selectLocaleName(branchLoc, locale) }
+                    : { id: hop.location_id || null, label: null },
+            },
+        };
+    }
+
+    if (hop.type === ROUTE_HOP_TYPE_PARTNER) {
+        const partner = ctx.partnersById.get(String(hop.partner_id));
+        return {
+            handler_type: partnerType(),
+            handler: {
+                id: hop.partner_id || null,
+                label: partner ? partner.name || null : null,
+                official: null,
+                branch: null,
+            },
+        };
+    }
+
+    if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
+        const linkedPartner = ctx.partnersByLinkedAccount.get(String(hop.account_id));
+        if (linkedPartner) {
+            return {
+                handler_type: partnerType(),
+                handler: {
+                    id: linkedPartner._id,
+                    label: linkedPartner.name || null,
+                    official: officialBadge(),
+                    branch: null,
+                },
+            };
+        }
+    }
+
+    // Anomalous / unresolvable hop: fail neutral rather than invent a type.
+    return { handler_type: null, handler: null };
+}
+
+// Builds the lookup maps every row hydrates against in one batched pass —
+// no per-row queries. Locations resolve first because each origin location's
+// `destination_id` contributes a city id to resolve.
+async function buildDisplayContext(routes, { owner_account_id, locale }) {
+    const locationIds = new Set();
+    for (const route of routes) {
+        if (route.origin_location_id) locationIds.add(String(route.origin_location_id));
+        for (const hop of route.hops || []) {
+            if (hop && hop.type === ROUTE_HOP_TYPE_LOCATION && hop.location_id) {
+                locationIds.add(String(hop.location_id));
+            }
+        }
+    }
+
+    // The owner's partner directory is independent of the location/city
+    // chain, so fetch it concurrently. A converted linked-partner hop names
+    // the owner's partner whose `linked_account_id` is the hop account, and a
+    // `partner` hop names an owner partner by id. Inactive (non-deleted)
+    // partners are included so an inactive ref still shows its real name.
+    const ownerPartnersPromise = partnersRepository.findActiveByAccount({
+        account_id: owner_account_id,
+        include_inactive: true,
+    });
+
+    const locations = await locationsRepository.findByIds([...locationIds]);
+    const locationsById = new Map(locations.map((loc) => [String(loc._id), loc]));
+
+    const cityIds = new Set();
+    for (const route of routes) {
+        if (route.destination_city_id) cityIds.add(String(route.destination_city_id));
+        const originLoc = locationsById.get(String(route.origin_location_id));
+        if (originLoc && originLoc.destination_id) {
+            cityIds.add(String(originLoc.destination_id));
+        }
+    }
+
+    // Destinations depend on the resolved origin locations (city ids derive
+    // from them); the partner directory does not, so await them together.
+    const [destinations, ownerPartners] = await Promise.all([
+        destinationsRepository.findByIds([...cityIds]),
+        ownerPartnersPromise,
+    ]);
+    const destinationsById = new Map(destinations.map((d) => [String(d._id), d]));
+
+    const partnersById = new Map();
+    const partnersByLinkedAccount = new Map();
+    for (const partner of ownerPartners || []) {
+        partnersById.set(String(partner._id), partner);
+        if (partner.linked_account_id) {
+            partnersByLinkedAccount.set(String(partner.linked_account_id), partner);
+        }
+    }
+
+    return {
+        owner_account_id,
+        locationsById,
+        destinationsById,
+        partnersById,
+        partnersByLinkedAccount,
+        locale,
+    };
+}
+
+function buildRouteDisplay(route, ctx, locale) {
+    const originLoc = ctx.locationsById.get(String(route.origin_location_id));
+    const originCity = originLoc
+        ? ctx.destinationsById.get(String(originLoc.destination_id))
+        : null;
+    const destinationCity = ctx.destinationsById.get(String(route.destination_city_id));
+    const { handler_type, handler } = buildHandlerDisplay(effectiveHop(route), ctx, locale);
+    const active = route.is_active !== false;
+
+    return {
+        origin: {
+            id: route.origin_location_id || null,
+            label: selectLocaleName(originLoc, locale),
+            city: {
+                id: originLoc && originLoc.destination_id ? originLoc.destination_id : null,
+                label: selectLocaleName(originCity, locale),
+            },
+        },
+        destination: {
+            id: route.destination_city_id || null,
+            label: selectLocaleName(destinationCity, locale),
+        },
+        handler_type,
+        handler,
+        is_active: formatRouteStatusDisplayValue(active, locale),
+    };
+}
+
+// List read model for GET /service-routes. Authority + raw fetch reuse
+// listRoutesForAccount; this layer adds locale-resolved DisplayValues and
+// resolved names. Returns `{ route, display }` pairs — the controller emits
+// the raw route via its serializer and attaches `display` verbatim.
+async function listRoutesForDisplay({ account_id, locale }, { user_id } = {}) {
+    const routes = await listRoutesForAccount({ account_id }, { user_id });
+    if (routes.length === 0) return [];
+    const ctx = await buildDisplayContext(routes, { owner_account_id: account_id, locale });
+    return routes.map((route) => ({ route, display: buildRouteDisplay(route, ctx, locale) }));
+}
+
 module.exports = {
     createRoute,
     listRoutesForAccount,
+    listRoutesForDisplay,
     getRouteById,
     updateRoute,
     deactivateRoute,
