@@ -1,0 +1,3 @@
+# Whole-codebase Prettier formatting passes — ignored by git blame.
+# Enable locally with: git config blame.ignoreRevsFile .git-blame-ignore-revs
+91850032e83595536a7a5b29e0b108396a10c2c8
