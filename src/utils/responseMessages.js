@@ -225,6 +225,8 @@ const arMessages = {
     'الحساب المختار للمحطة الأخيرة لا يملك أي موقع فعّال في مدينة وجهة المسار. أضف موقعاً في تلك المدينة قبل حفظ المسار',
   'validation.service_route_template_hop_account_requires_exact_branch':
     'الحساب المختار للمحطة الأخيرة يملك أكثر من موقع فعّال في مدينة وجهة المسار. اختر الموقع الدقيق وأرسل المحطة الأخيرة كمحطة موقع',
+  'validation.partner_linked_phone_not_editable':
+    'هذا الشريك مرتبط بحساب؛ لم يعد رقم هاتفه قابلاً للتعديل',
   'validation.partner_relink_forbidden':
     'الشريك مرتبط بالفعل بحساب؛ قم بإلغاء الربط قبل ربطه بحساب آخر',
   'validation.partner_link_service_route_conversion_conflict':
@@ -883,6 +885,8 @@ function mapReadableMessage(key, locale) {
     'validation.partner_not_found': 'Partner not found',
     'validation.partner_id_invalid': 'Invalid partner ID',
     'validation.partner_name_required': 'Partner name is required',
+    'validation.partner_linked_phone_not_editable':
+      'This partner is linked to an account; its phone number is no longer editable',
     'validation.partner_phone_invalid': 'Invalid partner phone number format',
     'validation.partner_duplicate_phone': 'A partner with this phone number already exists',
     'validation.partner_payload_invalid': 'Partner payload must be a valid object',

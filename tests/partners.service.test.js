@@ -8,11 +8,22 @@ jest.mock('../src/modules/partners/partners.repository', () => ({
 
 jest.mock('../src/modules/accounts/accounts.repository', () => ({
   findById: jest.fn(),
+  findByIds: jest.fn(),
+}));
+
+jest.mock('../src/modules/locations/locations.service', () => ({
+  getAccountServedCityIds: jest.fn(),
+}));
+
+jest.mock('../src/modules/destinations/destinations.repository', () => ({
+  findByIds: jest.fn(),
 }));
 
 const partnersService = require('../src/modules/partners/partners.service');
 const partnersRepository = require('../src/modules/partners/partners.repository');
 const accountsRepository = require('../src/modules/accounts/accounts.repository');
+const locationsService = require('../src/modules/locations/locations.service');
+const destinationsRepository = require('../src/modules/destinations/destinations.repository');
 
 const ACCOUNT_A = '507f1f77bcf86cd799439001';
 const ACCOUNT_B = '507f1f77bcf86cd799439002';
@@ -497,6 +508,132 @@ describe('partners.service', () => {
           update: { name: 'New' },
         }),
       ).rejects.toThrow('partner_not_found');
+    });
+
+    describe('linked partner (SHA-110 identity ownership)', () => {
+      beforeEach(() => {
+        partnersRepository.findById.mockResolvedValue({
+          _id: PARTNER_ID,
+          account_id: ACCOUNT_A,
+          name: 'Local Nickname',
+          phone_number: NORMALIZED_PHONE,
+          linked_account_id: LINKED_ACCOUNT_ID,
+          is_deleted: false,
+          is_active: true,
+        });
+      });
+
+      it('allows updating the nickname (name) on a linked partner', async () => {
+        await partnersService.updatePartner({
+          id: PARTNER_ID,
+          account_id: ACCOUNT_A,
+          update: { name: 'New Nickname' },
+        });
+
+        expect(partnersRepository.updateById).toHaveBeenCalledWith(
+          PARTNER_ID,
+          expect.objectContaining({ $set: expect.objectContaining({ name: 'New Nickname' }) }),
+          expect.any(Object),
+        );
+      });
+
+      it('allows clearing the nickname (name) on a linked partner', async () => {
+        await partnersService.updatePartner({
+          id: PARTNER_ID,
+          account_id: ACCOUNT_A,
+          update: { name: '' },
+        });
+
+        expect(partnersRepository.updateById).toHaveBeenCalledWith(
+          PARTNER_ID,
+          expect.objectContaining({ $set: expect.objectContaining({ name: '' }) }),
+          expect.any(Object),
+        );
+      });
+
+      it('rejects setting/editing phone_number on a linked partner (fail-closed)', async () => {
+        await expect(
+          partnersService.updatePartner({
+            id: PARTNER_ID,
+            account_id: ACCOUNT_A,
+            update: { phone_number: '0991111111' },
+          }),
+        ).rejects.toThrow('partner_linked_phone_not_editable');
+
+        expect(partnersRepository.updateById).not.toHaveBeenCalled();
+      });
+
+      it('still allows an in-scope relationship update (is_active) on a linked partner', async () => {
+        await partnersService.updatePartner({
+          id: PARTNER_ID,
+          account_id: ACCOUNT_A,
+          update: { is_active: false },
+        });
+
+        expect(partnersRepository.updateById).toHaveBeenCalledWith(
+          PARTNER_ID,
+          expect.objectContaining({ $set: expect.objectContaining({ is_active: false }) }),
+          expect.any(Object),
+        );
+      });
+    });
+  });
+
+  describe('buildPartnersDisplayContext (SHA-110 coverage + official identity)', () => {
+    const DEST_A = '507f1f77bcf86cd7994390a1';
+    const DEST_B = '507f1f77bcf86cd7994390a2';
+
+    beforeEach(() => {
+      accountsRepository.findByIds.mockResolvedValue([
+        { _id: LINKED_ACCOUNT_ID, name: 'Official Logistics Co' },
+      ]);
+      destinationsRepository.findByIds.mockResolvedValue([
+        { _id: DEST_A, name: 'Damascus', name_ar: 'دمشق' },
+        { _id: DEST_B, name: 'Hama', name_ar: 'حماة' },
+        { _id: CITY_ID, name: 'Aleppo', name_ar: 'حلب' },
+      ]);
+      locationsService.getAccountServedCityIds.mockResolvedValue([DEST_A, DEST_B]);
+    });
+
+    it('derives linked-partner coverage from the shared locations helper (deduped served cities)', async () => {
+      const linkedPartner = {
+        _id: PARTNER_ID,
+        linked_account_id: LINKED_ACCOUNT_ID,
+        city_id: CITY_ID, // must be IGNORED for linked coverage
+      };
+
+      const context = await partnersService.buildPartnersDisplayContext([linkedPartner], {
+        locale: 'en',
+      });
+
+      // Coverage comes from the shared helper keyed by the LINKED account,
+      // never from partner.city_id.
+      expect(locationsService.getAccountServedCityIds).toHaveBeenCalledWith(LINKED_ACCOUNT_ID);
+      expect(context.coverageCitiesByPartnerId.get(PARTNER_ID)).toEqual([
+        { id: DEST_A, name: 'Damascus', name_ar: 'دمشق' },
+        { id: DEST_B, name: 'Hama', name_ar: 'حماة' },
+      ]);
+      // Official identity is batch-hydrated via accountsRepository.findByIds.
+      expect(accountsRepository.findByIds).toHaveBeenCalledWith([LINKED_ACCOUNT_ID]);
+      expect(context.accountsByLinkedAccountId.get(LINKED_ACCOUNT_ID)).toEqual({
+        _id: LINKED_ACCOUNT_ID,
+        name: 'Official Logistics Co',
+      });
+    });
+
+    it('derives off-platform coverage from the local city_id and never calls the linked helper', async () => {
+      const offPlatformPartner = {
+        _id: PARTNER_ID,
+        linked_account_id: null,
+        city_id: CITY_ID,
+      };
+
+      const context = await partnersService.buildPartnersDisplayContext([offPlatformPartner]);
+
+      expect(locationsService.getAccountServedCityIds).not.toHaveBeenCalled();
+      expect(context.coverageCitiesByPartnerId.get(PARTNER_ID)).toEqual([
+        { id: CITY_ID, name: 'Aleppo', name_ar: 'حلب' },
+      ]);
     });
   });
 

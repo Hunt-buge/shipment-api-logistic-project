@@ -67,6 +67,8 @@ A partner may have zero, one, or many locations, but locations are modeled separ
 - Are local to the owning account.
 - May optionally link to a global logistics account.
 - Are not replaced by linked accounts.
+- When **off-platform** (no `linked_account_id`): the local `name` is the partner's identity and `phone_number` is its account-local anchor.
+- When **linked** (`linked_account_id` set): the partner is a projection of the linked account's identity. The official name is account-owned (`linked_account.name`); the local `name` is only an optional, editable nickname, never the official identity and never badged. Phone is retired (link-time evidence only) and is not exposed.
 
 ### user_roles
 
@@ -87,6 +89,15 @@ Rules:
 - A partner must not grant account access or create `user_roles`.
 - A partner must not imply Shanoo participation by the represented organization.
 - A partner remains account-scoped even when linked to a global account.
+
+Identity projection when linked (a linked partner is a projection of the linked account's identity):
+
+- The official partner name is **account-owned** and comes from the linked account (`linked_account.name`). It is a separate response field and does **not** replace the local `name`.
+- The local `name` is an **editable local nickname/alias** for linked partners — optional and clearable, never the official identity, never badged "official". On link, the prior off-platform name carries over as the nickname by default. For off-platform partners `name` remains required (their only identity).
+- A linked partner has **no phone**. `phone_number` was only link-time match evidence (partner phone ↔ target account admin phones); once linked it is **retired** — projected as `null` and never re-associated. The stored value is left untouched (soft-drop); it is never hard-cleared or migrated. Setting/editing it on a linked partner is rejected fail-closed (`partner_linked_phone_not_editable`).
+- A linked partner's served-city **coverage** is account-owned: derived from the linked account's active locations via the shared `locations` helper (`getActiveAccountLocations` / `getAccountServedCityIds`) — the same source service-route branch resolution uses, so coverage and routing cannot diverge. It is read-only and not stored on the partner.
+- The "official" indicator reuses the service-route `official` DisplayValue concept (`messageKeys.serviceRoute.official`); it means verified/account-owned, not a freely-edited local label.
+- Unlink returns the partner to off-platform: the phone is **not** restored (it was only link evidence), and the local `name` nickname persists.
 
 ## 5. Current Data Model
 
@@ -111,8 +122,8 @@ partner {
 | Field                       | Current rule                                                                                                                |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `account_id`                | Required immutable ObjectId ref to the owning account.                                                                      |
-| `name`                      | Required trimmed string. Local organization label as known by the owning account.                                           |
-| `phone_number`              | Required, normalized before persistence, and the account-local identity anchor. Raw/unformatted values are never persisted. |
+| `name`                      | Trimmed string. **Not** model-required (D1): a linked partner's nickname is clearable, and update runs `runValidators:true`. Required-at-create for off-platform partners is enforced in the **service**, gated by `linked_account_id`. Off-platform: the partner's identity. Linked: an optional, clearable local nickname (never the official identity). |
+| `phone_number`              | Required on the model, normalized before persistence. Off-platform: the account-local match/identity anchor. Linked: link-time evidence only — **retired** after linking (projected as `null`; the stored bytes are left untouched as a soft-drop, never hard-cleared or migrated). Raw/unformatted values are never persisted. |
 | `city_id`                   | Optional ObjectId-shaped city reference. The partners service does not perform destination existence lookup for this field. |
 | `linked_account_id`         | Optional ObjectId ref to a global account; currently set only by operator-admin partner-linking routes.                     |
 | `is_active`                 | Boolean, default `true`. Generic list excludes inactive rows unless `include_inactive=true`.                                |
@@ -128,7 +139,7 @@ Indexes:
 | `(account_id, is_deleted, is_active, name)` | List/search support.                                                                                                                                                                      |
 | `(account_id, linked_account_id)`           | Partial index for rows that carry `linked_account_id`.                                                                                                                                    |
 
-Not present today: `normalized_phone_number`, `normalized_name`, name uniqueness, partner type, relationship roles, `external_id`, global partner identity fields, or network relationship fields.
+Not present today: `normalized_phone_number`, `normalized_name`, name uniqueness, partner type, relationship roles, `external_id`, global partner identity fields, or network relationship fields. Linked-vs-off-platform is **inferred from `linked_account_id`** — there is no persisted partner-type field.
 
 ## 6. Generic `/partners` API
 
@@ -145,10 +156,27 @@ Every generic `/partners` route is scoped to the active account and requires:
 | `POST /partners`       | Create or restore a partner   | Requires `name` and `phone_number`; accepts optional `city_id`; account and creator come from request context. Same-account normalized-phone duplicate on an active row returns `partner_duplicate_phone`; same-account soft-deleted phone restores that row. |
 | `GET /partners`        | List/search partners          | Always account-scoped and excludes soft-deleted rows. Excludes inactive rows by default; `include_inactive=true` includes inactive rows. Supports `phone`, `name`, `city_id`, and `linked_account_id` filters.                                                |
 | `GET /partners/:id`    | Fetch one partner             | Returns `partner_not_found` for missing, deleted, or other-account rows.                                                                                                                                                                                      |
-| `PATCH /partners/:id`  | Update generic partner fields | Allows `name`, `phone_number`, `city_id`, and `is_active`. It intentionally does **not** accept `linked_account_id`; partner-account linking is operator-admin only.                                                                                          |
+| `PATCH /partners/:id`  | Update generic partner fields | Allows `name`, `phone_number`, `city_id`, and `is_active`. It intentionally does **not** accept `linked_account_id`; partner-account linking is operator-admin only. For a **linked** partner: `name` (nickname) is editable/clearable, and setting/editing `phone_number` is rejected fail-closed with `partner_linked_phone_not_editable`. For an **off-platform** partner: `name` stays required and phone behaves as before. The required-vs-clearable `name` decision is owned by the service (gated by `linked_account_id`); route validation permits an empty `name`. |
 | `DELETE /partners/:id` | Soft-delete                   | Sets `is_deleted=true`; does not hard-delete.                                                                                                                                                                                                                 |
 
 `city_id` is shape-validated as a Mongo id when supplied. The partners service does not validate that the destination exists or is active.
+
+#### Partner response shape
+
+Every partner surface (create, list, get-by-id, update echo, link-candidate nesting, link echo) is serialized by the single `formatPartner` serializer in `partners.controller.js`. Alongside the raw fields it projects:
+
+```js
+{
+  // raw: id, account_id, city_id, linked_account_id, is_active, is_deleted, created_by, created_at, updated_at
+  name,            // local nickname (off-platform: identity; linked: optional/clearable, may be null)
+  phone_number,    // off-platform: the phone; linked: null (retired)
+  official: linked_account_id ? { key: 'official', label: <serviceRoute.official, localized> } : null,
+  linked_account: linked_account_id ? { id, name } : null,   // account-owned official identity (null if the account can't be hydrated)
+  coverage: { cities: [ { id, name, name_ar } ] },           // off-platform: the single local city_id; linked: linked account's served cities
+}
+```
+
+The serializer performs no data access: the controller pre-hydrates the linked account (batched via `accountsRepository.findByIds`, D2) and coverage cities (via the shared `locations` helper + a batched destinations lookup) through `partnersService.buildPartnersDisplayContext`, at the list layer (D3) — no per-row N+1.
 
 There is no customer-create partner-candidate endpoint. Customer and network shipment routing is selected through `service_route_id`, not through a partner read path; see §9.
 
@@ -161,7 +189,8 @@ A partner may carry an optional `linked_account_id` that points to a real global
 - keeps the partner account-scoped; the partner record is not replaced by the linked account;
 - grants no access, roles, or `user_roles` on either account;
 - does not rewrite historical shipment records;
-- does not automatically create a network relationship.
+- does not automatically create a network relationship;
+- makes the partner a **projection of the linked account's identity** (see §4): the official name is `linked_account.name`, the local `name` becomes an optional nickname, the phone is retired (`phone_number: null`), and served-city coverage is account-owned via the shared `locations` helper.
 
 The partner record answers:
 
@@ -205,7 +234,9 @@ Because of that rule, linking converts matching service-route template hops **be
 - Only `partner` hops whose `partner_id` matches are converted from `{ type: 'partner', partner_id }` to `{ type: 'account', account_id: linked_account_id }`; hop index/order and other hops are preserved.
 - Conversion pre-validates every affected route's resulting template for owner duplication and duplicate account hops. A conflict throws `partner_link_service_route_conversion_conflict` before any write, so a conversion conflict makes linking fail before the partner record is mutated.
 
-Unlink clears `linked_account_id` and leaves service-route templates untouched. Account hops produced by an earlier link are **not** reverse-converted; no template provenance survives the hop-type flip (`partners.service.js:399-405`).
+Unlink clears `linked_account_id` and leaves service-route templates untouched. Account hops produced by an earlier link are **not** reverse-converted; no template provenance survives the hop-type flip (`partners.service.js:399-405`). Unlink also does not restore the retired phone, and the local `name` nickname persists.
+
+Service-route **display identity** for a linked partner is account-owned: every route surface that names a linked partner — display list, setup/picker dropdown, and availability — shows `linked_account.name`, not the local partner nickname. `buildHandlerDisplay` sources the official name from the linked account (batched via `accountsRepository.findByIds`). See `service-routes-current-truth-audit.md`.
 
 ## 8. Historical Records
 
@@ -288,6 +319,7 @@ When partner behavior changes, update this document in the same PR. In particula
 - Model or index changes in `partners.model.js` -> update §5.
 - Generic `/partners` route, validation, auth, or response changes -> update §6.
 - Operator partner-linking or service-route conversion behavior changes -> update §7.
+- Linked-partner identity/phone/coverage projection changes (the `official`/`linked_account`/`coverage` response fields, the `partner_linked_phone_not_editable` guard, or the shared `locations` coverage helper) -> update §4, §5, and §6.
 - Shipment create or lifecycle behavior changes involving partners -> update §9 and the canonical shipment lifecycle doc.
 
 Do not preserve stale wording for backwards compatibility. Replace it.

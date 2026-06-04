@@ -90,8 +90,14 @@ const updatePartnerValidation = [
     return true;
   }),
 
-  body('name').optional().trim().notEmpty().withMessage(messageKeys.validation.partnerNameRequired),
+  // `name` is permitted to be empty here: a linked partner's nickname is
+  // clearable. Required-vs-clearable is decided in the service, which knows
+  // the partner's linked status (off-platform partners still require a name).
+  body('name').optional({ nullable: true }).isString(),
 
+  // Format is still validated when a phone is supplied; the service rejects
+  // setting/editing phone on a LINKED partner (phone retired after linking)
+  // with the typed `partner_linked_phone_not_editable` error.
   body('phone_number')
     .optional()
     .isString()

@@ -235,6 +235,7 @@
     "partnerNotFound": "validation.partner_not_found",
     "partnerIdInvalid": "validation.partner_id_invalid",
     "partnerNameRequired": "validation.partner_name_required",
+    "partnerLinkedPhoneNotEditable": "validation.partner_linked_phone_not_editable",
     "partnerPhoneInvalid": "validation.partner_phone_invalid",
     "partnerDuplicatePhone": "validation.partner_duplicate_phone",
     "partnerPayloadInvalid": "validation.partner_payload_invalid",

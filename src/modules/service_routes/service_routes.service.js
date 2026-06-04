@@ -1,5 +1,6 @@
 const serviceRoutesRepository = require('./service_routes.repository');
 const locationsRepository = require('../locations/locations.repository');
+const locationsService = require('../locations/locations.service');
 const destinationsRepository = require('../destinations/destinations.repository');
 const accountsRepository = require('../accounts/accounts.repository');
 const partnersRepository = require('../partners/partners.repository');
@@ -53,20 +54,22 @@ function isLogisticsAccount(account) {
 //   { status: 'exactly_one', location: <doc> } — single eligible branch
 //   { status: 'multiple',    location: null }  — caller must pick explicitly
 //
-// The locations repository's `findAll` already sorts by name ascending; the
-// `exactly_one` case returns a length-1 array, so no tiebreaker reads a
-// non-canonical pick. The `multiple` case intentionally returns
-// `location: null` so callers cannot quietly select a "first matching"
-// branch.
+// Branch resolution and a linked partner's served-city coverage are the same
+// fact — the linked account's active locations — so this consumes the shared
+// `locationsService.getActiveAccountLocations` primitive (name-ascending,
+// is_active:true) rather than re-deriving the filter, then narrows to the
+// destination city in memory. Behavior is preserved: the source order is the
+// same name-ascending sort, so the `exactly_one` case still reads the single
+// canonical branch and never a "first matching" pick; the `multiple` case
+// intentionally returns `location: null` so callers cannot quietly select one.
 async function resolveAccountDestinationBranches({ account_id, destination_city_id }) {
   if (!account_id || !destination_city_id) {
     return { status: 'zero', location: null };
   }
-  const matches = await locationsRepository.findAll({
-    account_id,
-    destination_id: destination_city_id,
-    is_active: true,
-  });
+  const activeLocations = await locationsService.getActiveAccountLocations(account_id);
+  const matches = (Array.isArray(activeLocations) ? activeLocations : []).filter(
+    (location) => String(location.destination_id) === String(destination_city_id),
+  );
   if (!Array.isArray(matches) || matches.length === 0) {
     return { status: 'zero', location: null };
   }
@@ -1041,12 +1044,16 @@ function buildHandlerDisplay(hop, ctx, locale) {
       // ObjectId leaked.
       return { handler_type: null, handler: null };
     }
+    // Official identity is account-owned: the label is the linked account's
+    // name, NOT the owner's local partner nickname. Fail neutral (null) if the
+    // account can't be hydrated rather than fall back to the local name.
+    const linkedAccount = ctx.accountsByLinkedAccount.get(String(hop.account_id));
     const branchLoc = ctx.locationsById.get(String(hop.location_id));
     return {
       handler_type: partnerType(),
       handler: {
         id: linkedPartner._id,
-        label: linkedPartner.name || null,
+        label: linkedAccount ? linkedAccount.name || null : null,
         official: officialBadge(),
         branch: branchLoc
           ? { id: branchLoc._id, label: selectLocaleName(branchLoc, locale) }
@@ -1071,11 +1078,13 @@ function buildHandlerDisplay(hop, ctx, locale) {
   if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
     const linkedPartner = ctx.partnersByLinkedAccount.get(String(hop.account_id));
     if (linkedPartner) {
+      // Account-owned official name, not the local partner nickname.
+      const linkedAccount = ctx.accountsByLinkedAccount.get(String(hop.account_id));
       return {
         handler_type: partnerType(),
         handler: {
           id: linkedPartner._id,
-          label: linkedPartner.name || null,
+          label: linkedAccount ? linkedAccount.name || null : null,
           official: officialBadge(),
           branch: null,
         },
@@ -1133,12 +1142,24 @@ async function buildDisplayContext(routes, { owner_account_id, locale }) {
 
   const partnersById = new Map();
   const partnersByLinkedAccount = new Map();
+  const linkedAccountIds = new Set();
   for (const partner of ownerPartners || []) {
     partnersById.set(String(partner._id), partner);
     if (partner.linked_account_id) {
       partnersByLinkedAccount.set(String(partner.linked_account_id), partner);
+      linkedAccountIds.add(String(partner.linked_account_id));
     }
   }
+
+  // A linked partner's OFFICIAL identity is account-owned: the handler label
+  // must be the linked account's name, never the owner's local partner
+  // nickname. Batch-load those accounts (same primitive the partners list
+  // uses, D2) so the display read model resolves the official name without a
+  // per-row query.
+  const linkedAccounts = await accountsRepository.findByIds([...linkedAccountIds]);
+  const accountsByLinkedAccount = new Map(
+    (linkedAccounts || []).map((account) => [String(account._id), account]),
+  );
 
   return {
     owner_account_id,
@@ -1146,6 +1167,7 @@ async function buildDisplayContext(routes, { owner_account_id, locale }) {
     destinationsById,
     partnersById,
     partnersByLinkedAccount,
+    accountsByLinkedAccount,
     locale,
   };
 }
@@ -1200,4 +1222,5 @@ module.exports = {
   assertRouteAuthority,
   validateRouteTemplate,
   normalizeTemplateHops,
+  resolveAccountDestinationBranches,
 };

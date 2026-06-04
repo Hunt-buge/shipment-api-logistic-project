@@ -39,6 +39,7 @@ jest.mock('../src/modules/partners/partners.service', () => ({
   getPartnerById: jest.fn(),
   updatePartner: jest.fn(),
   deletePartner: jest.fn(),
+  buildPartnersDisplayContext: jest.fn(),
 }));
 
 const partnersService = require('../src/modules/partners/partners.service');
@@ -63,6 +64,44 @@ const MOCK_PARTNER = {
   created_by: ACTIVE_USER_ID,
 };
 
+const LINKED_PARTNER = {
+  _id: PARTNER_ID,
+  account_id: ACTIVE_ACCOUNT_ID,
+  name: 'Local Nickname',
+  phone_number: '+963991234567',
+  city_id: null,
+  linked_account_id: LINKED_ACCOUNT_ID,
+  is_active: true,
+  is_deleted: false,
+  created_by: ACTIVE_USER_ID,
+};
+
+// Mirrors the real controller wiring: the serializer projects `official`,
+// `linked_account`, retired phone (null for linked), and `coverage.cities`
+// from the hydration context the service builds. The test context builder
+// hydrates a linked account name + served cities so the endpoint assertions
+// can exercise the locked response shape without a DB.
+function buildTestContext(partners) {
+  const accountsByLinkedAccountId = new Map([
+    [LINKED_ACCOUNT_ID, { _id: LINKED_ACCOUNT_ID, name: 'Official Logistics Co' }],
+  ]);
+  const coverageCitiesByPartnerId = new Map();
+  for (const partner of partners) {
+    if (partner.linked_account_id) {
+      coverageCitiesByPartnerId.set(String(partner._id), [
+        { id: CITY_ID, name: 'Damascus', name_ar: 'دمشق' },
+      ]);
+    } else if (partner.city_id) {
+      coverageCitiesByPartnerId.set(String(partner._id), [
+        { id: String(partner.city_id), name: 'Hama', name_ar: 'حماة' },
+      ]);
+    } else {
+      coverageCitiesByPartnerId.set(String(partner._id), []);
+    }
+  }
+  return { accountsByLinkedAccountId, coverageCitiesByPartnerId, locale: undefined };
+}
+
 describe('Partners endpoint requirements (spec suite)', () => {
   let app;
 
@@ -76,6 +115,9 @@ describe('Partners endpoint requirements (spec suite)', () => {
     partnersService.getPartnerById.mockResolvedValue(MOCK_PARTNER);
     partnersService.updatePartner.mockResolvedValue({ ...MOCK_PARTNER, name: 'Acme Updated' });
     partnersService.deletePartner.mockResolvedValue(undefined);
+    partnersService.buildPartnersDisplayContext.mockImplementation(async (partners) =>
+      buildTestContext(Array.isArray(partners) ? partners : [partners]),
+    );
   });
 
   describe('account context and role enforcement', () => {
@@ -347,6 +389,70 @@ describe('Partners endpoint requirements (spec suite)', () => {
 
       expect(res.status).toBe(404);
       expect(res.body.message_key).toBe('validation.partner_not_found');
+    });
+
+    it('REQ: allows clearing the nickname (name) on a linked partner', async () => {
+      partnersService.updatePartner.mockResolvedValue({ ...LINKED_PARTNER, name: '' });
+
+      const res = await request(app).patch(`/partners/${PARTNER_ID}`).send({ name: '' });
+
+      expect(res.status).toBe(200);
+      // service received the clear; route validation did not reject empty name
+      expect(partnersService.updatePartner).toHaveBeenCalledWith(
+        expect.objectContaining({ update: { name: '' } }),
+      );
+      // A cleared nickname projects as null (not ''), so a missing nickname is
+      // unambiguous and clients show only the official name.
+      expect(res.body.data.name).toBeNull();
+    });
+
+    it('REQ: returns validation.partner_linked_phone_not_editable for a linked phone mutation', async () => {
+      partnersService.updatePartner.mockRejectedValue(
+        new Error('partner_linked_phone_not_editable'),
+      );
+
+      const res = await request(app)
+        .patch(`/partners/${PARTNER_ID}`)
+        .send({ phone_number: '0991111111' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message_key).toBe('validation.partner_linked_phone_not_editable');
+    });
+  });
+
+  describe('SHA-110 locked response shape', () => {
+    it('REQ: off-platform partner exposes official:null, linked_account:null, real phone, coverage.cities', async () => {
+      const res = await request(app).get('/partners');
+
+      expect(res.status).toBe(200);
+      const partner = res.body.data[0];
+      expect(partner.official).toBeNull();
+      expect(partner.linked_account).toBeNull();
+      expect(partner.phone_number).toBe('+963991234567');
+      expect(partner.coverage).toEqual({ cities: expect.any(Array) });
+    });
+
+    it('REQ: linked partner exposes official indicator, linked_account identity, null phone, and served coverage', async () => {
+      partnersService.listPartners.mockResolvedValue([LINKED_PARTNER]);
+
+      const res = await request(app).get('/partners');
+
+      expect(res.status).toBe(200);
+      const partner = res.body.data[0];
+      // official indicator present + consistent with the service-route concept
+      expect(partner.official).toEqual({ key: 'official', label: expect.any(String) });
+      // account-owned official identity, separate from the local nickname
+      expect(partner.linked_account).toEqual({
+        id: LINKED_ACCOUNT_ID,
+        name: 'Official Logistics Co',
+      });
+      expect(partner.name).toBe('Local Nickname');
+      // phone retired once linked
+      expect(partner.phone_number).toBeNull();
+      // coverage from the linked account's served cities
+      expect(partner.coverage.cities).toEqual([
+        { id: CITY_ID, name: 'Damascus', name_ar: 'دمشق' },
+      ]);
     });
   });
 

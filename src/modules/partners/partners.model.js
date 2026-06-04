@@ -8,15 +8,24 @@ const partnersSchema = new mongoose.Schema(
       required: true,
       immutable: true,
     },
+    // Local nickname/alias owned by the adding company. Required at create
+    // for off-platform partners (their only identity) — enforced in the
+    // service, which knows linked status. NOT required on the model: a
+    // linked partner's nickname is optional and clearable (the official
+    // identity comes from the linked account, not this field), and update
+    // runs with runValidators:true, so a model-level `required` would block
+    // clearing it.
     name: {
       type: String,
-      required: true,
       trim: true,
     },
     // Stored already-normalized. Callers must normalize input via
-    // src/utils/phone before saving / querying. There is intentionally
-    // only one phone field — phone_number IS the normalized value and
-    // is the required identity anchor for a partner within an account.
+    // src/utils/phone before saving / querying. There is intentionally only
+    // one phone field — phone_number IS the normalized value. It is link-time
+    // match evidence: required for off-platform partners and the match key
+    // when linking. Once a partner is linked it is retired (projected as null
+    // and never re-associated) — the stored value is left untouched
+    // (soft-drop), so the field stays populated and required on the model.
     phone_number: {
       type: String,
       required: true,
