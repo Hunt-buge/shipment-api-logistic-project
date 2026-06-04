@@ -20,7 +20,9 @@
     "test": "JWT_ISSUER=shanoo-api JWT_AUDIENCE=shanoo-clients jest --runInBand",
     "test:watch": "jest --watch",
     "one-time:wipe-service-routes": "node scripts/wipe-service-routes.js",
-    "one-time:dedupe-service-routes": "node scripts/dedupe-service-routes.js"
+    "one-time:dedupe-service-routes": "node scripts/dedupe-service-routes.js",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "repository": {
     "type": "git",
@@ -54,6 +56,7 @@
     "ioredis-mock": "^8.13.1",
     "jest": "^30.3.0",
     "nodemon": "^3.1.14",
+    "prettier": "^3.8.3",
     "supertest": "^7.2.2"
   }
 }
