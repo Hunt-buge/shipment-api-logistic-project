@@ -34,6 +34,7 @@ jest.mock('../src/middleware/requireOperatorAdmin', () => (req, res, next) => {
 jest.mock('../src/modules/partners/partners.service', () => ({
   findPartnerLinkCandidates: jest.fn(),
   setPartnerLinkedAccount: jest.fn(),
+  buildPartnersDisplayContext: jest.fn(),
 }));
 
 const partnersService = require('../src/modules/partners/partners.service');
@@ -66,6 +67,18 @@ beforeEach(() => {
   mockOperatorAdmin = true;
   partnersService.findPartnerLinkCandidates.mockResolvedValue([]);
   partnersService.setPartnerLinkedAccount.mockResolvedValue(buildPartner());
+  partnersService.buildPartnersDisplayContext.mockImplementation(async (partners) => {
+    const list = Array.isArray(partners) ? partners : [partners];
+    const coverageCitiesByPartnerId = new Map();
+    for (const partner of list.filter(Boolean)) {
+      coverageCitiesByPartnerId.set(String(partner._id), []);
+    }
+    return {
+      accountsByLinkedAccountId: new Map(),
+      coverageCitiesByPartnerId,
+      locale: undefined,
+    };
+  });
 });
 
 describe('GET /operator/accounts/:accountId/partner-link-candidates', () => {
@@ -219,6 +232,8 @@ describe('PATCH /operator/partners/:partnerId/link-account', () => {
     expect(res.status).toBe(200);
     expect(res.body.message_key).toBe('success.partner_account_linked');
     expect(res.body.data.linked_account_id).toBe(LINKED_ACCOUNT_ID);
+    // Link echo must NOT leak the just-linked partner's phone — it is retired.
+    expect(res.body.data.phone_number).toBeNull();
   });
 
   it('clears linked_account_id with null', async () => {

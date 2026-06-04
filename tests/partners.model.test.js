@@ -19,9 +19,18 @@ describe('partners.model schema', () => {
     expect(paths.created_by).toBeTruthy();
   });
 
-  it('declares phone_number as required (identity anchor within an account)', () => {
+  it('declares phone_number as required (link-time evidence; soft-dropped, never nulled in the DB)', () => {
     expect(paths.phone_number).toBeTruthy();
     expect(paths.phone_number.options.required).toBe(true);
+  });
+
+  // SHA-110 D1: `name` is NOT required at the model level so a linked
+  // partner's nickname can be cleared (update runs runValidators:true).
+  // Required-at-create for off-platform partners is enforced in the service,
+  // gated by linked status — not by the schema.
+  it('does not declare name as required at the model level (service-gated nickname clearability)', () => {
+    expect(paths.name).toBeTruthy();
+    expect(paths.name.options.required).toBeFalsy();
   });
 
   it('does not declare a separate normalized_phone_number field (single phone_number is the source of truth)', () => {

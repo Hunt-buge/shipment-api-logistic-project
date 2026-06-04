@@ -21,6 +21,7 @@ jest.mock('../src/modules/destinations/destinations.repository', () => ({
 
 jest.mock('../src/modules/accounts/accounts.repository', () => ({
   findById: jest.fn(),
+  findByIds: jest.fn(),
 }));
 
 jest.mock('../src/modules/partners/partners.repository', () => ({
@@ -37,6 +38,7 @@ jest.mock('../src/modules/user_roles/user_roles.repository', () => ({
 
 const serviceRoutesService = require('../src/modules/service_routes/service_routes.service');
 const serviceRoutesRepository = require('../src/modules/service_routes/service_routes.repository');
+const locationsService = require('../src/modules/locations/locations.service');
 const locationsRepository = require('../src/modules/locations/locations.repository');
 const destinationsRepository = require('../src/modules/destinations/destinations.repository');
 const accountsRepository = require('../src/modules/accounts/accounts.repository');
@@ -154,6 +156,18 @@ function defaultMocks() {
     return accounts[String(id)] || null;
   });
 
+  // Batch account resolver used by the display read model to hydrate the
+  // account-owned official name for linked partners. Reuses the single-id mock
+  // so fixtures stay in one place.
+  accountsRepository.findByIds.mockImplementation(async (ids) => {
+    const out = [];
+    for (const id of ids || []) {
+      const doc = await accountsRepository.findById(id);
+      if (doc) out.push(doc);
+    }
+    return out;
+  });
+
   destinationsRepository.findById.mockImplementation(async (id) => {
     if (String(id) === TO_CITY) {
       return { _id: TO_CITY, type: 'city', is_active: true, name: 'Aleppo' };
@@ -164,14 +178,17 @@ function defaultMocks() {
     return null;
   });
 
-  // Default branch-resolution mock: TARGET_ACCOUNT has exactly one
-  // active location in TO_CITY (TARGET_ACCOUNT_BRANCH); every other
-  // (account_id, destination_id) lookup returns an empty array so
-  // tests that depend on zero/multiple branches set their own mocks.
+  // Default branch-resolution mock. Branch resolution now consumes the shared
+  // `locationsService.getActiveAccountLocations(account_id)` primitive, which
+  // queries `findAll({ account_id, is_active: true })` (no destination_id) and
+  // filters by destination city in memory — so this fixture returns the
+  // account's active locations and lets the service do the city narrowing.
+  // TARGET_ACCOUNT has exactly one active location, in TO_CITY
+  // (TARGET_ACCOUNT_BRANCH); every other account returns [] so tests that
+  // depend on zero/multiple branches set their own mocks.
   locationsRepository.findAll.mockImplementation(async (filter) => {
     const accountId = filter && filter.account_id ? String(filter.account_id) : null;
-    const destinationId = filter && filter.destination_id ? String(filter.destination_id) : null;
-    if (accountId === TARGET_ACCOUNT && destinationId === TO_CITY && filter.is_active === true) {
+    if (accountId === TARGET_ACCOUNT && filter.is_active === true) {
       return [
         {
           _id: TARGET_ACCOUNT_BRANCH,
@@ -318,12 +335,12 @@ describe('service_routes.service', () => {
           location_id: TARGET_ACCOUNT_BRANCH,
         },
       ]);
-      // Branch resolution must query the locations repo with the
-      // exact (account_id, destination_id, is_active) filter — no
-      // "first matching" downstream pick is allowed.
+      // Branch resolution queries the account's ACTIVE locations via the
+      // shared helper (one definition shared with linked-partner coverage),
+      // then narrows to the destination city in memory — no "first matching"
+      // downstream pick is allowed.
       expect(locationsRepository.findAll).toHaveBeenCalledWith({
         account_id: TARGET_ACCOUNT,
-        destination_id: TO_CITY,
         is_active: true,
       });
     });
@@ -370,11 +387,13 @@ describe('service_routes.service', () => {
           return { _id: MULTI_BRANCH_ACCOUNT, account_type: 'logistics', is_active: true };
         return null;
       });
+      // Shared active-locations helper shape: matched on (account_id,
+      // is_active) with the destination city narrowed in memory by the
+      // service. Both rows are in TO_CITY, so resolution sees multiple.
       locationsRepository.findAll.mockImplementation(async (filter) => {
         if (
           filter &&
           String(filter.account_id) === MULTI_BRANCH_ACCOUNT &&
-          String(filter.destination_id) === TO_CITY &&
           filter.is_active === true
         ) {
           return [
@@ -420,19 +439,22 @@ describe('service_routes.service', () => {
           return { _id: ACCOUNT_X, account_type: 'logistics', is_active: true };
         return null;
       });
-      // The repo applies the (account_id, destination_id, is_active)
-      // filter at the DB layer; the helper must not see inactive or
-      // wrong-city rows. Returning ONLY the lone matching active
-      // row in the destination city proves the helper relies on
-      // the repo filter, not on a client-side "first matching" walk.
+      // The shared helper returns the account's ACTIVE locations (is_active
+      // filter at the DB layer, so X_INACTIVE never appears); the service
+      // narrows to the route's destination city IN MEMORY. Returning an active
+      // row in another city (X_WRONG_CITY) alongside the valid TO_CITY row
+      // proves the in-memory city filter — not a "first matching" walk —
+      // selects the single valid branch.
       locationsRepository.findAll.mockImplementation(async (filter) => {
-        if (
-          filter &&
-          String(filter.account_id) === ACCOUNT_X &&
-          String(filter.destination_id) === TO_CITY &&
-          filter.is_active === true
-        ) {
+        if (filter && String(filter.account_id) === ACCOUNT_X && filter.is_active === true) {
           return [
+            {
+              _id: X_WRONG_CITY,
+              account_id: ACCOUNT_X,
+              destination_id: FROM_CITY,
+              is_active: true,
+              name: 'Wrong City',
+            },
             {
               _id: X_ONLY_VALID,
               account_id: ACCOUNT_X,
@@ -455,13 +477,15 @@ describe('service_routes.service', () => {
       expect(stored.hops).toEqual([
         { index: 0, type: 'location', account_id: ACCOUNT_X, location_id: X_ONLY_VALID },
       ]);
-      // The helper does not call findAll without the is_active and
-      // destination_id filters anywhere in the create path.
+      // Branch resolution reads the account's ACTIVE locations via the shared
+      // helper — `is_active:true` with the destination city matched in memory
+      // (no destination_id pushed to the query), so coverage and route
+      // resolution share one definition and cannot drift.
       const findAllCalls = locationsRepository.findAll.mock.calls;
       for (const [filter] of findAllCalls) {
         if (filter && String(filter.account_id) === ACCOUNT_X) {
           expect(filter.is_active).toBe(true);
-          expect(String(filter.destination_id)).toBe(TO_CITY);
+          expect(filter.destination_id).toBeUndefined();
         }
       }
     });
@@ -1341,9 +1365,11 @@ describe('service_routes.service', () => {
         { user_id: ADMIN_USER },
       );
       expect(display.handler_type).toEqual({ key: 'partner', label: 'Shipping Partner' });
+      // SHA-110: a linked partner's official identity is the LINKED ACCOUNT's
+      // name ('Target Co'), not the owner's local partner nickname.
       expect(display.handler).toEqual({
         id: LINKED_PARTNER,
-        label: 'Linked Partner',
+        label: 'Target Co',
         official: { key: 'official', label: 'Official Partner' },
         branch: { id: TARGET_LOCATION, label: 'Target Branch' },
       });
@@ -1375,7 +1401,8 @@ describe('service_routes.service', () => {
         { user_id: ADMIN_USER },
       );
       expect(display.handler_type).toEqual({ key: 'partner', label: 'Shipping Partner' });
-      expect(display.handler.label).toBe('Linked Partner');
+      // Official identity = linked account name, not local partner nickname.
+      expect(display.handler.label).toBe('Target Co');
       expect(display.handler.official).toEqual({ key: 'official', label: 'Official Partner' });
       expect(display.handler.branch).toBeNull();
     });
@@ -1568,9 +1595,10 @@ describe('service_routes.service', () => {
         { account_id: OWNER_ACCOUNT, locale: 'en' },
         { user_id: ADMIN_USER },
       );
-      // Linked partner still resolves; only the branch location is gone.
+      // Linked partner still resolves; only the branch location is gone. The
+      // label is the linked account's official name ('Target Co').
       expect(display.handler_type).toEqual({ key: 'partner', label: 'Shipping Partner' });
-      expect(display.handler.label).toBe('Linked Partner');
+      expect(display.handler.label).toBe('Target Co');
       expect(display.handler.branch).toEqual({ id: GHOST_LOCATION, label: null });
     });
 
@@ -1870,7 +1898,6 @@ describe('service_routes.service', () => {
         if (
           filter &&
           String(filter.account_id) === MULTI_BRANCH_ACCOUNT &&
-          String(filter.destination_id) === TO_CITY &&
           filter.is_active === true
         ) {
           return [
@@ -2682,21 +2709,22 @@ describe('service_routes.service', () => {
       // account have exactly one active branch in
       // ROUTE_DEST_CITY. Tests opt into zero/multiple branch
       // scenarios per the conversion contract.
+      // Branch resolution consumes the shared active-locations helper:
+      // `findAll({ account_id, is_active: true })` (no destination_id), then
+      // filters by the route's destination city in memory. The owner
+      // origin-location lookup (route discovery) is the separate
+      // `findAll({ account_id })` call with no is_active.
       locationsRepository.findAll.mockImplementation(async (filter) => {
         if (!filter) return [];
         const accountId = filter.account_id ? String(filter.account_id) : null;
-        const destinationId = filter.destination_id ? String(filter.destination_id) : null;
-        if (accountId === PARTNER_OWNER_ACCOUNT && !destinationId) {
+        const activeOnly = filter.is_active === true;
+        if (accountId === PARTNER_OWNER_ACCOUNT && !activeOnly) {
           return [
             { _id: ORIGIN_LOC_A, account_id: PARTNER_OWNER_ACCOUNT },
             { _id: ORIGIN_LOC_B, account_id: PARTNER_OWNER_ACCOUNT },
           ];
         }
-        if (
-          accountId === LINKED_ACCOUNT &&
-          destinationId === ROUTE_DEST_CITY &&
-          filter.is_active === true
-        ) {
+        if (accountId === LINKED_ACCOUNT && activeOnly) {
           return [
             {
               _id: LINKED_ACCOUNT_BRANCH,
@@ -2707,11 +2735,7 @@ describe('service_routes.service', () => {
             },
           ];
         }
-        if (
-          accountId === PARTNER_OWNER_ACCOUNT &&
-          destinationId === ROUTE_DEST_CITY &&
-          filter.is_active === true
-        ) {
+        if (accountId === PARTNER_OWNER_ACCOUNT && activeOnly) {
           return [
             {
               _id: PARTNER_OWNER_BRANCH,
@@ -2759,12 +2783,12 @@ describe('service_routes.service', () => {
         },
         { session: undefined },
       );
-      // Branch resolution must query the linked account against
-      // the affected route's destination city with the active
-      // filter — no client-side "first matching" walk.
+      // Branch resolution queries the linked account's ACTIVE locations via
+      // the shared helper (no destination_id in the query — the destination
+      // city is matched in memory), so coverage and route resolution cannot
+      // drift from two different filters.
       expect(locationsRepository.findAll).toHaveBeenCalledWith({
         account_id: LINKED_ACCOUNT,
-        destination_id: ROUTE_DEST_CITY,
         is_active: true,
       });
       // The route's matching partner hop is rewritten as a
@@ -2891,18 +2915,14 @@ describe('service_routes.service', () => {
       locationsRepository.findAll.mockImplementation(async (filter) => {
         if (!filter) return [];
         const accountId = filter.account_id ? String(filter.account_id) : null;
-        const destinationId = filter.destination_id ? String(filter.destination_id) : null;
-        if (accountId === PARTNER_OWNER_ACCOUNT && !destinationId) {
+        const activeOnly = filter.is_active === true;
+        if (accountId === PARTNER_OWNER_ACCOUNT && !activeOnly) {
           return [
             { _id: ORIGIN_LOC_A, account_id: PARTNER_OWNER_ACCOUNT },
             { _id: ORIGIN_LOC_B, account_id: PARTNER_OWNER_ACCOUNT },
           ];
         }
-        if (
-          accountId === MULTI_BRANCH_ACCOUNT &&
-          destinationId === ROUTE_DEST_CITY &&
-          filter.is_active === true
-        ) {
+        if (accountId === MULTI_BRANCH_ACCOUNT && activeOnly) {
           return [
             {
               _id: MULTI_BRANCH_A,
@@ -3572,5 +3592,51 @@ describe('computeRouteSignature', () => {
       ],
     });
     expect(inOrder).toBe(outOfOrder);
+  });
+
+  // SHA-110 single-source-of-truth guarantee: a linked partner's coverage
+  // cities and the route's destination-branch resolution both derive from the
+  // SAME shared `locations` helper, so they cannot drift.
+  describe('coverage / route branch-resolution no-drift', () => {
+    const NO_DRIFT_ACCOUNT = '507f1f77bcf86cd799430501';
+    const CITY_1 = '507f1f77bcf86cd799430511';
+    const CITY_2 = '507f1f77bcf86cd799430512';
+    const UNSERVED_CITY = '507f1f77bcf86cd799430513';
+
+    it('coverage cities equal the distinct cities route resolution resolves a branch for', async () => {
+      // One active-locations source: CITY_1 (two branches → multiple), CITY_2
+      // (one branch → exactly_one). UNSERVED_CITY has none.
+      locationsRepository.findAll.mockImplementation(async (filter) => {
+        if (filter && String(filter.account_id) === NO_DRIFT_ACCOUNT && filter.is_active === true) {
+          return [
+            { _id: 'l1', account_id: NO_DRIFT_ACCOUNT, destination_id: CITY_1, name: 'A' },
+            { _id: 'l2', account_id: NO_DRIFT_ACCOUNT, destination_id: CITY_2, name: 'B' },
+            { _id: 'l3', account_id: NO_DRIFT_ACCOUNT, destination_id: CITY_1, name: 'C' },
+          ];
+        }
+        return [];
+      });
+
+      // Coverage side (what the partners list projects via the shared helper).
+      const coverageCityIds = (
+        await locationsService.getAccountServedCityIds(NO_DRIFT_ACCOUNT)
+      ).map(String);
+
+      // Route-resolution side (what service-route branch resolution consumes).
+      const resolvedCityIds = [];
+      for (const city of [CITY_1, CITY_2, UNSERVED_CITY]) {
+        const branch = await serviceRoutesService.resolveAccountDestinationBranches({
+          account_id: NO_DRIFT_ACCOUNT,
+          destination_city_id: city,
+        });
+        if (branch.status !== 'zero') {
+          resolvedCityIds.push(String(city));
+        }
+      }
+
+      // No drift: identical set of served cities from one shared definition.
+      expect(coverageCityIds.sort()).toEqual([CITY_1, CITY_2].sort());
+      expect(resolvedCityIds.sort()).toEqual(coverageCityIds.sort());
+    });
   });
 });

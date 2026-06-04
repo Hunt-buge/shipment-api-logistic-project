@@ -3,6 +3,8 @@ const partnersRepository = require('./partners.repository');
 const accountsRepository = require('../accounts/accounts.repository');
 const userRolesRepository = require('../user_roles/user_roles.repository');
 const serviceRoutesService = require('../service_routes/service_routes.service');
+const locationsService = require('../locations/locations.service');
+const destinationsRepository = require('../destinations/destinations.repository');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
 
 // Normalizes the input through normalizePhoneNumber and validates the result.
@@ -177,19 +179,38 @@ async function updatePartner({ id, account_id, update }, options = {}) {
     throw new Error('partner_not_found');
   }
 
+  const isLinked = Boolean(existing.linked_account_id);
   const set = {};
 
   if (update.name !== undefined) {
-    if (typeof update.name !== 'string' || !update.name.trim()) {
-      throw new Error('partner_name_required');
-    }
-    const trimmed = update.name.trim();
-    if (trimmed !== existing.name) {
-      set.name = trimmed;
+    // Linked partner: `name` is an optional, clearable local nickname — the
+    // official identity comes from the linked account, never this field. An
+    // empty/null value clears the nickname. Off-platform partner: `name` is
+    // the partner's only identity and stays required.
+    if (isLinked) {
+      const nextName = typeof update.name === 'string' ? update.name.trim() : '';
+      if (nextName !== (existing.name || '')) {
+        set.name = nextName;
+      }
+    } else {
+      if (typeof update.name !== 'string' || !update.name.trim()) {
+        throw new Error('partner_name_required');
+      }
+      const trimmed = update.name.trim();
+      if (trimmed !== existing.name) {
+        set.name = trimmed;
+      }
     }
   }
 
   if (update.phone_number !== undefined) {
+    // Phone is link-time match evidence only. Once a partner is linked it is
+    // retired (projected null, never re-associated), so setting/editing it on
+    // a linked partner is rejected fail-closed — not only at the route layer.
+    if (isLinked) {
+      throw new Error('partner_linked_phone_not_editable');
+    }
+
     const normalizedPhone = ensureValidPhone(update.phone_number);
 
     if (normalizedPhone !== existing.phone_number) {
@@ -241,6 +262,83 @@ async function updatePartner({ id, account_id, update }, options = {}) {
     }
     throw error;
   }
+}
+
+// Builds the hydration context the controller's `formatPartner` serializer
+// needs to project official identity + coverage, batched at the list layer so
+// there is NO per-row query (no N+1). Mirrors how the service-routes display
+// read model batches its lookups. For the supplied partner(s) it collects:
+//   - linked-account ids → batch `accountsRepository.findByIds` (D2) for the
+//     account-owned official name;
+//   - per linked account, the served-city ids from the shared `locations`
+//     helper (`getAccountServedCityIds`) — the SAME source route branch
+//     resolution uses, so coverage and routes cannot drift;
+//   - off-platform partners' single `city_id`;
+// then batch-loads every referenced destination city in one query and resolves
+// each partner's coverage cities. The serializer takes the pre-hydrated result
+// and performs no data access of its own.
+async function buildPartnersDisplayContext(partners, { locale } = {}) {
+  const list = (Array.isArray(partners) ? partners : [partners]).filter(Boolean);
+
+  const linkedAccountIds = new Set();
+  const cityIds = new Set();
+  for (const partner of list) {
+    if (partner.linked_account_id) {
+      linkedAccountIds.add(String(partner.linked_account_id));
+    } else if (partner.city_id) {
+      cityIds.add(String(partner.city_id));
+    }
+  }
+
+  // Linked-account official names (D2) and per-account served-city ids (shared
+  // locations helper) are independent, so resolve them together.
+  const servedCityIdsByAccount = new Map();
+  const [linkedAccounts] = await Promise.all([
+    accountsRepository.findByIds([...linkedAccountIds]),
+    Promise.all(
+      [...linkedAccountIds].map(async (accountId) => {
+        const servedCityIds = await locationsService.getAccountServedCityIds(accountId);
+        servedCityIdsByAccount.set(accountId, servedCityIds);
+        for (const id of servedCityIds) {
+          cityIds.add(String(id));
+        }
+      }),
+    ),
+  ]);
+
+  const accountsByLinkedAccountId = new Map(
+    (linkedAccounts || []).map((account) => [String(account._id), account]),
+  );
+
+  const destinations = await destinationsRepository.findByIds([...cityIds]);
+  const destinationsById = new Map(
+    (destinations || []).map((destination) => [String(destination._id), destination]),
+  );
+
+  const toCity = (cityId) => {
+    const destination = destinationsById.get(String(cityId));
+    if (!destination) return null;
+    return {
+      id: String(destination._id),
+      name: destination.name,
+      name_ar: destination.name_ar ?? null,
+    };
+  };
+
+  const coverageCitiesByPartnerId = new Map();
+  for (const partner of list) {
+    let cities = [];
+    if (partner.linked_account_id) {
+      const servedCityIds = servedCityIdsByAccount.get(String(partner.linked_account_id)) || [];
+      cities = servedCityIds.map(toCity).filter(Boolean);
+    } else if (partner.city_id) {
+      const city = toCity(partner.city_id);
+      cities = city ? [city] : [];
+    }
+    coverageCitiesByPartnerId.set(String(partner._id), cities);
+  }
+
+  return { accountsByLinkedAccountId, coverageCitiesByPartnerId, locale };
 }
 
 async function deletePartner({ id, account_id }, options = {}) {
@@ -472,6 +570,7 @@ module.exports = {
   getPartnerById,
   updatePartner,
   deletePartner,
+  buildPartnersDisplayContext,
   findPartnerLinkCandidates,
   setPartnerLinkedAccount,
 };

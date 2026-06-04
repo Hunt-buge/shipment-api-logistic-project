@@ -154,4 +154,41 @@ describe('locations.service', () => {
       );
     });
   });
+
+  // SHA-110: the single source of truth shared by linked-partner coverage and
+  // service-route branch resolution.
+  describe('shared account-locations helpers', () => {
+    const CITY_A = '507f1f77bcf86cd7994390a1';
+    const CITY_B = '507f1f77bcf86cd7994390a2';
+
+    it('getActiveAccountLocations queries by is_active:true only (no is_deleted) and preserves name-asc sort', async () => {
+      const sorted = [
+        { _id: '1', account_id: ACCOUNT_ID, destination_id: CITY_A, name: 'Aleppo Hub' },
+        { _id: '2', account_id: ACCOUNT_ID, destination_id: CITY_B, name: 'Damascus Hub' },
+      ];
+      locationsRepository.findAll.mockResolvedValue(sorted);
+
+      const result = await locationsService.getActiveAccountLocations(ACCOUNT_ID);
+
+      expect(locationsRepository.findAll).toHaveBeenCalledWith({
+        account_id: ACCOUNT_ID,
+        is_active: true,
+      });
+      // repo already sorts name-asc; the helper does not re-order.
+      expect(result).toBe(sorted);
+    });
+
+    it('getAccountServedCityIds dedupes by destination_id, preserving first-seen (name-asc) order', async () => {
+      locationsRepository.findAll.mockResolvedValue([
+        { _id: '1', account_id: ACCOUNT_ID, destination_id: CITY_A, name: 'Aleppo Hub' },
+        { _id: '2', account_id: ACCOUNT_ID, destination_id: CITY_B, name: 'Damascus Hub' },
+        // second branch in CITY_A must NOT produce a duplicate city.
+        { _id: '3', account_id: ACCOUNT_ID, destination_id: CITY_A, name: 'Zahra Depot' },
+      ]);
+
+      const cityIds = await locationsService.getAccountServedCityIds(ACCOUNT_ID);
+
+      expect(cityIds.map(String)).toEqual([CITY_A, CITY_B]);
+    });
+  });
 });

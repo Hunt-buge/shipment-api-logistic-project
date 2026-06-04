@@ -8,6 +8,18 @@ async function findById(id) {
   return AccountsModel.findById(id);
 }
 
+// Batch id-set resolver for read models that hydrate many rows at once
+// (e.g. linked-account official names for the partners list and the
+// service-routes display read model). Returns whatever exists; missing ids
+// are simply absent, so callers build a map and fail neutral on a miss
+// rather than echoing a raw id.
+async function findByIds(ids) {
+  if (!Array.isArray(ids) || ids.length === 0) {
+    return [];
+  }
+  return AccountsModel.find({ _id: { $in: ids } });
+}
+
 async function updateById(id, updates) {
   return AccountsModel.findByIdAndUpdate(id, updates, {
     returnDocument: 'after',
@@ -103,6 +115,7 @@ async function findOperatorAccount() {
 module.exports = {
   createAccount,
   findById,
+  findByIds,
   updateById,
   listAccounts,
   findByIdWithMembersCount,

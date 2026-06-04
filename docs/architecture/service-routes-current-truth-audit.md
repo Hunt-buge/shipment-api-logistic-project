@@ -68,14 +68,16 @@ Source: [src/modules/partners/partners.model.js](../../src/modules/partners/part
 Fields:
 
 - `account_id` — ObjectId, FK `accounts`, required, immutable.
-- `name` — String, required, trimmed.
-- `phone_number` — String, required, trimmed (stored already-normalized; account-scoped identity anchor).
-- `city_id` — ObjectId, default `null` (stored tag; see § 7 for its non-use in routing).
-- `linked_account_id` — ObjectId, FK `accounts`, default `null`. When set, the partner represents another Shanoo account.
+- `name` — String, trimmed; **not** model-required. Off-platform: the partner's identity (required-at-create in the service). Linked: an optional, clearable local **nickname**, never the official identity.
+- `phone_number` — String, required on the model, trimmed (stored already-normalized). Off-platform: account-scoped match/identity anchor. Linked: link-time evidence only — **retired** (the API projects `null`; the stored bytes are soft-dropped, never cleared/migrated; editing it on a linked partner is rejected with `partner_linked_phone_not_editable`).
+- `city_id` — ObjectId, default `null` (off-platform local coverage city; not used in route resolution).
+- `linked_account_id` — ObjectId, FK `accounts`, default `null`. When set, the partner is a **projection of that account's identity**: official name = `linked_account.name`, no phone, account-owned served-city coverage. Linked-vs-off-platform is inferred from this field (no partner-type field).
 - `is_active` — Boolean, default `true`.
 - `is_deleted` — Boolean, default `false` (soft-delete flag).
 - `created_by` — ObjectId, FK `users`, required, immutable.
 - `created_at`, `updated_at` — timestamps.
+
+Partner read responses (single `formatPartner` serializer) additionally project `official` (the `serviceRoute.official` DisplayValue when linked, else null), `linked_account` (`{ id, name }` when linked, else null), and `coverage.cities` (`[{ id, name, name_ar }]`). Coverage for a linked partner derives from the shared `locations` helper (see § 3.20); for an off-platform partner it is the single local `city_id`. Hydration is batched at the list layer (`accountsRepository.findByIds` + a batched destinations lookup) — no per-row N+1. See `partners.md` §4/§6.
 
 Indexes:
 
@@ -128,6 +130,13 @@ Source: [src/modules/locations/locations.service.js](../../src/modules/locations
 - Deactivation is `is_active: false` (soft).
 
 Read-side derivation of "default location for a member" is owned by the shipment-create resolver, not by the locations module. See § 3.4.
+
+**Shared account-locations helper (single source of truth).** `locations.service.js` owns the one definition of "an account's active locations": `getActiveAccountLocations(account_id)` → `findAll({ account_id, is_active: true })` (name-ascending; locations have no `is_deleted`), and `getAccountServedCityIds(account_id)` → the above deduped by `destination_id`. Two consumers share it so they cannot drift:
+
+- a linked partner's `coverage.cities` (the partners read model) consumes `getAccountServedCityIds`;
+- service-route destination-branch resolution (`service_routes.service.js` `resolveAccountDestinationBranches`) consumes `getActiveAccountLocations` and narrows to the route's destination city **in memory** — a behavior-preserving refactor that keeps the name-ascending sort and the zero / exactly-one / multiple→null semantics unchanged.
+
+A test asserts the served cities from coverage equal the distinct cities route resolution resolves a branch for (no drift).
 
 ### 3.3 Partners — customer shipment candidates
 
@@ -346,6 +355,19 @@ Source: [src/modules/shipments/shipment_events.projection.js](../../src/modules/
 
 The projection reads `route_chain.hops[].account_id` (via `isFinalAccountReceiverByRouteChain`) and `shipment.pickup_location_id` (for the location-holder branch).
 
+> Note: this is the **shipment** event projection and is unchanged. The service-route **display** read model that names a linked partner is `service_routes.service.js` `buildHandlerDisplay`; see § 3.20a.
+
+### 3.20a Service-route linked-partner display identity
+
+Source: [src/modules/service_routes/service_routes.service.js](../../src/modules/service_routes/service_routes.service.js) `buildHandlerDisplay` + `buildDisplayContext`.
+
+A linked partner's official identity is **account-owned**: every service-route surface that names a linked partner shows `linked_account.name`, not the owner's local partner nickname.
+
+- `buildHandlerDisplay` resolves the linked-partner handler label from the linked account (keyed by `hop.account_id`), for both the converted-`location` hop and the `account` hop. It fails neutral (`label: null`) when the account can't be hydrated rather than falling back to the local name.
+- `buildDisplayContext` batch-loads those accounts via `accountsRepository.findByIds` (the same batch primitive the partners list uses), so there is no per-row query.
+- The `official` badge is the existing `serviceRoute.official` DisplayValue (unchanged).
+- Availability (`hydrateAvailabilityOption`) already used the linked account name; the display list and the portal setup dropdown are now consistent with it.
+
 ### 3.21 Scanner result resolver
 
 Source: [src/modules/shipments/shipments.service.js](../../src/modules/shipments/shipments.service.js) `resolveScannerAction` (around line 2345) and its per-action helpers.
@@ -456,6 +478,24 @@ Behavior:
 - "Delivery Through" dropdown is rendered only when from-city differs from to-city. It merges active partners and active own-account locations whose city matches the destination city. Each option carries a badge: `Partner` or `Location`.
 - Delivery types: `Delivery` (to_address) or `Branch Pickup` (pickup_location_id).
 - COD toggle + amount; package type + count; optional reference number.
+
+### 4.5 Partner management UI (linked / official identity)
+
+Files: [src/features/partners/components/PartnersDataTable.tsx](../../../shanoo-portal/src/features/partners/components/PartnersDataTable.tsx), [PartnerFormDialog.tsx](../../../shanoo-portal/src/features/partners/components/PartnerFormDialog.tsx), [lib/partner-ui.ts](../../../shanoo-portal/src/features/partners/lib/partner-ui.ts).
+
+- Name cell is **one cell** (not two columns): the official name (`linked_account.name`) is the main line and carries the backend-provided `official` badge for linked partners; the local `name` nickname is an optional muted subline shown only when set. Off-platform partners show `name` with no subline and no badge.
+- The table column is **Coverage** (not City), rendered from `coverage.cities`: the single local city for off-platform partners, the linked account's served cities for linked partners. Linked partners with no active coverage show a clear empty state.
+- Linked partners show no phone (the phone column renders `-`). The edit dialog for a linked partner shows the read-only official identity, a clearable **nickname** field (not the required Name field), **no** phone field, and read-only Coverage (no city picker). Off-platform edit is unchanged (required name, phone field, city picker).
+- The edit flow never submits `phone_number` for a linked partner; clearing the nickname submits `name: ''`.
+
+### 4.6 Service-route setup + operator link UI identity
+
+- The service-route setup partner dropdown (`ServiceRouteFormDialog.tsx`, via `PartnerHandlerOption.linked_account` in `service-route-ui.ts`) shows the linked partner's **official name** as primary, nickname secondary — consistent with the route display list and availability. Branch-selection behavior (zero/one/multiple) is unchanged.
+- The operator partner-link UI (`PartnerLinkSection.tsx`) labels the candidate phone column as **link-time match evidence**, not an official company phone; after linking the partner carries no phone.
+
+### 4.7 Deferred follow-up — shipment hop identity (out of scope)
+
+Shipments still resolve `partner.name` **live** at display, so a linked partner's shipment hop currently shows the local nickname (and could blank if the nickname is cleared). Per product decision a shipment must FREEZE the official handler identity at creation rather than re-resolve `partner.name` live. This is a **separate follow-up** (no shipment files were touched by SHA-110): *"Shipment hop identity must be a frozen snapshot of the official handler name at creation (linked → `linked_account.name`), not a live `partner.name` read."*
 
 ---
 

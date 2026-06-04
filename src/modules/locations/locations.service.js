@@ -64,6 +64,36 @@ async function getLocationById(id) {
   return await locationsRepository.findById(id);
 }
 
+// Single source of truth for "an account's active locations". A linked
+// partner's served-city coverage and a service route's destination-branch
+// resolution are the SAME underlying fact — the linked account's active
+// locations — so both consume these helpers instead of re-deriving the
+// filter. Definition lives only here: active = `is_active: true` (locations
+// have no `is_deleted`); a served city = `location.destination_id`. The
+// name-ascending sort is preserved (route branch canonicality depends on it).
+async function getActiveAccountLocations(account_id) {
+  if (!account_id) {
+    return [];
+  }
+  return await locationsRepository.findAll({ account_id, is_active: true });
+}
+
+// Distinct served-city ids for an account, deduped by `destination_id`,
+// preserving the name-ascending location order from getActiveAccountLocations.
+async function getAccountServedCityIds(account_id) {
+  const locations = await getActiveAccountLocations(account_id);
+  const seen = new Set();
+  const cityIds = [];
+  for (const location of locations) {
+    if (!location || !location.destination_id) continue;
+    const key = String(location.destination_id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cityIds.push(location.destination_id);
+  }
+  return cityIds;
+}
+
 async function listLocations({ account_id, destination_id, include_inactive = false } = {}) {
   const is_active = include_inactive === true ? undefined : true;
 
@@ -111,6 +141,8 @@ async function deactivateLocation(id) {
 module.exports = {
   createLocation,
   getLocationById,
+  getActiveAccountLocations,
+  getAccountServedCityIds,
   listLocations,
   updateLocation,
   deactivateLocation,
