@@ -6,10 +6,10 @@ const requireOperatorAdmin = require('../../middleware/requireOperatorAdmin');
 const validateRequest = require('../../middleware/validateRequest');
 
 const {
-    createLocationValidation,
-    listLocationsValidation,
-    locationIdValidation,
-    updateLocationValidation,
+  createLocationValidation,
+  listLocationsValidation,
+  locationIdValidation,
+  updateLocationValidation,
 } = require('./locations.validation');
 
 const router = express.Router();
@@ -69,12 +69,12 @@ const router = express.Router();
  *         description: Forbidden
  */
 router.post(
-    '/',
-    authMiddleware,
-    requireOperatorAdmin,
-    createLocationValidation,
-    validateRequest,
-    locationsController.createLocation
+  '/',
+  authMiddleware,
+  requireOperatorAdmin,
+  createLocationValidation,
+  validateRequest,
+  locationsController.createLocation,
 );
 
 /**
@@ -108,11 +108,11 @@ router.post(
  *         description: List of locations
  */
 router.get(
-    '/',
-    authMiddleware,
-    listLocationsValidation,
-    validateRequest,
-    locationsController.listLocations
+  '/',
+  authMiddleware,
+  listLocationsValidation,
+  validateRequest,
+  locationsController.listLocations,
 );
 
 /**
@@ -137,11 +137,11 @@ router.get(
  *         description: Location not found
  */
 router.get(
-    '/:id',
-    authMiddleware,
-    locationIdValidation,
-    validateRequest,
-    locationsController.getLocationById
+  '/:id',
+  authMiddleware,
+  locationIdValidation,
+  validateRequest,
+  locationsController.getLocationById,
 );
 
 /**
@@ -200,22 +200,22 @@ router.get(
  *         description: Location not found
  */
 router.patch(
-    '/:id',
-    authMiddleware,
-    requireOperatorAdmin,
-    locationIdValidation,
-    updateLocationValidation,
-    validateRequest,
-    locationsController.updateLocation
+  '/:id',
+  authMiddleware,
+  requireOperatorAdmin,
+  locationIdValidation,
+  updateLocationValidation,
+  validateRequest,
+  locationsController.updateLocation,
 );
 
 router.patch(
-    '/:id/deactivate',
-    authMiddleware,
-    requireOperatorAdmin,
-    locationIdValidation,
-    validateRequest,
-    locationsController.deactivateLocation
+  '/:id/deactivate',
+  authMiddleware,
+  requireOperatorAdmin,
+  locationIdValidation,
+  validateRequest,
+  locationsController.deactivateLocation,
 );
 
 module.exports = router;

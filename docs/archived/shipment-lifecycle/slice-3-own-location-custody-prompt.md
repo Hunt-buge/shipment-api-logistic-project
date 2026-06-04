@@ -22,7 +22,7 @@ Date: 2026-05-06
 >   admin/operations and driver branches.
 > - Confirmation rule unchanged in shape, now anchored on the derived
 >   target: admin/ops with `activeMembership.default_location_id ===
->   shipment.pickup_location_id` → `confirmed`; otherwise `reported`.
+shipment.pickup_location_id` → `confirmed`; otherwise `reported`.
 > - Changing the planned location is a separate reroute / edit-location
 >   workflow — not part of `transfer_to_location`.
 > - Membership default location is actor authority, not shipment plan;
@@ -57,7 +57,7 @@ and Slices 1/2 are available on the target API branch. Slice 3 adds the
 own-location custody action only: `transfer_to_location` for shipments in
 normal in-network transit.
 
-```text
+````text
 You are implementing Slice 3 of the own-network terminal actions plan in shanoo-api.
 
 This is a narrow backend slice. Do not broaden scope.
@@ -305,9 +305,10 @@ Required greps after implementation:
 rg -n "transfer_to_location|transfer-to-location|shipment_transfer_to_location" src tests docs/architecture
 rg -n "report_delivered|report_handover|/:id/events|POST /shipments/:id/events|operator-only" src/modules/shipments tests/shipments.actions.transfer-to-location* tests/shipments.detail-view.next-action.integration.test.js
 rg -n "drop_at_location|drop-at-location|receive_at_location|from_location_id|default_operating_location_id|legacy_|v2_|v3_|phase_" src tests
-```
+````
 
 Expected grep interpretation:
+
 - New `transfer_to_location` references are present only in the new action implementation, tests, messages, route/controller docs, and architecture docs.
 - Existing report/dispatch/confirm actions may exist in current code, but the new transfer-to-location implementation/tests must not call them as the implementation path.
 - No forbidden origin-location, default-operating, legacy, versioned, or phase names introduced.
@@ -327,9 +328,13 @@ npm test
 ```
 
 Before final response:
+
 - Run `git diff --check`.
 - Summarize files changed.
 - Summarize tests run and results.
 - Explicitly state that no portal/mobile changes were made.
 - Explicitly state that no commit or push was performed unless the user requested it.
+
+```
+
 ```

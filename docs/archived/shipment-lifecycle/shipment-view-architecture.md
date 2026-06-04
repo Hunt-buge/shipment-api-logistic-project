@@ -22,14 +22,14 @@ Invalid or nonexistent tracking IDs can still show a normal not-found state. But
 
 Base View is always visible for any valid shipment.
 
-| Field | Rule |
-|---|---|
-| `tracking_id` | Always visible |
-| `current_status` | Always visible as a user-facing normalized shipment status |
-| `from_city` | Always visible |
-| `to_city` | Always visible |
-| `package_count` | Always visible |
-| `timeline` | Always visible, high-level milestones only |
+| Field                | Rule                                                            |
+| -------------------- | --------------------------------------------------------------- |
+| `tracking_id`        | Always visible                                                  |
+| `current_status`     | Always visible as a user-facing normalized shipment status      |
+| `from_city`          | Always visible                                                  |
+| `to_city`            | Always visible                                                  |
+| `package_count`      | Always visible                                                  |
+| `timeline`           | Always visible, high-level milestones only                      |
 | `estimated_delivery` | Optional; only show if the backend can provide a reliable value |
 
 `current_status` must be a backend-provided display value. The backend must not expose raw internal lifecycle enums directly, and mobile must not transform status names.
@@ -73,15 +73,15 @@ Context View adds information on top of Base View when the backend determines th
 
 Context View may add:
 
-| Field | Rule |
-|---|---|
-| `recipient_name` | Visible for involved users |
-| `recipient_phone` | Visible only if operationally needed |
-| `delivery_address` | Full address only for users who need delivery/handling execution; otherwise a meaningful partial address such as city + neighborhood if useful |
-| `packages` | Package-level details: package tracking IDs, indexes, statuses, handling metadata if available |
-| `current_holder` | Visible for involved users when useful for operations |
-| `delivery_requirements` | Visible when relevant, e.g. COD required, fragile, special handling, delivery instructions |
-| `cod_amount` | Visible only if the viewer is expected to handle, collect, verify, or support COD |
+| Field                   | Rule                                                                                                                                           |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `recipient_name`        | Visible for involved users                                                                                                                     |
+| `recipient_phone`       | Visible only if operationally needed                                                                                                           |
+| `delivery_address`      | Full address only for users who need delivery/handling execution; otherwise a meaningful partial address such as city + neighborhood if useful |
+| `packages`              | Package-level details: package tracking IDs, indexes, statuses, handling metadata if available                                                 |
+| `current_holder`        | Visible for involved users when useful for operations                                                                                          |
+| `delivery_requirements` | Visible when relevant, e.g. COD required, fragile, special handling, delivery instructions                                                     |
+| `cod_amount`            | Visible only if the viewer is expected to handle, collect, verify, or support COD                                                              |
 
 The key rule: Context View is not “show everything.” It is “show what this involved viewer needs to understand or handle the shipment correctly.”
 
@@ -174,12 +174,12 @@ Use one primary reason only. When multiple reasons apply, resolve them in this p
 3. `not_your_turn`
 4. `not_involved`
 
-| Code | Meaning |
-|---|---|
-| `shipment_completed` | The shipment is delivered, returned, or cancelled. |
-| `not_involved` | The viewer is not responsible for this shipment. |
-| `not_your_turn` | The shipment is active, but another party is expected to handle it right now. |
-| `wrong_location` | The shipment is linked to the account, but not the current branch, location, or user context. |
+| Code                 | Meaning                                                                                       |
+| -------------------- | --------------------------------------------------------------------------------------------- |
+| `shipment_completed` | The shipment is delivered, returned, or cancelled.                                            |
+| `not_involved`       | The viewer is not responsible for this shipment.                                              |
+| `not_your_turn`      | The shipment is active, but another party is expected to handle it right now.                 |
+| `wrong_location`     | The shipment is linked to the account, but not the current branch, location, or user context. |
 
 Messages must be user-facing, human-readable, and resolved from a centralized mapping. Do not hardcode messages inside logic branches.
 
@@ -187,10 +187,10 @@ Example mapping:
 
 ```ts
 const READ_ONLY_REASON_MESSAGES = {
-  shipment_completed: "This shipment is completed.",
-  not_involved: "You can view tracking details, but this shipment is handled by another account.",
-  not_your_turn: "No action is needed from your account right now.",
-  wrong_location: "This shipment is linked to your account, but not this location."
+  shipment_completed: 'This shipment is completed.',
+  not_involved: 'You can view tracking details, but this shipment is handled by another account.',
+  not_your_turn: 'No action is needed from your account right now.',
+  wrong_location: 'This shipment is linked to your account, but not this location.',
 };
 ```
 
@@ -215,7 +215,7 @@ Timeline `key` is a stable identifier only. UI must render `label`, not `key`. `
 Recommended minimal response shape:
 
 ```ts
-type ShipmentViewVisibility = "base" | "context";
+type ShipmentViewVisibility = 'base' | 'context';
 
 type ShipmentViewResponse = {
   visibility: ShipmentViewVisibility;
@@ -233,7 +233,7 @@ type ShipmentViewResponse = {
   timeline: Array<{
     key: string;
     label: string;
-    status: "completed" | "current" | "pending";
+    status: 'completed' | 'current' | 'pending';
     timestamp?: string;
   }>;
   estimated_delivery?: string;
@@ -248,7 +248,7 @@ type ShipmentViewResponse = {
       status?: string;
     }>;
     current_holder?: {
-      type: "driver" | "branch" | "operations" | "account" | "location";
+      type: 'driver' | 'branch' | 'operations' | 'account' | 'location';
       name?: string;
     };
     delivery_requirements?: string[];

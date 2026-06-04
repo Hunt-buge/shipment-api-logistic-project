@@ -4,7 +4,7 @@ This document defines the identity and relationship model of the system. It is t
 
 ## 1. Purpose
 
-This is the single reference for *who* exists in the system and *how* those entities relate. It does not describe authentication mechanics (those live in [auth.md](auth.md)), contact lifecycle / shipment behavior (that lives in [contacts.md](contacts.md)), or capability resolution (that lives in [capability-model.md](capability-model.md)). When those documents talk about identity, they reference this one.
+This is the single reference for _who_ exists in the system and _how_ those entities relate. It does not describe authentication mechanics (those live in [auth.md](auth.md)), contact lifecycle / shipment behavior (that lives in [contacts.md](contacts.md)), or capability resolution (that lives in [capability-model.md](capability-model.md)). When those documents talk about identity, they reference this one.
 
 ## 2. Core Entities
 
@@ -67,14 +67,14 @@ Cardinality:
 
 Behavioral rules for contact creation, reuse, uniqueness, shipment snapshots, soft deletion, and user linking live in [contacts.md](contacts.md).
 
-| Field            | Required | Notes |
-|------------------|----------|-------|
-| `name`           | yes      | display name as the account knows the person |
-| `company_name`   | no       | the account's label for the person's employer; not a normalized entity |
-| `phone_number`   | yes      | phone as stored for the account contact; normalization behavior lives in [contacts.md](contacts.md) |
+| Field            | Required | Notes                                                                                                           |
+| ---------------- | -------- | --------------------------------------------------------------------------------------------------------------- |
+| `name`           | yes      | display name as the account knows the person                                                                    |
+| `company_name`   | no       | the account's label for the person's employer; not a normalized entity                                          |
+| `phone_number`   | yes      | phone as stored for the account contact; normalization behavior lives in [contacts.md](contacts.md)             |
 | `external_id`    | no       | account-scoped identifier; uniqueness behavior lives in [contacts.md](contacts.md); meaningless across accounts |
-| location fields  | no       | city / address / coordinates as the account records them |
-| `linked_user_id` | no       | optional FK to `users._id` when the contact corresponds to a known user |
+| location fields  | no       | city / address / coordinates as the account records them                                                        |
+| `linked_user_id` | no       | optional FK to `users._id` when the contact corresponds to a known user                                         |
 
 Explicit non-rules:
 

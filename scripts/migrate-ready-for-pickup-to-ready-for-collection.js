@@ -21,81 +21,102 @@ const CONFIRMATION_ENV = 'CONFIRM_MIGRATE_READY_FOR_PICKUP_TO_READY_FOR_COLLECTI
 // closed unless `confirmation` exactly matches EXPECTED_CONFIRMATION.
 // The update sets only `current_status` and passes `timestamps: false`
 // so `updated_at` is not rewritten by a bulk data-correction pass.
-async function runMigration({ model, execute = false, confirmation = null, logger = console } = {}) {
-    if (!model) {
-        throw new Error('runMigration requires a model');
-    }
-    if (execute && confirmation !== EXPECTED_CONFIRMATION) {
-        throw new Error(
-            `Execute mode requires ${CONFIRMATION_ENV}=${EXPECTED_CONFIRMATION} (confirmation mismatch)`,
-        );
-    }
+async function runMigration({
+  model,
+  execute = false,
+  confirmation = null,
+  logger = console,
+} = {}) {
+  if (!model) {
+    throw new Error('runMigration requires a model');
+  }
+  if (execute && confirmation !== EXPECTED_CONFIRMATION) {
+    throw new Error(
+      `Execute mode requires ${CONFIRMATION_ENV}=${EXPECTED_CONFIRMATION} (confirmation mismatch)`,
+    );
+  }
 
-    const filter = { current_status: 'ready_for_pickup' };
-    const update = { $set: { current_status: 'ready_for_collection' } };
+  const filter = { current_status: 'ready_for_pickup' };
+  const update = { $set: { current_status: 'ready_for_collection' } };
 
-    const totalReadyForPickupBefore = await model.countDocuments({ current_status: 'ready_for_pickup' });
-    const totalReadyForCollectionBefore = await model.countDocuments({ current_status: 'ready_for_collection' });
-    const matched = totalReadyForPickupBefore;
+  const totalReadyForPickupBefore = await model.countDocuments({
+    current_status: 'ready_for_pickup',
+  });
+  const totalReadyForCollectionBefore = await model.countDocuments({
+    current_status: 'ready_for_collection',
+  });
+  const matched = totalReadyForPickupBefore;
 
-    logger.log(`[migrate ready_for_pickup->ready_for_collection] mode: ${execute ? 'EXECUTE' : 'DRY-RUN'}`);
-    logger.log(`[migrate ready_for_pickup->ready_for_collection] before: ready_for_pickup=${totalReadyForPickupBefore} ready_for_collection=${totalReadyForCollectionBefore}`);
-    logger.log(`[migrate ready_for_pickup->ready_for_collection] matched (current_status=ready_for_pickup): ${matched}`);
+  logger.log(
+    `[migrate ready_for_pickup->ready_for_collection] mode: ${execute ? 'EXECUTE' : 'DRY-RUN'}`,
+  );
+  logger.log(
+    `[migrate ready_for_pickup->ready_for_collection] before: ready_for_pickup=${totalReadyForPickupBefore} ready_for_collection=${totalReadyForCollectionBefore}`,
+  );
+  logger.log(
+    `[migrate ready_for_pickup->ready_for_collection] matched (current_status=ready_for_pickup): ${matched}`,
+  );
 
-    let modified = 0;
-    if (execute) {
-        const result = await model.updateMany(filter, update, { timestamps: false });
-        modified = (result && (result.modifiedCount ?? result.nModified)) || 0;
-        const totalReadyForPickupAfter = await model.countDocuments({ current_status: 'ready_for_pickup' });
-        const totalReadyForCollectionAfter = await model.countDocuments({ current_status: 'ready_for_collection' });
-        logger.log(`[migrate ready_for_pickup->ready_for_collection] modified: ${modified}`);
-        logger.log(`[migrate ready_for_pickup->ready_for_collection] after: ready_for_pickup=${totalReadyForPickupAfter} ready_for_collection=${totalReadyForCollectionAfter}`);
-    } else {
-        logger.log('[migrate ready_for_pickup->ready_for_collection] dry-run: no documents modified (pass --execute to apply)');
-    }
+  let modified = 0;
+  if (execute) {
+    const result = await model.updateMany(filter, update, { timestamps: false });
+    modified = (result && (result.modifiedCount ?? result.nModified)) || 0;
+    const totalReadyForPickupAfter = await model.countDocuments({
+      current_status: 'ready_for_pickup',
+    });
+    const totalReadyForCollectionAfter = await model.countDocuments({
+      current_status: 'ready_for_collection',
+    });
+    logger.log(`[migrate ready_for_pickup->ready_for_collection] modified: ${modified}`);
+    logger.log(
+      `[migrate ready_for_pickup->ready_for_collection] after: ready_for_pickup=${totalReadyForPickupAfter} ready_for_collection=${totalReadyForCollectionAfter}`,
+    );
+  } else {
+    logger.log(
+      '[migrate ready_for_pickup->ready_for_collection] dry-run: no documents modified (pass --execute to apply)',
+    );
+  }
 
-    return {
-        execute,
-        matched,
-        modified,
-        totalReadyForPickupBefore,
-        totalReadyForCollectionBefore,
-    };
+  return {
+    execute,
+    matched,
+    modified,
+    totalReadyForPickupBefore,
+    totalReadyForCollectionBefore,
+  };
 }
 
 async function main() {
-    const mongoUri = process.env.MONGO_URI;
-    if (!mongoUri) {
-        throw new Error('MONGO_URI is not defined');
-    }
+  const mongoUri = process.env.MONGO_URI;
+  if (!mongoUri) {
+    throw new Error('MONGO_URI is not defined');
+  }
 
-    const execute = process.argv.includes('--execute');
-    const confirmation = process.env[CONFIRMATION_ENV] || null;
+  const execute = process.argv.includes('--execute');
+  const confirmation = process.env[CONFIRMATION_ENV] || null;
 
-    if (execute && confirmation !== EXPECTED_CONFIRMATION) {
-        throw new Error(
-            `Execute mode requires ${CONFIRMATION_ENV}=${EXPECTED_CONFIRMATION}`,
-        );
-    }
+  if (execute && confirmation !== EXPECTED_CONFIRMATION) {
+    throw new Error(`Execute mode requires ${CONFIRMATION_ENV}=${EXPECTED_CONFIRMATION}`);
+  }
 
-    await mongoose.connect(mongoUri);
-    try {
-        const ShipmentsModel = require('../src/modules/shipments/shipments.model');
-        await runMigration({ model: ShipmentsModel, execute, confirmation });
-    } finally {
-        await mongoose.disconnect();
-    }
+  await mongoose.connect(mongoUri);
+  try {
+    const ShipmentsModel = require('../src/modules/shipments/shipments.model');
+    await runMigration({ model: ShipmentsModel, execute, confirmation });
+  } finally {
+    await mongoose.disconnect();
+  }
 }
 
 if (require.main === module) {
-    main().catch((error) => {
-        console.error(error.message);
-        process.exitCode = 1;
-    });
+  main().catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
 }
 
 module.exports = {
-    EXPECTED_CONFIRMATION,
-    CONFIRMATION_ENV,
-    runMigration,
+  EXPECTED_CONFIRMATION,
+  CONFIRMATION_ENV,
+  runMigration,
 };

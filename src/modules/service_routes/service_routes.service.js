@@ -6,19 +6,19 @@ const partnersRepository = require('../partners/partners.repository');
 const userRolesRepository = require('../user_roles/user_roles.repository');
 const { isDuplicateKeyError } = require('../../utils/mongoErrors');
 const {
-    ROUTE_HOP_TYPE_ACCOUNT,
-    ROUTE_HOP_TYPE_LOCATION,
-    ROUTE_HOP_TYPE_PARTNER,
-    ROUTE_HOP_TYPES,
+  ROUTE_HOP_TYPE_ACCOUNT,
+  ROUTE_HOP_TYPE_LOCATION,
+  ROUTE_HOP_TYPE_PARTNER,
+  ROUTE_HOP_TYPES,
 } = require('./service_routes.constants');
 const computeRouteSignature = require('./service_routes.signature');
 const {
-    formatHandlerTypeDisplayValue,
-    formatOfficialDisplayValue,
-    formatRouteStatusDisplayValue,
+  formatHandlerTypeDisplayValue,
+  formatOfficialDisplayValue,
+  formatRouteStatusDisplayValue,
 } = require('./service_routes.display_values');
 const {
-    SHIPMENT_ROUTE_CHAIN_MAX_HOPS,
+  SHIPMENT_ROUTE_CHAIN_MAX_HOPS,
 } = require('../shipments/lifecycle/shipments.lifecycle.constants');
 
 const TEMPLATE_HOP_MAX = SHIPMENT_ROUTE_CHAIN_MAX_HOPS;
@@ -30,21 +30,21 @@ const TEMPLATE_HOP_MAX = SHIPMENT_ROUTE_CHAIN_MAX_HOPS;
 // layer is the only place where the caller's misuse can be surfaced as
 // a clear contract error.
 const HOP_ALLOWED_KEYS = {
-    account: new Set(['index', 'type', 'account_id']),
-    location: new Set(['index', 'type', 'account_id', 'location_id']),
-    partner: new Set(['index', 'type', 'partner_id']),
+  account: new Set(['index', 'type', 'account_id']),
+  location: new Set(['index', 'type', 'account_id', 'location_id']),
+  partner: new Set(['index', 'type', 'partner_id']),
 };
 
 function isPlainObject(value) {
-    return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 function isNonEmptyString(value) {
-    return typeof value === 'string' && value.trim().length > 0;
+  return typeof value === 'string' && value.trim().length > 0;
 }
 
 function isLogisticsAccount(account) {
-    return Boolean(account) && account.is_active === true && account.account_type === 'logistics';
+  return Boolean(account) && account.is_active === true && account.account_type === 'logistics';
 }
 
 // Resolves the active destination-city branch count for an account.
@@ -59,21 +59,21 @@ function isLogisticsAccount(account) {
 // `location: null` so callers cannot quietly select a "first matching"
 // branch.
 async function resolveAccountDestinationBranches({ account_id, destination_city_id }) {
-    if (!account_id || !destination_city_id) {
-        return { status: 'zero', location: null };
-    }
-    const matches = await locationsRepository.findAll({
-        account_id,
-        destination_id: destination_city_id,
-        is_active: true,
-    });
-    if (!Array.isArray(matches) || matches.length === 0) {
-        return { status: 'zero', location: null };
-    }
-    if (matches.length === 1) {
-        return { status: 'exactly_one', location: matches[0] };
-    }
-    return { status: 'multiple', location: null };
+  if (!account_id || !destination_city_id) {
+    return { status: 'zero', location: null };
+  }
+  const matches = await locationsRepository.findAll({
+    account_id,
+    destination_id: destination_city_id,
+    is_active: true,
+  });
+  if (!Array.isArray(matches) || matches.length === 0) {
+    return { status: 'zero', location: null };
+  }
+  if (matches.length === 1) {
+    return { status: 'exactly_one', location: matches[0] };
+  }
+  return { status: 'multiple', location: null };
 }
 
 // Authority gate. Allows:
@@ -81,62 +81,58 @@ async function resolveAccountDestinationBranches({ account_id, destination_city_
 //   - admin/operations role on `target_account_id`.
 // Customer accounts and non-matching account memberships are rejected.
 async function assertRouteAuthority({ user_id, target_account_id }) {
-    if (!user_id || !target_account_id) {
-        throw new Error('service_route_forbidden');
-    }
-
-    const userRoles = await userRolesRepository.findUserRolesByUserId(user_id);
-
-    const isOperatorAdmin = userRoles.some(
-        (ur) =>
-            ur &&
-            ur.account_id &&
-            ur.account_id.account_type === 'operator' &&
-            ur.role === 'admin'
-    );
-    if (isOperatorAdmin) return;
-
-    const targetId = String(target_account_id);
-    const hasAccountRole = userRoles.some((ur) => {
-        if (!ur || !ur.account_id) return false;
-        const accountId = String(ur.account_id._id || ur.account_id);
-        if (accountId !== targetId) return false;
-        return ur.role === 'admin' || ur.role === 'operations';
-    });
-    if (hasAccountRole) return;
-
+  if (!user_id || !target_account_id) {
     throw new Error('service_route_forbidden');
+  }
+
+  const userRoles = await userRolesRepository.findUserRolesByUserId(user_id);
+
+  const isOperatorAdmin = userRoles.some(
+    (ur) => ur && ur.account_id && ur.account_id.account_type === 'operator' && ur.role === 'admin',
+  );
+  if (isOperatorAdmin) return;
+
+  const targetId = String(target_account_id);
+  const hasAccountRole = userRoles.some((ur) => {
+    if (!ur || !ur.account_id) return false;
+    const accountId = String(ur.account_id._id || ur.account_id);
+    if (accountId !== targetId) return false;
+    return ur.role === 'admin' || ur.role === 'operations';
+  });
+  if (hasAccountRole) return;
+
+  throw new Error('service_route_forbidden');
 }
 
 // Loads the origin location and verifies it is active and owned by a
 // logistics account. Returns the location document.
 async function loadAndAssertLogisticsOriginLocation(origin_location_id) {
-    const location = await locationsRepository.findById(origin_location_id);
-    if (!location) {
-        throw new Error('service_route_origin_location_not_found');
-    }
-    if (location.is_active !== true) {
-        throw new Error('service_route_origin_location_inactive');
-    }
-    const ownerAccount = await accountsRepository.findById(location.account_id);
-    if (!isLogisticsAccount(ownerAccount)) {
-        throw new Error('service_route_origin_location_not_logistics');
-    }
-    return { location, ownerAccount };
+  const location = await locationsRepository.findById(origin_location_id);
+  if (!location) {
+    throw new Error('service_route_origin_location_not_found');
+  }
+  if (location.is_active !== true) {
+    throw new Error('service_route_origin_location_inactive');
+  }
+  const ownerAccount = await accountsRepository.findById(location.account_id);
+  if (!isLogisticsAccount(ownerAccount)) {
+    throw new Error('service_route_origin_location_not_logistics');
+  }
+  return { location, ownerAccount };
 }
 
 async function assertDestinationCity(destination_city_id) {
-    const dest = await destinationsRepository.findById(destination_city_id);
-    if (!dest) {
-        throw new Error('service_route_destination_not_found');
-    }
-    if (dest.type !== 'city') {
-        throw new Error('service_route_destination_not_city');
-    }
-    if (dest.is_active !== true) {
-        throw new Error('service_route_destination_inactive');
-    }
-    return dest;
+  const dest = await destinationsRepository.findById(destination_city_id);
+  if (!dest) {
+    throw new Error('service_route_destination_not_found');
+  }
+  if (dest.type !== 'city') {
+    throw new Error('service_route_destination_not_city');
+  }
+  if (dest.is_active !== true) {
+    throw new Error('service_route_destination_inactive');
+  }
+  return dest;
 }
 
 // Validates the template shape (indexes, allowed type+ref combos) and
@@ -151,195 +147,195 @@ async function assertDestinationCity(destination_city_id) {
 // or multiple branches on a terminal account hop throws so the caller is
 // forced to author an exact branch.
 async function validateRouteTemplate({ owner_account_id, destination_city_id, hops }) {
-    // Fail closed: the location-hop invariant compares each location's
-    // destination against the route's destination city. If the route's
-    // destination city is unresolvable at validation time, no location
-    // hop can be proven valid, so the whole template is rejected.
-    if (!destination_city_id) {
-        throw new Error('service_route_destination_city_id_required');
+  // Fail closed: the location-hop invariant compares each location's
+  // destination against the route's destination city. If the route's
+  // destination city is unresolvable at validation time, no location
+  // hop can be proven valid, so the whole template is rejected.
+  if (!destination_city_id) {
+    throw new Error('service_route_destination_city_id_required');
+  }
+  if (!Array.isArray(hops) || hops.length === 0) {
+    throw new Error('service_route_template_empty');
+  }
+  if (hops.length > TEMPLATE_HOP_MAX) {
+    throw new Error('service_route_template_too_long');
+  }
+
+  // Index check: stable, unique, ordered 0..N-1.
+  const indexes = hops.map((hop, position) => {
+    if (!isPlainObject(hop)) {
+      throw new Error('service_route_template_hop_invalid');
     }
-    if (!Array.isArray(hops) || hops.length === 0) {
-        throw new Error('service_route_template_empty');
+    const idx = hop.index;
+    if (typeof idx !== 'number' || !Number.isInteger(idx) || idx < 0) {
+      throw new Error('service_route_template_hop_index_invalid');
     }
-    if (hops.length > TEMPLATE_HOP_MAX) {
-        throw new Error('service_route_template_too_long');
+    if (idx !== position) {
+      throw new Error('service_route_template_hop_index_invalid');
     }
+    return idx;
+  });
+  const uniqueIndexes = new Set(indexes);
+  if (uniqueIndexes.size !== indexes.length) {
+    throw new Error('service_route_template_hop_index_invalid');
+  }
 
-    // Index check: stable, unique, ordered 0..N-1.
-    const indexes = hops.map((hop, position) => {
-        if (!isPlainObject(hop)) {
-            throw new Error('service_route_template_hop_invalid');
-        }
-        const idx = hop.index;
-        if (typeof idx !== 'number' || !Number.isInteger(idx) || idx < 0) {
-            throw new Error('service_route_template_hop_index_invalid');
-        }
-        if (idx !== position) {
-            throw new Error('service_route_template_hop_index_invalid');
-        }
-        return idx;
-    });
-    const uniqueIndexes = new Set(indexes);
-    if (uniqueIndexes.size !== indexes.length) {
-        throw new Error('service_route_template_hop_index_invalid');
-    }
+  const ownerId = String(owner_account_id);
+  // Indexes are sequential 0..N-1 (enforced above), so the terminal
+  // hop is the one whose index === hops.length - 1.
+  const terminalIndex = hops.length - 1;
+  const resolvedHops = [];
 
-    const ownerId = String(owner_account_id);
-    // Indexes are sequential 0..N-1 (enforced above), so the terminal
-    // hop is the one whose index === hops.length - 1.
-    const terminalIndex = hops.length - 1;
-    const resolvedHops = [];
-
-    for (const hop of hops) {
-        if (!ROUTE_HOP_TYPES.includes(hop.type)) {
-            throw new Error('service_route_template_hop_type_invalid');
-        }
-
-        // Reject unknown keys before any per-type ref/target checks.
-        // Mongoose strict mode would otherwise drop runtime-only fields
-        // (`status`, `received_at`, `holder`, `current_holder`, …)
-        // silently at persist time; the contract is that template hops
-        // are pure plan and the caller must not send runtime state.
-        const allowed = HOP_ALLOWED_KEYS[hop.type];
-        for (const key of Object.keys(hop)) {
-            if (!allowed.has(key)) {
-                throw new Error('service_route_template_hop_unknown_field');
-            }
-        }
-
-        if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
-            if (!hop.account_id) {
-                throw new Error('service_route_template_hop_account_id_required');
-            }
-            if (hop.location_id || hop.partner_id) {
-                throw new Error('service_route_template_hop_extraneous_ref');
-            }
-            if (String(hop.account_id) === ownerId) {
-                throw new Error('service_route_template_owner_account_duplicate');
-            }
-            const account = await accountsRepository.findById(hop.account_id);
-            if (!account) {
-                throw new Error('service_route_template_hop_account_not_found');
-            }
-            if (!isLogisticsAccount(account)) {
-                throw new Error('service_route_template_hop_account_not_logistics');
-            }
-            // Terminal account hop must resolve to an exact destination-city
-            // branch. Non-terminal account hops describe transit standing
-            // and are not subject to the destination-city branch rule.
-            if (hop.index === terminalIndex) {
-                const branch = await resolveAccountDestinationBranches({
-                    account_id: hop.account_id,
-                    destination_city_id,
-                });
-                if (branch.status === 'zero') {
-                    throw new Error('service_route_template_hop_account_zero_branches_in_destination');
-                }
-                if (branch.status === 'multiple') {
-                    throw new Error('service_route_template_hop_account_requires_exact_branch');
-                }
-                // exactly_one: auto-promote the terminal account hop into
-                // a location hop carrying the resolved branch. Persisted
-                // shape uses the existing `location` hop type; no new
-                // field is introduced.
-                resolvedHops.push({
-                    index: hop.index,
-                    type: ROUTE_HOP_TYPE_LOCATION,
-                    account_id: hop.account_id,
-                    location_id: branch.location._id,
-                });
-                continue;
-            }
-            resolvedHops.push({
-                index: hop.index,
-                type: ROUTE_HOP_TYPE_ACCOUNT,
-                account_id: hop.account_id,
-            });
-            continue;
-        }
-
-        if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
-            if (!hop.account_id) {
-                throw new Error('service_route_template_hop_account_id_required');
-            }
-            if (!hop.location_id) {
-                throw new Error('service_route_template_hop_location_id_required');
-            }
-            const location = await locationsRepository.findById(hop.location_id);
-            if (!location) {
-                throw new Error('service_route_template_hop_location_not_found');
-            }
-            if (location.is_active !== true) {
-                throw new Error('service_route_template_hop_location_inactive');
-            }
-            if (String(location.account_id) !== String(hop.account_id)) {
-                throw new Error('service_route_template_hop_location_account_mismatch');
-            }
-            // City invariant: a location hop may only sit on a route
-            // whose destination city matches the location's own
-            // destination city. This keeps a route's plan internally
-            // consistent — every named location must serve the route's
-            // destination.
-            if (String(location.destination_id) !== String(destination_city_id)) {
-                throw new Error('service_route_template_hop_location_destination_mismatch');
-            }
-            resolvedHops.push({
-                index: hop.index,
-                type: ROUTE_HOP_TYPE_LOCATION,
-                account_id: hop.account_id,
-                location_id: hop.location_id,
-            });
-            continue;
-        }
-
-        if (hop.type === ROUTE_HOP_TYPE_PARTNER) {
-            if (!hop.partner_id) {
-                throw new Error('service_route_template_hop_partner_id_required');
-            }
-            if (hop.account_id || hop.location_id) {
-                throw new Error('service_route_template_hop_extraneous_ref');
-            }
-            const partner = await partnersRepository.findById(hop.partner_id);
-            if (!partner) {
-                throw new Error('service_route_template_hop_partner_not_found');
-            }
-            if (partner.is_active !== true || partner.is_deleted === true) {
-                throw new Error('service_route_template_hop_partner_inactive');
-            }
-            if (String(partner.account_id) !== ownerId) {
-                throw new Error('service_route_template_hop_partner_account_mismatch');
-            }
-            if (partner.linked_account_id) {
-                throw new Error('service_route_template_hop_partner_linked_forbidden');
-            }
-            resolvedHops.push({
-                index: hop.index,
-                type: ROUTE_HOP_TYPE_PARTNER,
-                partner_id: hop.partner_id,
-            });
-            continue;
-        }
+  for (const hop of hops) {
+    if (!ROUTE_HOP_TYPES.includes(hop.type)) {
+      throw new Error('service_route_template_hop_type_invalid');
     }
 
-    return { hops: resolvedHops };
+    // Reject unknown keys before any per-type ref/target checks.
+    // Mongoose strict mode would otherwise drop runtime-only fields
+    // (`status`, `received_at`, `holder`, `current_holder`, …)
+    // silently at persist time; the contract is that template hops
+    // are pure plan and the caller must not send runtime state.
+    const allowed = HOP_ALLOWED_KEYS[hop.type];
+    for (const key of Object.keys(hop)) {
+      if (!allowed.has(key)) {
+        throw new Error('service_route_template_hop_unknown_field');
+      }
+    }
+
+    if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
+      if (!hop.account_id) {
+        throw new Error('service_route_template_hop_account_id_required');
+      }
+      if (hop.location_id || hop.partner_id) {
+        throw new Error('service_route_template_hop_extraneous_ref');
+      }
+      if (String(hop.account_id) === ownerId) {
+        throw new Error('service_route_template_owner_account_duplicate');
+      }
+      const account = await accountsRepository.findById(hop.account_id);
+      if (!account) {
+        throw new Error('service_route_template_hop_account_not_found');
+      }
+      if (!isLogisticsAccount(account)) {
+        throw new Error('service_route_template_hop_account_not_logistics');
+      }
+      // Terminal account hop must resolve to an exact destination-city
+      // branch. Non-terminal account hops describe transit standing
+      // and are not subject to the destination-city branch rule.
+      if (hop.index === terminalIndex) {
+        const branch = await resolveAccountDestinationBranches({
+          account_id: hop.account_id,
+          destination_city_id,
+        });
+        if (branch.status === 'zero') {
+          throw new Error('service_route_template_hop_account_zero_branches_in_destination');
+        }
+        if (branch.status === 'multiple') {
+          throw new Error('service_route_template_hop_account_requires_exact_branch');
+        }
+        // exactly_one: auto-promote the terminal account hop into
+        // a location hop carrying the resolved branch. Persisted
+        // shape uses the existing `location` hop type; no new
+        // field is introduced.
+        resolvedHops.push({
+          index: hop.index,
+          type: ROUTE_HOP_TYPE_LOCATION,
+          account_id: hop.account_id,
+          location_id: branch.location._id,
+        });
+        continue;
+      }
+      resolvedHops.push({
+        index: hop.index,
+        type: ROUTE_HOP_TYPE_ACCOUNT,
+        account_id: hop.account_id,
+      });
+      continue;
+    }
+
+    if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
+      if (!hop.account_id) {
+        throw new Error('service_route_template_hop_account_id_required');
+      }
+      if (!hop.location_id) {
+        throw new Error('service_route_template_hop_location_id_required');
+      }
+      const location = await locationsRepository.findById(hop.location_id);
+      if (!location) {
+        throw new Error('service_route_template_hop_location_not_found');
+      }
+      if (location.is_active !== true) {
+        throw new Error('service_route_template_hop_location_inactive');
+      }
+      if (String(location.account_id) !== String(hop.account_id)) {
+        throw new Error('service_route_template_hop_location_account_mismatch');
+      }
+      // City invariant: a location hop may only sit on a route
+      // whose destination city matches the location's own
+      // destination city. This keeps a route's plan internally
+      // consistent — every named location must serve the route's
+      // destination.
+      if (String(location.destination_id) !== String(destination_city_id)) {
+        throw new Error('service_route_template_hop_location_destination_mismatch');
+      }
+      resolvedHops.push({
+        index: hop.index,
+        type: ROUTE_HOP_TYPE_LOCATION,
+        account_id: hop.account_id,
+        location_id: hop.location_id,
+      });
+      continue;
+    }
+
+    if (hop.type === ROUTE_HOP_TYPE_PARTNER) {
+      if (!hop.partner_id) {
+        throw new Error('service_route_template_hop_partner_id_required');
+      }
+      if (hop.account_id || hop.location_id) {
+        throw new Error('service_route_template_hop_extraneous_ref');
+      }
+      const partner = await partnersRepository.findById(hop.partner_id);
+      if (!partner) {
+        throw new Error('service_route_template_hop_partner_not_found');
+      }
+      if (partner.is_active !== true || partner.is_deleted === true) {
+        throw new Error('service_route_template_hop_partner_inactive');
+      }
+      if (String(partner.account_id) !== ownerId) {
+        throw new Error('service_route_template_hop_partner_account_mismatch');
+      }
+      if (partner.linked_account_id) {
+        throw new Error('service_route_template_hop_partner_linked_forbidden');
+      }
+      resolvedHops.push({
+        index: hop.index,
+        type: ROUTE_HOP_TYPE_PARTNER,
+        partner_id: hop.partner_id,
+      });
+      continue;
+    }
+  }
+
+  return { hops: resolvedHops };
 }
 
 function normalizeTemplateHops(hops) {
-    return hops.map((hop) => {
-        const normalized = {
-            index: hop.index,
-            type: hop.type,
-        };
-        if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
-            normalized.account_id = hop.account_id;
-        } else if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
-            normalized.account_id = hop.account_id;
-            normalized.location_id = hop.location_id;
-        } else if (hop.type === ROUTE_HOP_TYPE_PARTNER) {
-            normalized.partner_id = hop.partner_id;
-        }
-        return normalized;
-    });
+  return hops.map((hop) => {
+    const normalized = {
+      index: hop.index,
+      type: hop.type,
+    };
+    if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
+      normalized.account_id = hop.account_id;
+    } else if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
+      normalized.account_id = hop.account_id;
+      normalized.location_id = hop.location_id;
+    } else if (hop.type === ROUTE_HOP_TYPE_PARTNER) {
+      normalized.partner_id = hop.partner_id;
+    }
+    return normalized;
+  });
 }
 
 // Builds the typed duplicate-route error for a signature collision.
@@ -347,215 +343,215 @@ function normalizeTemplateHops(hops) {
 // existing route id so the controller can return it and the UI can
 // offer explicit reactivation instead of a silent second route.
 function buildDuplicateError(existingRoute) {
-    if (existingRoute && existingRoute.is_active === true) {
-        return new Error('service_route_duplicate_active');
-    }
-    const error = new Error('service_route_duplicate_inactive');
-    if (existingRoute && existingRoute._id) {
-        error.existing_route_id = existingRoute._id;
-    }
-    return error;
+  if (existingRoute && existingRoute.is_active === true) {
+    return new Error('service_route_duplicate_active');
+  }
+  const error = new Error('service_route_duplicate_inactive');
+  if (existingRoute && existingRoute._id) {
+    error.existing_route_id = existingRoute._id;
+  }
+  return error;
 }
 
 // Fails closed when a route with the same canonical identity already
 // exists. `excludeRouteId` lets `updateRoute` ignore the route being
 // updated so a no-op or self-targeting rewrite is not flagged.
 async function assertNoDuplicateRoute(route_signature, { excludeRouteId } = {}) {
-    const existing = await serviceRoutesRepository.findBySignature(route_signature);
-    if (!existing) return;
-    if (excludeRouteId && String(existing._id) === String(excludeRouteId)) {
-        return;
-    }
-    throw buildDuplicateError(existing);
+  const existing = await serviceRoutesRepository.findBySignature(route_signature);
+  if (!existing) return;
+  if (excludeRouteId && String(existing._id) === String(excludeRouteId)) {
+    return;
+  }
+  throw buildDuplicateError(existing);
 }
 
 async function createRoute(payload, { user_id } = {}) {
-    if (!isPlainObject(payload)) {
-        throw new Error('service_route_payload_invalid');
-    }
-    const { origin_location_id, destination_city_id, hops } = payload;
+  if (!isPlainObject(payload)) {
+    throw new Error('service_route_payload_invalid');
+  }
+  const { origin_location_id, destination_city_id, hops } = payload;
 
-    if (!origin_location_id) {
-        throw new Error('service_route_origin_location_id_required');
-    }
-    if (!destination_city_id) {
-        throw new Error('service_route_destination_city_id_required');
-    }
-    if (!user_id) {
-        throw new Error('service_route_forbidden');
-    }
+  if (!origin_location_id) {
+    throw new Error('service_route_origin_location_id_required');
+  }
+  if (!destination_city_id) {
+    throw new Error('service_route_destination_city_id_required');
+  }
+  if (!user_id) {
+    throw new Error('service_route_forbidden');
+  }
 
-    const { location: originLocation, ownerAccount } =
-        await loadAndAssertLogisticsOriginLocation(origin_location_id);
-    await assertRouteAuthority({ user_id, target_account_id: ownerAccount._id });
-    await assertDestinationCity(destination_city_id);
-    const { hops: resolvedHops } = await validateRouteTemplate({
-        owner_account_id: ownerAccount._id,
-        destination_city_id,
-        hops,
+  const { location: originLocation, ownerAccount } =
+    await loadAndAssertLogisticsOriginLocation(origin_location_id);
+  await assertRouteAuthority({ user_id, target_account_id: ownerAccount._id });
+  await assertDestinationCity(destination_city_id);
+  const { hops: resolvedHops } = await validateRouteTemplate({
+    owner_account_id: ownerAccount._id,
+    destination_city_id,
+    hops,
+  });
+
+  // Identity is computed from the persisted canonical shape (resolved
+  // hops, terminal account hops already promoted to location hops),
+  // never the raw payload. A duplicate active route is a hard
+  // conflict; a duplicate inactive route returns its id for explicit
+  // reactivation.
+  const route_signature = computeRouteSignature({
+    origin_location_id: originLocation._id,
+    destination_city_id,
+    hops: resolvedHops,
+  });
+  await assertNoDuplicateRoute(route_signature);
+
+  // The preflight read and the unique-index write are not atomic.
+  // A concurrent writer that committed between the preflight and
+  // this insert surfaces as a Mongo duplicate-key error on the
+  // `route_signature` unique index. Translate it to the existing
+  // typed active-duplicate domain error so direct service callers
+  // and controllers both see one stable contract and no raw E11000
+  // can escape this module.
+  try {
+    return await serviceRoutesRepository.createRoute({
+      origin_location_id: originLocation._id,
+      destination_city_id,
+      hops: resolvedHops,
+      route_signature,
+      is_active: true,
+      created_by: user_id,
     });
-
-    // Identity is computed from the persisted canonical shape (resolved
-    // hops, terminal account hops already promoted to location hops),
-    // never the raw payload. A duplicate active route is a hard
-    // conflict; a duplicate inactive route returns its id for explicit
-    // reactivation.
-    const route_signature = computeRouteSignature({
-        origin_location_id: originLocation._id,
-        destination_city_id,
-        hops: resolvedHops,
-    });
-    await assertNoDuplicateRoute(route_signature);
-
-    // The preflight read and the unique-index write are not atomic.
-    // A concurrent writer that committed between the preflight and
-    // this insert surfaces as a Mongo duplicate-key error on the
-    // `route_signature` unique index. Translate it to the existing
-    // typed active-duplicate domain error so direct service callers
-    // and controllers both see one stable contract and no raw E11000
-    // can escape this module.
-    try {
-        return await serviceRoutesRepository.createRoute({
-            origin_location_id: originLocation._id,
-            destination_city_id,
-            hops: resolvedHops,
-            route_signature,
-            is_active: true,
-            created_by: user_id,
-        });
-    } catch (error) {
-        if (isDuplicateKeyError(error)) {
-            throw new Error('service_route_duplicate_active');
-        }
-        throw error;
+  } catch (error) {
+    if (isDuplicateKeyError(error)) {
+      throw new Error('service_route_duplicate_active');
     }
+    throw error;
+  }
 }
 
 async function listRoutesForAccount({ account_id }, { user_id } = {}) {
-    if (!account_id) {
-        throw new Error('service_route_account_id_required');
-    }
-    if (!user_id) {
-        throw new Error('service_route_forbidden');
-    }
-    await assertRouteAuthority({ user_id, target_account_id: account_id });
+  if (!account_id) {
+    throw new Error('service_route_account_id_required');
+  }
+  if (!user_id) {
+    throw new Error('service_route_forbidden');
+  }
+  await assertRouteAuthority({ user_id, target_account_id: account_id });
 
-    // Locations owned by the account → routes anchored at those locations.
-    const ownedLocations = await locationsRepository.findAll({ account_id });
-    const ownedIds = ownedLocations.map((loc) => loc._id);
-    if (ownedIds.length === 0) return [];
+  // Locations owned by the account → routes anchored at those locations.
+  const ownedLocations = await locationsRepository.findAll({ account_id });
+  const ownedIds = ownedLocations.map((loc) => loc._id);
+  if (ownedIds.length === 0) return [];
 
-    // Find all routes (active + inactive) for those origin locations so the
-    // setup view can show the full management list.
-    const rows = await Promise.all(
-        ownedIds.map((id) => serviceRoutesRepository.findByOriginLocation({ origin_location_id: id }))
-    );
-    return rows.flat();
+  // Find all routes (active + inactive) for those origin locations so the
+  // setup view can show the full management list.
+  const rows = await Promise.all(
+    ownedIds.map((id) => serviceRoutesRepository.findByOriginLocation({ origin_location_id: id })),
+  );
+  return rows.flat();
 }
 
 async function getRouteById({ id }, { user_id } = {}) {
-    if (!id) {
-        throw new Error('service_route_id_required');
-    }
-    const route = await serviceRoutesRepository.findById(id);
-    if (!route) {
-        throw new Error('service_route_not_found');
-    }
-    const originLocation = await locationsRepository.findById(route.origin_location_id);
-    if (!originLocation) {
-        throw new Error('service_route_origin_location_not_found');
-    }
-    if (!user_id) {
-        throw new Error('service_route_forbidden');
-    }
-    await assertRouteAuthority({ user_id, target_account_id: originLocation.account_id });
-    return route;
+  if (!id) {
+    throw new Error('service_route_id_required');
+  }
+  const route = await serviceRoutesRepository.findById(id);
+  if (!route) {
+    throw new Error('service_route_not_found');
+  }
+  const originLocation = await locationsRepository.findById(route.origin_location_id);
+  if (!originLocation) {
+    throw new Error('service_route_origin_location_not_found');
+  }
+  if (!user_id) {
+    throw new Error('service_route_forbidden');
+  }
+  await assertRouteAuthority({ user_id, target_account_id: originLocation.account_id });
+  return route;
 }
 
 const ALLOWED_UPDATE_FIELDS = new Set(['hops', 'is_active']);
 
 async function updateRoute({ id, update }, { user_id } = {}) {
-    if (!id) {
-        throw new Error('service_route_id_required');
-    }
-    if (!isPlainObject(update)) {
-        throw new Error('service_route_update_payload_invalid');
-    }
-    const updateKeys = Object.keys(update);
-    if (updateKeys.length === 0) {
-        throw new Error('service_route_update_payload_invalid');
-    }
-    const invalidField = updateKeys.find((k) => !ALLOWED_UPDATE_FIELDS.has(k));
-    if (invalidField) {
-        throw new Error('service_route_update_field_not_allowed');
-    }
+  if (!id) {
+    throw new Error('service_route_id_required');
+  }
+  if (!isPlainObject(update)) {
+    throw new Error('service_route_update_payload_invalid');
+  }
+  const updateKeys = Object.keys(update);
+  if (updateKeys.length === 0) {
+    throw new Error('service_route_update_payload_invalid');
+  }
+  const invalidField = updateKeys.find((k) => !ALLOWED_UPDATE_FIELDS.has(k));
+  if (invalidField) {
+    throw new Error('service_route_update_field_not_allowed');
+  }
 
-    const route = await serviceRoutesRepository.findById(id);
-    if (!route) {
-        throw new Error('service_route_not_found');
-    }
-    const originLocation = await locationsRepository.findById(route.origin_location_id);
-    if (!originLocation) {
-        throw new Error('service_route_origin_location_not_found');
-    }
-    if (!user_id) {
-        throw new Error('service_route_forbidden');
-    }
-    await assertRouteAuthority({ user_id, target_account_id: originLocation.account_id });
+  const route = await serviceRoutesRepository.findById(id);
+  if (!route) {
+    throw new Error('service_route_not_found');
+  }
+  const originLocation = await locationsRepository.findById(route.origin_location_id);
+  if (!originLocation) {
+    throw new Error('service_route_origin_location_not_found');
+  }
+  if (!user_id) {
+    throw new Error('service_route_forbidden');
+  }
+  await assertRouteAuthority({ user_id, target_account_id: originLocation.account_id });
 
-    const persistedUpdate = {};
-    if (Object.prototype.hasOwnProperty.call(update, 'hops')) {
-        const ownerAccount = await accountsRepository.findById(originLocation.account_id);
-        if (!isLogisticsAccount(ownerAccount)) {
-            throw new Error('service_route_origin_location_not_logistics');
-        }
-        const { hops: resolvedHops } = await validateRouteTemplate({
-            owner_account_id: ownerAccount._id,
-            // Route destination city is immutable on update (only `hops`
-            // and `is_active` are writable), so the persisted route's
-            // value is the authority for the location-hop city invariant.
-            destination_city_id: route.destination_city_id,
-            hops: update.hops,
-        });
-        // Recompute identity from the immutable origin/destination plus
-        // the new resolved hops, and reject a rewrite that would make
-        // this route a duplicate of a different route. The route's own
-        // id is excluded so a no-op rewrite is allowed.
-        const route_signature = computeRouteSignature({
-            origin_location_id: route.origin_location_id,
-            destination_city_id: route.destination_city_id,
-            hops: resolvedHops,
-        });
-        await assertNoDuplicateRoute(route_signature, { excludeRouteId: id });
-        persistedUpdate.hops = resolvedHops;
-        persistedUpdate.route_signature = route_signature;
+  const persistedUpdate = {};
+  if (Object.prototype.hasOwnProperty.call(update, 'hops')) {
+    const ownerAccount = await accountsRepository.findById(originLocation.account_id);
+    if (!isLogisticsAccount(ownerAccount)) {
+      throw new Error('service_route_origin_location_not_logistics');
     }
-    if (Object.prototype.hasOwnProperty.call(update, 'is_active')) {
-        if (typeof update.is_active !== 'boolean') {
-            throw new Error('service_route_update_payload_invalid');
-        }
-        persistedUpdate.is_active = update.is_active;
+    const { hops: resolvedHops } = await validateRouteTemplate({
+      owner_account_id: ownerAccount._id,
+      // Route destination city is immutable on update (only `hops`
+      // and `is_active` are writable), so the persisted route's
+      // value is the authority for the location-hop city invariant.
+      destination_city_id: route.destination_city_id,
+      hops: update.hops,
+    });
+    // Recompute identity from the immutable origin/destination plus
+    // the new resolved hops, and reject a rewrite that would make
+    // this route a duplicate of a different route. The route's own
+    // id is excluded so a no-op rewrite is allowed.
+    const route_signature = computeRouteSignature({
+      origin_location_id: route.origin_location_id,
+      destination_city_id: route.destination_city_id,
+      hops: resolvedHops,
+    });
+    await assertNoDuplicateRoute(route_signature, { excludeRouteId: id });
+    persistedUpdate.hops = resolvedHops;
+    persistedUpdate.route_signature = route_signature;
+  }
+  if (Object.prototype.hasOwnProperty.call(update, 'is_active')) {
+    if (typeof update.is_active !== 'boolean') {
+      throw new Error('service_route_update_payload_invalid');
     }
+    persistedUpdate.is_active = update.is_active;
+  }
 
-    // Same write-boundary translation as create: the `route_signature`
-    // unique index can still throw if a concurrent writer commits a
-    // route with the same identity between this update's preflight
-    // (assertNoDuplicateRoute above) and the persist call. Translate
-    // any duplicate-key error to the typed active-duplicate domain
-    // error so raw Mongo text never reaches direct callers or the
-    // controller.
-    try {
-        return await serviceRoutesRepository.updateById(id, persistedUpdate);
-    } catch (error) {
-        if (isDuplicateKeyError(error)) {
-            throw new Error('service_route_duplicate_active');
-        }
-        throw error;
+  // Same write-boundary translation as create: the `route_signature`
+  // unique index can still throw if a concurrent writer commits a
+  // route with the same identity between this update's preflight
+  // (assertNoDuplicateRoute above) and the persist call. Translate
+  // any duplicate-key error to the typed active-duplicate domain
+  // error so raw Mongo text never reaches direct callers or the
+  // controller.
+  try {
+    return await serviceRoutesRepository.updateById(id, persistedUpdate);
+  } catch (error) {
+    if (isDuplicateKeyError(error)) {
+      throw new Error('service_route_duplicate_active');
     }
+    throw error;
+  }
 }
 
 async function deactivateRoute({ id }, { user_id } = {}) {
-    return await updateRoute({ id, update: { is_active: false } }, { user_id });
+  return await updateRoute({ id, update: { is_active: false } }, { user_id });
 }
 
 // Resolves the display identity for the "Deliver Through" picker on a
@@ -585,119 +581,119 @@ async function deactivateRoute({ id }, { user_id } = {}) {
 //     itself is a distinct off-platform shipping entity — so every
 //     partner hop is a non-owner handoff.
 function resolveDeliveryPartner(hydratedHops, ownerAccount) {
-    const ownerId = String(ownerAccount._id);
-    for (const hop of hydratedHops) {
-        if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
-            if (String(hop.account.id) === ownerId) continue;
-            return {
-                type: 'account',
-                name: hop.account.name,
-                account: { id: hop.account.id, name: hop.account.name },
-            };
-        }
-        if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
-            if (String(hop.account.id) === ownerId) continue;
-            return {
-                type: 'location',
-                name: hop.account.name,
-                location: {
-                    id: hop.location.id,
-                    name: hop.location.name,
-                    account_id: hop.account.id,
-                    account_name: hop.account.name,
-                },
-                account: { id: hop.account.id, name: hop.account.name },
-            };
-        }
-        if (hop.type === ROUTE_HOP_TYPE_PARTNER) {
-            return {
-                type: 'partner',
-                name: hop.partner.name,
-                partner: { id: hop.partner.id, name: hop.partner.name },
-            };
-        }
+  const ownerId = String(ownerAccount._id);
+  for (const hop of hydratedHops) {
+    if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
+      if (String(hop.account.id) === ownerId) continue;
+      return {
+        type: 'account',
+        name: hop.account.name,
+        account: { id: hop.account.id, name: hop.account.name },
+      };
     }
-    return null;
+    if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
+      if (String(hop.account.id) === ownerId) continue;
+      return {
+        type: 'location',
+        name: hop.account.name,
+        location: {
+          id: hop.location.id,
+          name: hop.location.name,
+          account_id: hop.account.id,
+          account_name: hop.account.name,
+        },
+        account: { id: hop.account.id, name: hop.account.name },
+      };
+    }
+    if (hop.type === ROUTE_HOP_TYPE_PARTNER) {
+      return {
+        type: 'partner',
+        name: hop.partner.name,
+        partner: { id: hop.partner.id, name: hop.partner.name },
+      };
+    }
+  }
+  return null;
 }
 
 // Hydrates a service-route row into an availability option with origin
 // location, destination city, and per-hop targets. Returns null when any
 // target hydration fails or any referenced entity is inactive/deleted.
 async function hydrateAvailabilityOption(route) {
-    const [originLocation, destinationCity] = await Promise.all([
-        locationsRepository.findById(route.origin_location_id),
-        destinationsRepository.findById(route.destination_city_id),
-    ]);
-    if (!originLocation || originLocation.is_active !== true) return null;
-    if (!destinationCity || destinationCity.is_active !== true) return null;
+  const [originLocation, destinationCity] = await Promise.all([
+    locationsRepository.findById(route.origin_location_id),
+    destinationsRepository.findById(route.destination_city_id),
+  ]);
+  if (!originLocation || originLocation.is_active !== true) return null;
+  if (!destinationCity || destinationCity.is_active !== true) return null;
 
-    const ownerAccount = await accountsRepository.findById(originLocation.account_id);
-    if (!isLogisticsAccount(ownerAccount)) return null;
+  const ownerAccount = await accountsRepository.findById(originLocation.account_id);
+  if (!isLogisticsAccount(ownerAccount)) return null;
 
-    const hydratedHops = [];
-    for (const hop of route.hops || []) {
-        if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
-            const acct = await accountsRepository.findById(hop.account_id);
-            if (!isLogisticsAccount(acct)) return null;
-            hydratedHops.push({
-                index: hop.index,
-                type: hop.type,
-                account: { id: acct._id, name: acct.name },
-            });
-            continue;
-        }
-        if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
-            const loc = await locationsRepository.findById(hop.location_id);
-            if (!loc || loc.is_active !== true) return null;
-            if (String(loc.account_id) !== String(hop.account_id)) return null;
-            const locOwner = await accountsRepository.findById(loc.account_id);
-            if (!isLogisticsAccount(locOwner)) return null;
-            hydratedHops.push({
-                index: hop.index,
-                type: hop.type,
-                account: { id: locOwner._id, name: locOwner.name },
-                location: { id: loc._id, name: loc.name, name_ar: loc.name_ar },
-            });
-            continue;
-        }
-        if (hop.type === ROUTE_HOP_TYPE_PARTNER) {
-            const partner = await partnersRepository.findById(hop.partner_id);
-            if (!partner) return null;
-            if (partner.is_active !== true || partner.is_deleted === true) return null;
-            if (partner.linked_account_id) return null;
-            // Ownership defense against stale or malformed routes: never
-            // surface another account's private partner name. Setup-time
-            // validation enforces partner.account_id === owner; this
-            // mirror at read time keeps availability honest even when a
-            // partner's owner has since changed under a stored route.
-            if (String(partner.account_id) !== String(ownerAccount._id)) return null;
-            hydratedHops.push({
-                index: hop.index,
-                type: hop.type,
-                partner: { id: partner._id, name: partner.name },
-            });
-            continue;
-        }
-        return null;
+  const hydratedHops = [];
+  for (const hop of route.hops || []) {
+    if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
+      const acct = await accountsRepository.findById(hop.account_id);
+      if (!isLogisticsAccount(acct)) return null;
+      hydratedHops.push({
+        index: hop.index,
+        type: hop.type,
+        account: { id: acct._id, name: acct.name },
+      });
+      continue;
     }
+    if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
+      const loc = await locationsRepository.findById(hop.location_id);
+      if (!loc || loc.is_active !== true) return null;
+      if (String(loc.account_id) !== String(hop.account_id)) return null;
+      const locOwner = await accountsRepository.findById(loc.account_id);
+      if (!isLogisticsAccount(locOwner)) return null;
+      hydratedHops.push({
+        index: hop.index,
+        type: hop.type,
+        account: { id: locOwner._id, name: locOwner.name },
+        location: { id: loc._id, name: loc.name, name_ar: loc.name_ar },
+      });
+      continue;
+    }
+    if (hop.type === ROUTE_HOP_TYPE_PARTNER) {
+      const partner = await partnersRepository.findById(hop.partner_id);
+      if (!partner) return null;
+      if (partner.is_active !== true || partner.is_deleted === true) return null;
+      if (partner.linked_account_id) return null;
+      // Ownership defense against stale or malformed routes: never
+      // surface another account's private partner name. Setup-time
+      // validation enforces partner.account_id === owner; this
+      // mirror at read time keeps availability honest even when a
+      // partner's owner has since changed under a stored route.
+      if (String(partner.account_id) !== String(ownerAccount._id)) return null;
+      hydratedHops.push({
+        index: hop.index,
+        type: hop.type,
+        partner: { id: partner._id, name: partner.name },
+      });
+      continue;
+    }
+    return null;
+  }
 
-    return {
-        id: route._id,
-        owner_account: { id: ownerAccount._id, name: ownerAccount.name },
-        delivery_partner: resolveDeliveryPartner(hydratedHops, ownerAccount),
-        origin_location: {
-            id: originLocation._id,
-            name: originLocation.name,
-            name_ar: originLocation.name_ar,
-            destination_id: originLocation.destination_id,
-        },
-        destination_city: {
-            id: destinationCity._id,
-            name: destinationCity.name,
-            name_ar: destinationCity.name_ar,
-        },
-        hops: hydratedHops,
-    };
+  return {
+    id: route._id,
+    owner_account: { id: ownerAccount._id, name: ownerAccount.name },
+    delivery_partner: resolveDeliveryPartner(hydratedHops, ownerAccount),
+    origin_location: {
+      id: originLocation._id,
+      name: originLocation.name,
+      name_ar: originLocation.name_ar,
+      destination_id: originLocation.destination_id,
+    },
+    destination_city: {
+      id: destinationCity._id,
+      name: destinationCity.name,
+      name_ar: destinationCity.name_ar,
+    },
+    hops: hydratedHops,
+  };
 }
 
 // Derives availability from active origin locations + active service
@@ -718,41 +714,41 @@ async function hydrateAvailabilityOption(route) {
 // partner hops) the not-linked-account invariant — any drift on a
 // stored route is excluded here rather than surfaced to callers.
 async function listAvailability({ from_city_id, to_city_id, origin_location_id }) {
-    if (!from_city_id) {
-        throw new Error('service_route_from_city_id_required');
-    }
-    if (!to_city_id) {
-        throw new Error('service_route_to_city_id_required');
-    }
+  if (!from_city_id) {
+    throw new Error('service_route_from_city_id_required');
+  }
+  if (!to_city_id) {
+    throw new Error('service_route_to_city_id_required');
+  }
 
-    let originIds;
-    if (origin_location_id) {
-        const location = await locationsRepository.findById(origin_location_id);
-        if (!location) return [];
-        if (location.is_active !== true) return [];
-        if (String(location.destination_id) !== String(from_city_id)) return [];
-        originIds = [location._id];
-    } else {
-        const originLocations = await locationsRepository.findAll({
-            destination_id: from_city_id,
-            is_active: true,
-        });
-        if (originLocations.length === 0) return [];
-        originIds = originLocations.map((loc) => loc._id);
-    }
-
-    const routes = await serviceRoutesRepository.findByOriginLocations({
-        origin_location_ids: originIds,
-        destination_city_id: to_city_id,
+  let originIds;
+  if (origin_location_id) {
+    const location = await locationsRepository.findById(origin_location_id);
+    if (!location) return [];
+    if (location.is_active !== true) return [];
+    if (String(location.destination_id) !== String(from_city_id)) return [];
+    originIds = [location._id];
+  } else {
+    const originLocations = await locationsRepository.findAll({
+      destination_id: from_city_id,
+      is_active: true,
     });
-    if (routes.length === 0) return [];
+    if (originLocations.length === 0) return [];
+    originIds = originLocations.map((loc) => loc._id);
+  }
 
-    const options = [];
-    for (const route of routes) {
-        const opt = await hydrateAvailabilityOption(route);
-        if (opt) options.push(opt);
-    }
-    return options;
+  const routes = await serviceRoutesRepository.findByOriginLocations({
+    origin_location_ids: originIds,
+    destination_city_id: to_city_id,
+  });
+  if (routes.length === 0) return [];
+
+  const options = [];
+  for (const route of routes) {
+    const opt = await hydrateAvailabilityOption(route);
+    if (opt) options.push(opt);
+  }
+  return options;
 }
 
 // Converts every service-route template hop that references the given
@@ -792,185 +788,181 @@ async function listAvailability({ from_city_id, to_city_id, origin_location_id }
 // touched — those are a compiled snapshot owned by the shipments
 // module and are out of scope here.
 async function convertServiceRouteTemplatesForPartnerLink({
-    partner_id,
-    partner_owner_account_id,
-    linked_account_id,
-    session,
+  partner_id,
+  partner_owner_account_id,
+  linked_account_id,
+  session,
 } = {}) {
-    if (!partner_id || !partner_owner_account_id || !linked_account_id) {
-        throw new Error('partner_link_service_route_conversion_invalid_args');
+  if (!partner_id || !partner_owner_account_id || !linked_account_id) {
+    throw new Error('partner_link_service_route_conversion_invalid_args');
+  }
+  const ownerLocations = await locationsRepository.findAll({
+    account_id: partner_owner_account_id,
+  });
+  if (ownerLocations.length === 0) {
+    return { converted: [] };
+  }
+  const originLocationIds = ownerLocations.map((loc) => loc._id);
+  const routes = await serviceRoutesRepository.findRoutesWithPartnerHop(
+    {
+      origin_location_ids: originLocationIds,
+      partner_id,
+    },
+    { session },
+  );
+  if (routes.length === 0) {
+    return { converted: [] };
+  }
+
+  const partnerIdStr = String(partner_id);
+  const ownerIdStr = String(partner_owner_account_id);
+  const linkedAccountIdStr = String(linked_account_id);
+
+  // Pre-validate every route's converted template before any persist
+  // call. Each matching partner hop is resolved against the route's
+  // destination city; zero or multiple branches throws the specific
+  // setup-guidance error. Surviving converted templates are then
+  // checked for the two structural conflicts the partner-link
+  // contract names: owner duplication and duplicate account-bearing
+  // hops, and for duplicate route identity — a converted template
+  // must not collide with another route, either inside this batch or
+  // with a different persisted route. Any failure throws BEFORE any
+  // persist call runs so the caller's partner_link write never lands
+  // on a partial mutation.
+  const affectedRouteIds = new Set(routes.map((route) => String(route._id)));
+  const batchSignatures = new Set();
+  const pendingUpdates = [];
+  for (const route of routes) {
+    const sourceHops = Array.isArray(route.hops) ? route.hops : [];
+    const convertedHops = [];
+    for (const hop of sourceHops) {
+      if (
+        hop &&
+        hop.type === ROUTE_HOP_TYPE_PARTNER &&
+        hop.partner_id &&
+        String(hop.partner_id) === partnerIdStr
+      ) {
+        const branch = await resolveAccountDestinationBranches({
+          account_id: linked_account_id,
+          destination_city_id: route.destination_city_id,
+        });
+        if (branch.status === 'zero') {
+          throw new Error('partner_link_service_route_conversion_zero_branches_in_destination');
+        }
+        if (branch.status === 'multiple') {
+          throw new Error('partner_link_service_route_conversion_requires_exact_branch');
+        }
+        convertedHops.push({
+          index: hop.index,
+          type: ROUTE_HOP_TYPE_LOCATION,
+          account_id: linked_account_id,
+          location_id: branch.location._id,
+        });
+        continue;
+      }
+      convertedHops.push(cloneTemplateHopForConversion(hop));
     }
-    const ownerLocations = await locationsRepository.findAll({
-        account_id: partner_owner_account_id,
+    assertConvertedTemplateInvariants({
+      converted_hops: convertedHops,
+      owner_account_id: ownerIdStr,
+      linked_account_id: linkedAccountIdStr,
     });
-    if (ownerLocations.length === 0) {
-        return { converted: [] };
+
+    // Identity collision check. The converted template must not
+    // duplicate another route. Two affected routes converging on
+    // the same identity, or a converted template matching a route
+    // outside this batch, both fail the link before any write.
+    const route_signature = computeRouteSignature({
+      origin_location_id: route.origin_location_id,
+      destination_city_id: route.destination_city_id,
+      hops: convertedHops,
+    });
+    if (batchSignatures.has(route_signature)) {
+      throw new Error('partner_link_service_route_conversion_conflict');
     }
-    const originLocationIds = ownerLocations.map((loc) => loc._id);
-    const routes = await serviceRoutesRepository.findRoutesWithPartnerHop(
-        {
-            origin_location_ids: originLocationIds,
-            partner_id,
-        },
-        { session }
+    const existing = await serviceRoutesRepository.findBySignature(route_signature, { session });
+    if (existing && !affectedRouteIds.has(String(existing._id))) {
+      throw new Error('partner_link_service_route_conversion_conflict');
+    }
+    batchSignatures.add(route_signature);
+    pendingUpdates.push({ routeId: route._id, convertedHops, route_signature });
+  }
+
+  // Apply updates. All routes have already been pre-validated;
+  // each persist call only normalizes the new hops through the
+  // shared emit helper so the persisted shape matches what
+  // `createRoute` and `updateRoute` write. Every write runs on the
+  // caller-supplied `session` (when present) so a mid-batch failure
+  // aborts the entire transaction.
+  const converted = [];
+  for (const { routeId, convertedHops, route_signature } of pendingUpdates) {
+    const updated = await serviceRoutesRepository.updateById(
+      routeId,
+      {
+        hops: normalizeTemplateHops(convertedHops),
+        route_signature,
+      },
+      { session },
     );
-    if (routes.length === 0) {
-        return { converted: [] };
-    }
-
-    const partnerIdStr = String(partner_id);
-    const ownerIdStr = String(partner_owner_account_id);
-    const linkedAccountIdStr = String(linked_account_id);
-
-    // Pre-validate every route's converted template before any persist
-    // call. Each matching partner hop is resolved against the route's
-    // destination city; zero or multiple branches throws the specific
-    // setup-guidance error. Surviving converted templates are then
-    // checked for the two structural conflicts the partner-link
-    // contract names: owner duplication and duplicate account-bearing
-    // hops, and for duplicate route identity — a converted template
-    // must not collide with another route, either inside this batch or
-    // with a different persisted route. Any failure throws BEFORE any
-    // persist call runs so the caller's partner_link write never lands
-    // on a partial mutation.
-    const affectedRouteIds = new Set(routes.map((route) => String(route._id)));
-    const batchSignatures = new Set();
-    const pendingUpdates = [];
-    for (const route of routes) {
-        const sourceHops = Array.isArray(route.hops) ? route.hops : [];
-        const convertedHops = [];
-        for (const hop of sourceHops) {
-            if (
-                hop
-                && hop.type === ROUTE_HOP_TYPE_PARTNER
-                && hop.partner_id
-                && String(hop.partner_id) === partnerIdStr
-            ) {
-                const branch = await resolveAccountDestinationBranches({
-                    account_id: linked_account_id,
-                    destination_city_id: route.destination_city_id,
-                });
-                if (branch.status === 'zero') {
-                    throw new Error('partner_link_service_route_conversion_zero_branches_in_destination');
-                }
-                if (branch.status === 'multiple') {
-                    throw new Error('partner_link_service_route_conversion_requires_exact_branch');
-                }
-                convertedHops.push({
-                    index: hop.index,
-                    type: ROUTE_HOP_TYPE_LOCATION,
-                    account_id: linked_account_id,
-                    location_id: branch.location._id,
-                });
-                continue;
-            }
-            convertedHops.push(cloneTemplateHopForConversion(hop));
-        }
-        assertConvertedTemplateInvariants({
-            converted_hops: convertedHops,
-            owner_account_id: ownerIdStr,
-            linked_account_id: linkedAccountIdStr,
-        });
-
-        // Identity collision check. The converted template must not
-        // duplicate another route. Two affected routes converging on
-        // the same identity, or a converted template matching a route
-        // outside this batch, both fail the link before any write.
-        const route_signature = computeRouteSignature({
-            origin_location_id: route.origin_location_id,
-            destination_city_id: route.destination_city_id,
-            hops: convertedHops,
-        });
-        if (batchSignatures.has(route_signature)) {
-            throw new Error('partner_link_service_route_conversion_conflict');
-        }
-        const existing = await serviceRoutesRepository.findBySignature(
-            route_signature,
-            { session }
-        );
-        if (existing && !affectedRouteIds.has(String(existing._id))) {
-            throw new Error('partner_link_service_route_conversion_conflict');
-        }
-        batchSignatures.add(route_signature);
-        pendingUpdates.push({ routeId: route._id, convertedHops, route_signature });
-    }
-
-    // Apply updates. All routes have already been pre-validated;
-    // each persist call only normalizes the new hops through the
-    // shared emit helper so the persisted shape matches what
-    // `createRoute` and `updateRoute` write. Every write runs on the
-    // caller-supplied `session` (when present) so a mid-batch failure
-    // aborts the entire transaction.
-    const converted = [];
-    for (const { routeId, convertedHops, route_signature } of pendingUpdates) {
-        const updated = await serviceRoutesRepository.updateById(
-            routeId,
-            {
-                hops: normalizeTemplateHops(convertedHops),
-                route_signature,
-            },
-            { session }
-        );
-        converted.push(updated);
-    }
-    return { converted };
+    converted.push(updated);
+  }
+  return { converted };
 }
 
 function cloneTemplateHopForConversion(hop) {
-    if (!hop) return hop;
-    const source = typeof hop.toObject === 'function' ? hop.toObject() : hop;
-    const out = { index: source.index, type: source.type };
-    if (source.type === ROUTE_HOP_TYPE_ACCOUNT) {
-        out.account_id = source.account_id;
-    } else if (source.type === ROUTE_HOP_TYPE_LOCATION) {
-        out.account_id = source.account_id;
-        out.location_id = source.location_id;
-    } else if (source.type === ROUTE_HOP_TYPE_PARTNER) {
-        out.partner_id = source.partner_id;
-    }
-    return out;
+  if (!hop) return hop;
+  const source = typeof hop.toObject === 'function' ? hop.toObject() : hop;
+  const out = { index: source.index, type: source.type };
+  if (source.type === ROUTE_HOP_TYPE_ACCOUNT) {
+    out.account_id = source.account_id;
+  } else if (source.type === ROUTE_HOP_TYPE_LOCATION) {
+    out.account_id = source.account_id;
+    out.location_id = source.location_id;
+  } else if (source.type === ROUTE_HOP_TYPE_PARTNER) {
+    out.partner_id = source.partner_id;
+  }
+  return out;
 }
 
 function assertConvertedTemplateInvariants({
-    converted_hops,
-    owner_account_id,
-    linked_account_id,
+  converted_hops,
+  owner_account_id,
+  linked_account_id,
 }) {
-    // Both `account` and `location` hops carry `account_id` and
-    // therefore name an account on the template. Treat them
-    // symmetrically for owner-duplication and named-account
-    // duplication checks.
-    const seenAccountIds = new Set();
-    for (const hop of converted_hops) {
-        if (!hop) continue;
-        const isAccountBearing =
-            hop.type === ROUTE_HOP_TYPE_ACCOUNT
-            || hop.type === ROUTE_HOP_TYPE_LOCATION;
-        if (!isAccountBearing) continue;
-        const accountIdStr = hop.account_id ? String(hop.account_id) : null;
-        if (!accountIdStr) continue;
-        if (accountIdStr === owner_account_id) {
-            throw new Error('partner_link_service_route_conversion_conflict');
-        }
-        if (seenAccountIds.has(accountIdStr)) {
-            throw new Error('partner_link_service_route_conversion_conflict');
-        }
-        seenAccountIds.add(accountIdStr);
+  // Both `account` and `location` hops carry `account_id` and
+  // therefore name an account on the template. Treat them
+  // symmetrically for owner-duplication and named-account
+  // duplication checks.
+  const seenAccountIds = new Set();
+  for (const hop of converted_hops) {
+    if (!hop) continue;
+    const isAccountBearing =
+      hop.type === ROUTE_HOP_TYPE_ACCOUNT || hop.type === ROUTE_HOP_TYPE_LOCATION;
+    if (!isAccountBearing) continue;
+    const accountIdStr = hop.account_id ? String(hop.account_id) : null;
+    if (!accountIdStr) continue;
+    if (accountIdStr === owner_account_id) {
+      throw new Error('partner_link_service_route_conversion_conflict');
     }
-    // Defensive: every converted partner hop must surface as a
-    // location hop carrying `account_id === linked_account_id`. Any
-    // drift here means the caller built converted hops from stale
-    // state and the link must not proceed.
-    const hasConverted = converted_hops.some(
-        (hop) =>
-            hop
-            && hop.type === ROUTE_HOP_TYPE_LOCATION
-            && hop.account_id
-            && String(hop.account_id) === linked_account_id
-    );
-    if (!hasConverted) {
-        throw new Error('partner_link_service_route_conversion_conflict');
+    if (seenAccountIds.has(accountIdStr)) {
+      throw new Error('partner_link_service_route_conversion_conflict');
     }
+    seenAccountIds.add(accountIdStr);
+  }
+  // Defensive: every converted partner hop must surface as a
+  // location hop carrying `account_id === linked_account_id`. Any
+  // drift here means the caller built converted hops from stale
+  // state and the link must not proceed.
+  const hasConverted = converted_hops.some(
+    (hop) =>
+      hop &&
+      hop.type === ROUTE_HOP_TYPE_LOCATION &&
+      hop.account_id &&
+      String(hop.account_id) === linked_account_id,
+  );
+  if (!hasConverted) {
+    throw new Error('partner_link_service_route_conversion_conflict');
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -992,18 +984,18 @@ function assertConvertedTemplateInvariants({
 // back to the canonical name when no `name_ar` is stored (e.g. cities, or any
 // record without an Arabic variant). Never returns an id.
 function selectLocaleName(doc, locale) {
-    if (!doc) return null;
-    if (locale === 'ar' && doc.name_ar) return doc.name_ar;
-    return doc.name || null;
+  if (!doc) return null;
+  if (locale === 'ar' && doc.name_ar) return doc.name_ar;
+  return doc.name || null;
 }
 
 // The first hop by canonical index is the effective handler. Portal v1 (and
 // the create contract today) treats a route as a single-handler route; raw
 // `hops[]` is preserved on the row, but only this handler is hydrated.
 function effectiveHop(route) {
-    const hops = Array.isArray(route.hops) ? route.hops : [];
-    if (hops.length === 0) return null;
-    return [...hops].sort((a, b) => Number(a.index) - Number(b.index))[0] || null;
+  const hops = Array.isArray(route.hops) ? route.hops : [];
+  if (hops.length === 0) return null;
+  return [...hops].sort((a, b) => Number(a.index) - Number(b.index))[0] || null;
 }
 
 // Resolves the effective handler into the display contract. `linkedPartner`
@@ -1015,175 +1007,173 @@ function effectiveHop(route) {
 // `location` handler. An `account` hop that resolves to no linked partner is
 // anomalous and fails neutral (null), never an invented `account` type.
 function buildHandlerDisplay(hop, ctx, locale) {
-    if (!hop) {
-        return { handler_type: null, handler: null };
-    }
-
-    const officialBadge = () => formatOfficialDisplayValue(locale);
-    const partnerType = () => formatHandlerTypeDisplayValue(ROUTE_HOP_TYPE_PARTNER, locale);
-    const locationType = () => formatHandlerTypeDisplayValue(ROUTE_HOP_TYPE_LOCATION, locale);
-
-    if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
-        // Own-network handler ONLY when the hop's account is the route
-        // owner. A cross-account location hop is a converted linked-partner
-        // branch — it must resolve to the owner's linked partner, never
-        // masquerade as an own-location handler (§1.4: no fallback masking a
-        // missing decision).
-        const isOwnNetwork = String(hop.account_id) === String(ctx.owner_account_id);
-        if (isOwnNetwork) {
-            const loc = ctx.locationsById.get(String(hop.location_id));
-            return {
-                handler_type: locationType(),
-                handler: {
-                    id: hop.location_id || null,
-                    label: selectLocaleName(loc, locale),
-                    official: null,
-                    branch: null,
-                },
-            };
-        }
-        const linkedPartner = ctx.partnersByLinkedAccount.get(String(hop.account_id));
-        if (!linkedPartner) {
-            // Cross-account hop whose linked partner can't be resolved
-            // (deleted/unlinked): fail neutral. No `location` masquerade, no
-            // ObjectId leaked.
-            return { handler_type: null, handler: null };
-        }
-        const branchLoc = ctx.locationsById.get(String(hop.location_id));
-        return {
-            handler_type: partnerType(),
-            handler: {
-                id: linkedPartner._id,
-                label: linkedPartner.name || null,
-                official: officialBadge(),
-                branch: branchLoc
-                    ? { id: branchLoc._id, label: selectLocaleName(branchLoc, locale) }
-                    : { id: hop.location_id || null, label: null },
-            },
-        };
-    }
-
-    if (hop.type === ROUTE_HOP_TYPE_PARTNER) {
-        const partner = ctx.partnersById.get(String(hop.partner_id));
-        return {
-            handler_type: partnerType(),
-            handler: {
-                id: hop.partner_id || null,
-                label: partner ? partner.name || null : null,
-                official: null,
-                branch: null,
-            },
-        };
-    }
-
-    if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
-        const linkedPartner = ctx.partnersByLinkedAccount.get(String(hop.account_id));
-        if (linkedPartner) {
-            return {
-                handler_type: partnerType(),
-                handler: {
-                    id: linkedPartner._id,
-                    label: linkedPartner.name || null,
-                    official: officialBadge(),
-                    branch: null,
-                },
-            };
-        }
-    }
-
-    // Anomalous / unresolvable hop: fail neutral rather than invent a type.
+  if (!hop) {
     return { handler_type: null, handler: null };
+  }
+
+  const officialBadge = () => formatOfficialDisplayValue(locale);
+  const partnerType = () => formatHandlerTypeDisplayValue(ROUTE_HOP_TYPE_PARTNER, locale);
+  const locationType = () => formatHandlerTypeDisplayValue(ROUTE_HOP_TYPE_LOCATION, locale);
+
+  if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
+    // Own-network handler ONLY when the hop's account is the route
+    // owner. A cross-account location hop is a converted linked-partner
+    // branch — it must resolve to the owner's linked partner, never
+    // masquerade as an own-location handler (§1.4: no fallback masking a
+    // missing decision).
+    const isOwnNetwork = String(hop.account_id) === String(ctx.owner_account_id);
+    if (isOwnNetwork) {
+      const loc = ctx.locationsById.get(String(hop.location_id));
+      return {
+        handler_type: locationType(),
+        handler: {
+          id: hop.location_id || null,
+          label: selectLocaleName(loc, locale),
+          official: null,
+          branch: null,
+        },
+      };
+    }
+    const linkedPartner = ctx.partnersByLinkedAccount.get(String(hop.account_id));
+    if (!linkedPartner) {
+      // Cross-account hop whose linked partner can't be resolved
+      // (deleted/unlinked): fail neutral. No `location` masquerade, no
+      // ObjectId leaked.
+      return { handler_type: null, handler: null };
+    }
+    const branchLoc = ctx.locationsById.get(String(hop.location_id));
+    return {
+      handler_type: partnerType(),
+      handler: {
+        id: linkedPartner._id,
+        label: linkedPartner.name || null,
+        official: officialBadge(),
+        branch: branchLoc
+          ? { id: branchLoc._id, label: selectLocaleName(branchLoc, locale) }
+          : { id: hop.location_id || null, label: null },
+      },
+    };
+  }
+
+  if (hop.type === ROUTE_HOP_TYPE_PARTNER) {
+    const partner = ctx.partnersById.get(String(hop.partner_id));
+    return {
+      handler_type: partnerType(),
+      handler: {
+        id: hop.partner_id || null,
+        label: partner ? partner.name || null : null,
+        official: null,
+        branch: null,
+      },
+    };
+  }
+
+  if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
+    const linkedPartner = ctx.partnersByLinkedAccount.get(String(hop.account_id));
+    if (linkedPartner) {
+      return {
+        handler_type: partnerType(),
+        handler: {
+          id: linkedPartner._id,
+          label: linkedPartner.name || null,
+          official: officialBadge(),
+          branch: null,
+        },
+      };
+    }
+  }
+
+  // Anomalous / unresolvable hop: fail neutral rather than invent a type.
+  return { handler_type: null, handler: null };
 }
 
 // Builds the lookup maps every row hydrates against in one batched pass —
 // no per-row queries. Locations resolve first because each origin location's
 // `destination_id` contributes a city id to resolve.
 async function buildDisplayContext(routes, { owner_account_id, locale }) {
-    const locationIds = new Set();
-    for (const route of routes) {
-        if (route.origin_location_id) locationIds.add(String(route.origin_location_id));
-        for (const hop of route.hops || []) {
-            if (hop && hop.type === ROUTE_HOP_TYPE_LOCATION && hop.location_id) {
-                locationIds.add(String(hop.location_id));
-            }
-        }
+  const locationIds = new Set();
+  for (const route of routes) {
+    if (route.origin_location_id) locationIds.add(String(route.origin_location_id));
+    for (const hop of route.hops || []) {
+      if (hop && hop.type === ROUTE_HOP_TYPE_LOCATION && hop.location_id) {
+        locationIds.add(String(hop.location_id));
+      }
     }
+  }
 
-    // The owner's partner directory is independent of the location/city
-    // chain, so fetch it concurrently. A converted linked-partner hop names
-    // the owner's partner whose `linked_account_id` is the hop account, and a
-    // `partner` hop names an owner partner by id. Inactive (non-deleted)
-    // partners are included so an inactive ref still shows its real name.
-    const ownerPartnersPromise = partnersRepository.findActiveByAccount({
-        account_id: owner_account_id,
-        include_inactive: true,
-    });
+  // The owner's partner directory is independent of the location/city
+  // chain, so fetch it concurrently. A converted linked-partner hop names
+  // the owner's partner whose `linked_account_id` is the hop account, and a
+  // `partner` hop names an owner partner by id. Inactive (non-deleted)
+  // partners are included so an inactive ref still shows its real name.
+  const ownerPartnersPromise = partnersRepository.findActiveByAccount({
+    account_id: owner_account_id,
+    include_inactive: true,
+  });
 
-    const locations = await locationsRepository.findByIds([...locationIds]);
-    const locationsById = new Map(locations.map((loc) => [String(loc._id), loc]));
+  const locations = await locationsRepository.findByIds([...locationIds]);
+  const locationsById = new Map(locations.map((loc) => [String(loc._id), loc]));
 
-    const cityIds = new Set();
-    for (const route of routes) {
-        if (route.destination_city_id) cityIds.add(String(route.destination_city_id));
-        const originLoc = locationsById.get(String(route.origin_location_id));
-        if (originLoc && originLoc.destination_id) {
-            cityIds.add(String(originLoc.destination_id));
-        }
+  const cityIds = new Set();
+  for (const route of routes) {
+    if (route.destination_city_id) cityIds.add(String(route.destination_city_id));
+    const originLoc = locationsById.get(String(route.origin_location_id));
+    if (originLoc && originLoc.destination_id) {
+      cityIds.add(String(originLoc.destination_id));
     }
+  }
 
-    // Destinations depend on the resolved origin locations (city ids derive
-    // from them); the partner directory does not, so await them together.
-    const [destinations, ownerPartners] = await Promise.all([
-        destinationsRepository.findByIds([...cityIds]),
-        ownerPartnersPromise,
-    ]);
-    const destinationsById = new Map(destinations.map((d) => [String(d._id), d]));
+  // Destinations depend on the resolved origin locations (city ids derive
+  // from them); the partner directory does not, so await them together.
+  const [destinations, ownerPartners] = await Promise.all([
+    destinationsRepository.findByIds([...cityIds]),
+    ownerPartnersPromise,
+  ]);
+  const destinationsById = new Map(destinations.map((d) => [String(d._id), d]));
 
-    const partnersById = new Map();
-    const partnersByLinkedAccount = new Map();
-    for (const partner of ownerPartners || []) {
-        partnersById.set(String(partner._id), partner);
-        if (partner.linked_account_id) {
-            partnersByLinkedAccount.set(String(partner.linked_account_id), partner);
-        }
+  const partnersById = new Map();
+  const partnersByLinkedAccount = new Map();
+  for (const partner of ownerPartners || []) {
+    partnersById.set(String(partner._id), partner);
+    if (partner.linked_account_id) {
+      partnersByLinkedAccount.set(String(partner.linked_account_id), partner);
     }
+  }
 
-    return {
-        owner_account_id,
-        locationsById,
-        destinationsById,
-        partnersById,
-        partnersByLinkedAccount,
-        locale,
-    };
+  return {
+    owner_account_id,
+    locationsById,
+    destinationsById,
+    partnersById,
+    partnersByLinkedAccount,
+    locale,
+  };
 }
 
 function buildRouteDisplay(route, ctx, locale) {
-    const originLoc = ctx.locationsById.get(String(route.origin_location_id));
-    const originCity = originLoc
-        ? ctx.destinationsById.get(String(originLoc.destination_id))
-        : null;
-    const destinationCity = ctx.destinationsById.get(String(route.destination_city_id));
-    const { handler_type, handler } = buildHandlerDisplay(effectiveHop(route), ctx, locale);
-    const active = route.is_active !== false;
+  const originLoc = ctx.locationsById.get(String(route.origin_location_id));
+  const originCity = originLoc ? ctx.destinationsById.get(String(originLoc.destination_id)) : null;
+  const destinationCity = ctx.destinationsById.get(String(route.destination_city_id));
+  const { handler_type, handler } = buildHandlerDisplay(effectiveHop(route), ctx, locale);
+  const active = route.is_active !== false;
 
-    return {
-        origin: {
-            id: route.origin_location_id || null,
-            label: selectLocaleName(originLoc, locale),
-            city: {
-                id: originLoc && originLoc.destination_id ? originLoc.destination_id : null,
-                label: selectLocaleName(originCity, locale),
-            },
-        },
-        destination: {
-            id: route.destination_city_id || null,
-            label: selectLocaleName(destinationCity, locale),
-        },
-        handler_type,
-        handler,
-        is_active: formatRouteStatusDisplayValue(active, locale),
-    };
+  return {
+    origin: {
+      id: route.origin_location_id || null,
+      label: selectLocaleName(originLoc, locale),
+      city: {
+        id: originLoc && originLoc.destination_id ? originLoc.destination_id : null,
+        label: selectLocaleName(originCity, locale),
+      },
+    },
+    destination: {
+      id: route.destination_city_id || null,
+      label: selectLocaleName(destinationCity, locale),
+    },
+    handler_type,
+    handler,
+    is_active: formatRouteStatusDisplayValue(active, locale),
+  };
 }
 
 // List read model for GET /service-routes. Authority + raw fetch reuse
@@ -1191,23 +1181,23 @@ function buildRouteDisplay(route, ctx, locale) {
 // resolved names. Returns `{ route, display }` pairs — the controller emits
 // the raw route via its serializer and attaches `display` verbatim.
 async function listRoutesForDisplay({ account_id, locale }, { user_id } = {}) {
-    const routes = await listRoutesForAccount({ account_id }, { user_id });
-    if (routes.length === 0) return [];
-    const ctx = await buildDisplayContext(routes, { owner_account_id: account_id, locale });
-    return routes.map((route) => ({ route, display: buildRouteDisplay(route, ctx, locale) }));
+  const routes = await listRoutesForAccount({ account_id }, { user_id });
+  if (routes.length === 0) return [];
+  const ctx = await buildDisplayContext(routes, { owner_account_id: account_id, locale });
+  return routes.map((route) => ({ route, display: buildRouteDisplay(route, ctx, locale) }));
 }
 
 module.exports = {
-    createRoute,
-    listRoutesForAccount,
-    listRoutesForDisplay,
-    getRouteById,
-    updateRoute,
-    deactivateRoute,
-    listAvailability,
-    convertServiceRouteTemplatesForPartnerLink,
-    // exposed for focused tests / future internal callers
-    assertRouteAuthority,
-    validateRouteTemplate,
-    normalizeTemplateHops,
+  createRoute,
+  listRoutesForAccount,
+  listRoutesForDisplay,
+  getRouteById,
+  updateRoute,
+  deactivateRoute,
+  listAvailability,
+  convertServiceRouteTemplatesForPartnerLink,
+  // exposed for focused tests / future internal callers
+  assertRouteAuthority,
+  validateRouteTemplate,
+  normalizeTemplateHops,
 };

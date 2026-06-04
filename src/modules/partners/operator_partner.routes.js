@@ -21,28 +21,28 @@ const requireOperatorAdmin = require('../../middleware/requireOperatorAdmin');
 const validateRequest = require('../../middleware/validateRequest');
 
 const {
-    operatorPartnerLinkCandidatesValidation,
-    operatorPartnerLinkValidation,
+  operatorPartnerLinkCandidatesValidation,
+  operatorPartnerLinkValidation,
 } = require('./partners.validation');
 
 const router = express.Router();
 
 router.get(
-    '/accounts/:accountId/partner-link-candidates',
-    authMiddleware,
-    requireOperatorAdmin,
-    operatorPartnerLinkCandidatesValidation,
-    validateRequest,
-    partnersController.getPartnerLinkCandidates
+  '/accounts/:accountId/partner-link-candidates',
+  authMiddleware,
+  requireOperatorAdmin,
+  operatorPartnerLinkCandidatesValidation,
+  validateRequest,
+  partnersController.getPartnerLinkCandidates,
 );
 
 router.patch(
-    '/partners/:partnerId/link-account',
-    authMiddleware,
-    requireOperatorAdmin,
-    operatorPartnerLinkValidation,
-    validateRequest,
-    partnersController.linkPartnerAccount
+  '/partners/:partnerId/link-account',
+  authMiddleware,
+  requireOperatorAdmin,
+  operatorPartnerLinkValidation,
+  validateRequest,
+  partnersController.linkPartnerAccount,
 );
 
 module.exports = router;

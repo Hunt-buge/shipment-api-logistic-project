@@ -21,6 +21,7 @@ Do not invent implementation details.
 ## Required Input
 
 The user should provide:
+
 - a Linear issue key, such as `SHA-34`
 - the final builder report text, or enough direction to find it in the current conversation or Linear comments
 
@@ -29,6 +30,7 @@ The user should provide:
 Only attach a builder report if it is clearly the finalized implementation report.
 
 Acceptable signals include:
+
 - `Final Report`
 - `Final Readiness`
 - `Ready for review`
@@ -36,6 +38,7 @@ Acceptable signals include:
 - equivalent clear final-builder language
 
 If there are multiple builder reports or fix-pass reports:
+
 - use the latest final builder report
 - include only the clean final state
 - do not attach noisy intermediate failed reports
@@ -147,6 +150,7 @@ Do not mention "helper agent."
 ## Stop Conditions
 
 Stop and do not create the Linear document if:
+
 - no final builder report exists
 - the report is clearly from a failed or incomplete implementation
 - multiple reports exist and the latest final report cannot be identified
@@ -157,6 +161,7 @@ Stop and do not create the Linear document if:
 ## Final Response To User
 
 After creating the Linear document, reply with:
+
 - Linear issue key
 - document created: yes/no
 - Linear document title

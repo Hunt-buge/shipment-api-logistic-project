@@ -45,12 +45,12 @@ const router = express.Router();
  *         description: User not found
  */
 router.post(
-    '/:user_id/deactivate',
-    authMiddleware,
-    requireOperatorAdmin,
-    deactivateUserValidation,
-    validateRequest,
-    usersController.deactivateUser
+  '/:user_id/deactivate',
+  authMiddleware,
+  requireOperatorAdmin,
+  deactivateUserValidation,
+  validateRequest,
+  usersController.deactivateUser,
 );
 
 module.exports = router;

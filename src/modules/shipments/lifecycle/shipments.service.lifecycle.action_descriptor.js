@@ -23,27 +23,25 @@
 // produced it — a missing label stays missing rather than becoming an
 // empty string.
 function normalizeActionDescriptor(descriptor, { includeScannerScreen = false } = {}) {
-    if (!descriptor) return null;
+  if (!descriptor) return null;
 
-    const normalized = {
-        key: descriptor.key,
-        label: descriptor.label,
-        endpoint: descriptor.endpoint,
-        method: descriptor.method,
-        requires: Array.isArray(descriptor.requires) ? descriptor.requires : [],
-        enabled: descriptor.enabled !== undefined ? descriptor.enabled : true,
-        disabled_reason: descriptor.disabled_reason !== undefined
-            ? descriptor.disabled_reason
-            : null,
-    };
+  const normalized = {
+    key: descriptor.key,
+    label: descriptor.label,
+    endpoint: descriptor.endpoint,
+    method: descriptor.method,
+    requires: Array.isArray(descriptor.requires) ? descriptor.requires : [],
+    enabled: descriptor.enabled !== undefined ? descriptor.enabled : true,
+    disabled_reason: descriptor.disabled_reason !== undefined ? descriptor.disabled_reason : null,
+  };
 
-    if (includeScannerScreen) {
-        normalized.screen = descriptor.screen;
-    }
+  if (includeScannerScreen) {
+    normalized.screen = descriptor.screen;
+  }
 
-    return normalized;
+  return normalized;
 }
 
 module.exports = {
-    normalizeActionDescriptor,
+  normalizeActionDescriptor,
 };

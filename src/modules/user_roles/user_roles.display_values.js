@@ -23,22 +23,21 @@ const SELECTABLE_ROLE_KEYS = ['admin', 'operations', 'driver'];
 // role yields a safe `unavailable` DisplayValue (never a title-cased raw
 // enum), mirroring the account-type fallback shape.
 function formatRoleDisplayValue(role, locale) {
-    const raw = role ? String(role) : '';
-    if (raw !== 'unavailable'
-        && Object.prototype.hasOwnProperty.call(ROLE_MESSAGE_KEYS, raw)) {
-        return { key: raw, label: mapReadableMessage(ROLE_MESSAGE_KEYS[raw], locale) };
-    }
-    return {
-        key: 'role.unavailable',
-        label: mapReadableMessage(ROLE_MESSAGE_KEYS.unavailable, locale),
-    };
+  const raw = role ? String(role) : '';
+  if (raw !== 'unavailable' && Object.prototype.hasOwnProperty.call(ROLE_MESSAGE_KEYS, raw)) {
+    return { key: raw, label: mapReadableMessage(ROLE_MESSAGE_KEYS[raw], locale) };
+  }
+  return {
+    key: 'role.unavailable',
+    label: mapReadableMessage(ROLE_MESSAGE_KEYS.unavailable, locale),
+  };
 }
 
 // The selectable role options as DisplayValues, for the member create/edit
 // role picker. Labels come from the same dictionary path as the per-row
 // role_display, so the picker is not a client-side enum translation.
 function getRoleDisplayOptions(locale) {
-    return SELECTABLE_ROLE_KEYS.map((role) => formatRoleDisplayValue(role, locale));
+  return SELECTABLE_ROLE_KEYS.map((role) => formatRoleDisplayValue(role, locale));
 }
 
 module.exports = { formatRoleDisplayValue, getRoleDisplayOptions };

@@ -39,31 +39,31 @@ toward this account but receipt has not yet been confirmed" — the
 
 Per code-truth inspection of the four existing route-chain actions:
 
-| Action | Hop change | Helper used | Mutation seam |
-|---|---|---|---|
-| `transfer_to_account` | next pending receiver hop → `active`; previous active sender hop → `completed` (paired) | `applyTransferToAccountAdvance` ([shipment_route_chain.helpers.js:222-308](../../src/modules/shipments/shipment_route_chain.helpers.js#L222-L308)) | `afterProjectionWrite` → `updateShipmentRouteChain` ([shipments.service.js:3796-3802](../../src/modules/shipments/shipments.service.js#L3796-L3802)) |
-| `receive_from_account` Path A | active hop's `received_at` ← stamp (idempotent) | `applyReceiveFromAccountAdvance` Path A ([shipment_route_chain.helpers.js:328-374](../../src/modules/shipments/shipment_route_chain.helpers.js#L328-L374)) | `afterProjectionWrite` → `updateShipmentRouteChain` ([shipments.service.js:3906-3912](../../src/modules/shipments/shipments.service.js#L3906-L3912)) |
-| `receive_from_account` Path B | first pending hop → `active` AND `received_at` ← stamp (no-reliance acceptance when no other active hop exists) | `applyReceiveFromAccountAdvance` Path B (same helper) | same `afterProjectionWrite` |
-| `report_handover` | active-unresolved hop → `completed` (received_at left null — audit trail of "never accepted custody"); next strictly-after-by-index pending hop → `active` | `applyReportHandoverAdvance` ([shipment_route_chain.helpers.js:464-475](../../src/modules/shipments/shipment_route_chain.helpers.js#L464-L475)) | `afterProjectionWrite` (only when `advanced.advanced` is true) ([shipments.service.js:4126-4133](../../src/modules/shipments/shipments.service.js#L4126-L4133)) |
-| `report_delivered` | NONE — receiver hop data is preserved for audit; route_chain is not touched | n/a | no `afterProjectionWrite` |
+| Action                        | Hop change                                                                                                                                                 | Helper used                                                                                                                                                | Mutation seam                                                                                                                                                   |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `transfer_to_account`         | next pending receiver hop → `active`; previous active sender hop → `completed` (paired)                                                                    | `applyTransferToAccountAdvance` ([shipment_route_chain.helpers.js:222-308](../../src/modules/shipments/shipment_route_chain.helpers.js#L222-L308))         | `afterProjectionWrite` → `updateShipmentRouteChain` ([shipments.service.js:3796-3802](../../src/modules/shipments/shipments.service.js#L3796-L3802))            |
+| `receive_from_account` Path A | active hop's `received_at` ← stamp (idempotent)                                                                                                            | `applyReceiveFromAccountAdvance` Path A ([shipment_route_chain.helpers.js:328-374](../../src/modules/shipments/shipment_route_chain.helpers.js#L328-L374)) | `afterProjectionWrite` → `updateShipmentRouteChain` ([shipments.service.js:3906-3912](../../src/modules/shipments/shipments.service.js#L3906-L3912))            |
+| `receive_from_account` Path B | first pending hop → `active` AND `received_at` ← stamp (no-reliance acceptance when no other active hop exists)                                            | `applyReceiveFromAccountAdvance` Path B (same helper)                                                                                                      | same `afterProjectionWrite`                                                                                                                                     |
+| `report_handover`             | active-unresolved hop → `completed` (received_at left null — audit trail of "never accepted custody"); next strictly-after-by-index pending hop → `active` | `applyReportHandoverAdvance` ([shipment_route_chain.helpers.js:464-475](../../src/modules/shipments/shipment_route_chain.helpers.js#L464-L475))            | `afterProjectionWrite` (only when `advanced.advanced` is true) ([shipments.service.js:4126-4133](../../src/modules/shipments/shipments.service.js#L4126-L4133)) |
+| `report_delivered`            | NONE — receiver hop data is preserved for audit; route_chain is not touched                                                                                | n/a                                                                                                                                                        | no `afterProjectionWrite`                                                                                                                                       |
 
 ### 2.3 Helpers that identify route-chain state
 
 Anchor file: [src/modules/shipments/shipment_route_chain.helpers.js](../../src/modules/shipments/shipment_route_chain.helpers.js).
 
-| Concern | Helper | What it returns |
-|---|---|---|
-| Expected receiver | `getExpectedRouteReceiverAccountId(shipment)` (L158-172) | the lowest-index pending hop's `account_id`, or `null` |
-| Active hop for an account | `findActiveHopForAccount(shipment, accountId)` (L102-112) | the first `active` hop matching `accountId`, or `null` |
-| Accepted custody history | `hasAcceptedCustodyHistory(shipment, accountId)` (L548-562) | `true` if `accountId` is origin OR has a non-cancelled hop with `received_at` set |
-| Final receiver | `isFinalAccountReceiverByRouteChain(shipment, accountId)` (L581-621) | `true` if `accountId`'s hop is the LAST non-cancelled `active`/`pending` hop by stable index |
-| Active-unresolved hop | `hasActiveUnresolvedHop(shipment)` (L492-500) | `true` if any hop is `active` AND `received_at: null` |
-| Pending downstream responsibility | `findReportHandoverDownstreamTarget(routeChain)` (L405-447) | the active-unresolved hop + the next strictly-after-it pending hop (or `null`) |
-| Any active hop | `hasAnyActiveHop(shipment)` (L480-486) | `true` if any hop is `active` |
-| Current controlling account | `isCurrentControllingAccount(shipment, accountId)` (L505-507) | `accountId === shipment.current_account_id` |
-| Unconfirmed inbound receipt | `hasUnconfirmedInboundReceipt(shipment, accountId)` (L513-524) | `true` if `accountId`'s active hop has `received_at: null` |
-| Generic standing | `hasShipmentStanding(shipment, accountId)` / `hasRouteChainStanding` (L114-132) | origin OR current_account_id OR any non-cancelled hop matches |
-| Pickup-location collection state | `isPickupLocationCollectionState(shipment, accountId)` (L637-654) | `true` for `pickup_location` shipments at the final account-hop received shape |
+| Concern                           | Helper                                                                          | What it returns                                                                              |
+| --------------------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Expected receiver                 | `getExpectedRouteReceiverAccountId(shipment)` (L158-172)                        | the lowest-index pending hop's `account_id`, or `null`                                       |
+| Active hop for an account         | `findActiveHopForAccount(shipment, accountId)` (L102-112)                       | the first `active` hop matching `accountId`, or `null`                                       |
+| Accepted custody history          | `hasAcceptedCustodyHistory(shipment, accountId)` (L548-562)                     | `true` if `accountId` is origin OR has a non-cancelled hop with `received_at` set            |
+| Final receiver                    | `isFinalAccountReceiverByRouteChain(shipment, accountId)` (L581-621)            | `true` if `accountId`'s hop is the LAST non-cancelled `active`/`pending` hop by stable index |
+| Active-unresolved hop             | `hasActiveUnresolvedHop(shipment)` (L492-500)                                   | `true` if any hop is `active` AND `received_at: null`                                        |
+| Pending downstream responsibility | `findReportHandoverDownstreamTarget(routeChain)` (L405-447)                     | the active-unresolved hop + the next strictly-after-it pending hop (or `null`)               |
+| Any active hop                    | `hasAnyActiveHop(shipment)` (L480-486)                                          | `true` if any hop is `active`                                                                |
+| Current controlling account       | `isCurrentControllingAccount(shipment, accountId)` (L505-507)                   | `accountId === shipment.current_account_id`                                                  |
+| Unconfirmed inbound receipt       | `hasUnconfirmedInboundReceipt(shipment, accountId)` (L513-524)                  | `true` if `accountId`'s active hop has `received_at: null`                                   |
+| Generic standing                  | `hasShipmentStanding(shipment, accountId)` / `hasRouteChainStanding` (L114-132) | origin OR current_account_id OR any non-cancelled hop matches                                |
+| Pickup-location collection state  | `isPickupLocationCollectionState(shipment, accountId)` (L637-654)               | `true` for `pickup_location` shipments at the final account-hop received shape               |
 
 ### 2.4 Helpers that **mutate** `route_chain`
 
@@ -116,10 +116,10 @@ responsibility for the original chain so the origin can take over.
 
 ```js
 function applyAccountResponsibility(next, prev, event) {
-    if (isAccountHolder(event?.to_holder)) {
-        next.current_account_id = event.to_holder.account_id ?? prev.current_account_id;
-    }
-    return next;
+  if (isAccountHolder(event?.to_holder)) {
+    next.current_account_id = event.to_holder.account_id ?? prev.current_account_id;
+  }
+  return next;
 }
 ```
 
@@ -134,6 +134,7 @@ responsibility to the driver's user account.
 ### 3.2 Implication for Slice 5
 
 The plan and slices doc require:
+
 > `current_account_id` becomes `origin_account_id`
 
 But the `to_holder` for Slice 5's `transferred` event will be
@@ -173,8 +174,8 @@ must be designed deliberately.
 
 - `tests/shipments.projection.test.js` (extensive — `applyAccountResponsibility`
   rules for each event type, including the explicit `dispatch_to_driver
-  end-state: transferred event keeps status=in_transit, current_holder=driver,
-  current_account_id=receiving account` test that pins driver-holder
+end-state: transferred event keeps status=in_transit, current_holder=driver,
+current_account_id=receiving account` test that pins driver-holder
   transferred events do **not** move account).
 - `tests/shipments.actions.dispatch-to-driver.service.test.js` — pins
   `current_account_id` preservation on dispatch.
@@ -201,22 +202,22 @@ Note on "Customer + linked/account-backed carrier": the route_chain
 column applies symmetrically to logistics-origin equivalents — the
 predicate is shape-based, not fulfillment_type-based.
 
-| # | Shape | Outcome | Predicate | route_chain mutation | account snap | Status | Post-handoff next_action |
-|---|---|---|---|---|---|---|---|
-| 1 | Customer private fleet, in_transit, current holder is **not** origin driver (account/location/another origin driver) | **Allow** | `route_chain.hops.length === 0` AND `partner_id` is null AND `current_account_id !== origin_account_id` is FALSE here (origin IS current controller for private fleet). When `current_account_id === origin_account_id`, the "reclaim" is a no-op for account-responsibility — it's already origin. The action becomes a pure custody re-assignment to the origin driver. | None | None (already origin) | preserved | Driver: `Pick Up For Delivery` (already at origin); admin: `Report Delivered` (Slice 3) |
-| 2 | Customer private fleet, out_for_delivery, held by another driver | **Reject** with `shipment_origin_last_mile_handoff_not_eligible` | This is **same-account** driver-to-driver → owned by Slice 4 `take_over_delivery`. Mutually exclusive on `current_account_id === origin_account_id` (when actor's active account = origin = current controller, takeover wins; origin reclaim is for cross-account reclaim). | n/a | n/a | n/a | n/a (takeover already covers this) |
-| 3 | Customer + local/off-platform partner, current holder is partner | **Allow** | `current_holder.holder_type === 'partner'` AND `partner_id` is set AND `route_chain.hops.length === 0` (the regular off-platform partner shape — same predicate `isRegularPartnerOutcomeReportEligible` checks). `current_account_id !== origin_account_id` is FALSE (origin is current controller in this shape too — see test fixture in `report-delivered.service.test.js:534-553`). | None — empty hops mean no responsibility to clean up | None (already origin) | preserved (`in_transit`) | Driver: `Pick Up For Delivery`; admin: `Report Delivered` (Slice 3 + partner shape — but holder is now driver, not partner, so Slice 3 current-controller path applies) |
-| 4 | Customer + local/off-platform partner, current holder is **account/location/driver** (post-partner-handoff but not partner-held) | **Defer** to allow rule | Mixed case. If `current_account_id === origin_account_id` and route_chain is empty, it's already an origin shape — Slice 5 not needed. If `current_account_id !== origin_account_id` for this shape, the data is inconsistent (regular partner flow has empty route_chain). Treat as the regular shape (#3). | None | None | preserved | same as #3 |
-| 5 | Customer + linked/account-backed carrier, route_chain pending hop | **Defer (reject)** with `shipment_origin_last_mile_handoff_not_eligible` | `getExpectedRouteReceiverAccountId !== null` AND `current_account_id !== origin_account_id`. The downstream account is the planned next owner per the route plan. Reclaiming silently would strand that account's planned obligation. Cleanup helper required (cancel pending hop with reason); design and approval deferred to a follow-up. | Would need a new "cancel pending hop" helper if we ever allow it. **Slice 5 v1 rejects this shape.** | n/a | n/a | n/a |
-| 6 | Customer + linked/account-backed carrier, route_chain active hop with `received_at: null` | **Defer (reject)** with `shipment_origin_last_mile_handoff_not_eligible` | `findActiveHopForAccount(shipment, current_account_id)?.received_at` is null. The current controller is post-reported-transfer / pre-receive. The cleanup rule for "the receiving account never confirmed and origin is reclaiming" needs an explicit decision: cancel the active+null hop? Mark it superseded? `report_handover` already exists for "advance past stuck receiver to next pending hop" — origin reclaim is fundamentally different (we're saying the route plan is OFF, origin is taking back). Cleanup design deferred. | Would need a new "supersede active-unresolved hop" helper. **Slice 5 v1 rejects this shape.** | n/a | n/a | n/a |
-| 7 | Customer + linked/account-backed carrier, route_chain active hop with `received_at` SET, NO downstream pending hops | **Allow** | Active+received_at on the current account, no downstream pending. `getExpectedRouteReceiverAccountId === null` AND `findActiveHopForAccount(shipment, current_account_id)?.received_at` is set. Origin reclaim leaves the receiving account's accepted custody history intact (audit truth) and does not strand any planned downstream owner. The current account's hop becomes a completed history entry. | **YES** — must mark the active hop as `completed` (preserve `received_at` for audit). This is a one-line variant of `applyTransferToAccountAdvance`'s sender-completion logic but with no receiver to activate. New tiny helper `applyOriginReclaimRouteChain(routeChain, { previousControllerAccountId })`. | YES — origin_account_id | preserved | Driver: `Pick Up For Delivery` for `to_address`; admin (origin): `Report Delivered` (Slice 3 current-controller path) |
-| 8 | Customer + linked/account-backed carrier, route_chain completed/cancelled-only | **Allow** | `getExpectedRouteReceiverAccountId === null` AND `hasAnyActiveHop === false` AND any prior hop is completed/cancelled. The route is exhausted; origin reclaim is a clean custody return. | **YES** if `current_account_id !== origin_account_id` — but in this shape the previous current controller's hop is already `completed`, so no hop status mutation is required. Just account snap. | YES | preserved | Same as #7 |
-| 9 | Logistics-origin equivalents of shapes 5/6/7/8 | Same as customer counterparts | Same predicate clauses; the action is fulfillment_type-agnostic. | Same | Same | Same | Same |
-| 10 | Pickup-location delivery type | **Reject** with `shipment_origin_last_mile_handoff_not_eligible` | `delivery_type === 'pickup_location'`. Pickup-location collection is `confirm_collection`'s territory. Origin reclaim only covers final-mile to-address shipments. | n/a | n/a | n/a | `confirm_collection` (existing) |
-| 11 | Delivered / terminal shipment | **Reject** | `current_status === 'delivered' || 'returned' || 'cancelled' || 'created'` | n/a | n/a | n/a | none |
-| 12 | Shipment already held by the same origin driver | **Reject** (no-op) | `current_holder.holder_type === 'driver'` AND `String(current_holder.user_id) === String(user.user_id)` | n/a | n/a | n/a | the existing scanner action for the current shape |
-| 13 | Shipment held by a different driver in the **current controlling account** (when current controller IS origin) | **Reject** in favour of Slice 4 takeover | `isCurrentControllingAccount(shipment, origin_account_id) === true` AND `current_holder.holder_type === 'driver'`. Slice 4 `take_over_delivery` already covers this; Slice 5 must defer to it (mutual exclusion: if takeover applies, origin reclaim must not). | n/a | n/a | n/a | Slice 4 `Take Over Delivery` via scanner |
-| 14 | Shipment already `out_for_delivery` (cross-account) | **Allow if predicate matches #7** | The status-disjoint behavior: status is preserved as `out_for_delivery`, not downgraded. `applyTransferred`'s `PRESERVE_ON_TRANSFERRED` set already includes `out_for_delivery`, so a `transferred` event leaves it alone. Same predicate clauses as #7. | Same as #7 | Same as #7 | preserved (`out_for_delivery`) | Driver: `Confirm Delivery` (subject to Slice 2 active-run gate); admin (origin): `Report Delivered` (Slice 3 current-controller `out_for_delivery` branch) |
+| #   | Shape                                                                                                                            | Outcome                                                                  | Predicate                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | route_chain mutation                                                                                                                                                                                                                                                                                         | account snap            | Status                         | Post-handoff next_action                                                                                                                                                |
+| --- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --- | ---------- | --- | --- | --- | ---- |
+| 1   | Customer private fleet, in_transit, current holder is **not** origin driver (account/location/another origin driver)             | **Allow**                                                                | `route_chain.hops.length === 0` AND `partner_id` is null AND `current_account_id !== origin_account_id` is FALSE here (origin IS current controller for private fleet). When `current_account_id === origin_account_id`, the "reclaim" is a no-op for account-responsibility — it's already origin. The action becomes a pure custody re-assignment to the origin driver.                                                                                                                                                                | None                                                                                                                                                                                                                                                                                                         | None (already origin)   | preserved                      | Driver: `Pick Up For Delivery` (already at origin); admin: `Report Delivered` (Slice 3)                                                                                 |
+| 2   | Customer private fleet, out_for_delivery, held by another driver                                                                 | **Reject** with `shipment_origin_last_mile_handoff_not_eligible`         | This is **same-account** driver-to-driver → owned by Slice 4 `take_over_delivery`. Mutually exclusive on `current_account_id === origin_account_id` (when actor's active account = origin = current controller, takeover wins; origin reclaim is for cross-account reclaim).                                                                                                                                                                                                                                                             | n/a                                                                                                                                                                                                                                                                                                          | n/a                     | n/a                            | n/a (takeover already covers this)                                                                                                                                      |
+| 3   | Customer + local/off-platform partner, current holder is partner                                                                 | **Allow**                                                                | `current_holder.holder_type === 'partner'` AND `partner_id` is set AND `route_chain.hops.length === 0` (the regular off-platform partner shape — same predicate `isRegularPartnerOutcomeReportEligible` checks). `current_account_id !== origin_account_id` is FALSE (origin is current controller in this shape too — see test fixture in `report-delivered.service.test.js:534-553`).                                                                                                                                                  | None — empty hops mean no responsibility to clean up                                                                                                                                                                                                                                                         | None (already origin)   | preserved (`in_transit`)       | Driver: `Pick Up For Delivery`; admin: `Report Delivered` (Slice 3 + partner shape — but holder is now driver, not partner, so Slice 3 current-controller path applies) |
+| 4   | Customer + local/off-platform partner, current holder is **account/location/driver** (post-partner-handoff but not partner-held) | **Defer** to allow rule                                                  | Mixed case. If `current_account_id === origin_account_id` and route_chain is empty, it's already an origin shape — Slice 5 not needed. If `current_account_id !== origin_account_id` for this shape, the data is inconsistent (regular partner flow has empty route_chain). Treat as the regular shape (#3).                                                                                                                                                                                                                             | None                                                                                                                                                                                                                                                                                                         | None                    | preserved                      | same as #3                                                                                                                                                              |
+| 5   | Customer + linked/account-backed carrier, route_chain pending hop                                                                | **Defer (reject)** with `shipment_origin_last_mile_handoff_not_eligible` | `getExpectedRouteReceiverAccountId !== null` AND `current_account_id !== origin_account_id`. The downstream account is the planned next owner per the route plan. Reclaiming silently would strand that account's planned obligation. Cleanup helper required (cancel pending hop with reason); design and approval deferred to a follow-up.                                                                                                                                                                                             | Would need a new "cancel pending hop" helper if we ever allow it. **Slice 5 v1 rejects this shape.**                                                                                                                                                                                                         | n/a                     | n/a                            | n/a                                                                                                                                                                     |
+| 6   | Customer + linked/account-backed carrier, route_chain active hop with `received_at: null`                                        | **Defer (reject)** with `shipment_origin_last_mile_handoff_not_eligible` | `findActiveHopForAccount(shipment, current_account_id)?.received_at` is null. The current controller is post-reported-transfer / pre-receive. The cleanup rule for "the receiving account never confirmed and origin is reclaiming" needs an explicit decision: cancel the active+null hop? Mark it superseded? `report_handover` already exists for "advance past stuck receiver to next pending hop" — origin reclaim is fundamentally different (we're saying the route plan is OFF, origin is taking back). Cleanup design deferred. | Would need a new "supersede active-unresolved hop" helper. **Slice 5 v1 rejects this shape.**                                                                                                                                                                                                                | n/a                     | n/a                            | n/a                                                                                                                                                                     |
+| 7   | Customer + linked/account-backed carrier, route_chain active hop with `received_at` SET, NO downstream pending hops              | **Allow**                                                                | Active+received_at on the current account, no downstream pending. `getExpectedRouteReceiverAccountId === null` AND `findActiveHopForAccount(shipment, current_account_id)?.received_at` is set. Origin reclaim leaves the receiving account's accepted custody history intact (audit truth) and does not strand any planned downstream owner. The current account's hop becomes a completed history entry.                                                                                                                               | **YES** — must mark the active hop as `completed` (preserve `received_at` for audit). This is a one-line variant of `applyTransferToAccountAdvance`'s sender-completion logic but with no receiver to activate. New tiny helper `applyOriginReclaimRouteChain(routeChain, { previousControllerAccountId })`. | YES — origin_account_id | preserved                      | Driver: `Pick Up For Delivery` for `to_address`; admin (origin): `Report Delivered` (Slice 3 current-controller path)                                                   |
+| 8   | Customer + linked/account-backed carrier, route_chain completed/cancelled-only                                                   | **Allow**                                                                | `getExpectedRouteReceiverAccountId === null` AND `hasAnyActiveHop === false` AND any prior hop is completed/cancelled. The route is exhausted; origin reclaim is a clean custody return.                                                                                                                                                                                                                                                                                                                                                 | **YES** if `current_account_id !== origin_account_id` — but in this shape the previous current controller's hop is already `completed`, so no hop status mutation is required. Just account snap.                                                                                                            | YES                     | preserved                      | Same as #7                                                                                                                                                              |
+| 9   | Logistics-origin equivalents of shapes 5/6/7/8                                                                                   | Same as customer counterparts                                            | Same predicate clauses; the action is fulfillment_type-agnostic.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Same                                                                                                                                                                                                                                                                                                         | Same                    | Same                           | Same                                                                                                                                                                    |
+| 10  | Pickup-location delivery type                                                                                                    | **Reject** with `shipment_origin_last_mile_handoff_not_eligible`         | `delivery_type === 'pickup_location'`. Pickup-location collection is `confirm_collection`'s territory. Origin reclaim only covers final-mile to-address shipments.                                                                                                                                                                                                                                                                                                                                                                       | n/a                                                                                                                                                                                                                                                                                                          | n/a                     | n/a                            | `confirm_collection` (existing)                                                                                                                                         |
+| 11  | Delivered / terminal shipment                                                                                                    | **Reject**                                                               | `current_status === 'delivered'                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |                                                                                                                                                                                                                                                                                                              | 'returned'              |                                | 'cancelled'                                                                                                                                                             |     | 'created'` | n/a | n/a | n/a | none |
+| 12  | Shipment already held by the same origin driver                                                                                  | **Reject** (no-op)                                                       | `current_holder.holder_type === 'driver'` AND `String(current_holder.user_id) === String(user.user_id)`                                                                                                                                                                                                                                                                                                                                                                                                                                  | n/a                                                                                                                                                                                                                                                                                                          | n/a                     | n/a                            | the existing scanner action for the current shape                                                                                                                       |
+| 13  | Shipment held by a different driver in the **current controlling account** (when current controller IS origin)                   | **Reject** in favour of Slice 4 takeover                                 | `isCurrentControllingAccount(shipment, origin_account_id) === true` AND `current_holder.holder_type === 'driver'`. Slice 4 `take_over_delivery` already covers this; Slice 5 must defer to it (mutual exclusion: if takeover applies, origin reclaim must not).                                                                                                                                                                                                                                                                          | n/a                                                                                                                                                                                                                                                                                                          | n/a                     | n/a                            | Slice 4 `Take Over Delivery` via scanner                                                                                                                                |
+| 14  | Shipment already `out_for_delivery` (cross-account)                                                                              | **Allow if predicate matches #7**                                        | The status-disjoint behavior: status is preserved as `out_for_delivery`, not downgraded. `applyTransferred`'s `PRESERVE_ON_TRANSFERRED` set already includes `out_for_delivery`, so a `transferred` event leaves it alone. Same predicate clauses as #7.                                                                                                                                                                                                                                                                                 | Same as #7                                                                                                                                                                                                                                                                                                   | Same as #7              | preserved (`out_for_delivery`) | Driver: `Confirm Delivery` (subject to Slice 2 active-run gate); admin (origin): `Report Delivered` (Slice 3 current-controller `out_for_delivery` branch)              |
 
 ### 4.1 Allowed-shape summary
 
@@ -290,9 +291,9 @@ Slice 5's allow set (shapes #7, #8) covers exactly these cases.
 
 ```js
 if (status === 'out_for_delivery') {
-    const confirm = resolveScannerConfirmDeliveryAction(result, context);
-    if (confirm) return confirm;
-    return resolveScannerTakeOverDeliveryAction(result, context);
+  const confirm = resolveScannerConfirmDeliveryAction(result, context);
+  if (confirm) return confirm;
+  return resolveScannerTakeOverDeliveryAction(result, context);
 }
 ```
 
@@ -305,11 +306,13 @@ if (status === 'out_for_delivery') {
 ```
 
 Mutual exclusion:
+
 - `confirm_delivery` requires `current_holder.user_id === user.user_id`.
 - `take_over_delivery` requires `current_holder.user_id !== user.user_id` AND `isCurrentControllingAccount(active_account)` AND active driver role on current controller.
 - `origin_last_mile_handoff` requires `current_account_id !== origin_account_id` AND active driver role on `origin_account_id` AND active account context = `origin_account_id`.
 
 Cases #2 and #3 are mutually exclusive on `current_account_id`:
+
 - Takeover: active account = current controller (regardless of whether that controller is origin).
 - Origin reclaim: active account = origin AND origin ≠ current controller.
 
@@ -342,6 +345,7 @@ clauses. Recommended order:
 ### 6.5 Falling back to `shipment_view`
 
 Scanner returns the shipment_view fallback when:
+
 - actor is not driver (admin/ops never see scanner actions);
 - actor is not an active driver in `origin_account_id`;
 - active account context is not `origin_account_id`;
@@ -363,7 +367,7 @@ driver viewing detail (without scanning) do not see this action key.
 Use existing helper:
 
 ```js
-hasActiveDriverRoleInAccount(userRoles, userId, originAccountId)
+hasActiveDriverRoleInAccount(userRoles, userId, originAccountId);
 ```
 
 ([shipments.service.js:2205-2232](../../src/modules/shipments/shipments.service.js#L2205-L2232)). The actor must have an `is_active: true && is_deleted !== true && role: 'driver'` membership on `origin_account_id` specifically.
@@ -371,6 +375,7 @@ hasActiveDriverRoleInAccount(userRoles, userId, originAccountId)
 ### 7.2 Active account context must equal `origin_account_id`
 
 The slice plan is explicit:
+
 > active account context is the shipment origin account.
 
 Reasoning: the membership-context layer (`requireAccountContext`) sets `req.account` from the user's currently-selected account. A driver who has multiple memberships (e.g., origin + a logistics carrier) must have their **active** membership pointed at origin to invoke this action. This prevents accidental cross-account use and makes audit clear about which membership was operating.
@@ -379,7 +384,7 @@ The orchestrator's standing check is therefore:
 
 ```js
 if (String(account._id) !== String(shipment.origin_account_id)) {
-    throw new Error('shipment_origin_last_mile_handoff_not_eligible');
+  throw new Error('shipment_origin_last_mile_handoff_not_eligible');
 }
 ```
 
@@ -467,15 +472,15 @@ preflight). The detail-view cascade does not need a new branch.
 
 ### 9.1 Existing tests that pin behavior Slice 5 must NOT break
 
-| Concern | File / test |
-|---|---|
-| Route-chain transitions | `tests/shipments.account-custody.route-chain.test.js`, `tests/shipments.actions.account-custody.service.test.js` |
-| Atomicity (afterProjectionWrite + recordShipmentEvent) | `tests/shipments.actions.account-custody.atomicity.test.js` |
-| Scanner action ordering | `tests/shipments.scanner-result.slice-4.test.js` (Slice 1/4 surfaces), `tests/shipments.scanner-result.pickup.test.js` |
-| `applyAccountResponsibility` rules | `tests/shipments.projection.test.js` (multiple, including the `dispatch_to_driver end-state` driver-holder fixture) |
-| Slice 4 takeover predicate's mutual exclusion | `tests/shipments.actions.take-over-delivery.service.test.js` |
-| Slice 3 admin/ops `Report Delivered` post-handoff visibility | `tests/shipments.actions.report-delivered.service.test.js` (current-controller branch) |
-| Slice 2 confirm-delivery run gate | `tests/shipments.actions.confirm-delivery.service.test.js` (driver-only run gate) |
+| Concern                                                      | File / test                                                                                                            |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| Route-chain transitions                                      | `tests/shipments.account-custody.route-chain.test.js`, `tests/shipments.actions.account-custody.service.test.js`       |
+| Atomicity (afterProjectionWrite + recordShipmentEvent)       | `tests/shipments.actions.account-custody.atomicity.test.js`                                                            |
+| Scanner action ordering                                      | `tests/shipments.scanner-result.slice-4.test.js` (Slice 1/4 surfaces), `tests/shipments.scanner-result.pickup.test.js` |
+| `applyAccountResponsibility` rules                           | `tests/shipments.projection.test.js` (multiple, including the `dispatch_to_driver end-state` driver-holder fixture)    |
+| Slice 4 takeover predicate's mutual exclusion                | `tests/shipments.actions.take-over-delivery.service.test.js`                                                           |
+| Slice 3 admin/ops `Report Delivered` post-handoff visibility | `tests/shipments.actions.report-delivered.service.test.js` (current-controller branch)                                 |
+| Slice 2 confirm-delivery run gate                            | `tests/shipments.actions.confirm-delivery.service.test.js` (driver-only run gate)                                      |
 
 All four targeted suites pass on the audit branch with no edits (132 tests across `take-over-delivery`, `scanner-result.slice-4`, `account-custody.service`, `transfer-to-partner.service`).
 
@@ -581,16 +586,16 @@ Scanner wiring — extend `resolveScannerAction`:
 
 ```js
 if (status === 'in_transit') {
-    const transfer = resolveScannerTransferToLocationAction(result, context);
-    if (transfer) return transfer;
-    return resolveScannerOriginLastMileHandoffAction(result, context);
+  const transfer = resolveScannerTransferToLocationAction(result, context);
+  if (transfer) return transfer;
+  return resolveScannerOriginLastMileHandoffAction(result, context);
 }
 if (status === 'out_for_delivery') {
-    const confirm = resolveScannerConfirmDeliveryAction(result, context);
-    if (confirm) return confirm;
-    const takeover = resolveScannerTakeOverDeliveryAction(result, context);
-    if (takeover) return takeover;
-    return resolveScannerOriginLastMileHandoffAction(result, context);
+  const confirm = resolveScannerConfirmDeliveryAction(result, context);
+  if (confirm) return confirm;
+  const takeover = resolveScannerTakeOverDeliveryAction(result, context);
+  if (takeover) return takeover;
+  return resolveScannerOriginLastMileHandoffAction(result, context);
 }
 ```
 
@@ -612,21 +617,17 @@ if (status === 'out_for_delivery') {
 
 ```js
 afterProjectionWrite: async ({ session }) => {
-    // 1. Optional route_chain cleanup for the active+received_at shape
-    if (mutated) {
-        await shipmentsRepository.updateShipmentRouteChain(
-            shipmentId,
-            cleanedHops,
-            { session }
-        );
-    }
-    // 2. Account-responsibility snap-back to origin
-    await shipmentsRepository.updateShipmentCurrentAccountId(
-        shipmentId,
-        String(shipment.origin_account_id),
-        { session }
-    );
-}
+  // 1. Optional route_chain cleanup for the active+received_at shape
+  if (mutated) {
+    await shipmentsRepository.updateShipmentRouteChain(shipmentId, cleanedHops, { session });
+  }
+  // 2. Account-responsibility snap-back to origin
+  await shipmentsRepository.updateShipmentCurrentAccountId(
+    shipmentId,
+    String(shipment.origin_account_id),
+    { session },
+  );
+};
 ```
 
 Both writes happen inside the same Mongo session as the event append and the projection write — atomic with the event. If either fails, the event row is rolled back.
@@ -713,29 +714,29 @@ git ls-files --others --exclude-standard
 
 ## Appendix B — Code anchors quick index
 
-| Concern | File:Line |
-|---|---|
-| Route-chain helpers (all) | [shipment_route_chain.helpers.js](../../src/modules/shipments/shipment_route_chain.helpers.js) |
-| `getExpectedRouteReceiverAccountId` | [shipment_route_chain.helpers.js:158](../../src/modules/shipments/shipment_route_chain.helpers.js#L158) |
-| `findActiveHopForAccount` | [shipment_route_chain.helpers.js:102](../../src/modules/shipments/shipment_route_chain.helpers.js#L102) |
-| `hasAcceptedCustodyHistory` | [shipment_route_chain.helpers.js:548](../../src/modules/shipments/shipment_route_chain.helpers.js#L548) |
-| `isFinalAccountReceiverByRouteChain` | [shipment_route_chain.helpers.js:581](../../src/modules/shipments/shipment_route_chain.helpers.js#L581) |
-| `applyTransferToAccountAdvance` | [shipment_route_chain.helpers.js:222](../../src/modules/shipments/shipment_route_chain.helpers.js#L222) |
-| `applyReceiveFromAccountAdvance` | [shipment_route_chain.helpers.js:328](../../src/modules/shipments/shipment_route_chain.helpers.js#L328) |
-| `applyReportHandoverAdvance` | [shipment_route_chain.helpers.js:464](../../src/modules/shipments/shipment_route_chain.helpers.js#L464) |
-| `applyAccountResponsibility` (driver-holder no-op rule) | [shipment_events.projection.js:126](../../src/modules/shipments/shipment_events.projection.js#L126) |
-| `PRESERVE_ON_TRANSFERRED` | [shipment_events.projection.js:47](../../src/modules/shipments/shipment_events.projection.js#L47) |
-| `applyTransferred` | [shipment_events.projection.js:219](../../src/modules/shipments/shipment_events.projection.js#L219) |
-| `updateShipmentRouteChain` | [shipments.repository.js:265](../../src/modules/shipments/shipments.repository.js#L265) |
-| `updateShipmentProjection` | [shipments.repository.js:238](../../src/modules/shipments/shipments.repository.js#L238) |
-| `recordShipmentEvent` (afterProjectionWrite seam) | [shipments.service.js:5457](../../src/modules/shipments/shipments.service.js#L5457) |
-| `transfer_to_account` afterProjectionWrite | [shipments.service.js:3796](../../src/modules/shipments/shipments.service.js#L3796) |
-| `receive_from_account` afterProjectionWrite | [shipments.service.js:3906](../../src/modules/shipments/shipments.service.js#L3906) |
-| `report_handover` afterProjectionWrite | [shipments.service.js:4126](../../src/modules/shipments/shipments.service.js#L4126) |
-| `resolveScannerAction` cascade | [shipments.service.js:2284](../../src/modules/shipments/shipments.service.js#L2284) |
-| `resolveScannerTakeOverDeliveryAction` (Slice 4 mirror pattern) | [shipments.service.js:4417](../../src/modules/shipments/shipments.service.js#L4417) |
-| `isTakeOverDeliveryEligible` (Slice 4 mirror pattern) | [shipments.service.js:4393](../../src/modules/shipments/shipments.service.js#L4393) |
-| `performTakeOverDeliveryAction` (Slice 4 mirror pattern) | [shipments.service.js:4443](../../src/modules/shipments/shipments.service.js#L4443) |
-| `hasActiveDriverRoleInAccount` | [shipments.service.js:2205](../../src/modules/shipments/shipments.service.js#L2205) |
-| `hasAccountStanding` | [shipments.service.js:5335](../../src/modules/shipments/shipments.service.js#L5335) |
-| `isCurrentControllingAccount` | [shipment_route_chain.helpers.js:505](../../src/modules/shipments/shipment_route_chain.helpers.js#L505) |
+| Concern                                                         | File:Line                                                                                               |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Route-chain helpers (all)                                       | [shipment_route_chain.helpers.js](../../src/modules/shipments/shipment_route_chain.helpers.js)          |
+| `getExpectedRouteReceiverAccountId`                             | [shipment_route_chain.helpers.js:158](../../src/modules/shipments/shipment_route_chain.helpers.js#L158) |
+| `findActiveHopForAccount`                                       | [shipment_route_chain.helpers.js:102](../../src/modules/shipments/shipment_route_chain.helpers.js#L102) |
+| `hasAcceptedCustodyHistory`                                     | [shipment_route_chain.helpers.js:548](../../src/modules/shipments/shipment_route_chain.helpers.js#L548) |
+| `isFinalAccountReceiverByRouteChain`                            | [shipment_route_chain.helpers.js:581](../../src/modules/shipments/shipment_route_chain.helpers.js#L581) |
+| `applyTransferToAccountAdvance`                                 | [shipment_route_chain.helpers.js:222](../../src/modules/shipments/shipment_route_chain.helpers.js#L222) |
+| `applyReceiveFromAccountAdvance`                                | [shipment_route_chain.helpers.js:328](../../src/modules/shipments/shipment_route_chain.helpers.js#L328) |
+| `applyReportHandoverAdvance`                                    | [shipment_route_chain.helpers.js:464](../../src/modules/shipments/shipment_route_chain.helpers.js#L464) |
+| `applyAccountResponsibility` (driver-holder no-op rule)         | [shipment_events.projection.js:126](../../src/modules/shipments/shipment_events.projection.js#L126)     |
+| `PRESERVE_ON_TRANSFERRED`                                       | [shipment_events.projection.js:47](../../src/modules/shipments/shipment_events.projection.js#L47)       |
+| `applyTransferred`                                              | [shipment_events.projection.js:219](../../src/modules/shipments/shipment_events.projection.js#L219)     |
+| `updateShipmentRouteChain`                                      | [shipments.repository.js:265](../../src/modules/shipments/shipments.repository.js#L265)                 |
+| `updateShipmentProjection`                                      | [shipments.repository.js:238](../../src/modules/shipments/shipments.repository.js#L238)                 |
+| `recordShipmentEvent` (afterProjectionWrite seam)               | [shipments.service.js:5457](../../src/modules/shipments/shipments.service.js#L5457)                     |
+| `transfer_to_account` afterProjectionWrite                      | [shipments.service.js:3796](../../src/modules/shipments/shipments.service.js#L3796)                     |
+| `receive_from_account` afterProjectionWrite                     | [shipments.service.js:3906](../../src/modules/shipments/shipments.service.js#L3906)                     |
+| `report_handover` afterProjectionWrite                          | [shipments.service.js:4126](../../src/modules/shipments/shipments.service.js#L4126)                     |
+| `resolveScannerAction` cascade                                  | [shipments.service.js:2284](../../src/modules/shipments/shipments.service.js#L2284)                     |
+| `resolveScannerTakeOverDeliveryAction` (Slice 4 mirror pattern) | [shipments.service.js:4417](../../src/modules/shipments/shipments.service.js#L4417)                     |
+| `isTakeOverDeliveryEligible` (Slice 4 mirror pattern)           | [shipments.service.js:4393](../../src/modules/shipments/shipments.service.js#L4393)                     |
+| `performTakeOverDeliveryAction` (Slice 4 mirror pattern)        | [shipments.service.js:4443](../../src/modules/shipments/shipments.service.js#L4443)                     |
+| `hasActiveDriverRoleInAccount`                                  | [shipments.service.js:2205](../../src/modules/shipments/shipments.service.js#L2205)                     |
+| `hasAccountStanding`                                            | [shipments.service.js:5335](../../src/modules/shipments/shipments.service.js#L5335)                     |
+| `isCurrentControllingAccount`                                   | [shipment_route_chain.helpers.js:505](../../src/modules/shipments/shipment_route_chain.helpers.js#L505) |

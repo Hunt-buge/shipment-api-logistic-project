@@ -106,7 +106,7 @@ to the singular form at the same time so the singular cargo copy
 ## When to run
 
 - After deploying SHA-66 (`feat(shipments): enrich shipment detail
-  API contract`) into a target environment.
+API contract`) into a target environment.
 - Before validating the redesigned shipment-detail page against that
   environment's data.
 - Once per target environment whose database may already contain
@@ -129,7 +129,7 @@ This is an instruction sheet, not a completion log. An environment row
 stays `PENDING` until the operator records real audit output below.
 
 | Environment | Initial audit (missing counts) | Backfill complete? | Verifying audit (must be all zero) | Operator / Date |
-|-------------|--------------------------------|--------------------|------------------------------------|-----------------|
+| ----------- | ------------------------------ | ------------------ | ---------------------------------- | --------------- |
 | local/dev   | PENDING                        | PENDING            | PENDING                            | PENDING         |
 | staging     | PENDING                        | PENDING            | PENDING                            | PENDING         |
 | production  | PENDING                        | PENDING            | PENDING                            | PENDING         |
@@ -148,7 +148,7 @@ name + date. Leave it `PENDING` if not yet verified.
   generic `package_summary` label. No fake `key` or fabricated plural
   is ever emitted.
 - The partial unique index on `key` (`partialFilterExpression:
-  { key: { $type: 'string' } }`) tolerates rows that still have no
+{ key: { $type: 'string' } }`) tolerates rows that still have no
   `key`, so the rollout can proceed row-by-row without blocking
   unrelated writes.
 - The audit is idempotent: re-running it just re-reads `package_types`.

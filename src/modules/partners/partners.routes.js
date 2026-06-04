@@ -7,10 +7,10 @@ const requireAccountRoles = require('../../middleware/requireAccountRoles');
 const validateRequest = require('../../middleware/validateRequest');
 
 const {
-    createPartnerValidation,
-    listPartnersValidation,
-    updatePartnerValidation,
-    partnerIdValidation,
+  createPartnerValidation,
+  listPartnersValidation,
+  updatePartnerValidation,
+  partnerIdValidation,
 } = require('./partners.validation');
 
 const router = express.Router();
@@ -49,13 +49,13 @@ const router = express.Router();
  *         description: Active partner with the same phone already exists
  */
 router.post(
-    '/',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
-    createPartnerValidation,
-    validateRequest,
-    partnersController.createPartner
+  '/',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations']),
+  createPartnerValidation,
+  validateRequest,
+  partnersController.createPartner,
 );
 
 /**
@@ -94,44 +94,44 @@ router.post(
  *         description: Active partners
  */
 router.get(
-    '/',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
-    listPartnersValidation,
-    validateRequest,
-    partnersController.listPartners
+  '/',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations']),
+  listPartnersValidation,
+  validateRequest,
+  partnersController.listPartners,
 );
 
 router.get(
-    '/:id',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
-    partnerIdValidation,
-    validateRequest,
-    partnersController.getPartnerById
+  '/:id',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations']),
+  partnerIdValidation,
+  validateRequest,
+  partnersController.getPartnerById,
 );
 
 router.patch(
-    '/:id',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
-    partnerIdValidation,
-    updatePartnerValidation,
-    validateRequest,
-    partnersController.updatePartner
+  '/:id',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations']),
+  partnerIdValidation,
+  updatePartnerValidation,
+  validateRequest,
+  partnersController.updatePartner,
 );
 
 router.delete(
-    '/:id',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
-    partnerIdValidation,
-    validateRequest,
-    partnersController.deletePartner
+  '/:id',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations']),
+  partnerIdValidation,
+  validateRequest,
+  partnersController.deletePartner,
 );
 
 module.exports = router;

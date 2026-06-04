@@ -1,13 +1,12 @@
 const crypto = require('crypto');
 
 const { BIRD_INTEGRATION_KEY, BIRD_AUTH_OTP_TRIGGER } = require('./bird.constants');
-const { validateBirdInstallation: defaultValidateBirdInstallation } =
-  require('./bird.config');
-const { resolveIntegration: defaultResolveIntegration } =
-  require('../integrations.resolver');
+const { validateBirdInstallation: defaultValidateBirdInstallation } = require('./bird.config');
+const { resolveIntegration: defaultResolveIntegration } = require('../integrations.resolver');
 const { sendBirdAuthOtp: defaultSendBirdAuthOtp } = require('./bird.client');
-const { createOutboundMessage: defaultCreateOutboundMessage } =
-  require('./bird_outbound_messages.repository');
+const {
+  createOutboundMessage: defaultCreateOutboundMessage,
+} = require('./bird_outbound_messages.repository');
 
 function hashDestinationPhone(destination_phone) {
   return crypto.createHash('sha256').update(destination_phone).digest('hex');
@@ -43,7 +42,7 @@ async function sendAuthOtp(
     resolveSecretRef,
     env,
     logger,
-  } = {}
+  } = {},
 ) {
   // No account_id: auth_otp is never account-scoped.
   const resolved = await resolveIntegration({ key: BIRD_INTEGRATION_KEY });
@@ -54,8 +53,7 @@ async function sendAuthOtp(
     rules: resolved.rules,
   });
 
-  const channel_id =
-    validated.config.message_triggers[BIRD_AUTH_OTP_TRIGGER].channel_id;
+  const channel_id = validated.config.message_triggers[BIRD_AUTH_OTP_TRIGGER].channel_id;
   const auditBase = {
     account_id: null,
     integration_key: BIRD_INTEGRATION_KEY,
@@ -74,13 +72,11 @@ async function sendAuthOtp(
         destination_phone,
         otp_code,
       },
-      { fetchImpl, resolveSecretRef, env, logger }
+      { fetchImpl, resolveSecretRef, env, logger },
     );
   } catch (err) {
     const audit_status =
-      err && err.audit_status === 'submit_failed'
-        ? 'submit_failed'
-        : 'send_failed';
+      err && err.audit_status === 'submit_failed' ? 'submit_failed' : 'send_failed';
     await createOutboundMessage({
       ...auditBase,
       provider_message_id: null,

@@ -15,7 +15,7 @@ Current behavior:
   report_delivered, workspace bucketing, timeline, and the status
   DisplayValue all key off `ready_for_collection`).
 - Any shipment row still stored with `current_status:
-  'ready_for_pickup'` is non-actionable and must be converted **once**
+'ready_for_pickup'` is non-actionable and must be converted **once**
   per environment.
 
 The one-time conversion is performed by the script
@@ -89,7 +89,7 @@ stays `PENDING` until the operator records real output below. Do not mark
 a row done without verified output captured in the deploy report.
 
 | Environment | Dry-run result | Execute result | Verification result | Operator / Date |
-|-------------|----------------|----------------|---------------------|-----------------|
+| ----------- | -------------- | -------------- | ------------------- | --------------- |
 | local/dev   | PENDING        | PENDING        | PENDING             | PENDING         |
 | staging     | PENDING        | PENDING        | PENDING             | PENDING         |
 | production  | PENDING        | PENDING        | PENDING             | PENDING         |

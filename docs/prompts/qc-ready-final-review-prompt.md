@@ -29,6 +29,7 @@ Do not invent behavior.
 ## Required Input
 
 The user should provide:
+
 - a Linear issue key, such as `SHA-34`
 - either the final passing review text, or enough direction to find the final passing review in Linear comments/documents
 
@@ -52,6 +53,7 @@ They do not override the final verified review.
 Only create the QC-ready final review attachment if the final review clearly passes.
 
 Passing language can include:
+
 - `No findings`
 - `Final readiness: Ready`
 - `Final Readiness: Ready`
@@ -98,6 +100,7 @@ The attachment should clearly explain:
 Do not include noisy review hygiene details unless they matter to QC understanding.
 
 Examples of usually low-value details for QC:
+
 - comment wording cleanup
 - forbidden-vocabulary grep results
 - mock-only plumbing

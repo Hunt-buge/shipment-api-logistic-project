@@ -9,7 +9,7 @@ and Slice 1 `confirm_delivery` is available on the target API branch.
 Slice 2 adds the pickup-location terminal action only:
 `confirm_collection` for shipments already in `ready_for_pickup`.
 
-```text
+````text
 You are implementing Slice 2 of the own-network terminal actions plan in shanoo-api.
 
 This is a narrow backend slice. Do not broaden scope.
@@ -268,9 +268,10 @@ rg -n "confirm_collection|confirm-collection|shipment_confirm_collection" src te
 rg -n "confirm_delivery|confirm-delivery|shipment_confirm_delivery" src/modules/shipments tests/shipments.actions.confirm-collection* tests/shipments.detail-view.next-action.integration.test.js
 rg -n "report_delivered|report_handover|/:id/events|POST /shipments/:id/events|operator-only" src/modules/shipments tests/shipments.actions.confirm-collection* tests/shipments.detail-view.next-action.integration.test.js
 rg -n "confirm_pickup|confirm-pickup|release_to_recipient|transfer_to_location|drop_at_location|from_location_id|default_operating_location_id|legacy_|v2_|v3_|phase_" src tests
-```
+````
 
 Expected grep interpretation:
+
 - New `confirm_collection` references are present only in the new action implementation, tests, messages, route/controller docs, and architecture docs.
 - Existing `confirm_delivery` references may remain from Slice 1, but Slice 2 must not change the to-address branch except for negative branch-separation tests.
 - `report_delivered` / `report_handover` may exist in current code, but the new confirm-collection implementation/tests must not call them as the implementation path.
@@ -294,15 +295,18 @@ If a listed file does not exist yet, create it where appropriate or use the clos
 Final response requirements:
 
 1. Branch / git state
+
 - Current branch name.
 - Whether anything was committed or pushed.
 - Any unrelated dirty files left untouched.
 
 2. Files changed
+
 - List every file changed.
 - One sentence for why each changed.
 
 3. Contract summary
+
 - Endpoint path and action key.
 - Eligibility rules.
 - `delivered` event shape.
@@ -310,6 +314,7 @@ Final response requirements:
 - `next_action` behavior for admin/ops, driver, non-current account, to_address, and pickup_location.
 
 4. Guardrail confirmation
+
 - Confirm no `ready_for_pickup` transition was implemented.
 - Confirm no own-location custody action was implemented.
 - Confirm no `report_delivered` / `report_handover` reuse.
@@ -321,13 +326,18 @@ Final response requirements:
 - Confirm no lifecycle capability key was added.
 
 5. Evidence
+
 - Include grep command summaries.
 - Include where the route/controller/service predicate/action lives.
 - Include where message keys were added.
 - Include where tests cover reported-delivered projection from the pickup-location collection path.
 
 6. Tests
+
 - List every command run.
 - Mark pass/fail.
 - For failures, include failing test names and likely reason.
+
+```
+
 ```

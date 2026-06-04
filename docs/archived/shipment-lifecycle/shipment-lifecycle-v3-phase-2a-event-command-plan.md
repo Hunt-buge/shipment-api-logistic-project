@@ -328,14 +328,14 @@ Reason: `unknown` and `unresolved` are documented conceptually, but they are not
 
 Holder reference rules:
 
-| Holder type | Required reference | Forbidden in Phase 2A |
-| --- | --- | --- |
-| `account` | `account_id` | none by type, but unrelated refs should not be sent |
-| `driver` | `user_id` when known | do not invent a separate non-user driver holder type |
-| `location` | `location_id` | do not require `partner_id` for the same holder |
-| `partner` | `partner_id` | do not require `location_id` for the same holder |
-| `sender` | optional `contact_id` | `account_id`, `location_id`, `partner_id` |
-| `recipient` | optional `contact_id` | `account_id`, `location_id`, `partner_id` |
+| Holder type | Required reference    | Forbidden in Phase 2A                                |
+| ----------- | --------------------- | ---------------------------------------------------- |
+| `account`   | `account_id`          | none by type, but unrelated refs should not be sent  |
+| `driver`    | `user_id` when known  | do not invent a separate non-user driver holder type |
+| `location`  | `location_id`         | do not require `partner_id` for the same holder      |
+| `partner`   | `partner_id`          | do not require `location_id` for the same holder     |
+| `sender`    | optional `contact_id` | `account_id`, `location_id`, `partner_id`            |
+| `recipient` | optional `contact_id` | `account_id`, `location_id`, `partner_id`            |
 
 ## 8. Account Standing
 

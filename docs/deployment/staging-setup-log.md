@@ -394,7 +394,7 @@ curl -i https://api.staging.shanoo.io/destinations
 Expected current response:
 
 ```json
-{"message":"missing_authorization_header"}
+{ "message": "missing_authorization_header" }
 ```
 
 ## Staging Portal Deployment

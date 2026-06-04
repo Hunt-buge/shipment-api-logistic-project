@@ -9,19 +9,19 @@ const RESPONSE_HEADER = 'X-Request-Id';
 const INBOUND_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
 function isSaneInboundId(value) {
-    return typeof value === 'string' && INBOUND_PATTERN.test(value);
+  return typeof value === 'string' && INBOUND_PATTERN.test(value);
 }
 
 function generateId() {
-    return crypto.randomUUID();
+  return crypto.randomUUID();
 }
 
 function requestId(req, res, next) {
-    const inbound = req.headers && req.headers[HEADER_NAME];
-    const id = isSaneInboundId(inbound) ? inbound : generateId();
-    req.id = id;
-    res.setHeader(RESPONSE_HEADER, id);
-    next();
+  const inbound = req.headers && req.headers[HEADER_NAME];
+  const id = isSaneInboundId(inbound) ? inbound : generateId();
+  req.id = id;
+  res.setHeader(RESPONSE_HEADER, id);
+  next();
 }
 
 module.exports = requestId;

@@ -162,7 +162,7 @@ Add the route-level driver action that moves eligible driver-held `in_transit`
 delivery parcels to `out_for_delivery` as a batch.
 
 > **Update — Scan / Track Action Parity Slice 6A (implemented).** Start Delivery
-> Run is no longer the *only* path that produces `out_for_delivery`. After Slice
+> Run is no longer the _only_ path that produces `out_for_delivery`. After Slice
 > 6A, `performPickupAction` re-uses `isStartDeliveryRunShipmentEligible` to fan
 > a freshly-picked-up shipment into `out_for_delivery` when the driver actor
 > already has a live run for `(active account, driver_user_id)`. This is the
@@ -427,6 +427,7 @@ Still open for this slice:
 > **Update — Scan / Track Action Parity Slice 6B (implemented).** Driver
 > drop-off / handover descriptor support is now covered by backend
 > descriptors and endpoints:
+>
 > - partner handoff (`transfer_to_partner`) — both Scan and Track expose the
 >   driver `Confirm Handover` descriptor; the existing endpoint already
 >   accepted `driver` from Slice 1;

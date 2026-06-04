@@ -10,26 +10,24 @@
 
 const messageKeys = require('../../../config/messageKeys.shared.json');
 const {
-    isExpectedRouteReceiver,
-    getExpectedRouteReceiverAccountId,
-    isCurrentControllingAccount,
-    hasUnconfirmedInboundReceipt,
-    hasAcceptedCustodyHistory,
-    findHopForAccount,
-    findActiveHopForAccount,
-    findReportHandoverDownstreamTarget,
-    hasAnyActiveHop,
-    hasActiveUnresolvedHop,
-    isCollectionLocationState,
-    getRouteChainHops,
+  isExpectedRouteReceiver,
+  getExpectedRouteReceiverAccountId,
+  isCurrentControllingAccount,
+  hasUnconfirmedInboundReceipt,
+  hasAcceptedCustodyHistory,
+  findHopForAccount,
+  findActiveHopForAccount,
+  findReportHandoverDownstreamTarget,
+  hasAnyActiveHop,
+  hasActiveUnresolvedHop,
+  isCollectionLocationState,
+  getRouteChainHops,
 } = require('../route_chain/shipments.route_chain.custody');
+const { ROUTE_HOP_TYPE_PARTNER } = require('../../service_routes/service_routes.constants');
 const {
-    ROUTE_HOP_TYPE_PARTNER,
-} = require('../../service_routes/service_routes.constants');
-const {
-    getExpectedLocationReceiver,
-    getExpectedPartnerReceiverId,
-    hasDownstreamPendingHop,
+  getExpectedLocationReceiver,
+  getExpectedPartnerReceiverId,
+  hasDownstreamPendingHop,
 } = require('../route_plan/shipments.route_plan.rules');
 
 // =====================================================================
@@ -40,32 +38,38 @@ const {
 // `accountId`. Used by every driver-branch resolver as the single
 // driver-membership gate.
 function hasActiveDriverRoleInAccount(userRoles, userId, accountId) {
-    if (!Array.isArray(userRoles) || !userId || !accountId) {
-        return false;
+  if (!Array.isArray(userRoles) || !userId || !accountId) {
+    return false;
+  }
+
+  const userIdStr = String(userId);
+  const accountIdStr = String(accountId);
+
+  return userRoles.some((ur) => {
+    if (!ur || ur.role !== 'driver') {
+      return false;
     }
-
-    const userIdStr = String(userId);
-    const accountIdStr = String(accountId);
-
-    return userRoles.some((ur) => {
-        if (!ur || ur.role !== 'driver') {
-            return false;
-        }
-        if (ur.is_active !== true) {
-            return false;
-        }
-        if (ur.is_deleted === true) {
-            return false;
-        }
-        const ownerId = ur.user_id?._id ? String(ur.user_id._id) : (ur.user_id ? String(ur.user_id) : null);
-        if (ownerId && ownerId !== userIdStr) {
-            return false;
-        }
-        const originAccountId = ur.account_id?._id
-            ? String(ur.account_id._id)
-            : (ur.account_id ? String(ur.account_id) : null);
-        return originAccountId === accountIdStr;
-    });
+    if (ur.is_active !== true) {
+      return false;
+    }
+    if (ur.is_deleted === true) {
+      return false;
+    }
+    const ownerId = ur.user_id?._id
+      ? String(ur.user_id._id)
+      : ur.user_id
+        ? String(ur.user_id)
+        : null;
+    if (ownerId && ownerId !== userIdStr) {
+      return false;
+    }
+    const originAccountId = ur.account_id?._id
+      ? String(ur.account_id._id)
+      : ur.account_id
+        ? String(ur.account_id)
+        : null;
+    return originAccountId === accountIdStr;
+  });
 }
 
 // True iff the authenticated user is the current driver-holder of the
@@ -78,15 +82,15 @@ function hasActiveDriverRoleInAccount(userRoles, userId, accountId) {
 // account- or location-held shipment where the driver is not yet the
 // holder — its eligibility lives in `isDispatchToDriverEligibleDriver`.
 function isDriverSelfHolder(shipment, user, userRoles, accountId) {
-    if (!user || !user.user_id) return false;
-    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(accountId))) {
-        return false;
-    }
-    const holderUserId = shipment?.current_holder?.user_id
-        ? String(shipment.current_holder.user_id)
-        : null;
-    if (!holderUserId) return false;
-    return holderUserId === String(user.user_id);
+  if (!user || !user.user_id) return false;
+  if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(accountId))) {
+    return false;
+  }
+  const holderUserId = shipment?.current_holder?.user_id
+    ? String(shipment.current_holder.user_id)
+    : null;
+  if (!holderUserId) return false;
+  return holderUserId === String(user.user_id);
 }
 
 // =====================================================================
@@ -100,7 +104,7 @@ function isDriverSelfHolder(shipment, user, userRoles, accountId) {
 // next-action resolver, the scanner, and the direct pickup submit path
 // all derive from it so those surfaces cannot diverge.
 function isAwaitingPickupStatus(shipment) {
-    return Boolean(shipment) && shipment.current_status === 'awaiting_pickup';
+  return Boolean(shipment) && shipment.current_status === 'awaiting_pickup';
 }
 
 // Resolves which account is authorized to pick up an `awaiting_pickup`
@@ -115,62 +119,62 @@ function isAwaitingPickupStatus(shipment) {
 // origin's premises. Standing alone never grants pickup; only the
 // expected receiver hop participates in this exception.
 function resolvePickupFromSenderControllingAccount(shipment, account) {
-    const activeAccountId = account?._id ? String(account._id) : null;
-    const holderAccountId = shipment.current_holder?.account_id
-        ? String(shipment.current_holder.account_id)
-        : null;
+  const activeAccountId = account?._id ? String(account._id) : null;
+  const holderAccountId = shipment.current_holder?.account_id
+    ? String(shipment.current_holder.account_id)
+    : null;
 
-    if (activeAccountId && holderAccountId && holderAccountId === activeAccountId) {
-        return holderAccountId;
-    }
+  if (activeAccountId && holderAccountId && holderAccountId === activeAccountId) {
+    return holderAccountId;
+  }
 
-    const isRequestPickupException =
-        shipment.fulfillment_type === 'network'
-        && shipment.handover_method === 'request_pickup'
-        && isAwaitingPickupStatus(shipment)
-        && shipment.current_holder?.holder_type === 'account'
-        && holderAccountId
-        && shipment.origin_account_id
-        && holderAccountId === String(shipment.origin_account_id)
-        && activeAccountId
-        && isExpectedRouteReceiver(shipment, activeAccountId);
+  const isRequestPickupException =
+    shipment.fulfillment_type === 'network' &&
+    shipment.handover_method === 'request_pickup' &&
+    isAwaitingPickupStatus(shipment) &&
+    shipment.current_holder?.holder_type === 'account' &&
+    holderAccountId &&
+    shipment.origin_account_id &&
+    holderAccountId === String(shipment.origin_account_id) &&
+    activeAccountId &&
+    isExpectedRouteReceiver(shipment, activeAccountId);
 
-    if (isRequestPickupException) {
-        return activeAccountId;
-    }
+  if (isRequestPickupException) {
+    return activeAccountId;
+  }
 
-    throw new Error('shipment_holder_account_mismatch');
+  throw new Error('shipment_holder_account_mismatch');
 }
 
 function resolvePickupFromSenderActionEligibility(shipment, context) {
-    if (!shipment) {
-        return false;
-    }
+  if (!shipment) {
+    return false;
+  }
 
-    const account = context?.account;
-    const user = context?.user;
-    const userRoles = context?.userRoles;
+  const account = context?.account;
+  const user = context?.user;
+  const userRoles = context?.userRoles;
 
-    if (!account || !account._id) {
-        return false;
-    }
+  if (!account || !account._id) {
+    return false;
+  }
 
-    if (!user || !user.user_id) {
-        return false;
-    }
+  if (!user || !user.user_id) {
+    return false;
+  }
 
-    if (!isAwaitingPickupStatus(shipment)) {
-        return false;
-    }
+  if (!isAwaitingPickupStatus(shipment)) {
+    return false;
+  }
 
-    let controllingAccountId;
-    try {
-        controllingAccountId = resolvePickupFromSenderControllingAccount(shipment, account);
-    } catch (error) {
-        return false;
-    }
+  let controllingAccountId;
+  try {
+    controllingAccountId = resolvePickupFromSenderControllingAccount(shipment, account);
+  } catch (error) {
+    return false;
+  }
 
-    return hasActiveDriverRoleInAccount(userRoles, user.user_id, controllingAccountId);
+  return hasActiveDriverRoleInAccount(userRoles, user.user_id, controllingAccountId);
 }
 
 // Receive-from-account allow-sets.
@@ -191,37 +195,37 @@ const RECEIVE_PATH_A_STATUSES = new Set(['in_transit', 'delivered', 'ready_for_c
 const RECEIVE_PATH_B_STATUSES = new Set(['in_transit']);
 
 function isReceiveFromAccountEligible(shipment, accountId) {
-    if (!shipment || !accountId) return false;
-    const status = String(shipment.current_status);
+  if (!shipment || !accountId) return false;
+  const status = String(shipment.current_status);
 
-    // Path A
-    if (
-        RECEIVE_PATH_A_STATUSES.has(status)
-        && isCurrentControllingAccount(shipment, accountId)
-        && hasUnconfirmedInboundReceipt(shipment, accountId)
-    ) {
-        return true;
-    }
+  // Path A
+  if (
+    RECEIVE_PATH_A_STATUSES.has(status) &&
+    isCurrentControllingAccount(shipment, accountId) &&
+    hasUnconfirmedInboundReceipt(shipment, accountId)
+  ) {
+    return true;
+  }
 
-    // Path B
-    if (
-        RECEIVE_PATH_B_STATUSES.has(status)
-        && isFirstPendingRouteHop(shipment, accountId)
-        && !hasAnyActiveHop(shipment)
-    ) {
-        return true;
-    }
+  // Path B
+  if (
+    RECEIVE_PATH_B_STATUSES.has(status) &&
+    isFirstPendingRouteHop(shipment, accountId) &&
+    !hasAnyActiveHop(shipment)
+  ) {
+    return true;
+  }
 
-    return false;
+  return false;
 }
 
 // True iff the active account is the first non-cancelled pending hop
 // — the only pending hop allowed to accept directly under receive
 // Path B.
 function isFirstPendingRouteHop(shipment, accountId) {
-    const expected = getExpectedRouteReceiverAccountId(shipment);
-    if (expected === null) return false;
-    return expected === String(accountId);
+  const expected = getExpectedRouteReceiverAccountId(shipment);
+  if (expected === null) return false;
+  return expected === String(accountId);
 }
 
 // =====================================================================
@@ -240,12 +244,12 @@ const REPORT_DELIVERED_ELIGIBLE_STATUSES = new Set(['in_transit', 'ready_for_col
 // after a successful submit, status flips to `delivered` and a second
 // call is naturally ineligible.
 function isReportDeliveredEligible(shipment, accountId) {
-    if (!shipment || !accountId) return false;
-    if (!REPORT_DELIVERED_ELIGIBLE_STATUSES.has(String(shipment.current_status))) return false;
-    if (isCurrentControllingAccount(shipment, accountId)) return false;
-    if (!hasAcceptedCustodyHistory(shipment, accountId)) return false;
-    if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
-    return true;
+  if (!shipment || !accountId) return false;
+  if (!REPORT_DELIVERED_ELIGIBLE_STATUSES.has(String(shipment.current_status))) return false;
+  if (isCurrentControllingAccount(shipment, accountId)) return false;
+  if (!hasAcceptedCustodyHistory(shipment, accountId)) return false;
+  if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
+  return true;
 }
 
 // True when the partner hop matching `partnerId` is the route's
@@ -261,25 +265,25 @@ function isReportDeliveredEligible(shipment, accountId) {
 // they return null when a later pending hop is location/partner, which
 // would let a non-terminal partner close out.
 function isFinalPartnerReceiverByRouteChain(shipment, partnerId) {
-    const target = partnerId ? String(partnerId) : null;
-    if (!target) return false;
-    const hops = getRouteChainHops(shipment);
-    let terminal = null;
-    let terminalIndex = -Infinity;
-    for (const hop of hops) {
-        if (!hop || hop.status === 'cancelled') continue;
-        const idx = Number.isFinite(Number(hop.index)) ? Number(hop.index) : -Infinity;
-        if (idx > terminalIndex) {
-            terminal = hop;
-            terminalIndex = idx;
-        }
+  const target = partnerId ? String(partnerId) : null;
+  if (!target) return false;
+  const hops = getRouteChainHops(shipment);
+  let terminal = null;
+  let terminalIndex = -Infinity;
+  for (const hop of hops) {
+    if (!hop || hop.status === 'cancelled') continue;
+    const idx = Number.isFinite(Number(hop.index)) ? Number(hop.index) : -Infinity;
+    if (idx > terminalIndex) {
+      terminal = hop;
+      terminalIndex = idx;
     }
-    return Boolean(
-        terminal
-        && terminal.type === ROUTE_HOP_TYPE_PARTNER
-        && terminal.partner_id
-        && String(terminal.partner_id) === target,
-    );
+  }
+  return Boolean(
+    terminal &&
+    terminal.type === ROUTE_HOP_TYPE_PARTNER &&
+    terminal.partner_id &&
+    String(terminal.partner_id) === target,
+  );
 }
 
 // Path B — regular/off-platform partner outcome. Current controller
@@ -289,34 +293,34 @@ function isFinalPartnerReceiverByRouteChain(shipment, partnerId) {
 // clause; the typed-partner-hop check keeps this disjoint from the
 // account-route flow.
 function isRegularPartnerOutcomeReportEligible(shipment, accountId) {
-    if (!shipment || !accountId) return false;
-    if (!isCurrentControllingAccount(shipment, accountId)) return false;
-    const holder = shipment.current_holder;
-    if (!holder || holder.holder_type !== 'partner') return false;
-    if (!holder.partner_id) return false;
-    if (!isPartnerHolderBackedByActiveRouteHop(shipment, holder.partner_id)) return false;
+  if (!shipment || !accountId) return false;
+  if (!isCurrentControllingAccount(shipment, accountId)) return false;
+  const holder = shipment.current_holder;
+  if (!holder || holder.holder_type !== 'partner') return false;
+  if (!holder.partner_id) return false;
+  if (!isPartnerHolderBackedByActiveRouteHop(shipment, holder.partner_id)) return false;
 
-    if (shipment.delivery_type === 'collection_location') {
-        // Off-platform partner collection MUST flow through
-        // transfer_to_partner -> ready_for_collection -> Report
-        // Collection. There is no direct `in_transit` close-out and no
-        // targetless-collection path: the shipment must have
-        // auto-transitioned, the held partner must be exactly the
-        // recipient `collection_partner_id`, AND that partner must be
-        // the route's terminal target. Eligibility enforces terminality
-        // again so malformed ready_for_collection states cannot bypass
-        // the route-chain invariant — never via an account-only route
-        // helper, which a later pending location/partner hop defeats.
-        if (shipment.current_status !== 'ready_for_collection') return false;
-        if (!shipment.collection_partner_id) return false;
-        if (String(holder.partner_id) !== String(shipment.collection_partner_id)) return false;
-        return isFinalPartnerReceiverByRouteChain(shipment, shipment.collection_partner_id);
-    }
+  if (shipment.delivery_type === 'collection_location') {
+    // Off-platform partner collection MUST flow through
+    // transfer_to_partner -> ready_for_collection -> Report
+    // Collection. There is no direct `in_transit` close-out and no
+    // targetless-collection path: the shipment must have
+    // auto-transitioned, the held partner must be exactly the
+    // recipient `collection_partner_id`, AND that partner must be
+    // the route's terminal target. Eligibility enforces terminality
+    // again so malformed ready_for_collection states cannot bypass
+    // the route-chain invariant — never via an account-only route
+    // helper, which a later pending location/partner hop defeats.
+    if (shipment.current_status !== 'ready_for_collection') return false;
+    if (!shipment.collection_partner_id) return false;
+    if (String(holder.partner_id) !== String(shipment.collection_partner_id)) return false;
+    return isFinalPartnerReceiverByRouteChain(shipment, shipment.collection_partner_id);
+  }
 
-    // to_address (and any non-collection delivery_type): the regular /
-    // off-platform partner outcome remains a direct `in_transit`
-    // close-out under the existing standing / controlling / role gates.
-    return shipment.current_status === 'in_transit';
+  // to_address (and any non-collection delivery_type): the regular /
+  // off-platform partner outcome remains a direct `in_transit`
+  // close-out under the existing standing / controlling / role gates.
+  return shipment.current_status === 'in_transit';
 }
 
 // Path C — current-controller close-out for to-address shipments in
@@ -335,27 +339,27 @@ function isRegularPartnerOutcomeReportEligible(shipment, accountId) {
 // mid-transit waiting for a driver to pick the parcel back up, not a
 // delivered recipient state.
 function isCurrentControllerReportDeliveredEligible(shipment, accountId) {
-    if (!shipment || !accountId) return false;
-    if (shipment.delivery_type !== 'to_address') return false;
-    const status = String(shipment.current_status);
-    if (status !== 'in_transit' && status !== 'out_for_delivery') return false;
-    if (!isCurrentControllingAccount(shipment, accountId)) return false;
-    const holderType = shipment.current_holder && shipment.current_holder.holder_type;
-    if (holderType === 'partner') return false;
-    if (holderType === 'recipient') return false;
-    if (holderType === 'location') return false;
-    if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
-    if (isTransferToPartnerEligible(shipment, accountId)) return false;
-    // Defensive accepted-custody guard, symmetric with
-    // `isDispatchToDriverEligibleAdmin`: when the active account is
-    // represented by an active route_chain hop that has not yet
-    // recorded `received_at`, the correct preceding step is
-    // `receive_from_account`. The cascade ranks `receive_from_account`
-    // above `report_delivered`; this orchestrator-level clause keeps
-    // the failure mode explicit for direct endpoint hits.
-    const ownActiveHop = findActiveHopForAccount(shipment, String(accountId));
-    if (ownActiveHop && !ownActiveHop.received_at) return false;
-    return true;
+  if (!shipment || !accountId) return false;
+  if (shipment.delivery_type !== 'to_address') return false;
+  const status = String(shipment.current_status);
+  if (status !== 'in_transit' && status !== 'out_for_delivery') return false;
+  if (!isCurrentControllingAccount(shipment, accountId)) return false;
+  const holderType = shipment.current_holder && shipment.current_holder.holder_type;
+  if (holderType === 'partner') return false;
+  if (holderType === 'recipient') return false;
+  if (holderType === 'location') return false;
+  if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
+  if (isTransferToPartnerEligible(shipment, accountId)) return false;
+  // Defensive accepted-custody guard, symmetric with
+  // `isDispatchToDriverEligibleAdmin`: when the active account is
+  // represented by an active route_chain hop that has not yet
+  // recorded `received_at`, the correct preceding step is
+  // `receive_from_account`. The cascade ranks `receive_from_account`
+  // above `report_delivered`; this orchestrator-level clause keeps
+  // the failure mode explicit for direct endpoint hits.
+  const ownActiveHop = findActiveHopForAccount(shipment, String(accountId));
+  if (ownActiveHop && !ownActiveHop.received_at) return false;
+  return true;
 }
 
 // `report_handover` — prior accepted custodian advances the route
@@ -367,12 +371,12 @@ function isCurrentControllerReportDeliveredEligible(shipment, accountId) {
 // { holder_type: 'account', account_id: <next pending after active>
 // }` and status stays `in_transit`.
 function isReportHandoverEligible(shipment, accountId) {
-    if (!shipment || !accountId) return false;
-    if (shipment.current_status !== 'in_transit') return false;
-    if (isCurrentControllingAccount(shipment, accountId)) return false;
-    if (!hasAcceptedCustodyHistory(shipment, accountId)) return false;
-    if (findReportHandoverDownstreamTarget(shipment) === null) return false;
-    return true;
+  if (!shipment || !accountId) return false;
+  if (shipment.current_status !== 'in_transit') return false;
+  if (isCurrentControllingAccount(shipment, accountId)) return false;
+  if (!hasAcceptedCustodyHistory(shipment, accountId)) return false;
+  if (findReportHandoverDownstreamTarget(shipment) === null) return false;
+  return true;
 }
 
 // =====================================================================
@@ -416,25 +420,25 @@ function isReportHandoverEligible(shipment, accountId) {
 // Origin accounts that are not themselves a route_chain hop bypass the
 // receipt check entirely.
 function isTransferToAccountEligible(shipment, accountId, { role } = {}) {
-    if (!shipment || !accountId) return false;
-    if (shipment.current_status !== 'in_transit') return false;
-    if (!isCurrentControllingAccount(shipment, accountId)) return false;
-    if (!shipment.current_holder || shipment.current_holder.holder_type !== 'driver') {
-        return false;
-    }
+  if (!shipment || !accountId) return false;
+  if (shipment.current_status !== 'in_transit') return false;
+  if (!isCurrentControllingAccount(shipment, accountId)) return false;
+  if (!shipment.current_holder || shipment.current_holder.holder_type !== 'driver') {
+    return false;
+  }
 
-    const expectedReceiver = getExpectedRouteReceiverAccountId(shipment);
-    if (!expectedReceiver) return false;
+  const expectedReceiver = getExpectedRouteReceiverAccountId(shipment);
+  if (!expectedReceiver) return false;
 
-    const actorAccountId = String(accountId);
-    const hasAnyActorHop = Boolean(findHopForAccount(shipment, actorAccountId));
-    if (hasAnyActorHop) {
-        const activeOwnHop = findActiveHopForAccount(shipment, actorAccountId);
-        if (!activeOwnHop) return false;
-        if (role !== 'driver' && !activeOwnHop.received_at) return false;
-    }
+  const actorAccountId = String(accountId);
+  const hasAnyActorHop = Boolean(findHopForAccount(shipment, actorAccountId));
+  if (hasAnyActorHop) {
+    const activeOwnHop = findActiveHopForAccount(shipment, actorAccountId);
+    if (!activeOwnHop) return false;
+    if (role !== 'driver' && !activeOwnHop.received_at) return false;
+  }
 
-    return true;
+  return true;
 }
 
 // Off-platform partner handoff. The route's next pending hop is a
@@ -446,14 +450,14 @@ function isTransferToAccountEligible(shipment, accountId, { role } = {}) {
 // `partner`, which prevents leapfrogging an earlier account/location
 // hop.
 function isTransferToPartnerEligible(shipment, accountId) {
-    if (!shipment || !accountId) return false;
-    if (shipment.current_status !== 'in_transit') return false;
-    if (!getExpectedPartnerReceiverId(shipment)) return false;
-    if (!isCurrentControllingAccount(shipment, accountId)) return false;
-    if (!shipment.current_holder || shipment.current_holder.holder_type !== 'driver') {
-        return false;
-    }
-    return true;
+  if (!shipment || !accountId) return false;
+  if (shipment.current_status !== 'in_transit') return false;
+  if (!getExpectedPartnerReceiverId(shipment)) return false;
+  if (!isCurrentControllingAccount(shipment, accountId)) return false;
+  if (!shipment.current_holder || shipment.current_holder.holder_type !== 'driver') {
+    return false;
+  }
+  return true;
 }
 
 // `transfer_to_location` — records custody moving into a typed
@@ -476,19 +480,19 @@ function isTransferToPartnerEligible(shipment, accountId) {
 // derives `to_holder.location_id` from the route_chain's next
 // location hop and validates ownership server-side at submit.
 function isTransferToLocationEligible(shipment, accountId) {
-    if (!shipment || !accountId) return false;
-    if (shipment.current_status !== 'in_transit') return false;
-    if (!isCurrentControllingAccount(shipment, accountId)) return false;
-    if (shipment.current_holder && shipment.current_holder.holder_type === 'partner') {
-        return false;
-    }
-    if (shipment.current_holder && shipment.current_holder.holder_type === 'location') {
-        return false;
-    }
-    if (!getExpectedLocationReceiver(shipment)) return false;
-    if (isTransferToPartnerEligible(shipment, accountId)) return false;
-    if (isCollectionLocationState(shipment, accountId)) return false;
-    return true;
+  if (!shipment || !accountId) return false;
+  if (shipment.current_status !== 'in_transit') return false;
+  if (!isCurrentControllingAccount(shipment, accountId)) return false;
+  if (shipment.current_holder && shipment.current_holder.holder_type === 'partner') {
+    return false;
+  }
+  if (shipment.current_holder && shipment.current_holder.holder_type === 'location') {
+    return false;
+  }
+  if (!getExpectedLocationReceiver(shipment)) return false;
+  if (isTransferToPartnerEligible(shipment, accountId)) return false;
+  if (isCollectionLocationState(shipment, accountId)) return false;
+  return true;
 }
 
 // =====================================================================
@@ -513,12 +517,12 @@ function isTransferToLocationEligible(shipment, accountId) {
 // pending hop changes the driver's pickup label and the post-dispatch
 // fanout, not whether dispatch can fire.
 function isDispatchPickupHolderState(shipment) {
-    const holder = shipment && shipment.current_holder;
-    if (!holder) return false;
-    const holderType = holder.holder_type;
-    if (holderType === 'account') return true;
-    if (holderType === 'location') return true;
-    return false;
+  const holder = shipment && shipment.current_holder;
+  if (!holder) return false;
+  const holderType = holder.holder_type;
+  if (holderType === 'account') return true;
+  if (holderType === 'location') return true;
+  return false;
 }
 
 // Common dispatch_to_driver preconditions: `in_transit`, current
@@ -527,12 +531,12 @@ function isDispatchPickupHolderState(shipment) {
 // `confirm_collection` is the next step, not dispatch). Admin/driver
 // branches layer their own role gates on top of this.
 function isDispatchToDriverEligibleCommon(shipment, accountId) {
-    if (!shipment || !accountId) return false;
-    if (shipment.current_status !== 'in_transit') return false;
-    if (!isCurrentControllingAccount(shipment, accountId)) return false;
-    if (!isDispatchPickupHolderState(shipment)) return false;
-    if (isCollectionLocationState(shipment, accountId)) return false;
-    return true;
+  if (!shipment || !accountId) return false;
+  if (shipment.current_status !== 'in_transit') return false;
+  if (!isCurrentControllingAccount(shipment, accountId)) return false;
+  if (!isDispatchPickupHolderState(shipment)) return false;
+  if (isCollectionLocationState(shipment, accountId)) return false;
+  return true;
 }
 
 // Admin/operations dispatch additionally requires that, if the active
@@ -540,10 +544,10 @@ function isDispatchToDriverEligibleCommon(shipment, accountId) {
 // `received_at` is set. Without it, the cascade surfaces
 // `receive_from_account` ahead of dispatch.
 function isDispatchToDriverEligibleAdmin(shipment, accountId) {
-    if (!isDispatchToDriverEligibleCommon(shipment, accountId)) return false;
-    const ownActiveHop = findActiveHopForAccount(shipment, String(accountId));
-    if (ownActiveHop && !ownActiveHop.received_at) return false;
-    return true;
+  if (!isDispatchToDriverEligibleCommon(shipment, accountId)) return false;
+  const ownActiveHop = findActiveHopForAccount(shipment, String(accountId));
+  if (ownActiveHop && !ownActiveHop.received_at) return false;
+  return true;
 }
 
 // Driver self-pickup is the no-reliance path. The driver's authority
@@ -551,9 +555,9 @@ function isDispatchToDriverEligibleAdmin(shipment, accountId) {
 // active hop's `received_at` is intentionally NOT a precondition. The
 // admin audit can be stamped asynchronously via `receive_from_account`.
 function isDispatchToDriverEligibleDriver(shipment, accountId, userRoles, userId) {
-    if (!isDispatchToDriverEligibleCommon(shipment, accountId)) return false;
-    if (!hasActiveDriverRoleInAccount(userRoles, userId, String(accountId))) return false;
-    return true;
+  if (!isDispatchToDriverEligibleCommon(shipment, accountId)) return false;
+  if (!hasActiveDriverRoleInAccount(userRoles, userId, String(accountId))) return false;
+  return true;
 }
 
 // Canonical "this driver pickup is the final-mile delivery step"
@@ -571,11 +575,11 @@ function isDispatchToDriverEligibleDriver(shipment, accountId, userRoles, userId
 // and `classifyDriverWorkspaceTask`. Admin receipt on the current
 // active hop is NOT part of this predicate (driver no-reliance).
 function isDriverPickupForDeliveryShape(shipment) {
-    if (!shipment) return false;
-    if (shipment.delivery_type !== 'to_address') return false;
-    if (shipment.collection_location_id) return false;
-    if (hasNonCancelledPartnerHop(shipment)) return false;
-    return !hasDownstreamPendingHop(shipment);
+  if (!shipment) return false;
+  if (shipment.delivery_type !== 'to_address') return false;
+  if (shipment.collection_location_id) return false;
+  if (hasNonCancelledPartnerHop(shipment)) return false;
+  return !hasDownstreamPendingHop(shipment);
 }
 
 // Driver-facing pickup label key. Final-mile shapes get
@@ -584,10 +588,10 @@ function isDriverPickupForDeliveryShape(shipment) {
 // gets `driverPickupForDropoff`. Returns the message key; the caller
 // resolves it through `mapReadableMessage(key, locale)`.
 function resolveDriverPickupLabelKey(shipment) {
-    if (isDriverPickupForDeliveryShape(shipment)) {
-        return messageKeys.shipmentAction.driverPickupForDelivery;
-    }
-    return messageKeys.shipmentAction.driverPickupForDropoff;
+  if (isDriverPickupForDeliveryShape(shipment)) {
+    return messageKeys.shipmentAction.driverPickupForDelivery;
+  }
+  return messageKeys.shipmentAction.driverPickupForDropoff;
 }
 
 // =====================================================================
@@ -601,12 +605,12 @@ function resolveDriverPickupLabelKey(shipment) {
 // misaligned route_chain never surfaces the terminal action
 // prematurely.
 function isConfirmDeliveryEligible(shipment, accountId) {
-    if (!shipment || !accountId) return false;
-    if (shipment.current_status !== 'out_for_delivery') return false;
-    if (shipment.delivery_type !== 'to_address') return false;
-    if (!isCurrentControllingAccount(shipment, accountId)) return false;
-    if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
-    return true;
+  if (!shipment || !accountId) return false;
+  if (shipment.current_status !== 'out_for_delivery') return false;
+  if (shipment.delivery_type !== 'to_address') return false;
+  if (!isCurrentControllingAccount(shipment, accountId)) return false;
+  if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
+  return true;
 }
 
 // `confirm_collection` — collection_location terminal step. Symmetric
@@ -615,19 +619,19 @@ function isConfirmDeliveryEligible(shipment, accountId) {
 // enforced at the orchestrator, not here, because it needs a
 // server-side lookup against the locations repository.
 function isConfirmCollectionEligible(shipment, accountId) {
-    if (!shipment || !accountId) return false;
-    if (shipment.current_status !== 'ready_for_collection') return false;
-    if (shipment.delivery_type !== 'collection_location') return false;
-    // confirm_collection is the close-out for real location/account
-    // collection only. An off-platform partner collection target
-    // (`collection_partner_id`) is closed by the controlling account's
-    // Report Collection flow (report_delivered Path B), never by
-    // confirm_collection — the off-platform partner is a custody point,
-    // not an authenticated actor.
-    if (shipment.collection_partner_id) return false;
-    if (!isCurrentControllingAccount(shipment, accountId)) return false;
-    if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
-    return true;
+  if (!shipment || !accountId) return false;
+  if (shipment.current_status !== 'ready_for_collection') return false;
+  if (shipment.delivery_type !== 'collection_location') return false;
+  // confirm_collection is the close-out for real location/account
+  // collection only. An off-platform partner collection target
+  // (`collection_partner_id`) is closed by the controlling account's
+  // Report Collection flow (report_delivered Path B), never by
+  // confirm_collection — the off-platform partner is a custody point,
+  // not an authenticated actor.
+  if (shipment.collection_partner_id) return false;
+  if (!isCurrentControllingAccount(shipment, accountId)) return false;
+  if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
+  return true;
 }
 
 // =====================================================================
@@ -654,25 +658,22 @@ function isConfirmCollectionEligible(shipment, accountId) {
 // driver branch; the new holder still needs an active, non-expired run
 // to confirm delivery once they take custody.
 function isTakeCustodyEligible(shipment, accountId, userId, userRoles) {
-    if (!shipment || !accountId || !userId) return false;
-    if (
-        shipment.current_status !== 'in_transit'
-        && shipment.current_status !== 'out_for_delivery'
-    ) {
-        return false;
-    }
-    if (!isCurrentControllingAccount(shipment, accountId)) return false;
+  if (!shipment || !accountId || !userId) return false;
+  if (shipment.current_status !== 'in_transit' && shipment.current_status !== 'out_for_delivery') {
+    return false;
+  }
+  if (!isCurrentControllingAccount(shipment, accountId)) return false;
 
-    const holder = shipment.current_holder;
-    if (!holder || holder.holder_type !== 'driver') return false;
-    if (!holder.user_id) return false;
-    if (String(holder.user_id) === String(userId)) return false;
+  const holder = shipment.current_holder;
+  if (!holder || holder.holder_type !== 'driver') return false;
+  if (!holder.user_id) return false;
+  if (String(holder.user_id) === String(userId)) return false;
 
-    if (!hasActiveDriverRoleInAccount(userRoles, userId, String(accountId))) {
-        return false;
-    }
+  if (!hasActiveDriverRoleInAccount(userRoles, userId, String(accountId))) {
+    return false;
+  }
 
-    return true;
+  return true;
 }
 
 // `origin_last_mile_handoff` — origin-account driver reclaims custody
@@ -694,35 +695,37 @@ function isTakeCustodyEligible(shipment, accountId, userId, userRoles) {
 // `afterProjectionWrite` → `updateShipmentCurrentAccountId` inside
 // the same Mongo session as the event append.
 function isOriginLastMileHandoffEligible(shipment, accountId, userId) {
-    if (!shipment || !accountId || !userId) return false;
-    if (shipment.delivery_type !== 'to_address') return false;
-    const status = String(shipment.current_status);
-    if (status !== 'in_transit' && status !== 'out_for_delivery') return false;
+  if (!shipment || !accountId || !userId) return false;
+  if (shipment.delivery_type !== 'to_address') return false;
+  const status = String(shipment.current_status);
+  if (status !== 'in_transit' && status !== 'out_for_delivery') return false;
 
-    const originAccountId = shipment.origin_account_id ? String(shipment.origin_account_id) : null;
-    if (!originAccountId) return false;
-    if (String(accountId) !== originAccountId) return false;
+  const originAccountId = shipment.origin_account_id ? String(shipment.origin_account_id) : null;
+  if (!originAccountId) return false;
+  if (String(accountId) !== originAccountId) return false;
 
-    // Cross-account reclaim only. When origin IS the current controller,
-    // the right surface is `take_custody` (or the existing
-    // confirm/dispatch/transfer cascade).
-    const currentControllerId = shipment.current_account_id ? String(shipment.current_account_id) : null;
-    if (currentControllerId && currentControllerId === originAccountId) return false;
+  // Cross-account reclaim only. When origin IS the current controller,
+  // the right surface is `take_custody` (or the existing
+  // confirm/dispatch/transfer cascade).
+  const currentControllerId = shipment.current_account_id
+    ? String(shipment.current_account_id)
+    : null;
+  if (currentControllerId && currentControllerId === originAccountId) return false;
 
-    // No-op guard: the authenticated origin driver is already holding
-    // the parcel.
-    const holder = shipment.current_holder;
-    if (holder && holder.holder_type === 'driver' && holder.user_id) {
-        if (String(holder.user_id) === String(userId)) return false;
-    }
-    // Defensive: terminal `recipient` holder is impossible at the
-    // allowed statuses (recipient appears with `delivered`), but the
-    // explicit clause survives fixture drift.
-    if (holder && holder.holder_type === 'recipient') return false;
+  // No-op guard: the authenticated origin driver is already holding
+  // the parcel.
+  const holder = shipment.current_holder;
+  if (holder && holder.holder_type === 'driver' && holder.user_id) {
+    if (String(holder.user_id) === String(userId)) return false;
+  }
+  // Defensive: terminal `recipient` holder is impossible at the
+  // allowed statuses (recipient appears with `delivered`), but the
+  // explicit clause survives fixture drift.
+  if (holder && holder.holder_type === 'recipient') return false;
 
-    if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
-    if (hasActiveUnresolvedHop(shipment)) return false;
-    return true;
+  if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
+  if (hasActiveUnresolvedHop(shipment)) return false;
+  return true;
 }
 
 // =====================================================================
@@ -730,12 +733,12 @@ function isOriginLastMileHandoffEligible(shipment, accountId, userId) {
 // =====================================================================
 
 const START_DELIVERY_RUN_SKIP_REASONS = Object.freeze({
-    NOT_HELD_BY_ACTOR: 'not_held_by_actor',
-    NOT_TO_ADDRESS: 'not_to_address',
-    PENDING_ACCOUNT_HANDOFF: 'pending_account_handoff',
-    PENDING_PARTNER_HANDOFF: 'pending_partner_handoff',
-    PENDING_LOCATION_DROPOFF: 'pending_location_dropoff',
-    COLLECTION_LOCATION_STATE: 'collection_location_state',
+  NOT_HELD_BY_ACTOR: 'not_held_by_actor',
+  NOT_TO_ADDRESS: 'not_to_address',
+  PENDING_ACCOUNT_HANDOFF: 'pending_account_handoff',
+  PENDING_PARTNER_HANDOFF: 'pending_partner_handoff',
+  PENDING_LOCATION_DROPOFF: 'pending_location_dropoff',
+  COLLECTION_LOCATION_STATE: 'collection_location_state',
 });
 
 // True iff the route_chain carries a non-cancelled `partner` hop
@@ -743,15 +746,16 @@ const START_DELIVERY_RUN_SKIP_REASONS = Object.freeze({
 // routed" decisions in `isStartDeliveryRunShipmentEligible`,
 // `classifyDriverWorkspaceTask`, and `buildDropOffTargetDisplay`.
 function hasNonCancelledPartnerHop(shipment) {
-    const hops = (shipment && shipment.route_chain && Array.isArray(shipment.route_chain.hops))
-        ? shipment.route_chain.hops
-        : [];
-    for (const hop of hops) {
-        if (!hop || hop.type !== ROUTE_HOP_TYPE_PARTNER) continue;
-        if (hop.status === 'cancelled') continue;
-        return true;
-    }
-    return false;
+  const hops =
+    shipment && shipment.route_chain && Array.isArray(shipment.route_chain.hops)
+      ? shipment.route_chain.hops
+      : [];
+  for (const hop of hops) {
+    if (!hop || hop.type !== ROUTE_HOP_TYPE_PARTNER) continue;
+    if (hop.status === 'cancelled') continue;
+    return true;
+  }
+  return false;
 }
 
 // True iff the supplied `partner_id` matches an `active` (post-handoff)
@@ -759,17 +763,18 @@ function hasNonCancelledPartnerHop(shipment) {
 // `current_holder.partner_id` is backed by the route plan rather than
 // an orphaned custody snapshot.
 function isPartnerHolderBackedByActiveRouteHop(shipment, partnerId) {
-    if (!shipment || !partnerId) return false;
-    const hops = (shipment.route_chain && Array.isArray(shipment.route_chain.hops))
-        ? shipment.route_chain.hops
-        : [];
-    for (const hop of hops) {
-        if (!hop || hop.type !== ROUTE_HOP_TYPE_PARTNER) continue;
-        if (hop.status !== 'active') continue;
-        if (String(hop.partner_id) !== String(partnerId)) continue;
-        return true;
-    }
-    return false;
+  if (!shipment || !partnerId) return false;
+  const hops =
+    shipment.route_chain && Array.isArray(shipment.route_chain.hops)
+      ? shipment.route_chain.hops
+      : [];
+  for (const hop of hops) {
+    if (!hop || hop.type !== ROUTE_HOP_TYPE_PARTNER) continue;
+    if (hop.status !== 'active') continue;
+    if (String(hop.partner_id) !== String(partnerId)) continue;
+    return true;
+  }
+  return false;
 }
 
 // Returns `null` when the shipment is eligible to advance to
@@ -778,69 +783,66 @@ function isPartnerHolderBackedByActiveRouteHop(shipment, partnerId) {
 // uses the skip reason to surface a per-shipment explanation when the
 // run cannot advance the shape.
 function isStartDeliveryRunShipmentEligible(shipment, accountId, driverUserId) {
-    if (!shipment) {
-        return START_DELIVERY_RUN_SKIP_REASONS.NOT_HELD_BY_ACTOR;
-    }
-    const accountIdStr = String(accountId);
-    const driverIdStr = String(driverUserId);
+  if (!shipment) {
+    return START_DELIVERY_RUN_SKIP_REASONS.NOT_HELD_BY_ACTOR;
+  }
+  const accountIdStr = String(accountId);
+  const driverIdStr = String(driverUserId);
 
-    const holderType = shipment.current_holder?.holder_type;
-    const holderUserId = shipment.current_holder?.user_id
-        ? String(shipment.current_holder.user_id)
-        : null;
-    if (
-        shipment.current_status !== 'in_transit'
-        || holderType !== 'driver'
-        || holderUserId !== driverIdStr
-        || String(shipment.current_account_id || '') !== accountIdStr
-    ) {
-        return START_DELIVERY_RUN_SKIP_REASONS.NOT_HELD_BY_ACTOR;
-    }
+  const holderType = shipment.current_holder?.holder_type;
+  const holderUserId = shipment.current_holder?.user_id
+    ? String(shipment.current_holder.user_id)
+    : null;
+  if (
+    shipment.current_status !== 'in_transit' ||
+    holderType !== 'driver' ||
+    holderUserId !== driverIdStr ||
+    String(shipment.current_account_id || '') !== accountIdStr
+  ) {
+    return START_DELIVERY_RUN_SKIP_REASONS.NOT_HELD_BY_ACTOR;
+  }
 
-    if (shipment.delivery_type !== 'to_address') {
-        return START_DELIVERY_RUN_SKIP_REASONS.NOT_TO_ADDRESS;
-    }
+  if (shipment.delivery_type !== 'to_address') {
+    return START_DELIVERY_RUN_SKIP_REASONS.NOT_TO_ADDRESS;
+  }
 
-    // Collection-location collection state shadows any in_transit
-    // dispatch surface even when delivery_type !== 'collection_location'
-    // would normally rule it out.
-    if (isCollectionLocationState(shipment, accountId)) {
-        return START_DELIVERY_RUN_SKIP_REASONS.COLLECTION_LOCATION_STATE;
-    }
+  // Collection-location collection state shadows any in_transit
+  // dispatch surface even when delivery_type !== 'collection_location'
+  // would normally rule it out.
+  if (isCollectionLocationState(shipment, accountId)) {
+    return START_DELIVERY_RUN_SKIP_REASONS.COLLECTION_LOCATION_STATE;
+  }
 
-    // Pending downstream account hop belongs to `transfer_to_account` /
-    // `report_handover` / `receive_from_account`; the run must not
-    // override that with a fake out_for_delivery.
-    if (getExpectedRouteReceiverAccountId(shipment) !== null) {
-        return START_DELIVERY_RUN_SKIP_REASONS.PENDING_ACCOUNT_HANDOFF;
-    }
+  // Pending downstream account hop belongs to `transfer_to_account` /
+  // `report_handover` / `receive_from_account`; the run must not
+  // override that with a fake out_for_delivery.
+  if (getExpectedRouteReceiverAccountId(shipment) !== null) {
+    return START_DELIVERY_RUN_SKIP_REASONS.PENDING_ACCOUNT_HANDOFF;
+  }
 
-    // Off-platform partner handoff is owned by `transfer_to_partner`.
-    if (hasNonCancelledPartnerHop(shipment)) {
-        return START_DELIVERY_RUN_SKIP_REASONS.PENDING_PARTNER_HANDOFF;
-    }
+  // Off-platform partner handoff is owned by `transfer_to_partner`.
+  if (hasNonCancelledPartnerHop(shipment)) {
+    return START_DELIVERY_RUN_SKIP_REASONS.PENDING_PARTNER_HANDOFF;
+  }
 
-    // Planned dropoff/handoff is owned by `transfer_to_location`:
-    //   - first pending non-cancelled hop is a typed `location` hop, or
-    //   - `collection_location_id` is set (planned own-location
-    //     collection point).
-    if (
-        getExpectedLocationReceiver(shipment) !== null
-        || shipment.collection_location_id
-    ) {
-        return START_DELIVERY_RUN_SKIP_REASONS.PENDING_LOCATION_DROPOFF;
-    }
+  // Planned dropoff/handoff is owned by `transfer_to_location`:
+  //   - first pending non-cancelled hop is a typed `location` hop, or
+  //   - `collection_location_id` is set (planned own-location
+  //     collection point).
+  if (getExpectedLocationReceiver(shipment) !== null || shipment.collection_location_id) {
+    return START_DELIVERY_RUN_SKIP_REASONS.PENDING_LOCATION_DROPOFF;
+  }
 
-    // Defense-in-depth: any pending non-cancelled hop strictly
-    // downstream of the current route position must skip rather than
-    // fan out. Admin receipt pending on the current active hop
-    // (received_at: null) is NOT a downstream physical step — driver
-    // no-reliance lets the driver carry the parcel forward.
-    if (hasDownstreamPendingHop(shipment) === true) {
-        return START_DELIVERY_RUN_SKIP_REASONS.PENDING_LOCATION_DROPOFF;
-    }
+  // Defense-in-depth: any pending non-cancelled hop strictly
+  // downstream of the current route position must skip rather than
+  // fan out. Admin receipt pending on the current active hop
+  // (received_at: null) is NOT a downstream physical step — driver
+  // no-reliance lets the driver carry the parcel forward.
+  if (hasDownstreamPendingHop(shipment) === true) {
+    return START_DELIVERY_RUN_SKIP_REASONS.PENDING_LOCATION_DROPOFF;
+  }
 
-    return null;
+  return null;
 }
 
 // Driver-held pre-run confirm_delivery visibility shape — one Start
@@ -851,52 +853,52 @@ function isStartDeliveryRunShipmentEligible(shipment, accountId, driverUserId) {
 // `performConfirmDeliveryAction` still rejects non-OFD submits with
 // `shipment_confirm_delivery_not_eligible`.
 function isDriverHeldPreRunConfirmDeliveryShape(shipment, accountId, userId) {
-    if (!shipment || !accountId || !userId) return false;
-    return isStartDeliveryRunShipmentEligible(shipment, accountId, userId) === null;
+  if (!shipment || !accountId || !userId) return false;
+  return isStartDeliveryRunShipmentEligible(shipment, accountId, userId) === null;
 }
 
 module.exports = {
-    // Role / holder gates
-    hasActiveDriverRoleInAccount,
-    isDriverSelfHolder,
+  // Role / holder gates
+  hasActiveDriverRoleInAccount,
+  isDriverSelfHolder,
 
-    // Pickup / intake
-    isAwaitingPickupStatus,
-    resolvePickupFromSenderControllingAccount,
-    resolvePickupFromSenderActionEligibility,
-    isReceiveFromAccountEligible,
+  // Pickup / intake
+  isAwaitingPickupStatus,
+  resolvePickupFromSenderControllingAccount,
+  resolvePickupFromSenderActionEligibility,
+  isReceiveFromAccountEligible,
 
-    // Outcome reporting
-    isReportDeliveredEligible,
-    isRegularPartnerOutcomeReportEligible,
-    isCurrentControllerReportDeliveredEligible,
-    isReportHandoverEligible,
+  // Outcome reporting
+  isReportDeliveredEligible,
+  isRegularPartnerOutcomeReportEligible,
+  isCurrentControllerReportDeliveredEligible,
+  isReportHandoverEligible,
 
-    // Route handoff
-    isTransferToAccountEligible,
-    isTransferToPartnerEligible,
-    isTransferToLocationEligible,
+  // Route handoff
+  isTransferToAccountEligible,
+  isTransferToPartnerEligible,
+  isTransferToLocationEligible,
 
-    // Dispatch to driver
-    isDispatchPickupHolderState,
-    isDispatchToDriverEligibleCommon,
-    isDispatchToDriverEligibleAdmin,
-    isDispatchToDriverEligibleDriver,
-    isDriverPickupForDeliveryShape,
-    resolveDriverPickupLabelKey,
+  // Dispatch to driver
+  isDispatchPickupHolderState,
+  isDispatchToDriverEligibleCommon,
+  isDispatchToDriverEligibleAdmin,
+  isDispatchToDriverEligibleDriver,
+  isDriverPickupForDeliveryShape,
+  resolveDriverPickupLabelKey,
 
-    // Terminal close-out
-    isConfirmDeliveryEligible,
-    isConfirmCollectionEligible,
+  // Terminal close-out
+  isConfirmDeliveryEligible,
+  isConfirmCollectionEligible,
 
-    // Scanner-only driver actions
-    isTakeCustodyEligible,
-    isOriginLastMileHandoffEligible,
+  // Scanner-only driver actions
+  isTakeCustodyEligible,
+  isOriginLastMileHandoffEligible,
 
-    // Delivery-run / workspace support
-    START_DELIVERY_RUN_SKIP_REASONS,
-    hasNonCancelledPartnerHop,
-    isPartnerHolderBackedByActiveRouteHop,
-    isStartDeliveryRunShipmentEligible,
-    isDriverHeldPreRunConfirmDeliveryShape,
+  // Delivery-run / workspace support
+  START_DELIVERY_RUN_SKIP_REASONS,
+  hasNonCancelledPartnerHop,
+  isPartnerHolderBackedByActiveRouteHop,
+  isStartDeliveryRunShipmentEligible,
+  isDriverHeldPreRunConfirmDeliveryShape,
 };

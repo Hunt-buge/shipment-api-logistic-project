@@ -22,47 +22,47 @@
 //   not stored on the shipment and never appears in shipment responses.
 
 const SHIPMENT_STATUSES = Object.freeze([
-    'created',
-    'awaiting_pickup',
-    'in_transit',
-    'ready_for_collection',
-    'out_for_delivery',
-    'delivery_failed',
-    'delivered',
-    'returning',
-    'returned',
-    'cancelled',
+  'created',
+  'awaiting_pickup',
+  'in_transit',
+  'ready_for_collection',
+  'out_for_delivery',
+  'delivery_failed',
+  'delivered',
+  'returning',
+  'returned',
+  'cancelled',
 ]);
 
 const SHIPMENT_EVENT_TYPES = Object.freeze([
-    'created',
-    'picked_up',
-    'transferred',
-    'out_for_delivery',
-    'delivery_attempted',
-    'delivered',
-    'delivery_failed',
-    'return_started',
-    'returned',
-    'corrected',
-    'disputed',
+  'created',
+  'picked_up',
+  'transferred',
+  'out_for_delivery',
+  'delivery_attempted',
+  'delivered',
+  'delivery_failed',
+  'return_started',
+  'returned',
+  'corrected',
+  'disputed',
 ]);
 
 const CONFIRMATION_STATES = Object.freeze([
-    'reported',
-    'confirmed',
-    'rejected',
-    'disputed',
-    'corrected',
+  'reported',
+  'confirmed',
+  'rejected',
+  'disputed',
+  'corrected',
 ]);
 
 const HOLDER_TYPES = Object.freeze([
-    'account',
-    'driver',
-    'location',
-    'partner',
-    'sender',
-    'recipient',
+  'account',
+  'driver',
+  'location',
+  'partner',
+  'sender',
+  'recipient',
 ]);
 
 // Route-chain hop status vocabulary. Hops carry route standing for real
@@ -74,10 +74,10 @@ const HOLDER_TYPES = Object.freeze([
 //                route standing (no current-control actions)
 //   - cancelled: route hop cancelled before participation (no standing)
 const SHIPMENT_ROUTE_CHAIN_HOP_STATUSES = Object.freeze([
-    'pending',
-    'active',
-    'completed',
-    'cancelled',
+  'pending',
+  'active',
+  'completed',
+  'cancelled',
 ]);
 
 // Backend product policy: maximum number of account-backed hops in a single
@@ -86,10 +86,10 @@ const SHIPMENT_ROUTE_CHAIN_HOP_STATUSES = Object.freeze([
 const SHIPMENT_ROUTE_CHAIN_MAX_HOPS = 4;
 
 module.exports = {
-    SHIPMENT_STATUSES,
-    SHIPMENT_EVENT_TYPES,
-    CONFIRMATION_STATES,
-    HOLDER_TYPES,
-    SHIPMENT_ROUTE_CHAIN_HOP_STATUSES,
-    SHIPMENT_ROUTE_CHAIN_MAX_HOPS,
+  SHIPMENT_STATUSES,
+  SHIPMENT_EVENT_TYPES,
+  CONFIRMATION_STATES,
+  HOLDER_TYPES,
+  SHIPMENT_ROUTE_CHAIN_HOP_STATUSES,
+  SHIPMENT_ROUTE_CHAIN_MAX_HOPS,
 };

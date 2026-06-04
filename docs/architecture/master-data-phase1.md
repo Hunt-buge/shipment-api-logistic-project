@@ -1,18 +1,22 @@
 # Shanoo Shipping Platform — Phase 1 (Master Data Foundation) v1.2
 
 ## Goal
+
 Define and build all required master data so a logistics company can create valid shipments using coverage-based serviceability.
 
 ---
 
 ## Scope
+
 This phase includes only:
+
 - Destinations
 - Package Types
 - Locations
 - Account Coverage
 
 This phase excludes:
+
 - Pricing
 - Shipments business flow expansion
 - Label generation architecture details
@@ -23,15 +27,16 @@ This phase excludes:
 ## Core Principles
 
 1. Operator-Controlled System
-All master data is managed by operator admins.
+   All master data is managed by operator admins.
 
 2. Coverage as Serviceability Truth
-Serviceability is controlled only by account coverage on city destinations.
+   Serviceability is controlled only by account coverage on city destinations.
 
 3. Soft Deletion Only
-No hard deletes for master data rows. Use is_active false.
+   No hard deletes for master data rows. Use is_active false.
 
 4. Clean Separation
+
 - Global master data: destinations and package types
 - Account-scoped master data: locations and coverage
 
@@ -40,7 +45,9 @@ No hard deletes for master data rows. Use is_active false.
 ## Data Models
 
 ### 1. Destinations
+
 Fields:
+
 - id
 - name (required, unique with parent_id and type)
 - name_ar
@@ -51,6 +58,7 @@ Fields:
 - updated_at
 
 Hierarchy rules:
+
 - country -> governorate
 - governorate -> city
 - city -> district
@@ -58,6 +66,7 @@ Hierarchy rules:
 - neighborhood has no children
 
 Validation summary:
+
 - Parent required or forbidden by type
 - Parent-child compatibility enforced
 - Self-parent blocked
@@ -65,7 +74,9 @@ Validation summary:
 - Uniqueness enforced on name + parent + type
 
 ### 2. Package Types
+
 Fields:
+
 - id
 - name (required, unique)
 - name_ar
@@ -74,7 +85,9 @@ Fields:
 - updated_at
 
 ### 3. Locations
+
 Fields:
+
 - id
 - account_id (required, ref to accounts)
 - name (required, unique with account_id)
@@ -90,6 +103,7 @@ Fields:
 - updated_at
 
 Notes:
+
 - Belongs to one account
 - Belongs to one destination
 - Represents a physical facility or place
@@ -100,7 +114,9 @@ Notes:
 - Operator and logistics accounts may have multiple locations
 
 ### 4. Account Coverage
+
 Fields:
+
 - id
 - account_id (required, ref to accounts)
 - destination_id (required, ref to destinations, must be city)
@@ -114,6 +130,7 @@ Purpose:
 Defines city-level ship-from and deliver-to permissions per account.
 
 Business rules:
+
 - account_id must belong to logistics or operator account type
 - destination_id must be a city destination
 - destination must be active at sync time
@@ -121,6 +138,7 @@ Business rules:
 - duplicate city IDs in submitted arrays are rejected before processing
 
 Indexes:
+
 - unique (account_id, destination_id)
 - (account_id, is_active)
 - (destination_id, is_active)
@@ -136,9 +154,11 @@ coverage decides whether a logistics account can ship from or deliver to a
 city; it does not replace membership default-location authority.
 
 A coverage row represents:
+
 - (logistics_account_id, destination_id)
 
 Fields:
+
 - can_ship_from (boolean)
 - can_deliver_to (boolean)
 - is_active
@@ -146,13 +166,14 @@ Fields:
 ### Serviceability Rule (Mandatory)
 
 A shipment is valid if:
+
 1. logistics account is active
 2. from_city_id exists in coverage with:
-	- is_active = true
-	- can_ship_from = true
+   - is_active = true
+   - can_ship_from = true
 3. to_city_id exists in coverage with:
-	- is_active = true
-	- can_deliver_to = true
+   - is_active = true
+   - can_deliver_to = true
 
 No route checks exist in the system.
 
@@ -172,9 +193,11 @@ No route checks exist in the system.
 ### Examples
 
 Example valid:
+
 - Damascus -> Hama where from_city coverage has is_active=true and can_ship_from=true, and to_city coverage has is_active=true and can_deliver_to=true
 
 Example invalid:
+
 - can_ship_from = false on origin
 - missing coverage on destination
 
@@ -183,14 +206,17 @@ Example invalid:
 ## Permissions
 
 Operator Admin:
+
 - full CRUD on phase 1 master data
 - full sync on any account coverage
 
 Logistics Admin:
+
 - no phase 1 mutation scope by default
 - read own account coverage where exposed
 
 Driver:
+
 - no access
 
 ---
@@ -198,24 +224,28 @@ Driver:
 ## Required Endpoints
 
 ### Destinations
+
 - GET /destinations
 - POST /destinations
 - PATCH /destinations/:id
 - PATCH /destinations/:id/deactivate
 
 ### Package Types
+
 - GET /package-types
 - POST /package-types
 - PATCH /package-types/:id
 - PATCH /package-types/:id/deactivate
 
 ### Locations
+
 - GET /locations
 - POST /locations
 - PATCH /locations/:id
 - PATCH /locations/:id/deactivate
 
 ### Account Coverage
+
 - GET /account-coverage
 - PUT /account-coverage/:account_id
 
@@ -233,6 +263,7 @@ Driver:
 ## Completion Criteria
 
 Phase 1 is complete when:
+
 - destinations, package types, locations, and coverage are fully functional
 - all endpoints are secured and validated
 - response format is consistent across modules
@@ -243,6 +274,7 @@ Phase 1 is complete when:
 ## Summary
 
 Phase 1 provides the operational master-data backbone through:
+
 - valid geography
 - valid package types
 - account-managed locations

@@ -183,9 +183,12 @@ async function refreshAccessTokenWithRotation(refreshToken, context) {
     }
 
     if (session.previous_refresh_token_hash === incomingHash) {
-      const rotatedAt = session.rotated_at instanceof Date
-        ? session.rotated_at
-        : (session.rotated_at ? new Date(session.rotated_at) : null);
+      const rotatedAt =
+        session.rotated_at instanceof Date
+          ? session.rotated_at
+          : session.rotated_at
+            ? new Date(session.rotated_at)
+            : null;
 
       if (rotatedAt === null) {
         // A previous_refresh_token_hash set without a rotated_at
@@ -217,9 +220,9 @@ async function refreshAccessTokenWithRotation(refreshToken, context) {
       // embedded CRLF cannot forge new log lines that would pollute
       // the exact log a responder is greping after a security event.
       console.warn(
-        `[auth.refresh] replay-detected session_id=${session._id} `
-        + `user_id=${session.user_id} ip=${safeLogValue(context.ip || '')} `
-        + `user_agent=${safeLogValue(context.user_agent || '')} delta_ms=${deltaMs}`
+        `[auth.refresh] replay-detected session_id=${session._id} ` +
+          `user_id=${session.user_id} ip=${safeLogValue(context.ip || '')} ` +
+          `user_agent=${safeLogValue(context.user_agent || '')} delta_ms=${deltaMs}`,
       );
       throw new Error('replay_detected');
     }

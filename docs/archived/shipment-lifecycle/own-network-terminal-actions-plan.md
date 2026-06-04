@@ -75,14 +75,14 @@ Confirmation semantics must remain explicit:
 
 ## 3. Stakeholders And Responsibilities
 
-| Stakeholder | Needs | Authority rule | Planned surface |
-|---|---|---|---|
-| Logistics admin | Create, assign driver, record operational steps, close delivery or collection | Active account has standing and current control | Detail view `next_action`, action endpoints |
-| Logistics operations | Same operational authority as admin, without account ownership concerns | Same as admin/ops route gates already used by pickup/dispatch | Detail view `next_action`, action endpoints |
-| Driver | Confirm own pickup, start delivery, close only when the shipment is currently with that driver | Active driver role on account and `current_holder.user_id === user.user_id` where driver-specific | Driver action endpoints, scanner preflight where supported |
-| Own location | Physical custody point for account-owned warehouse/hub/pickup location | Server resolves `location.account_id === active account` | Future transfer/drop-to-location action, `ready_for_pickup` path |
-| Recipient | Final holder after delivery or collection | Recipient is represented as holder, but no recipient auth yet | `delivered` event to `to_holder={holder_type:'recipient'}` |
-| Operator | Non-participant in this plan | Operator-only `/events` remains restricted and is not part of this path | No action surface |
+| Stakeholder          | Needs                                                                                          | Authority rule                                                                                    | Planned surface                                                  |
+| -------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Logistics admin      | Create, assign driver, record operational steps, close delivery or collection                  | Active account has standing and current control                                                   | Detail view `next_action`, action endpoints                      |
+| Logistics operations | Same operational authority as admin, without account ownership concerns                        | Same as admin/ops route gates already used by pickup/dispatch                                     | Detail view `next_action`, action endpoints                      |
+| Driver               | Confirm own pickup, start delivery, close only when the shipment is currently with that driver | Active driver role on account and `current_holder.user_id === user.user_id` where driver-specific | Driver action endpoints, scanner preflight where supported       |
+| Own location         | Physical custody point for account-owned warehouse/hub/pickup location                         | Server resolves `location.account_id === active account`                                          | Future transfer/drop-to-location action, `ready_for_pickup` path |
+| Recipient            | Final holder after delivery or collection                                                      | Recipient is represented as holder, but no recipient auth yet                                     | `delivered` event to `to_holder={holder_type:'recipient'}`       |
+| Operator             | Non-participant in this plan                                                                   | Operator-only `/events` remains restricted and is not part of this path                           | No action surface                                                |
 
 ## 4. Existing Architecture To Reuse
 
@@ -251,13 +251,13 @@ before they can be delivered.
 
 Detail-view expectations:
 
-| State | Delivery type | Admin/ops next_action | Current driver next_action | Other driver next_action |
-|---|---|---|---|---|
-| `created` | any | `pickup` | `pickup` if eligible | null |
-| `in_transit` | `to_address` | `dispatch_to_driver` | `dispatch_to_driver` if current driver | null |
-| `out_for_delivery` | `to_address` | `confirm_delivery` | `confirm_delivery` if current driver | null |
-| `ready_for_pickup` | `pickup_location` | `confirm_collection` | null unless product explicitly allows driver collection confirmation | null |
-| `delivered` | any | null | null | null |
+| State              | Delivery type     | Admin/ops next_action | Current driver next_action                                           | Other driver next_action |
+| ------------------ | ----------------- | --------------------- | -------------------------------------------------------------------- | ------------------------ |
+| `created`          | any               | `pickup`              | `pickup` if eligible                                                 | null                     |
+| `in_transit`       | `to_address`      | `dispatch_to_driver`  | `dispatch_to_driver` if current driver                               | null                     |
+| `out_for_delivery` | `to_address`      | `confirm_delivery`    | `confirm_delivery` if current driver                                 | null                     |
+| `ready_for_pickup` | `pickup_location` | `confirm_collection`  | null unless product explicitly allows driver collection confirmation | null                     |
+| `delivered`        | any               | null                  | null                                                                 | null                     |
 
 ## 9. Scanner
 

@@ -50,19 +50,19 @@ Projection never removes or rewrites origin authority.
 
 ## 2. Simple Event Summary
 
-| Event | Status result | Holder result | Account result | Can be reported? | Can be disputed? | Can be corrected? |
-| --- | --- | --- | --- | --- | --- | --- |
-| `created` | `created` or `awaiting_pickup` | Initializes from `to_holder` | Initializes `current_account_id`, usually origin account | Yes | Rarely | Yes |
-| `picked_up` | `in_transit` | Moves to pickup holder | Changes only with explicit responsibility context | Yes | Yes | Yes |
-| `transferred` | Usually `in_transit`; may preserve active phase | Moves to `to_holder` | Changes only with explicit responsibility context | Yes | Yes | Yes |
-| `out_for_delivery` | `out_for_delivery` | Moves to delivery actor if provided | Changes only with explicit responsibility context | Yes | Yes | Yes |
-| `delivery_attempted` | `delivery_failed` | Usually unchanged; may move back to facility | No automatic change | Yes | Yes | Yes |
-| `delivered` | `delivered` | Usually moves to recipient | No automatic change | Yes | Yes | Yes |
-| `delivery_failed` | `delivery_failed` | Usually unchanged; may move to facility/account | No automatic change | Yes | Yes | Yes |
-| `return_started` | `returning` | Moves to return-path holder if provided | Changes only with explicit responsibility context | Yes | Yes | Yes |
-| `returned` | `returned` | Moves to sender, origin account, or origin location | Changes only with explicit responsibility context | Yes | Yes | Yes |
-| `corrected` | Recomputed from corrected history | Changes only if corrected path changes holder | Changes only if correction explicitly changes responsibility | Yes | Yes | Yes |
-| `disputed` | Falls back if target affected projection | No direct holder change; may fall back | No direct account change; may fall back | Yes | No recursive dispute | Yes |
+| Event                | Status result                                   | Holder result                                       | Account result                                               | Can be reported? | Can be disputed?     | Can be corrected? |
+| -------------------- | ----------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------ | ---------------- | -------------------- | ----------------- |
+| `created`            | `created` or `awaiting_pickup`                  | Initializes from `to_holder`                        | Initializes `current_account_id`, usually origin account     | Yes              | Rarely               | Yes               |
+| `picked_up`          | `in_transit`                                    | Moves to pickup holder                              | Changes only with explicit responsibility context            | Yes              | Yes                  | Yes               |
+| `transferred`        | Usually `in_transit`; may preserve active phase | Moves to `to_holder`                                | Changes only with explicit responsibility context            | Yes              | Yes                  | Yes               |
+| `out_for_delivery`   | `out_for_delivery`                              | Moves to delivery actor if provided                 | Changes only with explicit responsibility context            | Yes              | Yes                  | Yes               |
+| `delivery_attempted` | `delivery_failed`                               | Usually unchanged; may move back to facility        | No automatic change                                          | Yes              | Yes                  | Yes               |
+| `delivered`          | `delivered`                                     | Usually moves to recipient                          | No automatic change                                          | Yes              | Yes                  | Yes               |
+| `delivery_failed`    | `delivery_failed`                               | Usually unchanged; may move to facility/account     | No automatic change                                          | Yes              | Yes                  | Yes               |
+| `return_started`     | `returning`                                     | Moves to return-path holder if provided             | Changes only with explicit responsibility context            | Yes              | Yes                  | Yes               |
+| `returned`           | `returned`                                      | Moves to sender, origin account, or origin location | Changes only with explicit responsibility context            | Yes              | Yes                  | Yes               |
+| `corrected`          | Recomputed from corrected history               | Changes only if corrected path changes holder       | Changes only if correction explicitly changes responsibility | Yes              | Yes                  | Yes               |
+| `disputed`           | Falls back if target affected projection        | No direct holder change; may fall back              | No direct account change; may fall back                      | Yes              | No recursive dispute | Yes               |
 
 ## 3. Detailed Event Cards
 

@@ -56,9 +56,7 @@ async function findUserRolesByAccountId(accountId, { includeInactive = true } = 
     query.is_active = true;
   }
 
-  return UserRolesModel.find(query)
-    .populate('user_id')
-    .populate(DEFAULT_LOCATION_POPULATE);
+  return UserRolesModel.find(query).populate('user_id').populate(DEFAULT_LOCATION_POPULATE);
 }
 
 async function findUserRoleById(userRoleId) {
@@ -66,7 +64,10 @@ async function findUserRoleById(userRoleId) {
 }
 
 async function updateUserRoleById(userRoleId, updates) {
-  return UserRolesModel.findByIdAndUpdate(userRoleId, updates, { returnDocument: 'after', runValidators: true });
+  return UserRolesModel.findByIdAndUpdate(userRoleId, updates, {
+    returnDocument: 'after',
+    runValidators: true,
+  });
 }
 
 // Returns active, non-deleted user_role rows where role === 'admin' for the

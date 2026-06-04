@@ -9,10 +9,10 @@
 // keeps callers safe regardless of which driver layer raised the error.
 
 function isDuplicateKeyError(error) {
-    if (!error) return false;
-    if (error.code === 11000) return true;
-    if (typeof error.message === 'string' && error.message.includes('E11000')) return true;
-    return false;
+  if (!error) return false;
+  if (error.code === 11000) return true;
+  if (typeof error.message === 'string' && error.message.includes('E11000')) return true;
+  return false;
 }
 
 // True when a duplicate-key error is for a specific field.
@@ -26,24 +26,24 @@ function isDuplicateKeyError(error) {
 // shapes), the function falls back to a word-bounded match against the
 // surfaced text. The fallback is used only as a last resort.
 function hasDuplicateKeyForField(error, fieldName) {
-    if (!isDuplicateKeyError(error)) return false;
-    if (!fieldName || typeof fieldName !== 'string') return false;
+  if (!isDuplicateKeyError(error)) return false;
+  if (!fieldName || typeof fieldName !== 'string') return false;
 
-    const keyPattern = error && error.keyPattern;
-    if (keyPattern && typeof keyPattern === 'object') {
-        return Object.prototype.hasOwnProperty.call(keyPattern, fieldName);
-    }
+  const keyPattern = error && error.keyPattern;
+  if (keyPattern && typeof keyPattern === 'object') {
+    return Object.prototype.hasOwnProperty.call(keyPattern, fieldName);
+  }
 
-    if (typeof error.message === 'string') {
-        const escaped = fieldName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const pattern = new RegExp(`\\b${escaped}\\b`);
-        return pattern.test(error.message);
-    }
+  if (typeof error.message === 'string') {
+    const escaped = fieldName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = new RegExp(`\\b${escaped}\\b`);
+    return pattern.test(error.message);
+  }
 
-    return false;
+  return false;
 }
 
 module.exports = {
-    isDuplicateKeyError,
-    hasDuplicateKeyForField,
+  isDuplicateKeyError,
+  hasDuplicateKeyForField,
 };

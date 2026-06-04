@@ -7,11 +7,11 @@ const requireAccountRoles = require('../../middleware/requireAccountRoles');
 const validateRequest = require('../../middleware/validateRequest');
 
 const {
-    createServiceRouteValidation,
-    updateServiceRouteValidation,
-    listServiceRoutesValidation,
-    serviceRouteIdValidation,
-    availabilityValidation,
+  createServiceRouteValidation,
+  updateServiceRouteValidation,
+  listServiceRoutesValidation,
+  serviceRouteIdValidation,
+  availabilityValidation,
 } = require('./service_routes.validation');
 
 const router = express.Router();
@@ -22,13 +22,13 @@ const router = express.Router();
 // the route's owner account is NOT required here — availability is a
 // read-only "who serves this lane" surface for shipment creation.
 router.get(
-    '/availability',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
-    availabilityValidation,
-    validateRequest,
-    serviceRoutesController.listAvailability
+  '/availability',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations']),
+  availabilityValidation,
+  validateRequest,
+  serviceRoutesController.listAvailability,
 );
 
 // Setup-side CRUD. Authority gating (operator-admin OR admin/operations
@@ -37,44 +37,44 @@ router.get(
 // derived from the resource (origin_location.account_id), not from a
 // fixed active account header.
 router.post(
-    '/',
-    authMiddleware,
-    createServiceRouteValidation,
-    validateRequest,
-    serviceRoutesController.createServiceRoute
+  '/',
+  authMiddleware,
+  createServiceRouteValidation,
+  validateRequest,
+  serviceRoutesController.createServiceRoute,
 );
 
 router.get(
-    '/',
-    authMiddleware,
-    listServiceRoutesValidation,
-    validateRequest,
-    serviceRoutesController.listServiceRoutes
+  '/',
+  authMiddleware,
+  listServiceRoutesValidation,
+  validateRequest,
+  serviceRoutesController.listServiceRoutes,
 );
 
 router.get(
-    '/:id',
-    authMiddleware,
-    serviceRouteIdValidation,
-    validateRequest,
-    serviceRoutesController.getServiceRouteById
+  '/:id',
+  authMiddleware,
+  serviceRouteIdValidation,
+  validateRequest,
+  serviceRoutesController.getServiceRouteById,
 );
 
 router.patch(
-    '/:id',
-    authMiddleware,
-    serviceRouteIdValidation,
-    updateServiceRouteValidation,
-    validateRequest,
-    serviceRoutesController.updateServiceRoute
+  '/:id',
+  authMiddleware,
+  serviceRouteIdValidation,
+  updateServiceRouteValidation,
+  validateRequest,
+  serviceRoutesController.updateServiceRoute,
 );
 
 router.patch(
-    '/:id/deactivate',
-    authMiddleware,
-    serviceRouteIdValidation,
-    validateRequest,
-    serviceRoutesController.deactivateServiceRoute
+  '/:id/deactivate',
+  authMiddleware,
+  serviceRouteIdValidation,
+  validateRequest,
+  serviceRoutesController.deactivateServiceRoute,
 );
 
 module.exports = router;

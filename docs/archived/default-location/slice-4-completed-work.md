@@ -1,13 +1,11 @@
 > **Historical note — superseded.** This default-location planning / slice document has been folded into active architecture docs. Current code-backed truth lives in [`capability-model.md`](../../architecture/capability-model.md) for account-context membership shape, [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md) for shipment-create origin derivation, and [`master-data-phase1.md`](../../architecture/master-data-phase1.md) for location/destination data meaning. Code and tests remain authoritative.
 > Do not treat this archived document as current implementation truth.
 
-
-
 # Slice 4 Completed Work
 
 Handoff document for the Default Location clean-break plan, Slice 4
 (mobile contract). Read this before starting Slice 5 (final
-retirement) — it captures the *current* mobile shape, the
+retirement) — it captures the _current_ mobile shape, the
 persistence-vs-display authority distinction the mobile app now
 enforces, and the reviewer-found dual-field-authority pitfall so
 future changes do not silently reintroduce a hydrated-alias
@@ -163,18 +161,18 @@ pitfall.
 
 ## 4. Files Changed
 
-| File | Change | Why it matters |
-|---|---|---|
-| `src/features/accounts/api/accountContext.ts` | Replaced retired membership fields (`default_ship_from_city_id`, `default_ship_from_city`) with `default_location_id` + hydrated `default_location` (with nested `destination`). Exported new types `AccountContextDefaultLocation` and `AccountContextDefaultLocationDestination`. | Single source of truth for the wire shape mobile consumes. The new types codify the persistence-vs-display split: `default_location_id` is the authority field; `default_location` is the hydrated display alias. |
-| `src/features/shell/screens/AccountScreen.tsx` | Renamed `IdentityState.defaultShipFromCity` → `defaultLocation`. Replaced `resolveCityName` with `resolveDefaultLocationDisplay`, which reads `membership.default_location` and produces a "Location · City" string when both are present, falling back to a single name when only one is. Locale-aware (Arabic prefers `name_ar`, English prefers `name`). Settings row key/label now `defaultLocation` / `account.sections.defaultLocation`. | The Account screen now displays the membership's default location, with city context from the nested destination. Retired ship-from-city display is gone. |
-| `src/features/accounts/lib/capabilitySelectors.ts` | Renamed `showDefaultShipFromCity` → `showDefaultLocation` on `AccountPageVisibility`. The capability rule is preserved: it follows `account.manage`, not `shipments.create`. | Property-name parity with the new contract; visibility rule unchanged. |
-| `src/features/accounts/lib/capabilitySelectors.test.ts` | Updated expected property name and test labels (`showDefaultLocation`); preserved the "follows `account.manage`, not `shipments.create`" assertion. | Locks the visibility rule under the new name. |
-| `src/features/shipments/create/lib/createShipment.api.ts` | Renamed contract reason `default_ship_from_city_missing` → `default_location_missing`. `evaluateCreateShipmentContractStatus` now takes `defaultLocationId`. `CreateShipmentParams` no longer accepts `fromCityId`. `buildCreateShipmentPayload({ draft })` omits `from_city_id` from the wire payload entirely. No `from_location_id` introduced. | The pure shipment-create helper no longer leaks `from_city_id` onto the wire and no longer accepts a derived city id from callers. The backend (Slice 2) owns derivation. |
-| `src/features/shipments/create/lib/createShipment.api.test.ts` | Rewrote for the new contract: payload omits `from_city_id` and `from_location_id` (asserted on every payload-shape case); contract reasons use `default_location_missing`; error-extract test references `validation.member_default_location_required` and the new mismatch wire key `validation.shipment_from_city_id_member_default_location_mismatch`. | End-to-end proof the wire contract is location-only on shipment-create from the mobile pure helper. |
-| `src/features/shipments/create/screens/CreateShipmentScreen.tsx` | Replaced `defaultShipFromCityId` state with `defaultLocationId`. After the reviewer fix, `loadAccountContext` reads `currentAccountContext.data?.membership?.default_location_id` **only**; the alias `default_location.id` / `_id` is no longer consulted as authority. Submit guard switched to `defaultLocationId`. `createShipment({ draft })` no longer carries `fromCityId`. Contract-blocked copy points at `shipment.submitBlockedDefaultLocation`. Active-account-mismatch and account-context-failure paths still block submit unchanged. | Locks `default_location_id` as the *single* readiness authority. Closes the dual-field-authority gap the reviewer caught. |
-| `src/features/shipments/create/screens/CreateShipmentScreen.test.tsx` | Account-context fixture uses `default_location_id` plus a hydrated `default_location.destination`. Mock contract evaluators now reflect real logic (so submit-eligibility tests cover the actual decision tree). New tests: (a) submit calls `createShipment` without a `fromCityId` arg; (b) missing `default_location_id` blocks submit; (c) account-context fetch failure blocks submit; (d) **regression:** `default_location_id` absent + hydrated `default_location.id` present → submit blocked, `createShipment` not called, default-location blocked message rendered. Submit-block copy key updated. | Pins the requiredness rule on the readiness authority field, the no-`fromCityId` invariant on submit, and the no-alias-fallback rule. |
-| `src/i18n/en.ts` | Replaced retired validation keys with the new wire-key set (`member_default_location_*`, `shipment_from_city_id_required`, `shipment_from_city_id_member_default_location_mismatch`, `from_city_id_invalid`). Renamed `account.sections.shipFromCity` → `defaultLocation` ("Default Location"). Renamed `shipment.submitBlockedFromCity` → `submitBlockedDefaultLocation`. | UI copy aligned with the new model; old keys removed (no key drift). |
-| `src/i18n/ar.ts` | Same renames in Arabic ("الموقع الافتراضي"). | Arabic key parity with English. |
+| File                                                                  | Change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Why it matters                                                                                                                                                                                                    |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/features/accounts/api/accountContext.ts`                         | Replaced retired membership fields (`default_ship_from_city_id`, `default_ship_from_city`) with `default_location_id` + hydrated `default_location` (with nested `destination`). Exported new types `AccountContextDefaultLocation` and `AccountContextDefaultLocationDestination`.                                                                                                                                                                                                                                                                                                                            | Single source of truth for the wire shape mobile consumes. The new types codify the persistence-vs-display split: `default_location_id` is the authority field; `default_location` is the hydrated display alias. |
+| `src/features/shell/screens/AccountScreen.tsx`                        | Renamed `IdentityState.defaultShipFromCity` → `defaultLocation`. Replaced `resolveCityName` with `resolveDefaultLocationDisplay`, which reads `membership.default_location` and produces a "Location · City" string when both are present, falling back to a single name when only one is. Locale-aware (Arabic prefers `name_ar`, English prefers `name`). Settings row key/label now `defaultLocation` / `account.sections.defaultLocation`.                                                                                                                                                                 | The Account screen now displays the membership's default location, with city context from the nested destination. Retired ship-from-city display is gone.                                                         |
+| `src/features/accounts/lib/capabilitySelectors.ts`                    | Renamed `showDefaultShipFromCity` → `showDefaultLocation` on `AccountPageVisibility`. The capability rule is preserved: it follows `account.manage`, not `shipments.create`.                                                                                                                                                                                                                                                                                                                                                                                                                                   | Property-name parity with the new contract; visibility rule unchanged.                                                                                                                                            |
+| `src/features/accounts/lib/capabilitySelectors.test.ts`               | Updated expected property name and test labels (`showDefaultLocation`); preserved the "follows `account.manage`, not `shipments.create`" assertion.                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Locks the visibility rule under the new name.                                                                                                                                                                     |
+| `src/features/shipments/create/lib/createShipment.api.ts`             | Renamed contract reason `default_ship_from_city_missing` → `default_location_missing`. `evaluateCreateShipmentContractStatus` now takes `defaultLocationId`. `CreateShipmentParams` no longer accepts `fromCityId`. `buildCreateShipmentPayload({ draft })` omits `from_city_id` from the wire payload entirely. No `from_location_id` introduced.                                                                                                                                                                                                                                                             | The pure shipment-create helper no longer leaks `from_city_id` onto the wire and no longer accepts a derived city id from callers. The backend (Slice 2) owns derivation.                                         |
+| `src/features/shipments/create/lib/createShipment.api.test.ts`        | Rewrote for the new contract: payload omits `from_city_id` and `from_location_id` (asserted on every payload-shape case); contract reasons use `default_location_missing`; error-extract test references `validation.member_default_location_required` and the new mismatch wire key `validation.shipment_from_city_id_member_default_location_mismatch`.                                                                                                                                                                                                                                                      | End-to-end proof the wire contract is location-only on shipment-create from the mobile pure helper.                                                                                                               |
+| `src/features/shipments/create/screens/CreateShipmentScreen.tsx`      | Replaced `defaultShipFromCityId` state with `defaultLocationId`. After the reviewer fix, `loadAccountContext` reads `currentAccountContext.data?.membership?.default_location_id` **only**; the alias `default_location.id` / `_id` is no longer consulted as authority. Submit guard switched to `defaultLocationId`. `createShipment({ draft })` no longer carries `fromCityId`. Contract-blocked copy points at `shipment.submitBlockedDefaultLocation`. Active-account-mismatch and account-context-failure paths still block submit unchanged.                                                            | Locks `default_location_id` as the _single_ readiness authority. Closes the dual-field-authority gap the reviewer caught.                                                                                         |
+| `src/features/shipments/create/screens/CreateShipmentScreen.test.tsx` | Account-context fixture uses `default_location_id` plus a hydrated `default_location.destination`. Mock contract evaluators now reflect real logic (so submit-eligibility tests cover the actual decision tree). New tests: (a) submit calls `createShipment` without a `fromCityId` arg; (b) missing `default_location_id` blocks submit; (c) account-context fetch failure blocks submit; (d) **regression:** `default_location_id` absent + hydrated `default_location.id` present → submit blocked, `createShipment` not called, default-location blocked message rendered. Submit-block copy key updated. | Pins the requiredness rule on the readiness authority field, the no-`fromCityId` invariant on submit, and the no-alias-fallback rule.                                                                             |
+| `src/i18n/en.ts`                                                      | Replaced retired validation keys with the new wire-key set (`member_default_location_*`, `shipment_from_city_id_required`, `shipment_from_city_id_member_default_location_mismatch`, `from_city_id_invalid`). Renamed `account.sections.shipFromCity` → `defaultLocation` ("Default Location"). Renamed `shipment.submitBlockedFromCity` → `submitBlockedDefaultLocation`.                                                                                                                                                                                                                                     | UI copy aligned with the new model; old keys removed (no key drift).                                                                                                                                              |
+| `src/i18n/ar.ts`                                                      | Same renames in Arabic ("الموقع الافتراضي").                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Arabic key parity with English.                                                                                                                                                                                   |
 
 ## 5. Final Mobile Contract
 
@@ -184,42 +182,42 @@ The mobile account-context response type covers:
 
 ```ts
 type AccountContextResponse = {
-    message_key?: string;
-    message?: string;
-    data?: {
-        account?: {
-            id?: string;
-            name?: string;
-            account_type?: string;
-            is_active?: boolean;
-        };
-        membership?: {
-            membership_id?: string | null;
-            role?: string | null;
-            default_location_id?: string | null;
-            default_location?: AccountContextDefaultLocation | null;
-        };
-        capabilities?: Capabilities;
+  message_key?: string;
+  message?: string;
+  data?: {
+    account?: {
+      id?: string;
+      name?: string;
+      account_type?: string;
+      is_active?: boolean;
     };
+    membership?: {
+      membership_id?: string | null;
+      role?: string | null;
+      default_location_id?: string | null;
+      default_location?: AccountContextDefaultLocation | null;
+    };
+    capabilities?: Capabilities;
+  };
 };
 
 type AccountContextDefaultLocation = {
-    id?: string;
-    _id?: string;
-    name?: string | null;
-    name_ar?: string | null;
-    is_active?: boolean;
-    destination_id?: string | null;
-    destination?: AccountContextDefaultLocationDestination | null;
+  id?: string;
+  _id?: string;
+  name?: string | null;
+  name_ar?: string | null;
+  is_active?: boolean;
+  destination_id?: string | null;
+  destination?: AccountContextDefaultLocationDestination | null;
 };
 
 type AccountContextDefaultLocationDestination = {
-    id?: string;
-    _id?: string;
-    name?: string | null;
-    name_ar?: string | null;
-    type?: string | null;
-    is_active?: boolean;
+  id?: string;
+  _id?: string;
+  name?: string | null;
+  name_ar?: string | null;
+  type?: string | null;
+  is_active?: boolean;
 };
 ```
 
@@ -263,7 +261,7 @@ type AccountContextDefaultLocationDestination = {
   **only**. There is no fallback to the hydrated alias.
 - The `defaultLocationId` state is the single readiness authority.
 - `evaluateCreateShipmentContractStatus({ defaultLocationId,
-  logisticsAccountId, activeAccountContextId })` reports the
+logisticsAccountId, activeAccountContextId })` reports the
   reasons block.
 - Submit is blocked when:
   - `defaultLocationId` is missing (reason `default_location_missing`).
@@ -331,8 +329,8 @@ type AccountContextDefaultLocationDestination = {
 
 In force after Slice 4:
 
-- **`defaultLocationId` present** *and* `effectiveLogisticsAccountId`
-  matches `activeAccountContextId` *and* reference data ready *and*
+- **`defaultLocationId` present** _and_ `effectiveLogisticsAccountId`
+  matches `activeAccountContextId` _and_ reference data ready _and_
   step-two validation passes → submit may proceed; the screen calls
   `createShipment({ draft })` and the wire payload omits
   `from_city_id`.
@@ -394,24 +392,24 @@ references in mobile code:
 
 ## 8. Tests Added / Updated
 
-| Test file | Cases added / updated | Purpose |
-|---|---|---|
-| `src/features/accounts/lib/capabilitySelectors.test.ts` | Renamed expected property to `showDefaultLocation` across the matrix; updated test labels; preserved the "follows `account.manage`, not `shipments.create`" and "language / logout always visible" assertions; preserved the membership-only-controlled `showMembers` assertion. | Locks the visibility rule under the new property name. |
-| `src/features/shipments/create/lib/createShipment.api.test.ts` | Asserts `buildCreateShipmentPayload({ draft })` omits `from_city_id` and `from_location_id` on every payload-shape case (id-first draft, COD + branch pickup variant, the live `createShipment` POST). Contract reasons use `default_location_missing`. Error-extract test references `validation.member_default_location_required`. Mismatch-error test references `validation.shipment_from_city_id_member_default_location_mismatch`. | Pins the wire-omits-`from_city_id` invariant from the pure helper, the new contract-status reason name, and the new error-key vocabulary. |
+| Test file                                                             | Cases added / updated                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Purpose                                                                                                                                             |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/features/accounts/lib/capabilitySelectors.test.ts`               | Renamed expected property to `showDefaultLocation` across the matrix; updated test labels; preserved the "follows `account.manage`, not `shipments.create`" and "language / logout always visible" assertions; preserved the membership-only-controlled `showMembers` assertion.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Locks the visibility rule under the new property name.                                                                                              |
+| `src/features/shipments/create/lib/createShipment.api.test.ts`        | Asserts `buildCreateShipmentPayload({ draft })` omits `from_city_id` and `from_location_id` on every payload-shape case (id-first draft, COD + branch pickup variant, the live `createShipment` POST). Contract reasons use `default_location_missing`. Error-extract test references `validation.member_default_location_required`. Mismatch-error test references `validation.shipment_from_city_id_member_default_location_mismatch`.                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Pins the wire-omits-`from_city_id` invariant from the pure helper, the new contract-status reason name, and the new error-key vocabulary.           |
 | `src/features/shipments/create/screens/CreateShipmentScreen.test.tsx` | Account-context fixture now returns `default_location_id` plus a fully populated hydrated `default_location.destination`. Mock evaluators reflect real contract logic so submit-eligibility tests exercise the real decision tree. New tests: (a) submit on a logistics-ready context calls `createShipment` without a `fromCityId` arg (asserts the call payload has no `fromCityId` key, only `draft`); (b) missing `default_location_id` blocks submit and `createShipment` is not called; (c) account-context fetch failure blocks submit; (d) **regression for the reviewer blocker** — `default_location_id: null` plus a hydrated `default_location.id` (with nested destination) does NOT make submit ready: `createShipment` is not called and the default-location blocked message ("Shipment submit is blocked until your default location is confirmed.") is rendered in the screen. | Pins the readiness-authority-only-on-`default_location_id` rule, the no-`fromCityId` submit invariant, and the no-alias-fallback-as-authority rule. |
 
 ## 9. Verification Evidence
 
 Commands run from `shanoo-mobile/` after the reviewer-fix pass:
 
-| Command | Result |
-|---|---|
-| `npx vitest run src/features/accounts/lib/capabilitySelectors.test.ts` | **PASS** — 12/12 |
-| `npx vitest run src/features/shipments/create/lib/createShipment.api.test.ts` | **PASS** — 9/9 |
-| `npx vitest run src/features/shipments/create/screens/CreateShipmentScreen.test.tsx` | **PASS** — 10/10 |
-| `npm test` (full suite) | **PASS** — 25 files / 229 tests |
-| `npx tsc --noEmit` | **PASS** — clean |
-| `git diff --check` | **PASS** — no whitespace issues |
+| Command                                                                              | Result                          |
+| ------------------------------------------------------------------------------------ | ------------------------------- |
+| `npx vitest run src/features/accounts/lib/capabilitySelectors.test.ts`               | **PASS** — 12/12                |
+| `npx vitest run src/features/shipments/create/lib/createShipment.api.test.ts`        | **PASS** — 9/9                  |
+| `npx vitest run src/features/shipments/create/screens/CreateShipmentScreen.test.tsx` | **PASS** — 10/10                |
+| `npm test` (full suite)                                                              | **PASS** — 25 files / 229 tests |
+| `npx tsc --noEmit`                                                                   | **PASS** — clean                |
+| `git diff --check`                                                                   | **PASS** — no whitespace issues |
 
 ### Greps
 
@@ -456,10 +454,10 @@ path reads or writes `from_city_id` in active flows.
 
   ```ts
   const resolvedDefaultLocationId =
-      membership?.default_location_id ||
-      membership?.default_location?.id ||
-      membership?.default_location?._id ||
-      null;
+    membership?.default_location_id ||
+    membership?.default_location?.id ||
+    membership?.default_location?._id ||
+    null;
   setDefaultLocationId(resolvedDefaultLocationId);
   ```
 
@@ -472,18 +470,18 @@ path reads or writes `from_city_id` in active flows.
   dual-field authority read and would let mobile submit a shipment
   whenever the hydrated alias rendered, even if the underlying
   authority field was unset.
+
 - **Final fix.** `loadAccountContext` now reads the authority field
   exclusively:
 
   ```ts
-  setDefaultLocationId(
-      currentAccountContext.data?.membership?.default_location_id || null,
-  );
+  setDefaultLocationId(currentAccountContext.data?.membership?.default_location_id || null);
   ```
 
   No fallback to the hydrated alias. `default_location` remains
   available on the response type for display use in the Account
   screen, but it is never consulted for submit eligibility.
+
 - **Tests proving it.**
   - `CreateShipmentScreen.test.tsx` — "blocks submit when
     `membership.default_location_id` is absent even though hydrated
@@ -531,51 +529,51 @@ issues that step.
 ## 12. Safety Checklist
 
 - [x] **No compatibility shim.** The mobile app does not silently
-  rewrite `default_ship_from_city_id` to `default_location_id`
-  anywhere. The retired field name is rejected at the backend
-  validator (Slice 1) and has no active reads on the mobile side.
+      rewrite `default_ship_from_city_id` to `default_location_id`
+      anywhere. The retired field name is rejected at the backend
+      validator (Slice 1) and has no active reads on the mobile side.
 - [x] **No dual-field authority read.** Shipment-create readiness
-  consults `membership.default_location_id` only. The hydrated
-  `default_location.id` / `_id` is not used as a readiness
-  fallback (the regression test in §8 / §10 pins this).
+      consults `membership.default_location_id` only. The hydrated
+      `default_location.id` / `_id` is not used as a readiness
+      fallback (the regression test in §8 / §10 pins this).
 - [x] **No fallback from `default_ship_from_city_id`.** No code
-  path on mobile reads the retired authority field.
+      path on mobile reads the retired authority field.
 - [x] **No `default_ship_from_city` reads.** The retired hydrated
-  city alias is not parsed by any mobile screen, helper, or test
-  fixture in active flows.
+      city alias is not parsed by any mobile screen, helper, or test
+      fixture in active flows.
 - [x] **No `defaultShipFromCity*` names in active code.**
-  Screen state, prop names, helper signatures, and i18n keys all
-  use the new `defaultLocation` family. Greps confirm zero
-  matches in `src/`.
+      Screen state, prop names, helper signatures, and i18n keys all
+      use the new `defaultLocation` family. Greps confirm zero
+      matches in `src/`.
 - [x] **No logistics `from_city_id` in the final POST.** The
-  `buildCreateShipmentPayload` builder strips `from_city_id`
-  unconditionally for the mobile logistics-origin flow.
+      `buildCreateShipmentPayload` builder strips `from_city_id`
+      unconditionally for the mobile logistics-origin flow.
 - [x] **No `from_location_id` / `origin_location_id` /
-  `active_location_id` / `allowed_location_ids`.** Greps return
-  zero matches in `src/`; only `.not.toHaveProperty('from_location_id')`
-  test assertions exist.
+      `active_location_id` / `allowed_location_ids`.** Greps return
+      zero matches in `src/`; only `.not.toHaveProperty('from_location_id')`
+      test assertions exist.
 - [x] **No single-active-location fallback.** When the active
-  membership has no default location, the screen blocks submit
-  with the default-location copy; it does not fall back to a
-  pickup-location's destination, an active-locations list, or any
-  other heuristic.
+      membership has no default location, the screen blocks submit
+      with the default-location copy; it does not fall back to a
+      pickup-location's destination, an active-locations list, or any
+      other heuristic.
 - [x] **No backend edits.** Working tree contains zero changes
-  in `shanoo-api/**` outside this `docs/architecture/default-location/`
-  handoff document.
+      in `shanoo-api/**` outside this `docs/architecture/default-location/`
+      handoff document.
 - [x] **No portal edits.** Working tree contains zero changes in
-  `shanoo-portal/**`.
+      `shanoo-portal/**`.
 - [x] **No customer-origin mobile UI invented.** The mobile flow
-  remains logistics-only. Future customer-origin support is
-  flagged in §11 with the explicit `from_city_id` requirement.
+      remains logistics-only. Future customer-origin support is
+      flagged in §11 with the explicit `from_city_id` requirement.
 - [x] **No pickup / scanner / lifecycle / driver-dispatch
-  rewrite.** Routing, COD, package-type, pickup-location, and
-  shipment-view behaviors are unchanged.
+      rewrite.** Routing, COD, package-type, pickup-location, and
+      shipment-view behaviors are unchanged.
 - [x] **No unrelated refactors or broad UI redesign.** Only the
-  files in §4.
+      files in §4.
 - [x] **Tests passed.** Focused suites (12 + 9 + 10) and the full
-  vitest run (25 files / 229 tests) all green; `tsc --noEmit`
-  clean; `git diff --check` clean.
+      vitest run (25 files / 229 tests) all green; `tsc --noEmit`
+      clean; `git diff --check` clean.
 - [x] **Reviewer approved after fix.** One preliminary blocker
-  (dual-field authority fallback in `loadAccountContext`) was
-  fixed on the same branch with a dedicated regression test;
-  re-review approved the post-fix state.
+      (dual-field authority fallback in `loadAccountContext`) was
+      fixed on the same branch with a dedicated regression test;
+      re-review approved the post-fix state.

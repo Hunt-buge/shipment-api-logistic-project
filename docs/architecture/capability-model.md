@@ -103,17 +103,17 @@ Live v1 keys:
 
 v1 capability matrix:
 
-| account_type | role | shipments.create | shipments.scan | shipments.track | account.manage | account.members.manage |
-| --- | --- | --- | --- | --- | --- | --- |
-| `logistics` | `admin` | true | true | true | true | true |
-| `logistics` | `operations` | true | true | true | false | false |
-| `logistics` | `driver` | false | true | true | false | false |
-| `customer` | `admin` | true | true | true | true | true |
-| `customer` | `operations` | true | true | true | false | false |
-| `customer` | `driver` | false | true | true | false | false |
-| `operator` | `admin` | false | true | true | true | true |
-| `operator` | `operations` | false | true | true | false | false |
-| `operator` | `driver` | false | true | true | false | false |
+| account_type | role         | shipments.create | shipments.scan | shipments.track | account.manage | account.members.manage |
+| ------------ | ------------ | ---------------- | -------------- | --------------- | -------------- | ---------------------- |
+| `logistics`  | `admin`      | true             | true           | true            | true           | true                   |
+| `logistics`  | `operations` | true             | true           | true            | false          | false                  |
+| `logistics`  | `driver`     | false            | true           | true            | false          | false                  |
+| `customer`   | `admin`      | true             | true           | true            | true           | true                   |
+| `customer`   | `operations` | true             | true           | true            | false          | false                  |
+| `customer`   | `driver`     | false            | true           | true            | false          | false                  |
+| `operator`   | `admin`      | false            | true           | true            | true           | true                   |
+| `operator`   | `operations` | false            | true           | true            | false          | false                  |
+| `operator`   | `driver`     | false            | true           | true            | false          | false                  |
 
 Default behavior: unknown account type, unknown role, missing account, missing membership, or missing capability key means denied.
 
@@ -132,11 +132,11 @@ Current public function:
 ```js
 function resolveCapabilities({ account, membership }) {
   return {
-    "shipments.create": false,
-    "shipments.scan": true,
-    "shipments.track": true,
-    "account.manage": false,
-    "account.members.manage": false
+    'shipments.create': false,
+    'shipments.scan': true,
+    'shipments.track': true,
+    'account.manage': false,
+    'account.members.manage': false,
   };
 }
 ```

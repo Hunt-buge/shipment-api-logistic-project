@@ -13,10 +13,10 @@ Shipment routing becomes one ordered typed route plan:
 ```js
 route_chain: {
   hops: [
-    { index, type: "account", account_id, status },
-    { index, type: "location", account_id, location_id, status },
-    { index, type: "partner", partner_id, status }
-  ]
+    { index, type: 'account', account_id, status },
+    { index, type: 'location', account_id, location_id, status },
+    { index, type: 'partner', partner_id, status },
+  ];
 }
 ```
 
@@ -222,7 +222,7 @@ redundant availability/setup entries and have no operational meaning.
 ### Route identity
 
 - A route's identity is `origin_location_id + destination_city_id +
-  canonical normalized hops`.
+canonical normalized hops`.
 - `is_active` is route state, not identity: an identity is unique across
   active and inactive rows together.
 - Identity is computed from the persisted canonical hop shape — the hops

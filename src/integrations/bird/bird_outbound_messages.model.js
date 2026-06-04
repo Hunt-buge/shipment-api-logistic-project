@@ -78,7 +78,7 @@ const birdOutboundMessagesSchema = new mongoose.Schema(
       createdAt: 'created_at',
       updatedAt: 'updated_at',
     },
-  }
+  },
 );
 
 birdOutboundMessagesSchema.index({ message_trigger: 1, created_at: -1 });
@@ -87,7 +87,7 @@ birdOutboundMessagesSchema.index({ account_id: 1, created_at: -1 });
 
 const BirdOutboundMessagesModel = mongoose.model(
   'integrations_bird_outbound_messages',
-  birdOutboundMessagesSchema
+  birdOutboundMessagesSchema,
 );
 
 module.exports = BirdOutboundMessagesModel;

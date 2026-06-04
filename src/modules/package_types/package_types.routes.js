@@ -6,10 +6,10 @@ const requireOperatorAdmin = require('../../middleware/requireOperatorAdmin');
 const validateRequest = require('../../middleware/validateRequest');
 
 const {
-    createPackageTypeValidation,
-    updatePackageTypeValidation,
-    listPackageTypesValidation,
-    packageTypeIdValidation,
+  createPackageTypeValidation,
+  updatePackageTypeValidation,
+  listPackageTypesValidation,
+  packageTypeIdValidation,
 } = require('./package_types.validation');
 
 const router = express.Router();
@@ -130,12 +130,12 @@ const router = express.Router();
  *         description: Forbidden — operator admin only
  */
 router.post(
-    '/',
-    authMiddleware,
-    requireOperatorAdmin,
-    createPackageTypeValidation,
-    validateRequest,
-    packageTypesController.createPackageType
+  '/',
+  authMiddleware,
+  requireOperatorAdmin,
+  createPackageTypeValidation,
+  validateRequest,
+  packageTypesController.createPackageType,
 );
 
 /**
@@ -171,12 +171,12 @@ router.post(
  *                     $ref: '#/components/schemas/PackageType'
  */
 router.get(
-    '/',
-    authMiddleware,
-    requireOperatorAdmin,
-    listPackageTypesValidation,
-    validateRequest,
-    packageTypesController.listPackageTypes
+  '/',
+  authMiddleware,
+  requireOperatorAdmin,
+  listPackageTypesValidation,
+  validateRequest,
+  packageTypesController.listPackageTypes,
 );
 
 /**
@@ -212,12 +212,12 @@ router.get(
  *         description: Package type not found
  */
 router.get(
-    '/:id',
-    authMiddleware,
-    requireOperatorAdmin,
-    packageTypeIdValidation,
-    validateRequest,
-    packageTypesController.getPackageTypeById
+  '/:id',
+  authMiddleware,
+  requireOperatorAdmin,
+  packageTypeIdValidation,
+  validateRequest,
+  packageTypesController.getPackageTypeById,
 );
 
 /**
@@ -293,22 +293,22 @@ router.get(
  *         description: Package type not found
  */
 router.patch(
-    '/:id',
-    authMiddleware,
-    requireOperatorAdmin,
-    packageTypeIdValidation,
-    updatePackageTypeValidation,
-    validateRequest,
-    packageTypesController.updatePackageType
+  '/:id',
+  authMiddleware,
+  requireOperatorAdmin,
+  packageTypeIdValidation,
+  updatePackageTypeValidation,
+  validateRequest,
+  packageTypesController.updatePackageType,
 );
 
 router.patch(
-    '/:id/deactivate',
-    authMiddleware,
-    requireOperatorAdmin,
-    packageTypeIdValidation,
-    validateRequest,
-    packageTypesController.deactivatePackageType
+  '/:id/deactivate',
+  authMiddleware,
+  requireOperatorAdmin,
+  packageTypeIdValidation,
+  validateRequest,
+  packageTypesController.deactivatePackageType,
 );
 
 module.exports = router;

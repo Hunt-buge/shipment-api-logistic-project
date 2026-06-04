@@ -222,13 +222,7 @@ Descriptor shape:
 
 ```js
 {
-  key,
-  label,
-  endpoint,
-  method,
-  requires,
-  enabled,
-  disabled_reason
+  (key, label, endpoint, method, requires, enabled, disabled_reason);
 }
 ```
 

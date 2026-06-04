@@ -1,7 +1,7 @@
 const {
-    ROUTE_HOP_TYPE_ACCOUNT,
-    ROUTE_HOP_TYPE_LOCATION,
-    ROUTE_HOP_TYPE_PARTNER,
+  ROUTE_HOP_TYPE_ACCOUNT,
+  ROUTE_HOP_TYPE_LOCATION,
+  ROUTE_HOP_TYPE_PARTNER,
 } = require('./service_routes.constants');
 
 // Canonical route-identity signature.
@@ -30,11 +30,11 @@ const {
 const SIGNATURE_INVALID = 'service_route_signature_invalid';
 
 function isPresent(value) {
-    return value !== null && value !== undefined && value !== '';
+  return value !== null && value !== undefined && value !== '';
 }
 
 function idToken(value) {
-    return String(value);
+  return String(value);
 }
 
 // Enforces the canonical shape of a single persisted hop. Throws when
@@ -42,31 +42,31 @@ function idToken(value) {
 // missing type, or is missing an identity-bearing reference for its
 // type.
 function assertCanonicalHop(hop) {
-    if (!hop || typeof hop !== 'object' || Array.isArray(hop)) {
-        throw new Error(SIGNATURE_INVALID);
-    }
-    if (!Number.isInteger(hop.index) || hop.index < 0) {
-        throw new Error(SIGNATURE_INVALID);
-    }
-    if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
-        if (!isPresent(hop.account_id)) {
-            throw new Error(SIGNATURE_INVALID);
-        }
-        return;
-    }
-    if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
-        if (!isPresent(hop.account_id) || !isPresent(hop.location_id)) {
-            throw new Error(SIGNATURE_INVALID);
-        }
-        return;
-    }
-    if (hop.type === ROUTE_HOP_TYPE_PARTNER) {
-        if (!isPresent(hop.partner_id)) {
-            throw new Error(SIGNATURE_INVALID);
-        }
-        return;
-    }
+  if (!hop || typeof hop !== 'object' || Array.isArray(hop)) {
     throw new Error(SIGNATURE_INVALID);
+  }
+  if (!Number.isInteger(hop.index) || hop.index < 0) {
+    throw new Error(SIGNATURE_INVALID);
+  }
+  if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
+    if (!isPresent(hop.account_id)) {
+      throw new Error(SIGNATURE_INVALID);
+    }
+    return;
+  }
+  if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
+    if (!isPresent(hop.account_id) || !isPresent(hop.location_id)) {
+      throw new Error(SIGNATURE_INVALID);
+    }
+    return;
+  }
+  if (hop.type === ROUTE_HOP_TYPE_PARTNER) {
+    if (!isPresent(hop.partner_id)) {
+      throw new Error(SIGNATURE_INVALID);
+    }
+    return;
+  }
+  throw new Error(SIGNATURE_INVALID);
 }
 
 // Emits only the canonical, identity-bearing fields for each hop type.
@@ -74,52 +74,50 @@ function assertCanonicalHop(hop) {
 // distinct identities. The hop is already shape-checked by
 // `assertCanonicalHop`.
 function hopToken(hop) {
-    if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
-        return `${idToken(hop.index)}:account:${idToken(hop.account_id)}`;
-    }
-    if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
-        return `${idToken(hop.index)}:location:${idToken(hop.account_id)}:${idToken(hop.location_id)}`;
-    }
-    return `${idToken(hop.index)}:partner:${idToken(hop.partner_id)}`;
+  if (hop.type === ROUTE_HOP_TYPE_ACCOUNT) {
+    return `${idToken(hop.index)}:account:${idToken(hop.account_id)}`;
+  }
+  if (hop.type === ROUTE_HOP_TYPE_LOCATION) {
+    return `${idToken(hop.index)}:location:${idToken(hop.account_id)}:${idToken(hop.location_id)}`;
+  }
+  return `${idToken(hop.index)}:partner:${idToken(hop.partner_id)}`;
 }
 
 function computeRouteSignature({ origin_location_id, destination_city_id, hops } = {}) {
-    if (!isPresent(origin_location_id) || !isPresent(destination_city_id)) {
-        throw new Error(SIGNATURE_INVALID);
-    }
-    if (!Array.isArray(hops) || hops.length === 0) {
-        throw new Error(SIGNATURE_INVALID);
-    }
+  if (!isPresent(origin_location_id) || !isPresent(destination_city_id)) {
+    throw new Error(SIGNATURE_INVALID);
+  }
+  if (!Array.isArray(hops) || hops.length === 0) {
+    throw new Error(SIGNATURE_INVALID);
+  }
 
-    for (const hop of hops) {
-        assertCanonicalHop(hop);
+  for (const hop of hops) {
+    assertCanonicalHop(hop);
+  }
+
+  // The hop indexes must be exactly the canonical set 0..N-1: unique,
+  // contiguous, no gaps. A duplicate or gapped index set is a
+  // malformed route, not an orderable one — reject it rather than
+  // sign it. Array order itself is not part of identity, so an
+  // out-of-order but canonical index set is accepted; sorting below
+  // only produces deterministic output.
+  const sortedIndexes = hops.map((hop) => hop.index).sort((a, b) => a - b);
+  for (let position = 0; position < sortedIndexes.length; position += 1) {
+    if (sortedIndexes[position] !== position) {
+      throw new Error(SIGNATURE_INVALID);
     }
+  }
 
-    // The hop indexes must be exactly the canonical set 0..N-1: unique,
-    // contiguous, no gaps. A duplicate or gapped index set is a
-    // malformed route, not an orderable one — reject it rather than
-    // sign it. Array order itself is not part of identity, so an
-    // out-of-order but canonical index set is accepted; sorting below
-    // only produces deterministic output.
-    const sortedIndexes = hops.map((hop) => hop.index).sort((a, b) => a - b);
-    for (let position = 0; position < sortedIndexes.length; position += 1) {
-        if (sortedIndexes[position] !== position) {
-            throw new Error(SIGNATURE_INVALID);
-        }
-    }
+  // Sort by index so callers may not influence identity through input
+  // ordering; the index set is validated as canonical above, so this
+  // only normalizes incidental ordering.
+  const orderedTokens = [...hops].sort((a, b) => a.index - b.index).map(hopToken);
 
-    // Sort by index so callers may not influence identity through input
-    // ordering; the index set is validated as canonical above, so this
-    // only normalizes incidental ordering.
-    const orderedTokens = [...hops]
-        .sort((a, b) => a.index - b.index)
-        .map(hopToken);
-
-    return [
-        `origin=${idToken(origin_location_id)}`,
-        `destination=${idToken(destination_city_id)}`,
-        `hops=${orderedTokens.join('|')}`,
-    ].join(';');
+  return [
+    `origin=${idToken(origin_location_id)}`,
+    `destination=${idToken(destination_city_id)}`,
+    `hops=${orderedTokens.join('|')}`,
+  ].join(';');
 }
 
 module.exports = computeRouteSignature;

@@ -61,15 +61,15 @@ Violation of these laws is a contract failure (subject to the supersession note 
 
 ## 3. Audit Traceability
 
-| Plan area | Audit source | Why it exists |
-|---|---|---|
-| Shared descriptor shape | § 5.1, § 7 Slice A | Scanner action omits `requires`; detail `next_action` includes it. |
-| Track detail action rendering | D-Track-1, Table 3 C1 | Track receives `next_action` but renders only a chip from `workspace.task`. |
-| Active-run visibility consistency | D-Run-1, § 5.4, Table 3 C2-C3 | Scanner/detail resolvers show confirm delivery without a run; workspace task disables it. |
-| Mobile type correction | D-Workspace-Task-Shape | Mobile names the workspace task shape as `ShipmentViewNextAction`. |
-| Context-aware CTA | D-Track-No-CTA, D-Scan-CTA-Hardcoded, § 5.3 | Scan and Track need different completion/fallback CTAs. |
-| Test matrix | Tables 1-3, § 7 Slice D | The fix must prove parity across Scan, Track, run state, and delivery action rows. |
-| Admin/ops scan policy | D-Scan-Admin, § 8 Open Decisions | Admin/ops mobile behavior is unresolved and must be documented or explicitly deferred. |
+| Plan area                         | Audit source                                | Why it exists                                                                             |
+| --------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Shared descriptor shape           | § 5.1, § 7 Slice A                          | Scanner action omits `requires`; detail `next_action` includes it.                        |
+| Track detail action rendering     | D-Track-1, Table 3 C1                       | Track receives `next_action` but renders only a chip from `workspace.task`.               |
+| Active-run visibility consistency | D-Run-1, § 5.4, Table 3 C2-C3               | Scanner/detail resolvers show confirm delivery without a run; workspace task disables it. |
+| Mobile type correction            | D-Workspace-Task-Shape                      | Mobile names the workspace task shape as `ShipmentViewNextAction`.                        |
+| Context-aware CTA                 | D-Track-No-CTA, D-Scan-CTA-Hardcoded, § 5.3 | Scan and Track need different completion/fallback CTAs.                                   |
+| Test matrix                       | Tables 1-3, § 7 Slice D                     | The fix must prove parity across Scan, Track, run state, and delivery action rows.        |
+| Admin/ops scan policy             | D-Scan-Admin, § 8 Open Decisions            | Admin/ops mobile behavior is unresolved and must be documented or explicitly deferred.    |
 
 ## 4. Implementation Slices
 
@@ -243,11 +243,11 @@ availability fields:
   `mapReadableMessage` against the existing dictionary keys:
   - missing run → `messageKeys.validation.shipmentConfirmDeliveryRunRequired`;
   - expired run → `messageKeys.validation.shipmentConfirmDeliveryRunExpired`.
-  Both keys also back the `performConfirmDeliveryAction` orchestrator
-  errors, so the disabled-descriptor copy stays in sync with the
-  POST-rejection copy by construction. Locale is threaded from the
-  controllers via `resolveLocale(req)` and consumed by the gate
-  helper so Arabic requests receive Arabic copy in the same call.
+    Both keys also back the `performConfirmDeliveryAction` orchestrator
+    errors, so the disabled-descriptor copy stays in sync with the
+    POST-rejection copy by construction. Locale is threaded from the
+    controllers via `resolveLocale(req)` and consumed by the gate
+    helper so Arabic requests receive Arabic copy in the same call.
 - For any other blocker (wrong holder, wrong account, terminal status,
   ineligible delivery_type, route-chain shape mismatch, non-driver actor)
   the resolver emits **no descriptor** — there is nothing to render
@@ -262,27 +262,27 @@ availability fields:
   `null` for any request shape that cannot produce a driver
   `confirm_delivery` descriptor, **without reading the delivery-run
   repository**. The cheap-check skip set:
-    - actor is not a driver;
-    - shipment is missing or `current_status !== 'out_for_delivery'`;
-    - shipment fails `isConfirmDeliveryEligible`;
-    - `current_holder.user_id` does not match the authenticated user;
-    - authenticated user does not have an active driver role on the
-      active account.
-  Only after every cheap check passes does the helper call
-  `deliveryRunsRepository.findCurrentRunByDriverAccount` once and
-  return one of:
-  `{ live: true, missing: false, expired: false, run_id }`,
-  `{ live: false, missing: true,  expired: false, disabled_reason }` (no
-  row), or
-  `{ live: false, missing: false, expired: true,  disabled_reason }`
-  (`expires_at <= now`). The non-live results' `disabled_reason` is
-  resolved via `mapReadableMessage` against the existing dictionary
-  keys `messageKeys.validation.shipmentConfirmDeliveryRunRequired` and
-  `…RunExpired`, using the `locale` threaded from the controller. The
-  helper never invokes `endRunIfNotEnded`. This narrowing keeps
-  unrelated scanner / detail flows (pickup, transfer-to-location,
-  take-over-delivery, origin-last-mile-handoff, admin/ops detail,
-  non-OFD detail) independent of the delivery-run repository.
+  - actor is not a driver;
+  - shipment is missing or `current_status !== 'out_for_delivery'`;
+  - shipment fails `isConfirmDeliveryEligible`;
+  - `current_holder.user_id` does not match the authenticated user;
+  - authenticated user does not have an active driver role on the
+    active account.
+    Only after every cheap check passes does the helper call
+    `deliveryRunsRepository.findCurrentRunByDriverAccount` once and
+    return one of:
+    `{ live: true, missing: false, expired: false, run_id }`,
+    `{ live: false, missing: true,  expired: false, disabled_reason }` (no
+    row), or
+    `{ live: false, missing: false, expired: true,  disabled_reason }`
+    (`expires_at <= now`). The non-live results' `disabled_reason` is
+    resolved via `mapReadableMessage` against the existing dictionary
+    keys `messageKeys.validation.shipmentConfirmDeliveryRunRequired` and
+    `…RunExpired`, using the `locale` threaded from the controller. The
+    helper never invokes `endRunIfNotEnded`. This narrowing keeps
+    unrelated scanner / detail flows (pickup, transfer-to-location,
+    take-over-delivery, origin-last-mile-handoff, admin/ops detail,
+    non-OFD detail) independent of the delivery-run repository.
 - Added a `withAvailabilityDefaults` wrapper at
   `resolveShipmentNextAction`'s exit so every detail-view descriptor
   carries `enabled` and `disabled_reason` (defaulting to `true` /
@@ -352,7 +352,7 @@ disabled Confirm Delivery button with the backend-supplied copy.
 **Work:**
 
 1. Remove the mistyped `ShipmentViewNextAction = { type, label, enabled,
-   disabled_reason }`.
+disabled_reason }`.
 2. Add a shared action descriptor type:
    `{ key, label, endpoint, method, requires }`.
 3. Validate `shipment.next_action` when present.

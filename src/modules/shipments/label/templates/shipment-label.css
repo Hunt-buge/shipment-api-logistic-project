@@ -1,166 +1,166 @@
 @font-face {
-    font-family: 'Cairo';
-    src: url('../fonts/Cairo-Regular.ttf') format('truetype');
-    font-weight: 400;
-    font-style: normal;
+  font-family: 'Cairo';
+  src: url('../fonts/Cairo-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
 }
 
 @font-face {
-    font-family: 'Cairo';
-    src: url('../fonts/Cairo-SemiBold.ttf') format('truetype');
-    font-weight: 600;
-    font-style: normal;
+  font-family: 'Cairo';
+  src: url('../fonts/Cairo-SemiBold.ttf') format('truetype');
+  font-weight: 600;
+  font-style: normal;
 }
 
 @font-face {
-    font-family: 'Cairo';
-    src: url('../fonts/Cairo-Bold.ttf') format('truetype');
-    font-weight: 700;
-    font-style: normal;
+  font-family: 'Cairo';
+  src: url('../fonts/Cairo-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
 }
 
 @font-face {
-    font-family: 'Inter';
-    src: url('../fonts/Inter-Regular.ttf') format('truetype');
-    font-weight: 400;
-    font-style: normal;
+  font-family: 'Inter';
+  src: url('../fonts/Inter-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
 }
 
 @font-face {
-    font-family: 'Inter';
-    src: url('../fonts/Inter-Bold.ttf') format('truetype');
-    font-weight: 700;
-    font-style: normal;
+  font-family: 'Inter';
+  src: url('../fonts/Inter-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
 }
 
 @font-face {
-    font-family: 'Barlow';
-    src: url('../fonts/Barlow-Regular.ttf') format('truetype');
-    font-weight: 400;
-    font-style: normal;
+  font-family: 'Barlow';
+  src: url('../fonts/Barlow-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
 }
 
 @font-face {
-    font-family: 'Barlow';
-    src: url('../fonts/Barlow-Bold.ttf') format('truetype');
-    font-weight: 700;
-    font-style: normal;
+  font-family: 'Barlow';
+  src: url('../fonts/Barlow-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
 }
 
 * {
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
 }
 
 body {
-    background: #f0f0f0;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    min-height: 100vh;
+  background: #f0f0f0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
 }
 
 .label-wrapper {
-    display: flex;
-    width: 375px;
-    padding: 12px 16px;
-    flex-direction: column;
-    align-items: flex-start;
-    background: #fff;
-    overflow: hidden;
-    position: relative;
+  display: flex;
+  width: 375px;
+  padding: 12px 16px;
+  flex-direction: column;
+  align-items: flex-start;
+  background: #fff;
+  overflow: hidden;
+  position: relative;
 }
 
 /* Top bar */
 .label-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: nowrap;
-    align-self: stretch;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: nowrap;
+  align-self: stretch;
 }
 
 .destination-badge {
-    display: flex;
-    max-width: 60%;
-    padding: 5px 8px;
-    justify-content: center;
-    align-items: center;
-    gap: 10px;
-    background: #000;
-    overflow: hidden;
+  display: flex;
+  max-width: 60%;
+  padding: 5px 8px;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  background: #000;
+  overflow: hidden;
 }
 
 .destination-badge-text {
-    min-width: 0;
-    color: #fff;
-    text-align: right;
-    font-family: 'Cairo', Arial, sans-serif;
-    font-size: 12px;
-    font-weight: 700;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  min-width: 0;
+  color: #fff;
+  text-align: right;
+  font-family: 'Cairo', Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Divider */
 .divider {
-    display: flex;
-    padding: 6px 0 4px;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 10px;
-    align-self: stretch;
+  display: flex;
+  padding: 6px 0 4px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  align-self: stretch;
 }
 
 .divider-line {
-    width: 343px;
-    height: 2px;
-    background: #000;
+  width: 343px;
+  height: 2px;
+  background: #000;
 }
 
 .divider-slim {
-    display: flex;
-    padding-bottom: 4px;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 10px;
-    align-self: stretch;
+  display: flex;
+  padding-bottom: 4px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  align-self: stretch;
 }
 
 /* Sender & Recipient */
 .sender-recipient-row {
-    display: flex;
-    height: 155px;
-    padding-bottom: 4px;
-    justify-content: space-between;
-    align-items: flex-start;
-    flex-shrink: 0;
-    align-self: stretch;
+  display: flex;
+  height: 155px;
+  padding-bottom: 4px;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-shrink: 0;
+  align-self: stretch;
 }
 
 .recipient-section {
-    display: flex;
-    height: 100%;
-    min-width: 0;
-    /* Symmetric 8px horizontal gutter so the primary line wraps with
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  /* Symmetric 8px horizontal gutter so the primary line wraps with
        the same breathing room on both edges — the outer label edge
        AND the divider-facing edge. */
-    padding-left: 8px;
-    padding-right: 8px;
-    flex-direction: column;
-    align-items: flex-end;
-    /* Auto-gap fill container (Figma): the party block sits at the
+  padding-left: 8px;
+  padding-right: 8px;
+  flex-direction: column;
+  align-items: flex-end;
+  /* Auto-gap fill container (Figma): the party block sits at the
        top of the recipient column and the address block pins to the
        bottom, with the available vertical space distributed between
        them. `gap: 12px` remains as a minimum spacing safety net. */
-    justify-content: space-between;
-    gap: 12px;
-    flex: 1 0 0;
-    overflow: hidden;
+  justify-content: space-between;
+  gap: 12px;
+  flex: 1 0 0;
+  overflow: hidden;
 }
 
 /* Shipment-party blocks. One per sender / recipient column; covers both
@@ -170,8 +170,8 @@ body {
    sender, recipient with or without a company. */
 
 .party-info {
-    display: flex;
-    /* Fill the cross-axis (width) of the parent section (Figma "fill
+  display: flex;
+  /* Fill the cross-axis (width) of the parent section (Figma "fill
        container"). `.recipient-section` / `.sender-section` are
        `flex-direction: column` with `align-items: flex-end`, which by
        default would shrink this box to its content; `align-self: stretch`
@@ -180,9 +180,9 @@ body {
        — see `.sender-section .party-info` below — because the recipient
        relies on its section-level `justify-content: space-between` to
        distribute the gap between the party block and the address block. */
-    align-self: stretch;
-    flex-direction: column;
-    align-items: flex-end;
+  align-self: stretch;
+  flex-direction: column;
+  align-items: flex-end;
 }
 
 /* The sender column has only one child (.party-info), so the
@@ -190,15 +190,15 @@ body {
    block to fill the column's main axis gives `margin-top: auto` on
    the bottom-pinned contact-label real vertical space to consume. */
 .sender-section .party-info {
-    flex: 1 1 auto;
+  flex: 1 1 auto;
 }
 
 .party-role-label {
-    color: #000;
-    text-align: right;
-    font-family: 'Cairo', Arial, sans-serif;
-    font-size: 12px;
-    font-weight: 400;
+  color: #000;
+  text-align: right;
+  font-family: 'Cairo', Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 400;
 }
 
 /* Dominant identity line for a party block. Holds the person name
@@ -206,18 +206,18 @@ body {
    (customer sender / recipient with company). Same typography in both
    cases — the role is "primary identifier of this party". */
 .party-primary {
-    color: #000;
-    text-align: right;
-    font-family: 'Cairo', Arial, sans-serif;
-    font-size: 18px;
-    font-weight: 700;
-    line-height: 26px;
-    display: -webkit-box;
-    line-clamp: 2;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    max-height: 52px;
+  color: #000;
+  text-align: right;
+  font-family: 'Cairo', Arial, sans-serif;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 26px;
+  display: -webkit-box;
+  line-clamp: 2;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-height: 52px;
 }
 
 /* Human contact-name line that sits under a company primary. Used on
@@ -225,49 +225,49 @@ body {
    recipient block when a recipient company name is the primary line.
    Lighter weight + smaller size so the company reads as primary. */
 .party-contact {
-    color: #000;
-    text-align: right;
-    font-family: 'Cairo', Arial, sans-serif;
-    font-size: 12px;
-    font-weight: 500;
-    line-height: 16px;
-    display: -webkit-box;
-    line-clamp: 1;
-    -webkit-line-clamp: 1;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+  color: #000;
+  text-align: right;
+  font-family: 'Cairo', Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  display: -webkit-box;
+  line-clamp: 1;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 /* Location / origin-city context line. Currently only the customer
    sender block uses it (origin city under the company primary). */
 .party-location {
-    color: #000;
-    text-align: right;
-    font-family: 'Cairo', Arial, sans-serif;
-    font-size: 12px;
-    font-weight: 400;
-    line-height: 15px;
+  color: #000;
+  text-align: right;
+  font-family: 'Cairo', Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 15px;
 }
 
 /* Small caption introducing the contact info on the customer sender
    block ("للتواصل:"). Matches `.party-location`'s muted style so the
    label reads as supporting text, not as primary identity. */
 .party-contact-label {
-    color: #000;
-    text-align: right;
-    font-family: 'Cairo', Arial, sans-serif;
-    font-size: 12px;
-    font-weight: 400;
-    line-height: 15px;
+  color: #000;
+  text-align: right;
+  font-family: 'Cairo', Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 15px;
 }
 
 .party-phone {
-    color: #000;
-    text-align: right;
-    font-family: 'Inter', Arial, sans-serif;
-    font-size: 12px;
-    font-weight: 400;
-    padding-top: 2px;
+  color: #000;
+  text-align: right;
+  font-family: 'Inter', Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 400;
+  padding-top: 2px;
 }
 
 /* Auto-gap fill container (Figma) for the customer sender column.
@@ -288,12 +288,12 @@ body {
    block to the bottom, and the recipient identity lines read as one
    tight group at the top. */
 .sender-section .party-contact-label {
-    margin-top: auto;
+  margin-top: auto;
 }
 
 .address-block {
-    display: flex;
-    /* `flex-grow: 0` is the load-bearing change: with grow=1 the block
+  display: flex;
+  /* `flex-grow: 0` is the load-bearing change: with grow=1 the block
        consumed all of the recipient column's leftover vertical space,
        which left zero space for `.recipient-section`'s
        `justify-content: space-between` to distribute as the gap above
@@ -301,100 +301,100 @@ body {
        height and the leftover space goes into the gap above. Shrink=1
        is kept so a very tall address still fits inside the column
        (overflow: hidden clips anything past that). */
-    flex: 0 1 auto;
-    width: 100%;
-    min-height: 0;
-    min-width: 0;
-    flex-direction: column;
-    align-items: flex-end;
-    overflow: hidden;
+  flex: 0 1 auto;
+  width: 100%;
+  min-height: 0;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-end;
+  overflow: hidden;
 }
 
 .city-area-row {
-    display: flex;
-    width: 100%;
-    justify-content: flex-end;
-    /* Center the map-pin icon vertically against the area/city text
+  display: flex;
+  width: 100%;
+  justify-content: flex-end;
+  /* Center the map-pin icon vertically against the area/city text
        line. When the text wraps to a second line, the icon stays
        centered against the full wrapped block. */
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-    row-gap: 2px;
-    align-self: stretch;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  row-gap: 2px;
+  align-self: stretch;
 }
 
 .city-text,
 .area-text,
 .address-details-text {
-    display: block;
-    max-width: 100%;
-    color: #000;
-    text-align: right;
-    font-family: 'Cairo', Arial, sans-serif;
-    font-size: 12px;
-    font-weight: 400;
-    white-space: normal;
-    overflow-wrap: anywhere;
+  display: block;
+  max-width: 100%;
+  color: #000;
+  text-align: right;
+  font-family: 'Cairo', Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 400;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .vertical-divider {
-    width: 1px;
-    height: 151px;
-    background: #000;
+  width: 1px;
+  height: 151px;
+  background: #000;
 }
 
 .sender-section {
-    display: flex;
-    /* Fill the row's full height (155px) so the inner `.party-info`
+  display: flex;
+  /* Fill the row's full height (155px) so the inner `.party-info`
        has vertical space for `margin-top: auto` on contact + phone to
        push to the bottom. Mirrors `.recipient-section`'s `height: 100%`. */
-    height: 100%;
-    /* Mirror the recipient section's symmetric 8px gutter so the
+  height: 100%;
+  /* Mirror the recipient section's symmetric 8px gutter so the
        sender primary line wraps with matching breathing room on the
        outer label edge AND the divider-facing edge. */
-    padding-left: 8px;
-    padding-right: 8px;
-    flex-direction: column;
-    align-items: flex-end;
-    flex: 1 0 0;
+  padding-left: 8px;
+  padding-right: 8px;
+  flex-direction: column;
+  align-items: flex-end;
+  flex: 1 0 0;
 }
 
 /* Tracking number */
 .tracking-number-row {
-    display: flex;
-    padding: 0 10px 4px;
-    justify-content: center;
-    align-items: center;
-    gap: 10px;
-    align-self: stretch;
-    overflow: hidden;
-    flex-shrink: 0;
-    min-height: 0;
+  display: flex;
+  padding: 0 10px 4px;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  align-self: stretch;
+  overflow: hidden;
+  flex-shrink: 0;
+  min-height: 0;
 }
 
 .tracking-number {
-    color: #000;
-    text-align: right;
-    font-family: 'Barlow', Arial, sans-serif;
-    font-size: 45px;
-    font-weight: 700;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    min-width: 0;
+  color: #000;
+  text-align: right;
+  font-family: 'Barlow', Arial, sans-serif;
+  font-size: 45px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 /* QR + city-to-city */
 .route-qr-row {
-    display: flex;
-    padding-bottom: 6px;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-    align-self: stretch;
-    overflow: hidden;
-    flex-shrink: 0;
+  display: flex;
+  padding-bottom: 6px;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  align-self: stretch;
+  overflow: hidden;
+  flex-shrink: 0;
 }
 
 /* Vertical text column inside `.route-qr-row`. Holds the city-to-city
@@ -403,105 +403,105 @@ body {
    shrink (so long partner names truncate via ellipsis instead of
    pushing the QR out of the row). */
 .route-text-stack {
-    display: flex;
-    flex-direction: column;
-    flex: 1 1 auto;
-    min-width: 0;
-    gap: 2px;
-    overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 2px;
+  overflow: hidden;
 }
 
 .city-to-city {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-    --route-city-font-size: 28px;
-    --route-arrow-width: 32px;
-    --route-arrow-height: 34px;
-    /* No flex-grow: `.city-to-city` now lives inside the column
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  --route-city-font-size: 28px;
+  --route-arrow-width: 32px;
+  --route-arrow-height: 34px;
+  /* No flex-grow: `.city-to-city` now lives inside the column
        `.route-text-stack`, so a flex-grow would push it vertically
        and squash the partner-line below. The stack grows
        horizontally in the row; this stays at intrinsic height. */
-    flex: 0 0 auto;
-    width: auto;
-    max-width: none;
-    min-width: 0;
-    gap: 6px;
-    align-items: center;
-    overflow: hidden;
-    flex-shrink: 1;
+  flex: 0 0 auto;
+  width: auto;
+  max-width: none;
+  min-width: 0;
+  gap: 6px;
+  align-items: center;
+  overflow: hidden;
+  flex-shrink: 1;
 }
 
 .city-to-city.route-size-1 {
-    --route-city-font-size: 32px;
-    --route-arrow-width: 36px;
-    --route-arrow-height: 38px;
+  --route-city-font-size: 32px;
+  --route-arrow-width: 36px;
+  --route-arrow-height: 38px;
 }
 
 .city-to-city.route-size-2 {
-    --route-city-font-size: 28px;
-    --route-arrow-width: 32px;
-    --route-arrow-height: 34px;
+  --route-city-font-size: 28px;
+  --route-arrow-width: 32px;
+  --route-arrow-height: 34px;
 }
 
 .city-to-city.route-size-3 {
-    --route-city-font-size: 24px;
-    --route-arrow-width: 28px;
-    --route-arrow-height: 30px;
+  --route-city-font-size: 24px;
+  --route-arrow-width: 28px;
+  --route-arrow-height: 30px;
 }
 
 .city-to-city.route-size-4 {
-    --route-city-font-size: 20px;
-    --route-arrow-width: 25px;
-    --route-arrow-height: 27px;
+  --route-city-font-size: 20px;
+  --route-arrow-width: 25px;
+  --route-arrow-height: 27px;
 }
 
 .city-to-city.route-size-5 {
-    --route-city-font-size: 18px;
-    --route-arrow-width: 23px;
-    --route-arrow-height: 25px;
+  --route-city-font-size: 18px;
+  --route-arrow-width: 23px;
+  --route-arrow-height: 25px;
 }
 
 .city-name {
-    color: #000;
-    text-align: right;
-    font-family: 'Cairo', Arial, sans-serif;
-    font-size: var(--route-city-font-size);
-    font-weight: 700;
-    white-space: nowrap;
-    overflow: hidden;
-    min-width: 0;
-    text-align: right;
+  color: #000;
+  text-align: right;
+  font-family: 'Cairo', Arial, sans-serif;
+  font-size: var(--route-city-font-size);
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  min-width: 0;
+  text-align: right;
 }
 
 .route-arrow {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    overflow: hidden;
-    position: relative;
-    width: var(--route-arrow-width);
-    height: var(--route-arrow-height);
-    flex-shrink: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  overflow: hidden;
+  position: relative;
+  width: var(--route-arrow-width);
+  height: var(--route-arrow-height);
+  flex-shrink: 0;
 }
 
 .qr-code {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex: 0 0 72px;
-    min-width: 72px;
-    max-width: 72px;
-    width: 72px;
-    min-height: 72px;
-    max-height: 72px;
-    height: 72px;
-    overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 72px;
+  min-width: 72px;
+  max-width: 72px;
+  width: 72px;
+  min-height: 72px;
+  max-height: 72px;
+  height: 72px;
+  overflow: hidden;
 }
 
 .qr-code-svg {
-    display: block;
-    width: 100%;
-    height: 100%;
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 /* Partner / hop line. Sits between the route-qr-row and the delivery
@@ -514,13 +514,13 @@ body {
    name on visual left], matching Arabic reading order: prefix first,
    then partner name. */
 .partner-line-row {
-    display: flex;
-    width: 100%;
-    direction: rtl;
-    justify-content: center;
-    align-items: center;
-    gap: 6px;
-    overflow: hidden;
+  display: flex;
+  width: 100%;
+  direction: rtl;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
 }
 
 /* Static Arabic caption "عبر شريك الشحن" preceding the partner name.
@@ -528,167 +528,167 @@ body {
    emphasized identifier and the caption reads as supporting prose.
    Never shrinks (the partner name truncates with ellipsis first). */
 .partner-line-prefix {
-    color: #000;
-    font-family: 'Cairo', Arial, sans-serif;
-    font-size: 14px;
-    font-weight: 400;
-    line-height: 18px;
-    white-space: nowrap;
-    flex-shrink: 0;
+  color: #000;
+  font-family: 'Cairo', Arial, sans-serif;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 18px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .partner-line-text {
-    min-width: 0;
-    color: #000;
-    font-family: 'Cairo', Arial, sans-serif;
-    font-size: 14px;
-    font-weight: 700;
-    line-height: 18px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  min-width: 0;
+  color: #000;
+  font-family: 'Cairo', Arial, sans-serif;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Delivery method */
 .delivery-method-row {
-    display: flex;
-    padding-bottom: 6px;
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-    align-self: stretch;
+  display: flex;
+  padding-bottom: 6px;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  align-self: stretch;
 }
 
 .delivery-badge {
-    display: flex;
-    padding: 2px 8px;
-    align-items: center;
-    gap: 6px;
-    border-radius: 4px;
-    background: #000;
-    overflow: hidden;
+  display: flex;
+  padding: 2px 8px;
+  align-items: center;
+  gap: 6px;
+  border-radius: 4px;
+  background: #000;
+  overflow: hidden;
 }
 
 .delivery-badge-text {
-    color: #fff;
-    text-align: right;
-    font-family: 'Cairo', Arial, sans-serif;
-    font-size: 12px;
-    font-weight: 700;
+  color: #fff;
+  text-align: right;
+  font-family: 'Cairo', Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 700;
 }
 
 /* Package qty & COD */
 .package-cod-row {
-    display: flex;
-    width: 346px;
-    padding-bottom: 4px;
-    justify-content: space-between;
-    align-items: center;
+  display: flex;
+  width: 346px;
+  padding-bottom: 4px;
+  justify-content: space-between;
+  align-items: center;
 }
 
 .package-qty-block {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex: 1 0 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex: 1 0 0;
 }
 
 .qty-info,
 .cod-info {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 2px;
-    flex: 1 0 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  flex: 1 0 0;
 }
 
 .info-label {
-    align-self: stretch;
-    color: #000;
-    text-align: center;
-    font-family: 'Cairo', Arial, sans-serif;
-    font-size: 12px;
-    font-weight: 400;
-    line-height: 16px;
+  align-self: stretch;
+  color: #000;
+  text-align: center;
+  font-family: 'Cairo', Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
 }
 
 .info-value {
-    align-self: stretch;
-    color: #000;
-    text-align: center;
-    font-family: 'Inter', Arial, sans-serif;
-    font-size: 20px;
-    font-weight: 700;
+  align-self: stretch;
+  color: #000;
+  text-align: center;
+  font-family: 'Inter', Arial, sans-serif;
+  font-size: 20px;
+  font-weight: 700;
 }
 
 .cod-block {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex: 1 0 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex: 1 0 0;
 }
 
 .small-vertical-divider {
-    width: 1px;
-    height: 33px;
-    background: #000;
+  width: 1px;
+  height: 33px;
+  background: #000;
 }
 
 /* Barcode */
 .barcode-slot {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    height: 18mm;
-    padding: 6px 0;
-    box-sizing: border-box;
-    align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 18mm;
+  padding: 6px 0;
+  box-sizing: border-box;
+  align-self: stretch;
 }
 
 .barcode-image {
-    display: block;
+  display: block;
 }
 
 /* Footer */
 .label-footer {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    align-self: stretch;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  align-self: stretch;
 }
 
 .slogan-text {
-    color: #000;
-    text-align: right;
-    font-family: 'Cairo', Arial, sans-serif;
-    font-size: 12px;
-    font-weight: 400;
-    line-height: 16px;
+  color: #000;
+  text-align: right;
+  font-family: 'Cairo', Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
 }
 
 .handover-method-text {
-    color: #000;
-    text-align: center;
-    font-family: 'Cairo', Arial, sans-serif;
-    font-size: 12px;
-    font-weight: 700;
-    line-height: 16px;
+  color: #000;
+  text-align: center;
+  font-family: 'Cairo', Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 16px;
 }
 
 .date-badge {
-    display: flex;
-    padding: 5px 12px;
-    justify-content: center;
-    align-items: center;
-    gap: 10px;
-    background: #000;
-    overflow: hidden;
+  display: flex;
+  padding: 5px 12px;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  background: #000;
+  overflow: hidden;
 }
 
 .date-badge-text {
-    color: #fff;
-    text-align: right;
-    font-family: 'Barlow', Arial, sans-serif;
-    font-size: 12px;
-    font-weight: 700;
+  color: #fff;
+  text-align: right;
+  font-family: 'Barlow', Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 700;
 }

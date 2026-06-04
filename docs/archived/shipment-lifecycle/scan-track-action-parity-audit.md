@@ -162,7 +162,7 @@ Confirm screen
 - Renders a `ShipmentCard` with `statusLabel={action.label}` (line 121).
 - Renders `HoldToConfirmButton` with `title={action.label}`
   (line 157). The button calls `confirmScannerAction(action,
-  body)` on hold-complete.
+body)` on hold-complete.
 - Body is `{}` for every key except
   `'shipment.pickup_from_sender'` (legacy branch).
 - On success, replaces the hold button with a `PrimaryButton`
@@ -210,7 +210,7 @@ emits a descriptor of shape:
   "label": "Confirm Delivery",
   "endpoint": "/shipments/<id>/actions/confirm-delivery",
   "method": "POST",
-  "requires": []
+  "requires": [],
 }
 ```
 
@@ -294,11 +294,11 @@ Findings:
 Both objects exist on the backend, but they answer different
 questions and have different shapes:
 
-| Object | Source | Shape | Run-aware? | Anchor |
-|---|---|---|---|---|
-| Workspace `task` | driver workspace endpoint, per shipment row | `{ type: 'deliver'\|'drop_off'\|'unknown', label, enabled, disabled_reason }` | yes — `enabled` flips off when `active_run === null` (and per-shipment status) | `shipments.service.js:5140-5188 (buildWorkspaceTaskDescriptor)` |
-| `next_action` | detail view (`GET /shipments/:id/view`) | `{ key, label, endpoint, method, requires }` | no — `isConfirmDeliveryEligible` does not check active run; orchestrator enforces | `shipments.service.js:3477-3513 (resolveConfirmDeliveryNextAction)` and `5356-5430 (performConfirmDeliveryAction)` |
-| Scanner `action` | scanner-result endpoint | `{ key, label, screen, method, endpoint }` | no — same as detail | `shipments.service.js:2383-2412 (resolveScannerConfirmDeliveryAction)` |
+| Object           | Source                                      | Shape                                                                         | Run-aware?                                                                        | Anchor                                                                                                             |
+| ---------------- | ------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Workspace `task` | driver workspace endpoint, per shipment row | `{ type: 'deliver'\|'drop_off'\|'unknown', label, enabled, disabled_reason }` | yes — `enabled` flips off when `active_run === null` (and per-shipment status)    | `shipments.service.js:5140-5188 (buildWorkspaceTaskDescriptor)`                                                    |
+| `next_action`    | detail view (`GET /shipments/:id/view`)     | `{ key, label, endpoint, method, requires }`                                  | no — `isConfirmDeliveryEligible` does not check active run; orchestrator enforces | `shipments.service.js:3477-3513 (resolveConfirmDeliveryNextAction)` and `5356-5430 (performConfirmDeliveryAction)` |
+| Scanner `action` | scanner-result endpoint                     | `{ key, label, screen, method, endpoint }`                                    | no — same as detail                                                               | `shipments.service.js:2383-2412 (resolveScannerConfirmDeliveryAction)`                                             |
 
 The workspace `task` is intentionally a **list-row affordance**:
 it tells the driver, on the workspace home, whether this row is a
@@ -314,7 +314,7 @@ list row, correctly; and the detail body, incorrectly).
 For Confirm Delivery, the authoritative gates are:
 
 - **Role gate (route layer):** `requireAccountRoles(['admin',
-  'operations', 'driver'])` on
+'operations', 'driver'])` on
   `POST /shipments/:id/actions/confirm-delivery`. Anchor:
   `shipments.routes.js`.
 - **Standing:** `hasAccountStanding(shipment, account._id)` —
@@ -322,7 +322,7 @@ For Confirm Delivery, the authoritative gates are:
 - **Status:** `current_status === 'out_for_delivery'`.
 - **Delivery type:** `delivery_type === 'to_address'`.
 - **Current control:** `isCurrentControllingAccount(shipment,
-  account._id)`.
+account._id)`.
 - **Route shape:** `getExpectedRouteReceiverAccountId(shipment) === null`.
 - **Driver-branch holder match:** if `role === 'driver'`, the
   authenticated user's `user_id` must equal
@@ -350,12 +350,12 @@ and whether Scan/Track diverge.
 
 Notation:
 
-- *Standing*: `hasAccountStanding(shipment, account._id)`.
-- *Eligibility (CD)*: `isConfirmDeliveryEligible(shipment,
-  account._id)` — pure status/delivery_type/current-control/route
+- _Standing_: `hasAccountStanding(shipment, account._id)`.
+- _Eligibility (CD)_: `isConfirmDeliveryEligible(shipment,
+account._id)` — pure status/delivery_type/current-control/route
   predicate; does not check holder-self or active-run.
-- *Holder match*: `current_holder.user_id === user.user_id`.
-- *Active run*: a non-ended delivery_runs row scoped to (active
+- _Holder match_: `current_holder.user_id === user.user_id`.
+- _Active run_: a non-ended delivery_runs row scoped to (active
   account, driver), `expires_at > now`.
 
 Track is driver-only because the workspace endpoint
@@ -367,53 +367,53 @@ rows are marked "n/a" for Track.
 
 ### Table 1 — Scan path outcome by circumstance
 
-| # | Status | Role | Holder match | Standing | Eligibility (CD) | Active run | Resolver decision | Mobile UI |
-|---|---|---|:-:|:-:|:-:|:-:|---|---|
-| S1 | `created` | driver | — (sender holder) | yes | n/a | n/a | `resolveScannerPickupAction` → action `pickup` | `ScannerActionConfirmScreen` — `Confirm Pickup` (HoldToConfirm actionable) |
-| S2 | `created` | admin/ops | — | yes | n/a | n/a | `resolveScannerAction` returns `null` (driver-only) | `ShipmentViewScreen` + `Scan Another Shipment` |
-| S3 | `in_transit` | driver | self, has `pickup_location_id` | yes | n/a | n/a | `resolveScannerTransferToLocationAction` → action `transfer_to_location` | `ScannerActionConfirmScreen` — `Drop at Location` |
-| S4 | `in_transit` | driver | self, no `pickup_location_id` | yes | n/a | n/a | falls through; if origin reclaim eligible → action; else `null` | confirm screen if action; else `ShipmentViewScreen` + `Scan Another Shipment` |
-| S5 | `in_transit` | driver | not self | yes | n/a | n/a | `null` (or origin reclaim) | `ShipmentViewScreen` + `Scan Another Shipment` |
-| S6 | `out_for_delivery` | driver | self | yes | yes | yes | `resolveScannerConfirmDeliveryAction` → action `confirm_delivery` | `ScannerActionConfirmScreen` — `Confirm Delivery` (HoldToConfirm actionable) |
-| S7 | `out_for_delivery` | driver | self | yes | yes | **no** | same — resolver does not check run | `ScannerActionConfirmScreen` — actionable; **submit fails** with `shipment_confirm_delivery_run_required` |
-| S8 | `out_for_delivery` | driver | self | yes | yes | expired | same — resolver does not check expiry | submit fails with `shipment_confirm_delivery_run_expired` |
-| S9 | `out_for_delivery` | driver | not self (different driver, same account) | yes | yes | n/a | `resolveScannerTakeOverDeliveryAction` → action `take_over_delivery` | `ScannerActionConfirmScreen` — `Take Over Delivery` |
-| S10 | `out_for_delivery` | driver | not self, foreign account, origin = active | yes | n/a | n/a | `resolveScannerOriginLastMileHandoffAction` → action `origin_last_mile_handoff` | `ScannerActionConfirmScreen` — `Accept Last-Mile Handoff` |
-| S11 | `out_for_delivery` | admin/ops | n/a | yes | yes | n/a | `null` (driver-only) | `ShipmentViewScreen` + `Scan Another Shipment` |
-| S12 | any | driver | n/a | **no** | n/a | n/a | per-resolver `hasAccountStanding` returns false → `null` | `ShipmentViewScreen` + `Scan Another Shipment` |
-| S13 | `delivered` / `cancelled` / `ready_for_pickup` | any | n/a | n/a | n/a | n/a | out-of-scope status → `null` | `ShipmentViewScreen` + `Scan Another Shipment` |
+| #   | Status                                         | Role      |                Holder match                | Standing | Eligibility (CD) | Active run | Resolver decision                                                               | Mobile UI                                                                                                 |
+| --- | ---------------------------------------------- | --------- | :----------------------------------------: | :------: | :--------------: | :--------: | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| S1  | `created`                                      | driver    |             — (sender holder)              |   yes    |       n/a        |    n/a     | `resolveScannerPickupAction` → action `pickup`                                  | `ScannerActionConfirmScreen` — `Confirm Pickup` (HoldToConfirm actionable)                                |
+| S2  | `created`                                      | admin/ops |                     —                      |   yes    |       n/a        |    n/a     | `resolveScannerAction` returns `null` (driver-only)                             | `ShipmentViewScreen` + `Scan Another Shipment`                                                            |
+| S3  | `in_transit`                                   | driver    |       self, has `pickup_location_id`       |   yes    |       n/a        |    n/a     | `resolveScannerTransferToLocationAction` → action `transfer_to_location`        | `ScannerActionConfirmScreen` — `Drop at Location`                                                         |
+| S4  | `in_transit`                                   | driver    |       self, no `pickup_location_id`        |   yes    |       n/a        |    n/a     | falls through; if origin reclaim eligible → action; else `null`                 | confirm screen if action; else `ShipmentViewScreen` + `Scan Another Shipment`                             |
+| S5  | `in_transit`                                   | driver    |                  not self                  |   yes    |       n/a        |    n/a     | `null` (or origin reclaim)                                                      | `ShipmentViewScreen` + `Scan Another Shipment`                                                            |
+| S6  | `out_for_delivery`                             | driver    |                    self                    |   yes    |       yes        |    yes     | `resolveScannerConfirmDeliveryAction` → action `confirm_delivery`               | `ScannerActionConfirmScreen` — `Confirm Delivery` (HoldToConfirm actionable)                              |
+| S7  | `out_for_delivery`                             | driver    |                    self                    |   yes    |       yes        |   **no**   | same — resolver does not check run                                              | `ScannerActionConfirmScreen` — actionable; **submit fails** with `shipment_confirm_delivery_run_required` |
+| S8  | `out_for_delivery`                             | driver    |                    self                    |   yes    |       yes        |  expired   | same — resolver does not check expiry                                           | submit fails with `shipment_confirm_delivery_run_expired`                                                 |
+| S9  | `out_for_delivery`                             | driver    | not self (different driver, same account)  |   yes    |       yes        |    n/a     | `resolveScannerTakeOverDeliveryAction` → action `take_over_delivery`            | `ScannerActionConfirmScreen` — `Take Over Delivery`                                                       |
+| S10 | `out_for_delivery`                             | driver    | not self, foreign account, origin = active |   yes    |       n/a        |    n/a     | `resolveScannerOriginLastMileHandoffAction` → action `origin_last_mile_handoff` | `ScannerActionConfirmScreen` — `Accept Last-Mile Handoff`                                                 |
+| S11 | `out_for_delivery`                             | admin/ops |                    n/a                     |   yes    |       yes        |    n/a     | `null` (driver-only)                                                            | `ShipmentViewScreen` + `Scan Another Shipment`                                                            |
+| S12 | any                                            | driver    |                    n/a                     |  **no**  |       n/a        |    n/a     | per-resolver `hasAccountStanding` returns false → `null`                        | `ShipmentViewScreen` + `Scan Another Shipment`                                                            |
+| S13 | `delivered` / `cancelled` / `ready_for_pickup` | any       |                    n/a                     |   n/a    |       n/a        |    n/a     | out-of-scope status → `null`                                                    | `ShipmentViewScreen` + `Scan Another Shipment`                                                            |
 
 ### Table 2 — Track-tap path outcome for the same circumstance
 
 (Driver-only surface; admin/ops cells omitted.)
 
-| # | Status | Holder match | Standing | Eligibility (CD) | Active run | Workspace `task` | Detail-view `next_action` | Mobile UI |
-|---|---|:-:|:-:|:-:|:-:|---|---|---|
-| T1 | `created` | sender holder | yes | n/a | n/a | not in workspace (driver doesn't yet hold) | `null` for driver (sender holder); pickup descriptor surfaces only after driver-self-custody | shipment not visible in Track |
-| T2 | `in_transit` | self, has `pickup_location_id`, run | yes | n/a | yes | `drop_off`, enabled | `transfer_to_location` driver branch (label `Drop at Location`) **unverified** that `pickup_location` shape lands here as opposed to driver-branch dispatch | `ShipmentViewScreen` + `Drop Off` chip enabled; **no actionable button** |
-| T3 | `in_transit` | self, no `pickup_location_id`, run | yes | n/a | yes | `deliver` disabled (per-shipment "delivery has not started" gate) | resolver returns `null` (status not OFD) | chip muted with reason "Delivery has not started for this shipment yet"; no button |
-| T4 | `out_for_delivery` | self | yes | yes | **yes** | `deliver`, enabled | `confirm_delivery` (`{key, label, endpoint, method, requires:[]}`) | **chip "Deliver" filled; no actionable button** — `next_action` is on the wire but ignored by the renderer |
-| T5 | `out_for_delivery` | self | yes | yes | **no** | `deliver`, disabled, reason "You must start delivery run to confirm" | `confirm_delivery` (resolver does not check run) | chip muted + reason text; no button |
-| T6 | `out_for_delivery` | not self | n/a | yes | n/a | shipment not in driver's workspace (filtered out by holder, **unverified**) | for the actor: `null` | not visible in Track |
-| T7 | `delivered` / `cancelled` | self | yes | n/a | n/a | task absent or shipment filtered out (**unverified**) | `null` | not visible in Track |
+| #   | Status                    |            Holder match             | Standing | Eligibility (CD) | Active run | Workspace `task`                                                            | Detail-view `next_action`                                                                                                                                   | Mobile UI                                                                                                  |
+| --- | ------------------------- | :---------------------------------: | :------: | :--------------: | :--------: | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| T1  | `created`                 |            sender holder            |   yes    |       n/a        |    n/a     | not in workspace (driver doesn't yet hold)                                  | `null` for driver (sender holder); pickup descriptor surfaces only after driver-self-custody                                                                | shipment not visible in Track                                                                              |
+| T2  | `in_transit`              | self, has `pickup_location_id`, run |   yes    |       n/a        |    yes     | `drop_off`, enabled                                                         | `transfer_to_location` driver branch (label `Drop at Location`) **unverified** that `pickup_location` shape lands here as opposed to driver-branch dispatch | `ShipmentViewScreen` + `Drop Off` chip enabled; **no actionable button**                                   |
+| T3  | `in_transit`              | self, no `pickup_location_id`, run  |   yes    |       n/a        |    yes     | `deliver` disabled (per-shipment "delivery has not started" gate)           | resolver returns `null` (status not OFD)                                                                                                                    | chip muted with reason "Delivery has not started for this shipment yet"; no button                         |
+| T4  | `out_for_delivery`        |                self                 |   yes    |       yes        |  **yes**   | `deliver`, enabled                                                          | `confirm_delivery` (`{key, label, endpoint, method, requires:[]}`)                                                                                          | **chip "Deliver" filled; no actionable button** — `next_action` is on the wire but ignored by the renderer |
+| T5  | `out_for_delivery`        |                self                 |   yes    |       yes        |   **no**   | `deliver`, disabled, reason "You must start delivery run to confirm"        | `confirm_delivery` (resolver does not check run)                                                                                                            | chip muted + reason text; no button                                                                        |
+| T6  | `out_for_delivery`        |              not self               |   n/a    |       yes        |    n/a     | shipment not in driver's workspace (filtered out by holder, **unverified**) | for the actor: `null`                                                                                                                                       | not visible in Track                                                                                       |
+| T7  | `delivered` / `cancelled` |                self                 |   yes    |       n/a        |    n/a     | task absent or shipment filtered out (**unverified**)                       | `null`                                                                                                                                                      | not visible in Track                                                                                       |
 
 ### Table 3 — Delivery `next_action` expected vs actual
 
 Compares "what should be visible/actionable in each path" with
 "what the user actually gets". Bold cells flag drift.
 
-| # | Circumstance | Expected (parity contract) | Backend actually emits | Scan UI | Track UI | Drift? |
-|---|---|---|---|---|---|---|
-| C1 | OFD + driver + self + active run | actionable Confirm Delivery on both paths | scan: `action=confirm_delivery`; detail: `next_action=confirm_delivery` | actionable `HoldToConfirmButton` | **chip-only "Deliver"**, no button | **YES — D-Track-1 (high)** |
-| C2 | OFD + driver + self, NO active run | not actionable on either path; same explanation copy | scan: `action=confirm_delivery`; detail: `next_action=confirm_delivery`; workspace task: `disabled_reason='You must start delivery run to confirm'` | actionable button → submit fails with `_run_required` | muted chip with reason text | **YES — D-Run-1 (medium)** (resolvers omit run gate; workspace task includes it) |
-| C3 | OFD + driver + self, **expired** run | not actionable; explanation copy | scan: action; detail: descriptor; workspace task disabled (likely; run is non-ended but expired — workspace flips on `active_run` = repository row; **unverified** that expired runs return `null` from `findCurrentRunByDriverAccount`) | actionable button → submit fails with `_run_expired` | UI depends on workspace shape — if expired returns row: enabled, then submit fails; if returns null: disabled chip | **partial** |
-| C4 | OFD + admin/ops + current controller | actionable Confirm Delivery via Scan and via portal/detail card | scan: `null` (driver-only resolver); detail: descriptor, admin branch, requires=[] | `ShipmentViewScreen` + Scan Another (no action) | n/a (Track is driver-only) | **YES — D-Scan-Admin-1 (medium)**: admin/ops scans get no actionable affordance even when the same admin/ops user could confirm the delivery via the portal. (Mobile has no admin/ops detail surface today; acceptable if admin/ops are mobile-disallowed by product, but **unverified**.) |
-| C5 | OFD + driver + not self, same account | take_over_delivery offered via Scan | scan: `action=take_over_delivery`; detail: `next_action=null` for the non-holder driver | actionable Take Over Delivery | not visible in workspace (filtered out) | ok — by design |
-| C6 | OFD + driver + not self, foreign account, origin = active | origin_last_mile_handoff via Scan | scan: action; detail: descriptor for the origin actor; workspace **unverified** | actionable Accept Last-Mile Handoff | n/a (workspace is current-account scoped) | ok |
-| C7 | in_transit + driver + self + active run + per-shipment "not started" | not actionable; explanation copy | scan: ineligible for confirm_delivery (status guard) → next resolver may surface (transfer_to_location, etc.); detail: similarly | scanner result: action if any other resolver matches, else shipment_view | chip muted with reason "Delivery has not started for this shipment yet" | ok (no false-positive) |
-| C8 | ready_for_pickup + driver + self | not driver-actionable on mobile; admin/ops detail-view path | scan: `null` (collection not exposed via scanner); detail: `null` for driver branch (no driver branch for `confirm_collection`) | shipment_view + Scan Another | not visible in workspace (driver-only delivery surfaces) | ok — by design |
-| C9 | OFD + driver + self, but `delivery_type=pickup_location` (synthetic) | impossible status by lifecycle (pickup_location uses ready_for_pickup) | both resolvers' `delivery_type === 'to_address'` guard → `null` | shipment_view + Scan Another | n/a | ok — guarded |
-| C10 | non-driver actor in mobile (admin/operator launched Track somehow) | not visible | workspace endpoint role-gates **unverified at the line** | n/a | empty workspace / error | ok if gated; otherwise privilege drift |
+| #   | Circumstance                                                         | Expected (parity contract)                                             | Backend actually emits                                                                                                                                                                                                                   | Scan UI                                                                  | Track UI                                                                                                           | Drift?                                                                                                                                                                                                                                                                                     |
+| --- | -------------------------------------------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| C1  | OFD + driver + self + active run                                     | actionable Confirm Delivery on both paths                              | scan: `action=confirm_delivery`; detail: `next_action=confirm_delivery`                                                                                                                                                                  | actionable `HoldToConfirmButton`                                         | **chip-only "Deliver"**, no button                                                                                 | **YES — D-Track-1 (high)**                                                                                                                                                                                                                                                                 |
+| C2  | OFD + driver + self, NO active run                                   | not actionable on either path; same explanation copy                   | scan: `action=confirm_delivery`; detail: `next_action=confirm_delivery`; workspace task: `disabled_reason='You must start delivery run to confirm'`                                                                                      | actionable button → submit fails with `_run_required`                    | muted chip with reason text                                                                                        | **YES — D-Run-1 (medium)** (resolvers omit run gate; workspace task includes it)                                                                                                                                                                                                           |
+| C3  | OFD + driver + self, **expired** run                                 | not actionable; explanation copy                                       | scan: action; detail: descriptor; workspace task disabled (likely; run is non-ended but expired — workspace flips on `active_run` = repository row; **unverified** that expired runs return `null` from `findCurrentRunByDriverAccount`) | actionable button → submit fails with `_run_expired`                     | UI depends on workspace shape — if expired returns row: enabled, then submit fails; if returns null: disabled chip | **partial**                                                                                                                                                                                                                                                                                |
+| C4  | OFD + admin/ops + current controller                                 | actionable Confirm Delivery via Scan and via portal/detail card        | scan: `null` (driver-only resolver); detail: descriptor, admin branch, requires=[]                                                                                                                                                       | `ShipmentViewScreen` + Scan Another (no action)                          | n/a (Track is driver-only)                                                                                         | **YES — D-Scan-Admin-1 (medium)**: admin/ops scans get no actionable affordance even when the same admin/ops user could confirm the delivery via the portal. (Mobile has no admin/ops detail surface today; acceptable if admin/ops are mobile-disallowed by product, but **unverified**.) |
+| C5  | OFD + driver + not self, same account                                | take_over_delivery offered via Scan                                    | scan: `action=take_over_delivery`; detail: `next_action=null` for the non-holder driver                                                                                                                                                  | actionable Take Over Delivery                                            | not visible in workspace (filtered out)                                                                            | ok — by design                                                                                                                                                                                                                                                                             |
+| C6  | OFD + driver + not self, foreign account, origin = active            | origin_last_mile_handoff via Scan                                      | scan: action; detail: descriptor for the origin actor; workspace **unverified**                                                                                                                                                          | actionable Accept Last-Mile Handoff                                      | n/a (workspace is current-account scoped)                                                                          | ok                                                                                                                                                                                                                                                                                         |
+| C7  | in_transit + driver + self + active run + per-shipment "not started" | not actionable; explanation copy                                       | scan: ineligible for confirm_delivery (status guard) → next resolver may surface (transfer_to_location, etc.); detail: similarly                                                                                                         | scanner result: action if any other resolver matches, else shipment_view | chip muted with reason "Delivery has not started for this shipment yet"                                            | ok (no false-positive)                                                                                                                                                                                                                                                                     |
+| C8  | ready_for_pickup + driver + self                                     | not driver-actionable on mobile; admin/ops detail-view path            | scan: `null` (collection not exposed via scanner); detail: `null` for driver branch (no driver branch for `confirm_collection`)                                                                                                          | shipment_view + Scan Another                                             | not visible in workspace (driver-only delivery surfaces)                                                           | ok — by design                                                                                                                                                                                                                                                                             |
+| C9  | OFD + driver + self, but `delivery_type=pickup_location` (synthetic) | impossible status by lifecycle (pickup_location uses ready_for_pickup) | both resolvers' `delivery_type === 'to_address'` guard → `null`                                                                                                                                                                          | shipment_view + Scan Another                                             | n/a                                                                                                                | ok — guarded                                                                                                                                                                                                                                                                               |
+| C10 | non-driver actor in mobile (admin/operator launched Track somehow)   | not visible                                                            | workspace endpoint role-gates **unverified at the line**                                                                                                                                                                                 | n/a                                                                      | empty workspace / error                                                                                            | ok if gated; otherwise privilege drift                                                                                                                                                                                                                                                     |
 
 ## 4. Drift Findings
 
@@ -428,21 +428,24 @@ Severity:
 ### D-Track-1 [HIGH] — Track-tap path ignores backend `next_action`; renders chip-only pseudo-action
 
 **Where:** any user with `out_for_delivery` + driver + holder=self
-+ active run who reaches the shipment from the Track tab.
+
+- active run who reaches the shipment from the Track tab.
 
 **Backend evidence:**
+
 - `getShipmentDetailView` assigns `response.next_action =
-  resolveShipmentNextAction(...)`
+resolveShipmentNextAction(...)`
   ([`shipments.controller.js:1051`](../../src/modules/shipments/shipments.controller.js)).
 - For the circumstance, the resolver returns
   `{ key: 'confirm_delivery', label: 'Confirm Delivery',
-  endpoint: '/shipments/<id>/actions/confirm-delivery', method:
-  'POST', requires: [] }`
+endpoint: '/shipments/<id>/actions/confirm-delivery', method:
+'POST', requires: [] }`
   ([`shipments.service.js:3503-3509`](../../src/modules/shipments/shipments.service.js)).
 
 **Mobile evidence:**
+
 - Mobile types declare `ShipmentViewNextAction = { type, label,
-  enabled, disabled_reason }`
+enabled, disabled_reason }`
   ([`shipmentView.types.ts:67-72`](../../../shanoo-mobile/src/features/shipments/view/lib/shipmentView.types.ts)).
   This is the workspace `task` shape, not the backend's
   descriptor shape.
@@ -468,9 +471,11 @@ is the highest-impact drift in the audit.
 ### D-Run-1 [MEDIUM] — Resolver visibility omits the active-run gate that the orchestrator enforces
 
 **Where:** Scan path for `out_for_delivery` + driver + holder=self
-+ no active run (or expired run).
+
+- no active run (or expired run).
 
 **Backend evidence:**
+
 - `isConfirmDeliveryEligible` checks status, delivery_type,
   current control, and pending hop only — not the run state
   ([`shipments.service.js:3468-3475`](../../src/modules/shipments/shipments.service.js)).
@@ -506,6 +511,7 @@ is part of visibility.
 `out_for_delivery` shipment they control.
 
 **Backend evidence:**
+
 - `resolveScannerAction` short-circuits with
   `if (activeMembership?.role !== 'driver') return null`
   ([`shipments.service.js:2295`](../../src/modules/shipments/shipments.service.js)).
@@ -532,6 +538,7 @@ view with no `workspaceTask` actionable state and no
 `onScanAnother`.
 
 **Mobile evidence:**
+
 - `ShipmentViewScreen` only renders the bottom "Scan Another
   Shipment" button when `onScanAnother` is set; TrackScreen does
   not set it
@@ -560,8 +567,9 @@ likely a leftover from an earlier iteration where the team
 considered piping the workspace task into the detail view.
 
 **Evidence:**
+
 - `ShipmentViewNextAction = { type, label, enabled,
-  disabled_reason }`
+disabled_reason }`
   ([`shipmentView.types.ts:67-72`](../../../shanoo-mobile/src/features/shipments/view/lib/shipmentView.types.ts))
 - The same shape is the official workspace `WorkspaceTask`
   ([`driverWorkspace.types.ts:3-8`](../../../shanoo-mobile/src/features/shipments/workspace/lib/driverWorkspace.types.ts)).
@@ -580,6 +588,7 @@ type-system manifestation of D-Track-1.
 shipment_view fallback from Scan.
 
 **Evidence:**
+
 - `ScannerActionConfirmScreen` on `state === 'success'` renders
   `<PrimaryButton title={t("scanner.action.scanAnother")} />`
   ([`ScannerActionConfirmScreen.tsx:151-153`](../../../shanoo-mobile/src/features/scanner/components/ScannerActionConfirmScreen.tsx)).
@@ -675,17 +684,17 @@ The detail screen MUST:
   screen — that information belongs in the no-action explanation
   copy if and only if the backend emits it as part of the
   `next_action` payload (e.g., a future `next_action.unavailable
-  = { code, message_key, message }` field; out of scope for this
+= { code, message_key, message }` field; out of scope for this
   audit).
 
 ### 5.3 Post-confirm and fallback CTAs by entry point
 
 The CTA must reflect the entry context, not be hardcoded:
 
-| Entry | Post-confirm success CTA | No-action fallback CTA |
-|---|---|---|
-| Scan | "Scan Another Shipment" | "Scan Another Shipment" |
-| Track-tap | "Back to Track" (and, if applicable, "Confirm next shipment in run" — design TBD) | "Back to Track" |
+| Entry     | Post-confirm success CTA                                                          | No-action fallback CTA  |
+| --------- | --------------------------------------------------------------------------------- | ----------------------- |
+| Scan      | "Scan Another Shipment"                                                           | "Scan Another Shipment" |
+| Track-tap | "Back to Track" (and, if applicable, "Confirm next shipment in run" — design TBD) | "Back to Track"         |
 
 Implementation shape: `ShipmentViewScreen` accepts a
 `postCompletionCta` prop with the shape
@@ -745,16 +754,16 @@ ShipmentViewScreen needs to begin following it (D-Track-1).
 For `confirm_delivery` specifically, the gates and where they
 are enforced:
 
-| Gate | Where (today) | Where (recommended) |
-|---|---|---|
-| Role gate | route layer (`requireAccountRoles`) and orchestrator re-check | unchanged |
-| Standing | resolver and orchestrator | unchanged |
-| Status `out_for_delivery` | `isConfirmDeliveryEligible`; orchestrator | unchanged |
-| Delivery type `to_address` | `isConfirmDeliveryEligible`; orchestrator | unchanged |
-| Current control | `isConfirmDeliveryEligible`; orchestrator | unchanged |
-| No pending downstream hop | `isConfirmDeliveryEligible`; orchestrator | unchanged |
-| Driver-branch holder match | `resolveConfirmDeliveryNextAction` (driver branch); orchestrator re-check | unchanged |
-| Active, non-expired run (driver branch) | orchestrator only; workspace `task` (informational) | resolver + scanner resolver query the run; orchestrator continues to re-check (§ 5.4) |
+| Gate                                    | Where (today)                                                             | Where (recommended)                                                                   |
+| --------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Role gate                               | route layer (`requireAccountRoles`) and orchestrator re-check             | unchanged                                                                             |
+| Standing                                | resolver and orchestrator                                                 | unchanged                                                                             |
+| Status `out_for_delivery`               | `isConfirmDeliveryEligible`; orchestrator                                 | unchanged                                                                             |
+| Delivery type `to_address`              | `isConfirmDeliveryEligible`; orchestrator                                 | unchanged                                                                             |
+| Current control                         | `isConfirmDeliveryEligible`; orchestrator                                 | unchanged                                                                             |
+| No pending downstream hop               | `isConfirmDeliveryEligible`; orchestrator                                 | unchanged                                                                             |
+| Driver-branch holder match              | `resolveConfirmDeliveryNextAction` (driver branch); orchestrator re-check | unchanged                                                                             |
+| Active, non-expired run (driver branch) | orchestrator only; workspace `task` (informational)                       | resolver + scanner resolver query the run; orchestrator continues to re-check (§ 5.4) |
 
 Frontend rendering rules:
 
@@ -764,7 +773,7 @@ Frontend rendering rules:
 - **Track-tap path.** `TrackScreen` calls
   `getShipmentViewById`. The mobile validator must validate
   `next_action` as the backend descriptor shape. If `next_action
-  !== null`, `ShipmentViewScreen` mounts a `ConfirmActionScreen`
+!== null`, `ShipmentViewScreen` mounts a `ConfirmActionScreen`
   (the same component used by Scan, factored from
   `ScannerActionConfirmScreen`). If `next_action === null`, the
   read-only view renders with the navigation CTA from § 5.3.
@@ -776,9 +785,9 @@ Mobile validator rules:
 
 - `isShipmentViewResponse` must validate `next_action` when
   present, asserting fields `key, label, endpoint, method,
-  requires`. The current type
+requires`. The current type
   `ShipmentViewNextAction = { type, label, enabled,
-  disabled_reason }` is removed.
+disabled_reason }` is removed.
 - The workspace `task` continues to live on the workspace
   endpoint and is consumed by `WorkspaceShipmentCard` only
   (list-row affordance); it does not flow into
@@ -857,12 +866,12 @@ Concrete moves:
 
 - Replace `ShipmentViewScreen`'s `onScanAnother?: () => void`
   with `postCompletionCta?: { label: string; onPress: () =>
-  void; testID?: string }` (or a variant).
+void; testID?: string }` (or a variant).
 - ScannerScreen constructs `{ label:
-  t('scanner.action.scanAnother'), onPress: handleScanAnother
-  }`.
+t('scanner.action.scanAnother'), onPress: handleScanAnother
+}`.
 - TrackScreen constructs `{ label: t('track.backToTrack'),
-  onPress: handleBackFromDetail }`. Add `track.backToTrack` to
+onPress: handleBackFromDetail }`. Add `track.backToTrack` to
   mobile i18n.
 - Decide post-confirm CTA in Track context: "Back to Track"
   (default) or "Confirm next shipment in run" (workspace-aware,
@@ -1028,7 +1037,7 @@ shanoo-mobile/src/features/shipments/workspace/components/WorkspaceShipmentCard.
 ### 9.3 Glossary
 
 - **Scanner action envelope** — `{ result_type: 'action', action:
-  {key,label,screen,method,endpoint}, shipment }` returned by
+{key,label,screen,method,endpoint}, shipment }` returned by
   `GET /shipments/by-tracking/:trackingId/scanner-result`.
 - **Detail-view `next_action`** — `{key,label,endpoint,method,requires}`
   emitted at the top level of `GET /shipments/:id/view`.
@@ -1040,7 +1049,7 @@ shanoo-mobile/src/features/shipments/workspace/components/WorkspaceShipmentCard.
 - **Holder match** — `current_holder.user_id === user.user_id`.
 - **Standing** — `hasAccountStanding(shipment, account._id)`.
 - **Eligibility (CD)** — `isConfirmDeliveryEligible(shipment,
-  accountId)` — pure status/delivery_type/current-control/route
+accountId)` — pure status/delivery_type/current-control/route
   predicate.
 
 ### 9.4 Out of scope

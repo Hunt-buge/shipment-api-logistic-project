@@ -37,7 +37,7 @@ const integrationsSchema = new mongoose.Schema(
       createdAt: 'created_at',
       updatedAt: 'updated_at',
     },
-  }
+  },
 );
 
 integrationsSchema.index({ key: 1 }, { unique: true });

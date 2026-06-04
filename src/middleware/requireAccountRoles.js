@@ -10,56 +10,55 @@ const { mapReadableMessage } = require('../utils/responseMessages');
 // membership and fail closed if the data layer ever surfaces more than one
 // matching row.
 function requireAccountRoles(allowedRoles) {
-    return async function (req, res, next) {
-        try {
-            const accountId = req.account._id;
+  return async function (req, res, next) {
+    try {
+      const accountId = req.account._id;
 
-            const selectedRole = await resolveSelectedRoleForAccount({
-                req,
-                accountId,
-            });
+      const selectedRole = await resolveSelectedRoleForAccount({
+        req,
+        accountId,
+      });
 
-            if (selectedRole === null) {
-                return res.status(403).json({
-                    message_key: messageKeys.auth.forbidden,
-                    message: mapReadableMessage(messageKeys.auth.forbidden),
-                });
-            }
+      if (selectedRole === null) {
+        return res.status(403).json({
+          message_key: messageKeys.auth.forbidden,
+          message: mapReadableMessage(messageKeys.auth.forbidden),
+        });
+      }
 
-            if (!allowedRoles.includes(selectedRole)) {
-                return res.status(403).json({
-                    message_key: messageKeys.auth.forbidden,
-                    message: mapReadableMessage(messageKeys.auth.forbidden),
-                });
-            }
+      if (!allowedRoles.includes(selectedRole)) {
+        return res.status(403).json({
+          message_key: messageKeys.auth.forbidden,
+          message: mapReadableMessage(messageKeys.auth.forbidden),
+        });
+      }
 
-            next();
-        } catch (error) {
-            return res.status(500).json({
-                message: 'authorization_failed',
-            });
-        }
-    };
+      next();
+    } catch (error) {
+      return res.status(500).json({
+        message: 'authorization_failed',
+      });
+    }
+  };
 }
 
 async function resolveSelectedRoleForAccount({ req, accountId }) {
-    if (req.activeMembership && typeof req.activeMembership.role === 'string') {
-        return req.activeMembership.role;
-    }
+  if (req.activeMembership && typeof req.activeMembership.role === 'string') {
+    return req.activeMembership.role;
+  }
 
-    const { user_id } = req.user;
-    const userRoles = req.userRoles
-        || await userRolesService.getUserRolesByUserId(user_id);
+  const { user_id } = req.user;
+  const userRoles = req.userRoles || (await userRolesService.getUserRolesByUserId(user_id));
 
-    const matching = userRoles.filter((ur) => {
-        const rowAccountId = ur && ur.account_id && (ur.account_id._id || ur.account_id);
-        return String(rowAccountId) === String(accountId);
-    });
+  const matching = userRoles.filter((ur) => {
+    const rowAccountId = ur && ur.account_id && (ur.account_id._id || ur.account_id);
+    return String(rowAccountId) === String(accountId);
+  });
 
-    if (matching.length !== 1) {
-        return null;
-    }
-    return matching[0].role;
+  if (matching.length !== 1) {
+    return null;
+  }
+  return matching[0].role;
 }
 
 module.exports = requireAccountRoles;

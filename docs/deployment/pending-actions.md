@@ -15,6 +15,7 @@ Provisioning checklist per environment (dev, staging, production):
 HMAC switch coordination: the OTP hash function changes from raw SHA-256 to HMAC-SHA-256 with the pepper in the same commit. Pre-deploy pending OTPs (created against the old hash) will become unverifiable after the deploy — users must request a new code. Schedule the deploy during low-traffic and confirm with support that the spike in "Incorrect code" reports is expected and self-resolving within one OTP lifetime (5 min today).
 
 Verification after deploy:
+
 - `GET /health` returns `ok` (cheap liveness, no downstream probes).
 - `GET /health/ready` returns `{ status: 'ready' }`. If it returns `503 { status: 'not_ready', reason: 'redis_unavailable' }`, do NOT mark the instance live in the LB — Redis is unreachable from this pod.
 - Hit `/auth/request-code` with a known test phone in staging. Confirm a 201 response.
@@ -22,6 +23,7 @@ Verification after deploy:
 - Stop the Redis instance for a moment and hit `/auth/request-code` again. Response should be `503` with `message_key: auth.temporarily_unavailable` and **no** `Retry-After`. Restart Redis. (Production: do not simulate this; rely on staging signal.)
 
 Load-balancer wiring:
+
 - Liveness probe → `/health`. A failure here means restart the pod.
 - Readiness probe → `/health/ready`. A failure here means drain the pod out of rotation, but don't restart it (it may recover when Redis comes back).
 
@@ -33,6 +35,7 @@ Runbook:
 docs/deployment/runbooks/shipment-awaiting-pickup-status.md
 
 Required per environment:
+
 - run dry-run
 - execute if created rows exist
 - run dry-run again and confirm created=0 and matched=0
@@ -45,6 +48,7 @@ Runbook:
 docs/deployment/runbooks/shipment-ready-for-collection-status.md
 
 Required per environment:
+
 - run dry-run
 - execute if ready_for_pickup rows exist
 - run dry-run again and confirm ready_for_pickup=0 and matched=0
@@ -61,10 +65,12 @@ This behavior accommodates React Native HTTP stacks that persist `Set-Cookie` fr
 Removal action: once production telemetry confirms that mobile clients no longer present a `shanoo_rt` or `shanoo_csrf` cookie on `/auth/refresh`, simplify `csrfMiddleware` to apply CSRF enforcement based on cookie presence alone, and remove the mobile-branch refresh-cookie clear from `/auth/refresh`. The verify-code mobile-branch cookie clears can also be removed at that point.
 
 Trigger condition for removal (any one suffices):
+
 - Server access logs show zero `/auth/refresh` requests from `X-Client-Type: mobile` clients that carry a `shanoo_rt` cookie for two consecutive weeks.
 - Mobile release telemetry (EAS / store install dashboards) shows the cookie-clearing release at ≥99% adoption of active mobile installs for two consecutive weeks.
 
 Required per environment when removing:
+
 - review the two evidence sources above for the target environment
 - execute the runtime removal in a follow-up PR
 - run targeted auth tests (`tests/auth.csrf.test.js`, `tests/auth.endpoint-cookies.test.js`, `tests/auth.endpoint-spec.test.js`) against the simplified code

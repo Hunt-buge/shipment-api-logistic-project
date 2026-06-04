@@ -1,8 +1,6 @@
 > **Historical note — superseded.** This default-location planning / slice document has been folded into active architecture docs. Current code-backed truth lives in [`capability-model.md`](../../architecture/capability-model.md) for account-context membership shape, [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md) for shipment-create origin derivation, and [`master-data-phase1.md`](../../architecture/master-data-phase1.md) for location/destination data meaning. Code and tests remain authoritative.
 > Do not treat this archived document as current implementation truth.
 
-
-
 # Slice 5 Builder Prompt
 
 Date: May 6, 2026
@@ -12,7 +10,7 @@ approved. Slice 5 is the final retirement pass for the Default Location
 clean-break plan across `shanoo-api`, `shanoo-portal`, and
 `shanoo-mobile`.
 
-```text
+````text
 You are implementing Slice 5 of the Default Location clean-break plan.
 
 This is a final-retirement and verification slice across all three repos:
@@ -187,9 +185,10 @@ rg -n "default_operating_location_id|legacy_default_ship_from_city_id|v2_default
 rg -n "from_location_id|origin_location_id|allowed_location_ids|active_location_id" shanoo-api/src shanoo-api/tests shanoo-portal/src shanoo-portal/tests shanoo-mobile/src
 
 rg -n "from_city_id" shanoo-portal/src/features/shipments shanoo-portal/src/lib shanoo-portal/tests shanoo-mobile/src/features/shipments/create shanoo-mobile/src
-```
+````
 
 Expected grep interpretation:
+
 - Retired default ship-from-city names should have zero active source matches.
 - Allowed matches must be documented individually as historical docs, archived scripts, or negative tests.
 - No forbidden default-operating / legacy / versioned / phase field names in active source or tests.
@@ -227,12 +226,14 @@ git diff --check
 If the local mobile test command differs, use the closest existing command and report the adjustment.
 
 Focused tests to run when files are touched:
+
 - API account/member tests if backend account code changes.
 - API shipment-create tests if backend shipment-create code changes.
 - Portal account context / member form / shipment create tests if portal code changes.
 - Mobile account context / account screen / shipment create tests if mobile code changes.
 
 Implementation instructions:
+
 1. Start with greps. Classify every match as active bug, allowed historical doc, allowed negative test, or obsolete artifact.
 2. Remove active bugs surgically.
 3. Prefer deleting stale old-field fixtures over preserving compatibility-looking data.
@@ -244,15 +245,18 @@ Implementation instructions:
 Final response requirements:
 
 1. Branch / git state
+
 - Current branch for each repo.
 - Whether anything was committed or pushed.
 - Unrelated dirty files left untouched.
 
 2. Files changed
+
 - Group by repo.
 - One sentence per file explaining why it changed.
 
 3. Retirement summary
+
 - State what active retired references were removed.
 - State what allowed references remain and why.
 - Confirm final contract:
@@ -262,15 +266,18 @@ Final response requirements:
   - no shipment `from_location_id`
 
 4. Grep evidence
+
 - Include every required grep command.
 - Summarize match counts and classify remaining matches.
 
 5. Tests
+
 - List every command run.
 - Mark pass/fail.
 - For failures, include failing test names and likely reason.
 
 6. Safety checklist
+
 - Confirm no compatibility shim.
 - Confirm no dual-field authority reads.
 - Confirm no fallback from retired fields.
@@ -281,5 +288,9 @@ Final response requirements:
 - Confirm no portal/mobile customer-origin UI invention.
 
 7. Known gaps
+
 - List only real remaining gaps. If none, say the Default Location clean-break is ready for final review/merge.
+
+```
+
 ```

@@ -9,8 +9,8 @@
  *   npx jest --config tests/qc/jest.qc.config.js --runInBand
  */
 module.exports = {
-    testEnvironment: 'node',
-    rootDir: '../..',
-    setupFiles: ['dotenv/config'],
-    testMatch: ['**/tests/qc/**/*.qc.js'],
+  testEnvironment: 'node',
+  rootDir: '../..',
+  setupFiles: ['dotenv/config'],
+  testMatch: ['**/tests/qc/**/*.qc.js'],
 };

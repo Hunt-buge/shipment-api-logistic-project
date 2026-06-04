@@ -1,4 +1,4 @@
-```md
+````md
 # Shipment Lifecycle & Custody Architecture (V2)
 
 > **Historical naming notice (May 2026).** V2 referred to the lifecycle
@@ -25,6 +25,7 @@ The model is designed to support one unified shipment concept across different f
 A shipment is the primary operational entity. It represents a single transport job that may contain one or more physical packages.
 
 A shipment always carries:
+
 - a lifecycle state
 - a current physical holder
 - shipment-level routing and fulfillment data
@@ -59,6 +60,7 @@ It may indicate who is expected to handle the shipment next, but it does not cha
 `fulfillment_type` describes the fulfillment model under which the shipment is being handled.
 
 Allowed values:
+
 - `network`
 - `private`
 
@@ -122,26 +124,31 @@ The shipment model includes these logical fields.
 ### Enumerated values
 
 `delivery_type`
+
 - `pickup_location`
 - `to_address`
 
 `handover_method`
+
 - `request_pickup`
 - `drop_off`
 
 For v3 create behavior, `handover_method` is customer intake intent. It is required for customer-created shipments and may be null/omitted for logistics-created shipments.
 
 `fulfillment_type`
+
 - `network`
 - `private`
 
 `assignment_type`
+
 - `pickup`
 - `linehaul`
 - `delivery`
 - `return`
 
 `confirmation_method`
+
 - `scan`
 - `otp`
 - `signature`
@@ -164,30 +171,39 @@ For v3 create behavior, `handover_method` is customer intake intent. It is requi
 ### State meanings
 
 `created`
+
 - Shipment exists but has not entered transport custody.
 
 `in_transit`
+
 - Shipment is moving within the network but is not yet in final-mile delivery state.
 
 `ready_for_pickup`
+
 - Shipment is at the destination pickup location waiting for recipient collection.
 
 `out_for_delivery`
+
 - Shipment is loaded with the final-mile driver for delivery.
 
 `delivery_failed`
+
 - A delivery attempt failed and the shipment is in exception handling.
 
 `delivered`
+
 - Shipment has been handed to the recipient.
 
 `returning`
+
 - Shipment is moving back toward sender-side custody after exception or rejection.
 
 `returned`
+
 - Shipment has been handed back to sender-side custody.
 
 `cancelled`
+
 - Shipment was cancelled before physical custody transfer.
 
 ### State intent
@@ -204,26 +220,31 @@ For v3 create behavior, `handover_method` is customer intake intent. It is requi
 
 ```ts
 type CurrentHolder = {
-  holder_type: 'account' | 'location' | 'driver' | 'recipient'
-  account_id: string | null
-  location_id: string | null
-  user_id: string | null
-  acquired_at: string
-}
+  holder_type: 'account' | 'location' | 'driver' | 'recipient';
+  account_id: string | null;
+  location_id: string | null;
+  user_id: string | null;
+  acquired_at: string;
+};
 ```
+````
 
 ### Holder types
 
 `account`
+
 - The shipment is with an organization, but no specific location or driver is recorded.
 
 `location`
+
 - The shipment is physically inside a branch, pickup point, or facility.
 
 `driver`
+
 - The shipment is physically with a driver.
 
 `recipient`
+
 - The shipment has been delivered and is now in terminal recipient custody.
 
 ### Holder rules
@@ -242,22 +263,22 @@ A transfer is a custody change recorded between a `from_holder` and a `to_holder
 
 ```ts
 type ShipmentTransferLog = {
-  shipment_id: string
-  sequence_no: number
-  action: string
-  from_holder: CurrentHolder | null
-  to_holder: CurrentHolder | null
-  status_before: string | null
-  status_after: string
-  initiated_by_user_id: string
-  confirmed_by_user_id: string | null
-  confirmation_method: 'scan' | 'otp' | 'signature' | 'manual_override' | null
-  reason_code: string | null
-  proof_ref: string | null
-  override_reason: string | null
-  occurred_at: string
-  confirmed_at: string | null
-}
+  shipment_id: string;
+  sequence_no: number;
+  action: string;
+  from_holder: CurrentHolder | null;
+  to_holder: CurrentHolder | null;
+  status_before: string | null;
+  status_after: string;
+  initiated_by_user_id: string;
+  confirmed_by_user_id: string | null;
+  confirmation_method: 'scan' | 'otp' | 'signature' | 'manual_override' | null;
+  reason_code: string | null;
+  proof_ref: string | null;
+  override_reason: string | null;
+  occurred_at: string;
+  confirmed_at: string | null;
+};
 ```
 
 ### Transfer principles
@@ -286,12 +307,12 @@ It describes intended operational responsibility without changing physical custo
 
 ```ts
 type ActiveAssignment = {
-  driver_user_id: string
-  account_id: string
-  assignment_type: 'pickup' | 'linehaul' | 'delivery' | 'return'
-  assigned_by: string
-  assigned_at: string
-}
+  driver_user_id: string;
+  account_id: string;
+  assignment_type: 'pickup' | 'linehaul' | 'delivery' | 'return';
+  assigned_by: string;
+  assigned_at: string;
+};
 ```
 
 ### Assignment rules
@@ -313,10 +334,12 @@ type ActiveAssignment = {
 ### Fulfillment semantics
 
 `private`
+
 - `owner_account_id` and `fulfillment_account_id` refer to the customer account.
 - Fulfillment is handled within the customer’s own operational structure.
 
 `network`
+
 - `owner_account_id` identifies the customer account.
 - `operator_account_id` identifies the operator account when relevant.
 - `fulfillment_account_id` identifies the account responsible for fulfillment internally.
@@ -324,6 +347,7 @@ type ActiveAssignment = {
 For customer-created network shipments, the customer chooses Shanoo Network. The customer does not select a logistics partner.
 
 When `handover_method = request_pickup` on a customer-created network shipment:
+
 - The customer does not provide `fulfillment_account_id`.
 - The operator/Shanoo account becomes `operator_account_id` as the network manager.
 - `fulfillment_account_id` is resolved from the operator's active `operator_settings.preferred_logistics_partner_account_id`.
@@ -338,10 +362,12 @@ Customer-side selection of a logistics partner is not part of the customer creat
 - `confirmation_method` describes custody proof.
 
 `handover_method`
+
 - `request_pickup`
 - `drop_off`
 
 `confirmation_method`
+
 - `scan`
 - `otp`
 - `signature`
@@ -382,6 +408,7 @@ After the first pickup, normal holder rules apply and custody-changing operation
 These patterns clarify how receiver confirmation applies to common custody movements. They do not change the general rule that `current_holder` is the source of truth.
 
 `location` → `driver`
+
 - A shipment may move from a `location` holder to a `driver` holder when the driver physically receives the shipment from an account-controlled location.
 - This movement is completed by the receiving driver’s confirmation.
 - No prior location approval, release, or assignment is required.
@@ -391,6 +418,7 @@ These patterns clarify how receiver confirmation applies to common custody movem
 - `current_status` remains `in_transit`.
 
 `driver` → `recipient`
+
 - A `to_address` shipment may move from a `driver` holder to a `recipient` holder when the driver confirms physical delivery to the recipient.
 - Required alignment: `delivery_type = to_address`, `current_status = in_transit`, `current_holder.holder_type = driver`, and active account context equals `current_holder.account_id`.
 - Custody result: `current_status = delivered`, `current_holder.holder_type = recipient`, `current_holder.location_id = null`, and `current_holder.user_id = null`.

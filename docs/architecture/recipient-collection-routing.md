@@ -230,7 +230,7 @@ Code anchors:
   - `confirm_collection` eligibility.
 - `src/modules/shipments/lifecycle/shipments.service.lifecycle.next_action.js:282-293`
   - regular/off-platform partner outcome uses the `reportCollected` label for
-  collection shipments.
+    collection shipments.
 
 Gap to fix:
 
@@ -263,7 +263,7 @@ Code anchors:
   - regular/off-platform partner outcome eligibility.
 - `src/modules/shipments/lifecycle/shipments.service.lifecycle.next_action.js:282-293`
   - regular partner outcome label switches to `reportCollected` for collection
-  shipments.
+    shipments.
 
 Gap to fix:
 
@@ -692,4 +692,3 @@ chosen default:
 - SHA-9 linked/account branch routing remains separate from SHA-10 unless code
   proves a hard dependency.
 - Customer Portal enablement waits until backend contract is stable.
-

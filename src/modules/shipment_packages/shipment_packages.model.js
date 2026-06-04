@@ -1,29 +1,29 @@
 const mongoose = require('mongoose');
 
 const shipmentPackagesSchema = new mongoose.Schema(
-    {
-        shipment_id: {
-            type: mongoose.Schema.Types.ObjectId,
-            ref: 'shipments',
-            required: true,
-        },
-        package_tracking_id: {
-            type: String,
-            required: true,
-            trim: true,
-        },
-        package_index: {
-            type: Number,
-            required: true,
-            min: 1,
-        },
+  {
+    shipment_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'shipments',
+      required: true,
     },
-    {
-        timestamps: {
-            createdAt: 'created_at',
-            updatedAt: false,
-        },
-    }
+    package_tracking_id: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    package_index: {
+      type: Number,
+      required: true,
+      min: 1,
+    },
+  },
+  {
+    timestamps: {
+      createdAt: 'created_at',
+      updatedAt: false,
+    },
+  },
 );
 
 shipmentPackagesSchema.index({ package_tracking_id: 1 }, { unique: true });

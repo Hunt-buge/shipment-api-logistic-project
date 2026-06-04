@@ -6,18 +6,18 @@ const { mapReadableMessage } = require('../utils/responseMessages');
 // account_type. Responds 403 with auth.forbidden when the active account's
 // type is not in the allow list.
 function requireAccountTypes(allowedTypes) {
-    return function (req, res, next) {
-        const accountType = req.account && req.account.account_type;
+  return function (req, res, next) {
+    const accountType = req.account && req.account.account_type;
 
-        if (!accountType || !allowedTypes.includes(accountType)) {
-            return res.status(403).json({
-                message_key: messageKeys.auth.forbidden,
-                message: mapReadableMessage(messageKeys.auth.forbidden),
-            });
-        }
+    if (!accountType || !allowedTypes.includes(accountType)) {
+      return res.status(403).json({
+        message_key: messageKeys.auth.forbidden,
+        message: mapReadableMessage(messageKeys.auth.forbidden),
+      });
+    }
 
-        next();
-    };
+    next();
+  };
 }
 
 module.exports = requireAccountTypes;

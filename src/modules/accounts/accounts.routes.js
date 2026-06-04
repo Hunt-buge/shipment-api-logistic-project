@@ -7,26 +7,21 @@ const requireAccountContext = require('../../middleware/requireAccountContext');
 const requireAccountRoles = require('../../middleware/requireAccountRoles');
 
 const {
-    createAccountValidation,
-    addUserToAccountValidation,
-    addUserToCurrentAccountValidation,
-    accountIdParamValidation,
-    updateAccountValidation,
-    editMemberValidation,
-    memberActionValidation,
-    editCurrentAccountMemberValidation,
-    currentAccountMemberActionValidation,
+  createAccountValidation,
+  addUserToAccountValidation,
+  addUserToCurrentAccountValidation,
+  accountIdParamValidation,
+  updateAccountValidation,
+  editMemberValidation,
+  memberActionValidation,
+  editCurrentAccountMemberValidation,
+  currentAccountMemberActionValidation,
 } = require('./accounts.validation');
 const validateRequest = require('../../middleware/validateRequest');
 
 const router = express.Router();
 
-router.get(
-    '/',
-    authMiddleware,
-    requireOperatorAdmin,
-    accountsController.listAccounts
-);
+router.get('/', authMiddleware, requireOperatorAdmin, accountsController.listAccounts);
 
 /**
  * @swagger
@@ -62,12 +57,12 @@ router.get(
  *         description: Forbidden
  */
 router.post(
-    '/',
-    authMiddleware,
-    requireOperatorAdmin,
-    createAccountValidation,
-    validateRequest,
-    accountsController.createAccount
+  '/',
+  authMiddleware,
+  requireOperatorAdmin,
+  createAccountValidation,
+  validateRequest,
+  accountsController.createAccount,
 );
 
 /**
@@ -111,21 +106,21 @@ router.post(
  *         description: Forbidden
  */
 router.post(
-    '/users',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin']),
-    addUserToCurrentAccountValidation,
-    validateRequest,
-    accountsController.addUserToCurrentAccount
+  '/users',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin']),
+  addUserToCurrentAccountValidation,
+  validateRequest,
+  accountsController.addUserToCurrentAccount,
 );
 
 router.get(
-    '/users',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin']),
-    accountsController.getCurrentAccountMembers
+  '/users',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin']),
+  accountsController.getCurrentAccountMembers,
 );
 
 // Active-account-scoped member management. Mirrors the operator-admin
@@ -134,43 +129,43 @@ router.get(
 // admins can manage their own account's members directly. The service
 // validates that the user_role belongs to the active account.
 router.patch(
-    '/users/:userRoleId',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin']),
-    editCurrentAccountMemberValidation,
-    validateRequest,
-    accountsController.editCurrentAccountMember
+  '/users/:userRoleId',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin']),
+  editCurrentAccountMemberValidation,
+  validateRequest,
+  accountsController.editCurrentAccountMember,
 );
 
 router.patch(
-    '/users/:userRoleId/activate',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin']),
-    currentAccountMemberActionValidation,
-    validateRequest,
-    accountsController.activateCurrentAccountMember
+  '/users/:userRoleId/activate',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin']),
+  currentAccountMemberActionValidation,
+  validateRequest,
+  accountsController.activateCurrentAccountMember,
 );
 
 router.patch(
-    '/users/:userRoleId/inactivate',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin']),
-    currentAccountMemberActionValidation,
-    validateRequest,
-    accountsController.inactivateCurrentAccountMember
+  '/users/:userRoleId/inactivate',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin']),
+  currentAccountMemberActionValidation,
+  validateRequest,
+  accountsController.inactivateCurrentAccountMember,
 );
 
 router.delete(
-    '/users/:userRoleId',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin']),
-    currentAccountMemberActionValidation,
-    validateRequest,
-    accountsController.removeCurrentAccountMember
+  '/users/:userRoleId',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin']),
+  currentAccountMemberActionValidation,
+  validateRequest,
+  accountsController.removeCurrentAccountMember,
 );
 
 /**
@@ -195,83 +190,83 @@ router.delete(
  *         description: Forbidden
  */
 router.get(
-    '/context/current',
-    authMiddleware,
-    requireAccountContext,
-    accountsController.getAccountContext
+  '/context/current',
+  authMiddleware,
+  requireAccountContext,
+  accountsController.getAccountContext,
 );
 
 router.get(
-    '/:accountId',
-    authMiddleware,
-    requireOperatorAdmin,
-    accountIdParamValidation,
-    validateRequest,
-    accountsController.getAccountById
+  '/:accountId',
+  authMiddleware,
+  requireOperatorAdmin,
+  accountIdParamValidation,
+  validateRequest,
+  accountsController.getAccountById,
 );
 
 router.patch(
-    '/:accountId',
-    authMiddleware,
-    requireOperatorAdmin,
-    accountIdParamValidation,
-    updateAccountValidation,
-    validateRequest,
-    accountsController.updateAccount
+  '/:accountId',
+  authMiddleware,
+  requireOperatorAdmin,
+  accountIdParamValidation,
+  updateAccountValidation,
+  validateRequest,
+  accountsController.updateAccount,
 );
 
 router.get(
-    '/:accountId/members',
-    authMiddleware,
-    requireOperatorAdmin,
-    accountIdParamValidation,
-    validateRequest,
-    accountsController.getAccountMembers
+  '/:accountId/members',
+  authMiddleware,
+  requireOperatorAdmin,
+  accountIdParamValidation,
+  validateRequest,
+  accountsController.getAccountMembers,
 );
 
 router.post(
-    '/:accountId/members',
-    authMiddleware,
-    requireOperatorAdmin,
-    addUserToAccountValidation,
-    validateRequest,
-    accountsController.addUserToAccount
+  '/:accountId/members',
+  authMiddleware,
+  requireOperatorAdmin,
+  addUserToAccountValidation,
+  validateRequest,
+  accountsController.addUserToAccount,
 );
 
 router.patch(
-    '/:accountId/members/:userRoleId',
-    authMiddleware,
-    requireOperatorAdmin,
-    editMemberValidation,
-    validateRequest,
-    accountsController.editAccountMember
+  '/:accountId/members/:userRoleId',
+  authMiddleware,
+  requireOperatorAdmin,
+  editMemberValidation,
+  validateRequest,
+  accountsController.editAccountMember,
 );
 
 router.patch(
-    '/:accountId/members/:userRoleId/inactivate',
-    authMiddleware,
-    requireOperatorAdmin,
-    memberActionValidation,
-    validateRequest,
-    accountsController.inactivateAccountMember
+  '/:accountId/members/:userRoleId/inactivate',
+  authMiddleware,
+  requireOperatorAdmin,
+  memberActionValidation,
+  validateRequest,
+  accountsController.inactivateAccountMember,
 );
 
 router.patch(
-    '/:accountId/members/:userRoleId/activate',
-    authMiddleware,
-    requireOperatorAdmin,
-    memberActionValidation,
-    validateRequest,
-    accountsController.activateAccountMember
+  '/:accountId/members/:userRoleId/activate',
+  authMiddleware,
+  requireOperatorAdmin,
+  memberActionValidation,
+  validateRequest,
+  accountsController.activateAccountMember,
 );
 
 router.delete(
-    '/:accountId/members/:userRoleId',
-    authMiddleware,
-    requireOperatorAdmin,
-    memberActionValidation,
-    validateRequest,
-    accountsController.removeAccountMember
+  '/:accountId/members/:userRoleId',
+  authMiddleware,
+  requireOperatorAdmin,
+  memberActionValidation,
+  validateRequest,
+  accountsController.removeAccountMember,
 );
 
 module.exports = router;

@@ -425,7 +425,7 @@ is required for Slice 1.
 
 Resolver block (`resolveShipmentNextAction — dispatch_to_driver cascade`):
 
-- L89  — admin sees dispatch_to_driver in own-network in_transit shape
+- L89 — admin sees dispatch_to_driver in own-network in_transit shape
   with no predetermined location.
 - L114 — customer-origin admin sees dispatch_to_driver for a private
   fleet customer shipment after pickup.
@@ -1047,7 +1047,7 @@ Detail-view integration:
   driver `Start Delivery` label from `dispatch_to_driver`; preserve driver
   pickup-for-route.
 - **D2 approved**: block re-dispatch when `current_holder.holder_type ===
-  'driver'` in Slice 1. This keeps `in_transit` driver-to-driver movement
+'driver'` in Slice 1. This keeps `in_transit` driver-to-driver movement
   outside Slice 1's scope.
 - **D3 updated**: ship the Slice 1 correction before Slice 2. Slice 2 depends on
   drivers being able to pick up custody before a managed Start Delivery Run can

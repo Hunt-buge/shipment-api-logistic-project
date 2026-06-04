@@ -314,9 +314,9 @@ The portal must not construct raw `from_holder` or `to_holder` event snapshots.
 
 V1 distinguishes three independent capabilities. They must not be conflated.
 
-- **Standing** — authority to *see* the shipment. Granted by `origin_account_id`, `current_account_id`, or any non-cancelled `route_chain.hops[].account_id`.
-- **Accepted-custody history** — authority to *report final outcomes* on the shipment after handoff. Granted by `origin_account_id`, or by a non-cancelled `route_chain.hops[]` entry whose `received_at != null`.
-- **Current control** — authority to perform the *normal next operational step*. Held by the account that equals `current_account_id`.
+- **Standing** — authority to _see_ the shipment. Granted by `origin_account_id`, `current_account_id`, or any non-cancelled `route_chain.hops[].account_id`.
+- **Accepted-custody history** — authority to _report final outcomes_ on the shipment after handoff. Granted by `origin_account_id`, or by a non-cancelled `route_chain.hops[]` entry whose `received_at != null`.
+- **Current control** — authority to perform the _normal next operational step_. Held by the account that equals `current_account_id`.
 
 A reported `transfer_to_account` does NOT prove that the receiver accepted custody. The receiver must still confirm via `receive_from_account` to record accepted custody (`received_at` stamped). A pending or active hop without `received_at` does not gain reporting authority just because reported transfer moved `current_account_id`.
 
@@ -555,7 +555,7 @@ V1 last-mile **address-delivery** dispatch action for the current controlling Sh
 POST /shipments/:id/actions/dispatch-to-driver
 ```
 
-Records `event_type: 'out_for_delivery'` (no new event type introduced) with `to_holder = { holder_type: 'driver', user_id }`. **Does NOT mutate `route_chain`. Does NOT move `current_account_id` (driver to_holder is non-account, so projection's `applyAccountResponsibility` is a no-op).** Status moves to `out_for_delivery`. Eligible only when the shipment is `in_transit`, the active account is the current controller, the current_holder is NOT a partner, no pending downstream account hop exists (any pending hop means transfer_to_account/report_* owns the next step), AND the shipment is NOT in the pickup-location final-hop received state (a defensive guard so dispatch never surfaces for collection shipments even if a stale `current_status` still reads `in_transit`).
+Records `event_type: 'out_for_delivery'` (no new event type introduced) with `to_holder = { holder_type: 'driver', user_id }`. **Does NOT mutate `route_chain`. Does NOT move `current_account_id` (driver to_holder is non-account, so projection's `applyAccountResponsibility` is a no-op).** Status moves to `out_for_delivery`. Eligible only when the shipment is `in_transit`, the active account is the current controller, the current*holder is NOT a partner, no pending downstream account hop exists (any pending hop means transfer_to_account/report*\* owns the next step), AND the shipment is NOT in the pickup-location final-hop received state (a defensive guard so dispatch never surfaces for collection shipments even if a stale `current_status` still reads `in_transit`).
 
 Labels (same key/endpoint, role-aware label):
 

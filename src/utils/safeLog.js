@@ -8,16 +8,16 @@
 const DEFAULT_MAX_LENGTH = 256;
 
 function safeLogValue(value, maxLength = DEFAULT_MAX_LENGTH) {
-    if (typeof value !== 'string') {
-        return '';
-    }
-    const stripped = value.replace(/[\r\n]+/g, ' ');
-    if (stripped.length <= maxLength) {
-        return stripped;
-    }
-    return stripped.slice(0, maxLength);
+  if (typeof value !== 'string') {
+    return '';
+  }
+  const stripped = value.replace(/[\r\n]+/g, ' ');
+  if (stripped.length <= maxLength) {
+    return stripped;
+  }
+  return stripped.slice(0, maxLength);
 }
 
 module.exports = {
-    safeLogValue,
+  safeLogValue,
 };

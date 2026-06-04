@@ -8,56 +8,53 @@ const mongoose = require('mongoose');
 // uniqueness, and the shipment detail view degrades to `package_type:null`
 // when the field is absent rather than fabricating one.
 const packageTypesSchema = new mongoose.Schema(
-    {
-        key: {
-            type: String,
-            trim: true,
-            lowercase: true,
-            default: null,
-        },
-        name: {
-            type: String,
-            required: true,
-            trim: true,
-        },
-        name_ar: {
-            type: String,
-            trim: true,
-        },
-        name_plural: {
-            type: String,
-            trim: true,
-            default: null,
-        },
-        name_plural_ar: {
-            type: String,
-            trim: true,
-            default: null,
-        },
-        is_active: {
-            type: Boolean,
-            default: true,
-        },
+  {
+    key: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      default: null,
     },
-    {
-        timestamps: {
-            createdAt: 'created_at',
-            updatedAt: 'updated_at',
-        },
-    }
+    name: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    name_ar: {
+      type: String,
+      trim: true,
+    },
+    name_plural: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+    name_plural_ar: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+    is_active: {
+      type: Boolean,
+      default: true,
+    },
+  },
+  {
+    timestamps: {
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
+    },
+  },
 );
 
-packageTypesSchema.index(
-    { name: 1 },
-    { unique: true }
-);
+packageTypesSchema.index({ name: 1 }, { unique: true });
 
 packageTypesSchema.index(
-    { key: 1 },
-    {
-        unique: true,
-        partialFilterExpression: { key: { $type: 'string' } },
-    }
+  { key: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { key: { $type: 'string' } },
+  },
 );
 
 const PackageTypesModel = mongoose.model('package_types', packageTypesSchema);

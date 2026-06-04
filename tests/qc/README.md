@@ -30,10 +30,10 @@ Result comments should include:
 
 ## Suites
 
-| Suite | Linear issue | Covers |
-|---|---|---|
-| `auth-login.qc.js` | SHA-35 | Auth & Login 360 verification: `request-code`, `verify-code`, `me` |
-| `auth-session.qc.js` | SHA-36 | Auth sessions: `refresh`, `logout`, session revocation |
+| Suite                | Linear issue | Covers                                                             |
+| -------------------- | ------------ | ------------------------------------------------------------------ |
+| `auth-login.qc.js`   | SHA-35       | Auth & Login 360 verification: `request-code`, `verify-code`, `me` |
+| `auth-session.qc.js` | SHA-36       | Auth sessions: `refresh`, `logout`, session revocation             |
 
 The QC Jest config matches every `tests/qc/**/*.qc.js`. With more than one
 suite present, always pass the explicit suite path so a run targets exactly
@@ -47,21 +47,21 @@ npx jest --config tests/qc/jest.qc.config.js tests/qc/auth-login.qc.js --runInBa
 
 ### Required environment variables
 
-| Variable | Meaning |
-|---|---|
-| `QC_API_BASE_URL` | Base URL of the QC API target. A trailing slash is trimmed automatically. |
-| `QC_OTP_BYPASS_CODE` | Dev OTP bypass code accepted by the QC environment. |
-| `QC_OPERATOR_ADMIN_PHONE` | Phone with exactly **one** active, selectable membership. |
-| `QC_MULTI_ACCOUNT_PHONE` | Phone with **two or more** selectable memberships. |
-| `QC_UNKNOWN_PHONE` | Well-formed phone with **no** user account. |
+| Variable                  | Meaning                                                                   |
+| ------------------------- | ------------------------------------------------------------------------- |
+| `QC_API_BASE_URL`         | Base URL of the QC API target. A trailing slash is trimmed automatically. |
+| `QC_OTP_BYPASS_CODE`      | Dev OTP bypass code accepted by the QC environment.                       |
+| `QC_OPERATOR_ADMIN_PHONE` | Phone with exactly **one** active, selectable membership.                 |
+| `QC_MULTI_ACCOUNT_PHONE`  | Phone with **two or more** selectable memberships.                        |
+| `QC_UNKNOWN_PHONE`        | Well-formed phone with **no** user account.                               |
 
 If any variable is missing, the suite fails fast with one clear error before
 making any HTTP request.
 
 ### Optional environment variables
 
-| Variable | Meaning |
-|---|---|
+| Variable              | Meaning                                                                                                               |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `QC_NO_ACCOUNT_PHONE` | Known user with **no** active account access. When unset, the `auth.no_account_access` live fixture check is skipped. |
 
 ### Environment preconditions
@@ -92,10 +92,10 @@ npx jest --config tests/qc/jest.qc.config.js tests/qc/auth-session.qc.js --runIn
 
 ### Required environment variables
 
-| Variable | Meaning |
-|---|---|
-| `QC_API_BASE_URL` | Base URL of the QC API target. A trailing slash is trimmed automatically. |
-| `QC_OTP_BYPASS_CODE` | Dev OTP bypass code accepted by the QC environment. |
+| Variable                  | Meaning                                                                               |
+| ------------------------- | ------------------------------------------------------------------------------------- |
+| `QC_API_BASE_URL`         | Base URL of the QC API target. A trailing slash is trimmed automatically.             |
+| `QC_OTP_BYPASS_CODE`      | Dev OTP bypass code accepted by the QC environment.                                   |
 | `QC_OPERATOR_ADMIN_PHONE` | Phone with an active membership, used to mint sessions for the refresh/logout checks. |
 
 If any variable is missing, the suite fails fast with one clear error before

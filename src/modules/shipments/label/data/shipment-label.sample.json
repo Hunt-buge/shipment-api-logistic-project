@@ -1,34 +1,34 @@
 {
-    "shipment": {
-        "tracking_id": "1722 1749 7848",
-        "package_count_display": "1 / 2",
-        "date_text": "DATE: 01-12-2026"
-    },
-    "route": {
-        "from_city": "حماه",
-        "to_city": "دير الزور",
-        "destination_badge_text": "DEIR EL ZUIR"
-    },
-    "sender": {
-        "name": "فارس الشواف",
-        "phone": "093 888 8797"
-    },
-    "recipient": {
-        "name": "أحمد بشير",
-        "phone": "093 888 8797",
-        "city": "دمشق",
-        "area": "حي طيزي",
-        "address_details": "تفاصيل تانية"
-    },
-    "delivery": {
-        "method_text": "استلام من الفرف",
-        "cod_amount_text": "12 USD"
-    },
-    "media": {
-        "qr_src": "https://api.builder.io/api/v1/image/assets/TEMP/3d7b35c8f5e6ffefa34416651f8238cdfcb8d21e?width=144",
-        "barcode_src": "https://api.builder.io/api/v1/image/assets/TEMP/67799af5d975b7b82a9fdeb5912b74cc2527db8c?width=686"
-    },
-    "footer": {
-        "slogan_text": "شحن آمن ... وصول سريع"
-    }
+  "shipment": {
+    "tracking_id": "1722 1749 7848",
+    "package_count_display": "1 / 2",
+    "date_text": "DATE: 01-12-2026"
+  },
+  "route": {
+    "from_city": "حماه",
+    "to_city": "دير الزور",
+    "destination_badge_text": "DEIR EL ZUIR"
+  },
+  "sender": {
+    "name": "فارس الشواف",
+    "phone": "093 888 8797"
+  },
+  "recipient": {
+    "name": "أحمد بشير",
+    "phone": "093 888 8797",
+    "city": "دمشق",
+    "area": "حي طيزي",
+    "address_details": "تفاصيل تانية"
+  },
+  "delivery": {
+    "method_text": "استلام من الفرف",
+    "cod_amount_text": "12 USD"
+  },
+  "media": {
+    "qr_src": "https://api.builder.io/api/v1/image/assets/TEMP/3d7b35c8f5e6ffefa34416651f8238cdfcb8d21e?width=144",
+    "barcode_src": "https://api.builder.io/api/v1/image/assets/TEMP/67799af5d975b7b82a9fdeb5912b74cc2527db8c?width=686"
+  },
+  "footer": {
+    "slogan_text": "شحن آمن ... وصول سريع"
+  }
 }

@@ -1,40 +1,43 @@
 const ShipmentsModel = require('./shipments.model');
 
 async function createShipment(data, options = {}) {
-    const [shipment] = await ShipmentsModel.create([data], { session: options.session });
-    return shipment;
+  const [shipment] = await ShipmentsModel.create([data], { session: options.session });
+  return shipment;
 }
 
 async function findById(id, options = {}) {
-    return await ShipmentsModel.findById(id).session(options.session || null);
+  return await ShipmentsModel.findById(id).session(options.session || null);
 }
 
 async function findByTrackingId(tracking_id) {
-    return await ShipmentsModel.findOne({ tracking_id });
+  return await ShipmentsModel.findOne({ tracking_id });
 }
 
 async function existsByTrackingId(tracking_id, options = {}) {
-    const found = await ShipmentsModel.findOne({ tracking_id }).session(options.session || null).select('_id').lean();
-    return Boolean(found);
+  const found = await ShipmentsModel.findOne({ tracking_id })
+    .session(options.session || null)
+    .select('_id')
+    .lean();
+  return Boolean(found);
 }
 
 async function updateShipmentAssignment(id, active_assignment) {
-    return await ShipmentsModel.findByIdAndUpdate(
-        id,
-        {
-            $set: { active_assignment },
-        },
-        {
-            returnDocument: 'after',
-            runValidators: true,
-        }
-    );
+  return await ShipmentsModel.findByIdAndUpdate(
+    id,
+    {
+      $set: { active_assignment },
+    },
+    {
+      returnDocument: 'after',
+      runValidators: true,
+    },
+  );
 }
 
 // Escape regex metacharacters in user-supplied search input. Without this,
 // a stray `.` or `(` would change query semantics or throw inside Mongo.
 function escapeRegex(value) {
-    return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 // Resolve a single freeform search input into a Mongo $or clause list.
@@ -51,27 +54,20 @@ function escapeRegex(value) {
 // Returns [] when the input shouldn't filter anything — caller then omits
 // the $or entirely.
 function buildSearchOrClauses(rawInput) {
-    const value = String(rawInput || '').trim();
-    if (!value) return [];
+  const value = String(rawInput || '').trim();
+  if (!value) return [];
 
-    const hasLetters = /\p{L}/u.test(value);
-    if (hasLetters) {
-        const partial = new RegExp(escapeRegex(value), 'i');
-        return [
-            { 'sender.name': partial },
-            { 'recipient.name': partial },
-        ];
-    }
+  const hasLetters = /\p{L}/u.test(value);
+  if (hasLetters) {
+    const partial = new RegExp(escapeRegex(value), 'i');
+    return [{ 'sender.name': partial }, { 'recipient.name': partial }];
+  }
 
-    const digits = value.replace(/\D/g, '');
-    if (digits.length < 4) return [];
+  const digits = value.replace(/\D/g, '');
+  if (digits.length < 4) return [];
 
-    const partial = new RegExp(escapeRegex(digits), 'i');
-    return [
-        { 'sender.phone': partial },
-        { 'recipient.phone': partial },
-        { tracking_id: partial },
-    ];
+  const partial = new RegExp(escapeRegex(digits), 'i');
+  return [{ 'sender.phone': partial }, { 'recipient.phone': partial }, { tracking_id: partial }];
 }
 
 // Build the Mongo query for the shipments list endpoint.
@@ -87,102 +83,102 @@ function buildSearchOrClauses(rawInput) {
 // etc.) only narrow within the visibility scope; they cannot broaden it
 // because they apply alongside the visibility $or via $and.
 function buildListQuery(filters = {}) {
-    if (!filters.visibility_account_id) {
-        throw new Error('visibility_account_id is required to list shipments');
-    }
+  if (!filters.visibility_account_id) {
+    throw new Error('visibility_account_id is required to list shipments');
+  }
 
-    const query = {};
+  const query = {};
 
-    if (filters.current_status) {
-        const statuses = String(filters.current_status)
-            .split(',')
-            .map((value) => value.trim())
-            .filter(Boolean);
-        query.current_status = statuses.length > 1 ? { $in: statuses } : statuses[0];
-    }
+  if (filters.current_status) {
+    const statuses = String(filters.current_status)
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean);
+    query.current_status = statuses.length > 1 ? { $in: statuses } : statuses[0];
+  }
 
-    if (filters.tracking_id) {
-        query.tracking_id = filters.tracking_id;
-    }
+  if (filters.tracking_id) {
+    query.tracking_id = filters.tracking_id;
+  }
 
-    if (filters.fulfillment_type) {
-        query.fulfillment_type = filters.fulfillment_type;
-    }
+  if (filters.fulfillment_type) {
+    query.fulfillment_type = filters.fulfillment_type;
+  }
 
-    if (filters.origin_account_id) {
-        query.origin_account_id = filters.origin_account_id;
-    }
+  if (filters.origin_account_id) {
+    query.origin_account_id = filters.origin_account_id;
+  }
 
-    if (filters.current_account_id) {
-        query.current_account_id = filters.current_account_id;
-    }
+  if (filters.current_account_id) {
+    query.current_account_id = filters.current_account_id;
+  }
 
-    if (filters.current_holder_type) {
-        query['current_holder.holder_type'] = filters.current_holder_type;
-    }
+  if (filters.current_holder_type) {
+    query['current_holder.holder_type'] = filters.current_holder_type;
+  }
 
-    if (filters.current_holder_account_id) {
-        query['current_holder.account_id'] = filters.current_holder_account_id;
-    }
+  if (filters.current_holder_account_id) {
+    query['current_holder.account_id'] = filters.current_holder_account_id;
+  }
 
-    if (filters.current_holder_location_id) {
-        query['current_holder.location_id'] = filters.current_holder_location_id;
-    }
+  if (filters.current_holder_location_id) {
+    query['current_holder.location_id'] = filters.current_holder_location_id;
+  }
 
-    if (filters.current_holder_user_id) {
-        query['current_holder.user_id'] = filters.current_holder_user_id;
-    }
+  if (filters.current_holder_user_id) {
+    query['current_holder.user_id'] = filters.current_holder_user_id;
+  }
 
-    if (filters.from_city_id) {
-        query.from_city_id = filters.from_city_id;
-    }
+  if (filters.from_city_id) {
+    query.from_city_id = filters.from_city_id;
+  }
 
-    if (filters.to_city_id) {
-        query.to_city_id = filters.to_city_id;
-    }
+  if (filters.to_city_id) {
+    query.to_city_id = filters.to_city_id;
+  }
 
-    if (typeof filters.has_active_assignment === 'boolean') {
-        query.active_assignment = filters.has_active_assignment ? { $ne: null } : null;
-    }
+  if (typeof filters.has_active_assignment === 'boolean') {
+    query.active_assignment = filters.has_active_assignment ? { $ne: null } : null;
+  }
 
-    if (filters.status_reason_code) {
-        query.status_reason_code = filters.status_reason_code;
-    }
+  if (filters.status_reason_code) {
+    query.status_reason_code = filters.status_reason_code;
+  }
 
-    // Account-standing visibility $or. List standing comes from origin /
-    // current / non-cancelled `account` route_chain hop only.
-    // `current_holder.account_id` is intentionally NOT a list visibility
-    // source (holding custody is not standing). Partner hops never
-    // grant standing.
-    //
-    // The hop clause uses $elemMatch so account_id and status apply to the
-    // SAME hop element — a shipment is not visible to account X just
-    // because some hop matches X and another (different) hop is
-    // non-cancelled.
-    const visibilityOr = [
-        { origin_account_id: filters.visibility_account_id },
-        { current_account_id: filters.visibility_account_id },
-        {
-            'route_chain.hops': {
-                $elemMatch: {
-                    account_id: filters.visibility_account_id,
-                    status: { $ne: 'cancelled' },
-                },
-            },
+  // Account-standing visibility $or. List standing comes from origin /
+  // current / non-cancelled `account` route_chain hop only.
+  // `current_holder.account_id` is intentionally NOT a list visibility
+  // source (holding custody is not standing). Partner hops never
+  // grant standing.
+  //
+  // The hop clause uses $elemMatch so account_id and status apply to the
+  // SAME hop element — a shipment is not visible to account X just
+  // because some hop matches X and another (different) hop is
+  // non-cancelled.
+  const visibilityOr = [
+    { origin_account_id: filters.visibility_account_id },
+    { current_account_id: filters.visibility_account_id },
+    {
+      'route_chain.hops': {
+        $elemMatch: {
+          account_id: filters.visibility_account_id,
+          status: { $ne: 'cancelled' },
         },
-    ];
+      },
+    },
+  ];
 
-    const searchOr = filters.q ? buildSearchOrClauses(filters.q) : [];
+  const searchOr = filters.q ? buildSearchOrClauses(filters.q) : [];
 
-    if (searchOr.length > 0) {
-        // Two top-level $or sets — combine via $and so search can never
-        // surface shipments outside the visibility scope.
-        query.$and = [{ $or: visibilityOr }, { $or: searchOr }];
-    } else {
-        query.$or = visibilityOr;
-    }
+  if (searchOr.length > 0) {
+    // Two top-level $or sets — combine via $and so search can never
+    // surface shipments outside the visibility scope.
+    query.$and = [{ $or: visibilityOr }, { $or: searchOr }];
+  } else {
+    query.$or = visibilityOr;
+  }
 
-    return query;
+  return query;
 }
 
 // Full account-standing scoped read, no skip/limit. Reuses the exact
@@ -193,59 +189,62 @@ function buildListQuery(filters = {}) {
 // no skip/limit and no total; callers that need a page use
 // `listShipments`.
 async function listAllShipmentsForVisibilityScope(filters = {}) {
-    const query = buildListQuery(filters);
+  const query = buildListQuery(filters);
 
-    return ShipmentsModel.find(query)
-        .sort({ created_at: -1 })
-        .populate('from_city_id', 'name name_ar')
-        .populate('to_city_id', 'name name_ar')
-        .populate('current_holder.account_id', 'name')
-        .populate('current_holder.location_id', 'name name_ar contact_name')
-        .populate('current_holder.partner_id', 'name')
-        .populate('current_holder.user_id', 'first_name last_name')
-        .lean();
+  return ShipmentsModel.find(query)
+    .sort({ created_at: -1 })
+    .populate('from_city_id', 'name name_ar')
+    .populate('to_city_id', 'name name_ar')
+    .populate('current_holder.account_id', 'name')
+    .populate('current_holder.location_id', 'name name_ar contact_name')
+    .populate('current_holder.partner_id', 'name')
+    .populate('current_holder.user_id', 'first_name last_name')
+    .lean();
 }
 
 async function listShipments({ filters = {}, limit = 20, skip = 0 } = {}) {
-    const query = buildListQuery(filters);
+  const query = buildListQuery(filters);
 
-    const [items, total] = await Promise.all([
-        ShipmentsModel.find(query)
-            .sort({ created_at: -1 })
-            .skip(skip)
-            .limit(limit)
-            .populate('from_city_id', 'name name_ar')
-            .populate('to_city_id', 'name name_ar')
-            // Holder display names. Populated here (not on every read path)
-            // so the production list view can render "Holder: Lawazim",
-            // "Holder: Damascus Warehouse", "Holder: Ahmed" without each
-            // row firing a follow-up detail fetch.
-            .populate('current_holder.account_id', 'name')
-            .populate('current_holder.location_id', 'name name_ar contact_name')
-            .populate('current_holder.partner_id', 'name')
-            .populate('current_holder.user_id', 'first_name last_name')
-            .lean(),
-        ShipmentsModel.countDocuments(query),
-    ]);
+  const [items, total] = await Promise.all([
+    ShipmentsModel.find(query)
+      .sort({ created_at: -1 })
+      .skip(skip)
+      .limit(limit)
+      .populate('from_city_id', 'name name_ar')
+      .populate('to_city_id', 'name name_ar')
+      // Holder display names. Populated here (not on every read path)
+      // so the production list view can render "Holder: Lawazim",
+      // "Holder: Damascus Warehouse", "Holder: Ahmed" without each
+      // row firing a follow-up detail fetch.
+      .populate('current_holder.account_id', 'name')
+      .populate('current_holder.location_id', 'name name_ar contact_name')
+      .populate('current_holder.partner_id', 'name')
+      .populate('current_holder.user_id', 'first_name last_name')
+      .lean(),
+    ShipmentsModel.countDocuments(query),
+  ]);
 
-    return { items, total };
+  return { items, total };
 }
 
-async function updateShipmentCustodyTransfer(id, { current_status, current_holder, last_event_at }) {
-    return await ShipmentsModel.findByIdAndUpdate(
-        id,
-        {
-            $set: {
-                current_status,
-                current_holder,
-                last_event_at,
-            },
-        },
-        {
-            returnDocument: 'after',
-            runValidators: true,
-        }
-    );
+async function updateShipmentCustodyTransfer(
+  id,
+  { current_status, current_holder, last_event_at },
+) {
+  return await ShipmentsModel.findByIdAndUpdate(
+    id,
+    {
+      $set: {
+        current_status,
+        current_holder,
+        last_event_at,
+      },
+    },
+    {
+      returnDocument: 'after',
+      runValidators: true,
+    },
+  );
 }
 
 // Projection persistence for the post-event recompute, and the single
@@ -272,48 +271,45 @@ async function updateShipmentCustodyTransfer(id, { current_status, current_holde
 // happen in the same transaction as the event append in
 // shipments.service.recordShipmentEvent.
 async function updateShipmentProjection(
-    id,
-    { current_status, current_holder, current_account_id, last_event_at } = {},
-    options = {}
+  id,
+  { current_status, current_holder, current_account_id, last_event_at } = {},
+  options = {},
 ) {
-    const expected = options.expectedLifecycleVersion;
-    if (!Number.isInteger(expected) || expected < 0) {
-        throw new Error('shipment_lifecycle_version_expected_required');
-    }
+  const expected = options.expectedLifecycleVersion;
+  if (!Number.isInteger(expected) || expected < 0) {
+    throw new Error('shipment_lifecycle_version_expected_required');
+  }
 
-    const filter = { _id: id };
-    if (expected === 0) {
-        filter.$or = [
-            { lifecycle_version: 0 },
-            { lifecycle_version: { $exists: false } },
-        ];
-    } else {
-        filter.lifecycle_version = expected;
-    }
+  const filter = { _id: id };
+  if (expected === 0) {
+    filter.$or = [{ lifecycle_version: 0 }, { lifecycle_version: { $exists: false } }];
+  } else {
+    filter.lifecycle_version = expected;
+  }
 
-    const updated = await ShipmentsModel.findOneAndUpdate(
-        filter,
-        {
-            $set: {
-                current_status,
-                current_holder,
-                current_account_id,
-                last_event_at,
-            },
-            $inc: { lifecycle_version: 1 },
-        },
-        {
-            returnDocument: 'after',
-            runValidators: true,
-            session: options.session,
-        }
-    );
+  const updated = await ShipmentsModel.findOneAndUpdate(
+    filter,
+    {
+      $set: {
+        current_status,
+        current_holder,
+        current_account_id,
+        last_event_at,
+      },
+      $inc: { lifecycle_version: 1 },
+    },
+    {
+      returnDocument: 'after',
+      runValidators: true,
+      session: options.session,
+    },
+  );
 
-    if (!updated) {
-        throw new Error('shipment_lifecycle_conflict');
-    }
+  if (!updated) {
+    throw new Error('shipment_lifecycle_conflict');
+  }
 
-    return updated;
+  return updated;
 }
 
 // Slice 5 of the Delivery Run lifecycle correction —
@@ -327,19 +323,19 @@ async function updateShipmentProjection(
 // `afterProjectionWrite`. Session-aware so the account-snap and the
 // event append happen together-or-not-at-all.
 async function updateShipmentCurrentAccountId(id, accountId, options = {}) {
-    return await ShipmentsModel.findByIdAndUpdate(
-        id,
-        {
-            $set: {
-                current_account_id: accountId,
-            },
-        },
-        {
-            returnDocument: 'after',
-            runValidators: true,
-            session: options.session,
-        }
-    );
+  return await ShipmentsModel.findByIdAndUpdate(
+    id,
+    {
+      $set: {
+        current_account_id: accountId,
+      },
+    },
+    {
+      returnDocument: 'after',
+      runValidators: true,
+      session: options.session,
+    },
+  );
 }
 
 // V1 account-custody actions (transfer_to_account / receive_from_account)
@@ -347,19 +343,19 @@ async function updateShipmentCurrentAccountId(id, accountId, options = {}) {
 // fields (current_status / current_holder / current_account_id /
 // last_event_at) move via the event recording path's own projection write.
 async function updateShipmentRouteChain(id, hops, options = {}) {
-    return await ShipmentsModel.findByIdAndUpdate(
-        id,
-        {
-            $set: {
-                'route_chain.hops': Array.isArray(hops) ? hops : [],
-            },
-        },
-        {
-            returnDocument: 'after',
-            runValidators: true,
-            session: options.session,
-        }
-    );
+  return await ShipmentsModel.findByIdAndUpdate(
+    id,
+    {
+      $set: {
+        'route_chain.hops': Array.isArray(hops) ? hops : [],
+      },
+    },
+    {
+      returnDocument: 'after',
+      runValidators: true,
+      session: options.session,
+    },
+  );
 }
 
 // Driver-held in_transit shipments scoped to a (account, driver) pair.
@@ -381,13 +377,13 @@ async function updateShipmentRouteChain(id, hops, options = {}) {
 // skipped-with-reason payload remains consistent with what a single
 // dispatch would have rejected.
 async function listShipmentsHeldByDriver({ account_id, driver_user_id }) {
-    if (!account_id || !driver_user_id) return [];
-    return ShipmentsModel.find({
-        current_status: 'in_transit',
-        current_account_id: account_id,
-        'current_holder.holder_type': 'driver',
-        'current_holder.user_id': driver_user_id,
-    }).sort({ created_at: 1 });
+  if (!account_id || !driver_user_id) return [];
+  return ShipmentsModel.find({
+    current_status: 'in_transit',
+    current_account_id: account_id,
+    'current_holder.holder_type': 'driver',
+    'current_holder.user_id': driver_user_id,
+  }).sort({ created_at: 1 });
 }
 
 // Backend driver workspace read model. Lists shipments the
@@ -404,16 +400,16 @@ async function listShipmentsHeldByDriver({ account_id, driver_user_id }) {
 // shipments. Same custody scoping rule as Start Run: never batch
 // across accounts for a multi-account driver.
 async function listDriverWorkspaceShipments({ account_id, driver_user_id }) {
-    if (!account_id || !driver_user_id) return [];
-    return ShipmentsModel.find({
-        current_status: { $in: ['in_transit', 'out_for_delivery'] },
-        current_account_id: account_id,
-        'current_holder.holder_type': 'driver',
-        'current_holder.user_id': driver_user_id,
-    })
-        .populate('from_city_id', 'name name_ar')
-        .populate('to_city_id', 'name name_ar')
-        .sort({ created_at: 1 });
+  if (!account_id || !driver_user_id) return [];
+  return ShipmentsModel.find({
+    current_status: { $in: ['in_transit', 'out_for_delivery'] },
+    current_account_id: account_id,
+    'current_holder.holder_type': 'driver',
+    'current_holder.user_id': driver_user_id,
+  })
+    .populate('from_city_id', 'name name_ar')
+    .populate('to_city_id', 'name name_ar')
+    .sort({ created_at: 1 });
 }
 
 // Fetch the shipments referenced by the recent-driver-completed event
@@ -423,28 +419,28 @@ async function listDriverWorkspaceShipments({ account_id, driver_user_id }) {
 // evidence + recency. Same population shape as the active workspace
 // list so the formatter can render the city display.
 async function listShipmentsByIds(ids) {
-    if (!Array.isArray(ids) || ids.length === 0) return [];
-    return ShipmentsModel.find({ _id: { $in: ids } })
-        .populate('from_city_id', 'name name_ar')
-        .populate('to_city_id', 'name name_ar');
+  if (!Array.isArray(ids) || ids.length === 0) return [];
+  return ShipmentsModel.find({ _id: { $in: ids } })
+    .populate('from_city_id', 'name name_ar')
+    .populate('to_city_id', 'name name_ar');
 }
 
 module.exports = {
-    createShipment,
-    findById,
-    findByTrackingId,
-    existsByTrackingId,
-    updateShipmentAssignment,
-    updateShipmentCustodyTransfer,
-    updateShipmentProjection,
-    updateShipmentCurrentAccountId,
-    updateShipmentRouteChain,
-    listShipments,
-    listAllShipmentsForVisibilityScope,
-    listShipmentsHeldByDriver,
-    listDriverWorkspaceShipments,
-    listShipmentsByIds,
-    // Exported for unit testing of the search-rule and list-scoping contracts.
-    buildSearchOrClauses,
-    buildListQuery,
+  createShipment,
+  findById,
+  findByTrackingId,
+  existsByTrackingId,
+  updateShipmentAssignment,
+  updateShipmentCustodyTransfer,
+  updateShipmentProjection,
+  updateShipmentCurrentAccountId,
+  updateShipmentRouteChain,
+  listShipments,
+  listAllShipmentsForVisibilityScope,
+  listShipmentsHeldByDriver,
+  listDriverWorkspaceShipments,
+  listShipmentsByIds,
+  // Exported for unit testing of the search-rule and list-scoping contracts.
+  buildSearchOrClauses,
+  buildListQuery,
 };

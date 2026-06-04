@@ -134,41 +134,41 @@ Those deferred paths remain part of the canonical v3 lifecycle vocabulary, but t
 
 Every event command must resolve these values before writing an event row:
 
-| Field | Recording rule |
-| --- | --- |
-| `shipment_id` | Target shipment id from route/context. Must exist. |
-| `sequence_no` | Next per-shipment sequence number allocated inside the same transaction as the event append. |
-| `event_type` | For Phase 2A `POST /shipments/:id/events`, one of `picked_up`, `transferred`, `out_for_delivery`, or `delivered`. No endpoint-specific aliases. |
-| `from_holder` | Required when the event claims movement from a prior holder. Phase 2A validates shape and presence only; Phase 2B/later may compare it with projection and surface warnings. |
-| `to_holder` | Required when the event establishes custody; optional only for events that do not move custody. |
-| `confirmation_state` | Backend determines the final recorded value. Phase 2A records only `reported` or `confirmed`; client input is advisory at best and may be ignored or downgraded. `reported` means an actor with standing recorded the custody event. `confirmed` means the receiving or taking-custody side recorded or accepted it. If receiving-side acceptance is not proven by server-trusted context, record `reported`. `rejected`, `corrected`, and `disputed` are deferred. |
-| `corrects_event_id` | Must be null in Phase 2A/2B. Correction commands are deferred. |
-| `initiated_by_user_id` | Authenticated user initiating the command. Required. |
-| `reported_by_account_id` | Account on whose behalf the event is reported. Required for event commands even though Phase 1 schema currently allows null. |
-| `created_at` / `updated_at` | Mongoose timestamps. `created_at` is the event timestamp for now; ordering still comes from `sequence_no`. |
+| Field                       | Recording rule                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `shipment_id`               | Target shipment id from route/context. Must exist.                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `sequence_no`               | Next per-shipment sequence number allocated inside the same transaction as the event append.                                                                                                                                                                                                                                                                                                                                                                        |
+| `event_type`                | For Phase 2A `POST /shipments/:id/events`, one of `picked_up`, `transferred`, `out_for_delivery`, or `delivered`. No endpoint-specific aliases.                                                                                                                                                                                                                                                                                                                     |
+| `from_holder`               | Required when the event claims movement from a prior holder. Phase 2A validates shape and presence only; Phase 2B/later may compare it with projection and surface warnings.                                                                                                                                                                                                                                                                                        |
+| `to_holder`                 | Required when the event establishes custody; optional only for events that do not move custody.                                                                                                                                                                                                                                                                                                                                                                     |
+| `confirmation_state`        | Backend determines the final recorded value. Phase 2A records only `reported` or `confirmed`; client input is advisory at best and may be ignored or downgraded. `reported` means an actor with standing recorded the custody event. `confirmed` means the receiving or taking-custody side recorded or accepted it. If receiving-side acceptance is not proven by server-trusted context, record `reported`. `rejected`, `corrected`, and `disputed` are deferred. |
+| `corrects_event_id`         | Must be null in Phase 2A/2B. Correction commands are deferred.                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `initiated_by_user_id`      | Authenticated user initiating the command. Required.                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `reported_by_account_id`    | Account on whose behalf the event is reported. Required for event commands even though Phase 1 schema currently allows null.                                                                                                                                                                                                                                                                                                                                        |
+| `created_at` / `updated_at` | Mongoose timestamps. `created_at` is the event timestamp for now; ordering still comes from `sequence_no`.                                                                                                                                                                                                                                                                                                                                                          |
 
 ## 5. Holder Recording Rules
 
-| Holder type | Required reference | Forbidden references | Recording meaning |
-| --- | --- | --- | --- |
-| `account` | `account_id` | None by type, but unrelated ids should be empty unless explicitly needed. | Physical custody by an account-level organization. |
-| `driver` | `user_id` when the driver is a Shanoo user; account context from reporting/standing rules. | Do not use a separate holder type for non-user drivers. | Physical custody by a driver/actor. |
-| `location` | `location_id` | Do not also require `partner_id` for the same holder. | Physical custody at a known facility/place. |
-| `partner` | `partner_id` | Do not also require `location_id` for the same holder. | Custody or attribution to a partner organization/actor. |
-| `sender` | Optional `contact_id`; otherwise resolved from shipment sender snapshot. | `account_id`, `location_id`, `partner_id`. | Physical custody by sender person. |
-| `recipient` | Optional `contact_id`; otherwise resolved from shipment recipient snapshot. | `account_id`, `location_id`, `partner_id`. | Physical custody by recipient person. |
+| Holder type | Required reference                                                                         | Forbidden references                                                      | Recording meaning                                       |
+| ----------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `account`   | `account_id`                                                                               | None by type, but unrelated ids should be empty unless explicitly needed. | Physical custody by an account-level organization.      |
+| `driver`    | `user_id` when the driver is a Shanoo user; account context from reporting/standing rules. | Do not use a separate holder type for non-user drivers.                   | Physical custody by a driver/actor.                     |
+| `location`  | `location_id`                                                                              | Do not also require `partner_id` for the same holder.                     | Physical custody at a known facility/place.             |
+| `partner`   | `partner_id`                                                                               | Do not also require `location_id` for the same holder.                    | Custody or attribution to a partner organization/actor. |
+| `sender`    | Optional `contact_id`; otherwise resolved from shipment sender snapshot.                   | `account_id`, `location_id`, `partner_id`.                                | Physical custody by sender person.                      |
+| `recipient` | Optional `contact_id`; otherwise resolved from shipment recipient snapshot.                | `account_id`, `location_id`, `partner_id`.                                | Physical custody by recipient person.                   |
 
 Current dependency: `unknown` and `unresolved` are described conceptually in v3 docs, but they are not currently present in `HOLDER_TYPES`. If event recording needs those holders, constants, model validators, response formatting, and tests must be updated before commands can write them.
 
 ## 6. Account Standing Rules
 
-| Account concept | Recording rule |
-| --- | --- |
-| `origin_account_id` | Account that created the shipment and retains authority. Event commands must never remove this authority. |
-| `current_account_id` | Account currently responsible for operating the shipment. It may authorize operational reporting, but holder movement alone must not rewrite it. |
+| Account concept                  | Recording rule                                                                                                                                                          |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `origin_account_id`              | Account that created the shipment and retains authority. Event commands must never remove this authority.                                                               |
+| `current_account_id`             | Account currently responsible for operating the shipment. It may authorize operational reporting, but holder movement alone must not rewrite it.                        |
 | account-backed `route_chain` hop | Forward routing model. Eligible hops retain route standing unless cancelled before participation; completed hops keep standing but do not keep current-control actions. |
-| `reported_by_account_id` | The account making or owning the event report. Commands should require this for every non-system event. |
-| sender/recipient holder | Never grants event-command permission. |
+| `reported_by_account_id`         | The account making or owning the event report. Commands should require this for every non-system event.                                                                 |
+| sender/recipient holder          | Never grants event-command permission.                                                                                                                                  |
 
 Minimum standing rule for command implementation:
 
@@ -182,13 +182,13 @@ Minimum standing rule for command implementation:
 
 This is the first implementation matrix. It intentionally excludes cancellation, disputes, corrections, failed delivery, delivery attempts, and returns.
 
-| Event | Command purpose | Allowed before | Required holder input | Account standing | Reported allowed? | Confirmed allowed? | Correction/dispute support |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `created` | Initial lifecycle record | No prior event | `to_holder` required; `from_holder` null | Recorded by shipment creation only; not accepted by the Phase 2A command endpoint | Yes, for non-held creation | Yes, when creator physically holds/received shipment | Deferred |
-| `picked_up` | First operational pickup | `awaiting_pickup`, `created` | `from_holder` expected; `to_holder` required | `origin_account_id`, `current_account_id`, or eligible account-backed `route_chain` hop | Yes | Yes | Deferred |
-| `transferred` | Generic custody movement | `in_transit` or another active happy-path movement state | `from_holder` expected; `to_holder` required | `origin_account_id`, `current_account_id`, or eligible account-backed `route_chain` hop | Yes | Yes | Deferred |
-| `out_for_delivery` | Last-mile dispatch | `in_transit`, optionally after a valid `transferred` chain | `from_holder` expected; `to_holder` required if holder changes | `origin_account_id`, `current_account_id`, or eligible account-backed `route_chain` hop | Yes | Yes | Deferred |
-| `delivered` | Successful delivery | `out_for_delivery` | `from_holder` expected; `to_holder` required, usually recipient | `origin_account_id`, `current_account_id`, or eligible account-backed `route_chain` hop | Yes (always in Phase 2A) | Deferred (no recipient-side auth/proof in Phase 2A) | Deferred |
+| Event              | Command purpose          | Allowed before                                             | Required holder input                                           | Account standing                                                                        | Reported allowed?          | Confirmed allowed?                                   | Correction/dispute support |
+| ------------------ | ------------------------ | ---------------------------------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------- | -------------------------- | ---------------------------------------------------- | -------------------------- |
+| `created`          | Initial lifecycle record | No prior event                                             | `to_holder` required; `from_holder` null                        | Recorded by shipment creation only; not accepted by the Phase 2A command endpoint       | Yes, for non-held creation | Yes, when creator physically holds/received shipment | Deferred                   |
+| `picked_up`        | First operational pickup | `awaiting_pickup`, `created`                               | `from_holder` expected; `to_holder` required                    | `origin_account_id`, `current_account_id`, or eligible account-backed `route_chain` hop | Yes                        | Yes                                                  | Deferred                   |
+| `transferred`      | Generic custody movement | `in_transit` or another active happy-path movement state   | `from_holder` expected; `to_holder` required                    | `origin_account_id`, `current_account_id`, or eligible account-backed `route_chain` hop | Yes                        | Yes                                                  | Deferred                   |
+| `out_for_delivery` | Last-mile dispatch       | `in_transit`, optionally after a valid `transferred` chain | `from_holder` expected; `to_holder` required if holder changes  | `origin_account_id`, `current_account_id`, or eligible account-backed `route_chain` hop | Yes                        | Yes                                                  | Deferred                   |
+| `delivered`        | Successful delivery      | `out_for_delivery`                                         | `from_holder` expected; `to_holder` required, usually recipient | `origin_account_id`, `current_account_id`, or eligible account-backed `route_chain` hop | Yes (always in Phase 2A)   | Deferred (no recipient-side auth/proof in Phase 2A)  | Deferred                   |
 
 ## 8. Phase 2A/2B Detailed Event Recording Rules
 
@@ -285,16 +285,16 @@ Dependencies before complete:
 
 These are the concrete blockers between the current Phase 1 foundation and a happy-path event recording layer.
 
-| Dependency | Why it matters before projection | Current state |
-| --- | --- | --- |
-| V3 event command route/service | Happy-path non-create events need one command boundary. | Implemented for Phase 2A command recording. Old action routes are removed. |
-| Event-type-specific validators | Projection depends on clean `from_holder`, `to_holder`, and backend-derived `confirmation_state` for the five happy-path events. | Implemented for Phase 2A command recording. |
-| Account standing resolver | Commands must know who can report pickup, transfer, dispatch, and delivery. | Partially old helper logic remains for scanner eligibility; no v3 event-command resolver. |
-| Transactional sequence allocator | Concurrent commands must not race on `sequence_no`. | Implemented for the Phase 2A command boundary. |
-| Projection persistence method | Phase 2B/later command flow may append event, recompute projection, and persist in one transaction. This is not Phase 2A implementation work. | `updateShipmentCustodyTransfer` still exists as a direct projection updater; no projection-specific persistence API yet. |
-| Creation projection alignment | The first event should drive the initial projection instead of service hand-building status/holder. | Creation currently writes an event but also directly sets projection fields. |
-| Happy-path scanner event-action mapping | Scanner should eventually return v3 event commands, not old action endpoints, for happy-path operations. | Scanner currently returns no actions in Phase 1. |
-| Event history read endpoint | Review/debug flows likely need to see recorded happy-path events. | Not implemented. |
+| Dependency                              | Why it matters before projection                                                                                                              | Current state                                                                                                            |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| V3 event command route/service          | Happy-path non-create events need one command boundary.                                                                                       | Implemented for Phase 2A command recording. Old action routes are removed.                                               |
+| Event-type-specific validators          | Projection depends on clean `from_holder`, `to_holder`, and backend-derived `confirmation_state` for the five happy-path events.              | Implemented for Phase 2A command recording.                                                                              |
+| Account standing resolver               | Commands must know who can report pickup, transfer, dispatch, and delivery.                                                                   | Partially old helper logic remains for scanner eligibility; no v3 event-command resolver.                                |
+| Transactional sequence allocator        | Concurrent commands must not race on `sequence_no`.                                                                                           | Implemented for the Phase 2A command boundary.                                                                           |
+| Projection persistence method           | Phase 2B/later command flow may append event, recompute projection, and persist in one transaction. This is not Phase 2A implementation work. | `updateShipmentCustodyTransfer` still exists as a direct projection updater; no projection-specific persistence API yet. |
+| Creation projection alignment           | The first event should drive the initial projection instead of service hand-building status/holder.                                           | Creation currently writes an event but also directly sets projection fields.                                             |
+| Happy-path scanner event-action mapping | Scanner should eventually return v3 event commands, not old action endpoints, for happy-path operations.                                      | Scanner currently returns no actions in Phase 1.                                                                         |
+| Event history read endpoint             | Review/debug flows likely need to see recorded happy-path events.                                                                             | Not implemented.                                                                                                         |
 
 ## 10. Projection Readiness Decision
 

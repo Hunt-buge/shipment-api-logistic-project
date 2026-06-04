@@ -7,21 +7,21 @@ const requireAccountTypes = require('../../middleware/requireAccountTypes');
 const requireCapability = require('../../middleware/requireCapability');
 const validateRequest = require('../../middleware/validateRequest');
 const {
-    createShipmentValidation,
-    getShipmentByIdValidation,
-    getShipmentByTrackingValidation,
-    assignShipmentValidation,
-    listShipmentsValidation,
-    generateLabelsValidation,
-    unassignShipmentValidation,
-    pickupActionValidation,
-    accountCustodyActionValidation,
-    dispatchToDriverActionValidation,
-    takeCustodyActionValidation,
-    originLastMileHandoffActionValidation,
-    startDeliveryRunActionValidation,
-    transferToLocationActionValidation,
-    recordShipmentEventValidation,
+  createShipmentValidation,
+  getShipmentByIdValidation,
+  getShipmentByTrackingValidation,
+  assignShipmentValidation,
+  listShipmentsValidation,
+  generateLabelsValidation,
+  unassignShipmentValidation,
+  pickupActionValidation,
+  accountCustodyActionValidation,
+  dispatchToDriverActionValidation,
+  takeCustodyActionValidation,
+  originLastMileHandoffActionValidation,
+  startDeliveryRunActionValidation,
+  transferToLocationActionValidation,
+  recordShipmentEventValidation,
 } = require('./shipments.validation');
 
 const router = express.Router();
@@ -39,43 +39,43 @@ const router = express.Router();
  *         description: Shipment created
  */
 router.post(
-    '/',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
-    createShipmentValidation,
-    validateRequest,
-    shipmentsController.createShipment
+  '/',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations']),
+  createShipmentValidation,
+  validateRequest,
+  shipmentsController.createShipment,
 );
 
 router.post(
-    '/:id/generate-labels',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
-    generateLabelsValidation,
-    validateRequest,
-    shipmentsController.generateLabels
+  '/:id/generate-labels',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations']),
+  generateLabelsValidation,
+  validateRequest,
+  shipmentsController.generateLabels,
 );
 
 router.post(
-    '/:id/assignments',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
-    assignShipmentValidation,
-    validateRequest,
-    shipmentsController.assignShipment
+  '/:id/assignments',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations']),
+  assignShipmentValidation,
+  validateRequest,
+  shipmentsController.assignShipment,
 );
 
 router.delete(
-    '/:id/assignments/current',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
-    unassignShipmentValidation,
-    validateRequest,
-    shipmentsController.unassignShipment
+  '/:id/assignments/current',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations']),
+  unassignShipmentValidation,
+  validateRequest,
+  shipmentsController.unassignShipment,
 );
 
 // Lifecycle action endpoints (POST /:id/pickup-from-sender,
@@ -119,14 +119,14 @@ router.delete(
  *         description: Sequence allocation conflict could not be resolved
  */
 router.post(
-    '/:id/events',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountTypes(['operator']),
-    requireAccountRoles(['admin']),
-    recordShipmentEventValidation,
-    validateRequest,
-    shipmentsController.recordShipmentEvent
+  '/:id/events',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountTypes(['operator']),
+  requireAccountRoles(['admin']),
+  recordShipmentEventValidation,
+  validateRequest,
+  shipmentsController.recordShipmentEvent,
 );
 
 /**
@@ -146,13 +146,13 @@ router.post(
  *       - bearerAuth: []
  */
 router.post(
-    '/:id/actions/pickup',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations', 'driver']),
-    pickupActionValidation,
-    validateRequest,
-    shipmentsController.performPickupAction
+  '/:id/actions/pickup',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations', 'driver']),
+  pickupActionValidation,
+  validateRequest,
+  shipmentsController.performPickupAction,
 );
 
 /**
@@ -171,17 +171,17 @@ router.post(
  *       - bearerAuth: []
  */
 router.post(
-    '/:id/actions/transfer-to-account',
-    authMiddleware,
-    requireAccountContext,
-    // Scan / Track Action Parity Slice 6B — driver outbound account
-    // handoff is now allowed alongside admin/operations. The service
-    // layer (`performTransferToAccountAction`) still enforces
-    // current-holder + active-driver-role for the driver branch.
-    requireAccountRoles(['admin', 'operations', 'driver']),
-    accountCustodyActionValidation,
-    validateRequest,
-    shipmentsController.performTransferToAccountAction
+  '/:id/actions/transfer-to-account',
+  authMiddleware,
+  requireAccountContext,
+  // Scan / Track Action Parity Slice 6B — driver outbound account
+  // handoff is now allowed alongside admin/operations. The service
+  // layer (`performTransferToAccountAction`) still enforces
+  // current-holder + active-driver-role for the driver branch.
+  requireAccountRoles(['admin', 'operations', 'driver']),
+  accountCustodyActionValidation,
+  validateRequest,
+  shipmentsController.performTransferToAccountAction,
 );
 
 /**
@@ -199,13 +199,13 @@ router.post(
  *       - bearerAuth: []
  */
 router.post(
-    '/:id/actions/receive-from-account',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
-    accountCustodyActionValidation,
-    validateRequest,
-    shipmentsController.performReceiveFromAccountAction
+  '/:id/actions/receive-from-account',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations']),
+  accountCustodyActionValidation,
+  validateRequest,
+  shipmentsController.performReceiveFromAccountAction,
 );
 
 /**
@@ -254,13 +254,13 @@ router.post(
  *       - bearerAuth: []
  */
 router.post(
-    '/:id/actions/report-delivered',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
-    accountCustodyActionValidation,
-    validateRequest,
-    shipmentsController.performReportDeliveredAction
+  '/:id/actions/report-delivered',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations']),
+  accountCustodyActionValidation,
+  validateRequest,
+  shipmentsController.performReportDeliveredAction,
 );
 
 /**
@@ -286,13 +286,13 @@ router.post(
  *       - bearerAuth: []
  */
 router.post(
-    '/:id/actions/report-handover',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
-    accountCustodyActionValidation,
-    validateRequest,
-    shipmentsController.performReportHandoverAction
+  '/:id/actions/report-handover',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations']),
+  accountCustodyActionValidation,
+  validateRequest,
+  shipmentsController.performReportHandoverAction,
 );
 
 /**
@@ -319,13 +319,13 @@ router.post(
  *       - bearerAuth: []
  */
 router.post(
-    '/:id/actions/transfer-to-partner',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations', 'driver']),
-    accountCustodyActionValidation,
-    validateRequest,
-    shipmentsController.performTransferToPartnerAction
+  '/:id/actions/transfer-to-partner',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations', 'driver']),
+  accountCustodyActionValidation,
+  validateRequest,
+  shipmentsController.performTransferToPartnerAction,
 );
 
 /**
@@ -368,13 +368,13 @@ router.post(
  *       - bearerAuth: []
  */
 router.post(
-    '/:id/actions/dispatch-to-driver',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations', 'driver']),
-    dispatchToDriverActionValidation,
-    validateRequest,
-    shipmentsController.performDispatchToDriverAction
+  '/:id/actions/dispatch-to-driver',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations', 'driver']),
+  dispatchToDriverActionValidation,
+  validateRequest,
+  shipmentsController.performDispatchToDriverAction,
 );
 
 /**
@@ -427,13 +427,13 @@ router.post(
  *             example: {}
  */
 router.post(
-    '/:id/actions/take-custody',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['driver']),
-    takeCustodyActionValidation,
-    validateRequest,
-    shipmentsController.performTakeCustodyAction
+  '/:id/actions/take-custody',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['driver']),
+  takeCustodyActionValidation,
+  validateRequest,
+  shipmentsController.performTakeCustodyAction,
 );
 
 /**
@@ -491,13 +491,13 @@ router.post(
  *             example: {}
  */
 router.post(
-    '/:id/actions/origin-last-mile-handoff',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['driver']),
-    originLastMileHandoffActionValidation,
-    validateRequest,
-    shipmentsController.performOriginLastMileHandoffAction
+  '/:id/actions/origin-last-mile-handoff',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['driver']),
+  originLastMileHandoffActionValidation,
+  validateRequest,
+  shipmentsController.performOriginLastMileHandoffAction,
 );
 
 /**
@@ -553,13 +553,13 @@ router.post(
  *             example: {}
  */
 router.post(
-    '/actions/start-delivery-run',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['driver']),
-    startDeliveryRunActionValidation,
-    validateRequest,
-    shipmentsController.performStartDeliveryRunAction
+  '/actions/start-delivery-run',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['driver']),
+  startDeliveryRunActionValidation,
+  validateRequest,
+  shipmentsController.performStartDeliveryRunAction,
 );
 
 /**
@@ -641,13 +641,13 @@ router.post(
  *             example: {}
  */
 router.post(
-    '/:id/actions/transfer-to-location',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations', 'driver']),
-    transferToLocationActionValidation,
-    validateRequest,
-    shipmentsController.performTransferToLocationAction
+  '/:id/actions/transfer-to-location',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations', 'driver']),
+  transferToLocationActionValidation,
+  validateRequest,
+  shipmentsController.performTransferToLocationAction,
 );
 
 /**
@@ -688,13 +688,13 @@ router.post(
  *       - bearerAuth: []
  */
 router.post(
-    '/:id/actions/confirm-delivery',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations', 'driver']),
-    accountCustodyActionValidation,
-    validateRequest,
-    shipmentsController.performConfirmDeliveryAction
+  '/:id/actions/confirm-delivery',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations', 'driver']),
+  accountCustodyActionValidation,
+  validateRequest,
+  shipmentsController.performConfirmDeliveryAction,
 );
 
 /**
@@ -744,13 +744,13 @@ router.post(
  *       - bearerAuth: []
  */
 router.post(
-    '/:id/actions/confirm-collection',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
-    accountCustodyActionValidation,
-    validateRequest,
-    shipmentsController.performConfirmCollectionAction
+  '/:id/actions/confirm-collection',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations']),
+  accountCustodyActionValidation,
+  validateRequest,
+  shipmentsController.performConfirmCollectionAction,
 );
 
 /**
@@ -764,13 +764,13 @@ router.post(
  *       - bearerAuth: []
  */
 router.get(
-    '/by-tracking/:tracking_id/scanner-result',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations', 'driver']),
-    getShipmentByTrackingValidation,
-    validateRequest,
-    shipmentsController.getShipmentScannerResultByTrackingId
+  '/by-tracking/:tracking_id/scanner-result',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations', 'driver']),
+  getShipmentByTrackingValidation,
+  validateRequest,
+  shipmentsController.getShipmentScannerResultByTrackingId,
 );
 
 /**
@@ -784,13 +784,13 @@ router.get(
  *       - bearerAuth: []
  */
 router.get(
-    '/by-tracking/:tracking_id',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations', 'driver']),
-    getShipmentByTrackingValidation,
-    validateRequest,
-    shipmentsController.getShipmentByTrackingId
+  '/by-tracking/:tracking_id',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations', 'driver']),
+  getShipmentByTrackingValidation,
+  validateRequest,
+  shipmentsController.getShipmentByTrackingId,
 );
 
 /**
@@ -816,13 +816,13 @@ router.get(
  *       - bearerAuth: []
  */
 router.get(
-    '/:id/view',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations', 'driver']),
-    getShipmentByIdValidation,
-    validateRequest,
-    shipmentsController.getShipmentDetailView
+  '/:id/view',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations', 'driver']),
+  getShipmentByIdValidation,
+  validateRequest,
+  shipmentsController.getShipmentDetailView,
 );
 
 /**
@@ -845,11 +845,11 @@ router.get(
  *       - bearerAuth: []
  */
 router.get(
-    '/driver-workspace',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['driver']),
-    shipmentsController.getDriverWorkspace
+  '/driver-workspace',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['driver']),
+  shipmentsController.getDriverWorkspace,
 );
 
 /**
@@ -875,13 +875,13 @@ router.get(
  *       - bearerAuth: []
  */
 router.get(
-    '/workspace/logistics',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountTypes(['logistics']),
-    requireCapability('shipments.view'),
-    requireAccountRoles(['admin', 'operations']),
-    shipmentsController.getLogisticsWorkspace
+  '/workspace/logistics',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountTypes(['logistics']),
+  requireCapability('shipments.view'),
+  requireAccountRoles(['admin', 'operations']),
+  shipmentsController.getLogisticsWorkspace,
 );
 
 /**
@@ -894,12 +894,12 @@ router.get(
  *       - bearerAuth: []
  */
 router.get(
-    '/:id',
-    authMiddleware,
-    require('../../middleware/requireOperatorAdmin'),
-    getShipmentByIdValidation,
-    validateRequest,
-    shipmentsController.getShipmentById
+  '/:id',
+  authMiddleware,
+  require('../../middleware/requireOperatorAdmin'),
+  getShipmentByIdValidation,
+  validateRequest,
+  shipmentsController.getShipmentById,
 );
 
 /**
@@ -912,13 +912,13 @@ router.get(
  *       - bearerAuth: []
  */
 router.get(
-    '/',
-    authMiddleware,
-    requireAccountContext,
-    requireCapability('shipments.view'),
-    listShipmentsValidation,
-    validateRequest,
-    shipmentsController.listShipments
+  '/',
+  authMiddleware,
+  requireAccountContext,
+  requireCapability('shipments.view'),
+  listShipmentsValidation,
+  validateRequest,
+  shipmentsController.listShipments,
 );
 
 module.exports = router;

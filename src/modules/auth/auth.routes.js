@@ -1,9 +1,9 @@
 const express = require('express');
 const authController = require('./auth.controller');
 const {
-    requestCodeValidation,
-    verifyCodeValidation,
-    refreshTokenValidation,
+  requestCodeValidation,
+  verifyCodeValidation,
+  refreshTokenValidation,
 } = require('./auth.validation');
 const authMiddleware = require('../../middleware/auth.middleware');
 const validateRequest = require('../../middleware/validateRequest');
@@ -142,7 +142,13 @@ router.post('/verify-code', verifyCodeValidation, validateRequest, authControlle
  *       401:
  *         description: Refresh token is unknown, revoked, or expired
  */
-router.post('/refresh', csrfMiddleware, refreshTokenValidation, validateRequest, authController.refresh);
+router.post(
+  '/refresh',
+  csrfMiddleware,
+  refreshTokenValidation,
+  validateRequest,
+  authController.refresh,
+);
 
 /**
  * @swagger
@@ -217,7 +223,13 @@ router.post('/refresh', csrfMiddleware, refreshTokenValidation, validateRequest,
  *                   type: string
  *                   example: "We could not end your session. Please sign in again, then try again."
  */
-router.post('/logout', csrfMiddleware, refreshTokenValidation, validateRequest, authController.logout);
+router.post(
+  '/logout',
+  csrfMiddleware,
+  refreshTokenValidation,
+  validateRequest,
+  authController.logout,
+);
 
 /**
  * @swagger

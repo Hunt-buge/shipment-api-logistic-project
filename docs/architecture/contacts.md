@@ -29,7 +29,7 @@ Out of scope: anything not currently implemented in `src/modules/contacts` or `s
 
 The following decisions are recorded here as the architectural source of truth for saved contact address fields and shipment-create contact resolution. Some portal pieces are still upcoming, but backend shipment-create behavior described here must match current code (per [§15](#15-update-rules)).
 
-- **Address memory on contacts (implemented at the model + service layer).** A contact carries an optional current address memory: `city_id`, `area`, `address`. Persisted by [§5 Create / Restore Behavior](#5-create--restore-behavior) and [§7 Edit Behavior](#7-edit-behavior); validated per [§4 Address-memory inputs](#address-memory-inputs). The contact carries the *current* memory only — there is no history of past addresses.
+- **Address memory on contacts (implemented at the model + service layer).** A contact carries an optional current address memory: `city_id`, `area`, `address`. Persisted by [§5 Create / Restore Behavior](#5-create--restore-behavior) and [§7 Edit Behavior](#7-edit-behavior); validated per [§4 Address-memory inputs](#address-memory-inputs). The contact carries the _current_ memory only — there is no history of past addresses.
 - **Customer-origin shipment create refreshes the recipient contact record.** For customer-origin shipments, sender is account/location-derived and is not resolved as a contact. The recipient is resolved by phone/optional `contact_id` and the submitted recipient fields are written back to that same account-local contact record: `name`, `company_name`, `external_id`, `city_id` (from shipment `to_city_id`), `area`, and `address`. This makes the next customer create form able to prefill from the latest saved values once the portal lookup UI consumes those fields.
 - **Logistics shipment create keeps strict identity, refreshes recipient address memory on to-address creates.** Logistics sender and recipient resolution uses the strict shipment contact resolver — identity, `external_id` cross-check, and per-account scope semantics are unchanged. After the strict recipient resolver succeeds, a logistics `to_address` create writes the submitted to-address fields back onto the resolved recipient contact's address memory (`city_id` = shipment `to_city_id`, plus `area` and optional `address`) inside the same create transaction. Logistics sender contacts never refresh address memory; logistics `collection_location` creates never refresh recipient address memory.
 - **No shipping-preference memory.** Contacts do **not** store a pickup-vs-delivery preference, and shipment create never auto-selects between pickup and delivery from contact history or prior shipments. The operator must always choose pickup or delivery explicitly on every shipment.
@@ -40,28 +40,28 @@ The following decisions are recorded here as the architectural source of truth f
 
 Source: [contacts.model.js](../../src/modules/contacts/contacts.model.js).
 
-| Field            | Type            | Required | Notes                                                                                          |
-|------------------|-----------------|----------|------------------------------------------------------------------------------------------------|
-| `account_id`     | ObjectId → accounts | yes  | Immutable. Every contact belongs to exactly one account.                                       |
-| `name`           | string          | yes      | Trimmed. Account-local label — represents how *this* account knows the person.                 |
-| `phone_number`   | string          | yes      | Stored already-normalized (E.164). There is **no** separate `normalized_phone_number` field.   |
-| `company_name`   | string \| null  | no       | Optional, defaults to `null`.                                                                  |
-| `external_id`    | string          | no       | Optional account-local identifier. **Omitted entirely when absent** (not stored as `null`).    |
-| `linked_user_id` | ObjectId → users \| null | no | Informational link to a verified global user. See [§12](#12-contact--user-linking).          |
-| `is_deleted`     | boolean         | yes      | Soft-delete flag. Default `false`.                                                             |
-| `city_id`        | ObjectId → destinations \| null | no | Optional address-memory city. When set, must reference an active destination of type `city` — same source of truth shipment create uses for `from_city_id` / `to_city_id`. Default `null`. |
-| `area`           | string \| null  | no       | Optional address-memory area / neighborhood label. Trimmed. Default `null`. Empty string and `null` are both accepted as "no value". |
-| `address`        | string \| null  | no       | Optional address-memory street address. Trimmed. Default `null`. Empty string and `null` are both accepted as "no value". |
-| `created_at` / `updated_at` | Date | auto    | Mongoose timestamps.                                                                           |
+| Field                       | Type                            | Required | Notes                                                                                                                                                                                      |
+| --------------------------- | ------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `account_id`                | ObjectId → accounts             | yes      | Immutable. Every contact belongs to exactly one account.                                                                                                                                   |
+| `name`                      | string                          | yes      | Trimmed. Account-local label — represents how _this_ account knows the person.                                                                                                             |
+| `phone_number`              | string                          | yes      | Stored already-normalized (E.164). There is **no** separate `normalized_phone_number` field.                                                                                               |
+| `company_name`              | string \| null                  | no       | Optional, defaults to `null`.                                                                                                                                                              |
+| `external_id`               | string                          | no       | Optional account-local identifier. **Omitted entirely when absent** (not stored as `null`).                                                                                                |
+| `linked_user_id`            | ObjectId → users \| null        | no       | Informational link to a verified global user. See [§12](#12-contact--user-linking).                                                                                                        |
+| `is_deleted`                | boolean                         | yes      | Soft-delete flag. Default `false`.                                                                                                                                                         |
+| `city_id`                   | ObjectId → destinations \| null | no       | Optional address-memory city. When set, must reference an active destination of type `city` — same source of truth shipment create uses for `from_city_id` / `to_city_id`. Default `null`. |
+| `area`                      | string \| null                  | no       | Optional address-memory area / neighborhood label. Trimmed. Default `null`. Empty string and `null` are both accepted as "no value".                                                       |
+| `address`                   | string \| null                  | no       | Optional address-memory street address. Trimmed. Default `null`. Empty string and `null` are both accepted as "no value".                                                                  |
+| `created_at` / `updated_at` | Date                            | auto     | Mongoose timestamps.                                                                                                                                                                       |
 
 ### Indexes
 
-| Index                                  | Properties                                                                                                                                       |
-|----------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------|
-| `(account_id, phone_number)`           | `unique: true`. **Includes soft-deleted rows** so a recreate-by-phone collides with the soft-deleted row and the service can restore it.         |
-| `(account_id, is_deleted, name)`       | Non-unique. Backs name-search list queries scoped to active rows.                                                                                |
-| `(phone_number, linked_user_id)`       | Non-unique. Backs the post-OTP user-link sweep.                                                                                                  |
-| `(account_id, external_id)`            | `unique: true` with `partialFilterExpression: { external_id: { $type: 'string' } }`. Only rows that actually carry an `external_id` are indexed. |
+| Index                            | Properties                                                                                                                                       |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `(account_id, phone_number)`     | `unique: true`. **Includes soft-deleted rows** so a recreate-by-phone collides with the soft-deleted row and the service can restore it.         |
+| `(account_id, is_deleted, name)` | Non-unique. Backs name-search list queries scoped to active rows.                                                                                |
+| `(phone_number, linked_user_id)` | Non-unique. Backs the post-OTP user-link sweep.                                                                                                  |
+| `(account_id, external_id)`      | `unique: true` with `partialFilterExpression: { external_id: { $type: 'string' } }`. Only rows that actually carry an `external_id` are indexed. |
 
 ---
 
@@ -70,7 +70,7 @@ Source: [contacts.model.js](../../src/modules/contacts/contacts.model.js).
 - **Account-scoped, not global.** Two different accounts may legitimately have a contact with the same `phone_number` and/or the same `external_id`.
 - **Phone is the identity anchor.** Within one account, `phone_number` uniquely identifies a contact (active or soft-deleted).
 - **`external_id` is account-local and optional.** When present, it must be unique within the owning account (active or soft-deleted rows both count, because the partial unique index covers any row that carries the field).
-- **Contacts do not authenticate anyone.** Identity for *users* lives in [identity.md](identity.md). A linked user has no special privileges over the contact row beyond what `linked_user_id` exposes.
+- **Contacts do not authenticate anyone.** Identity for _users_ lives in [identity.md](identity.md). A linked user has no special privileges over the contact row beyond what `linked_user_id` exposes.
 
 ---
 
@@ -105,7 +105,7 @@ Required input: `account_id` (from active account context), `name`, `phone_numbe
 Resolution order:
 
 1. Normalize phone; reject if invalid.
-2. Validate address-memory inputs per [§4 Address-memory inputs](#address-memory-inputs). When `city_id` is provided (and not `null`), the destinations lookup happens here; failure throws `contact_city_id_invalid` *before* any contact write.
+2. Validate address-memory inputs per [§4 Address-memory inputs](#address-memory-inputs). When `city_id` is provided (and not `null`), the destinations lookup happens here; failure throws `contact_city_id_invalid` _before_ any contact write.
 3. Look up `(account_id, phone_number)`.
 4. If `external_id` was supplied, look up `(account_id, external_id)`.
 5. If both lookups hit, but they are **different rows** → `contact_external_id_phone_conflict`.
@@ -142,15 +142,15 @@ Allowed fields: `name`, `phone_number`, `company_name`, `external_id`, `city_id`
 
 Field-by-field rules:
 
-| Field          | Rule                                                                                                                                          |
-|----------------|-----------------------------------------------------------------------------------------------------------------------------------------------|
-| `name`         | Required non-empty after trim. Sets `name`.                                                                                                   |
+| Field          | Rule                                                                                                                                                                                                                                                                                         |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`         | Required non-empty after trim. Sets `name`.                                                                                                                                                                                                                                                  |
 | `phone_number` | Normalized + validated. If unchanged → no-op. If changed → uniqueness check inside the account (active **and** soft-deleted both collide, see [§3](#3-identity-and-uniqueness)). On change, `linked_user_id` is recomputed from the verified user with the new phone (or cleared to `null`). |
-| `company_name` | Trimmed string or `null`.                                                                                                                     |
-| `external_id`  | `null` → `$unset`. Same value as current → no-op. New value → uniqueness check via `findByAccountAndExternalId(excludeId)`. Conflict throws `contact_duplicate_external_id`. |
-| `city_id`      | `null` → `$set` to `null`. String → `isMongoId` shape check at the validator, then destinations lookup must return an active `type: 'city'` destination, else `contact_city_id_invalid`. No uniqueness check (address memory is not a uniqueness anchor). |
-| `area`         | Trimmed string or `null`. Empty string is a valid stored value distinct from `null`.                                                          |
-| `address`      | Trimmed string or `null`. Empty string is a valid stored value distinct from `null`.                                                          |
+| `company_name` | Trimmed string or `null`.                                                                                                                                                                                                                                                                    |
+| `external_id`  | `null` → `$unset`. Same value as current → no-op. New value → uniqueness check via `findByAccountAndExternalId(excludeId)`. Conflict throws `contact_duplicate_external_id`.                                                                                                                 |
+| `city_id`      | `null` → `$set` to `null`. String → `isMongoId` shape check at the validator, then destinations lookup must return an active `type: 'city'` destination, else `contact_city_id_invalid`. No uniqueness check (address memory is not a uniqueness anchor).                                    |
+| `area`         | Trimmed string or `null`. Empty string is a valid stored value distinct from `null`.                                                                                                                                                                                                         |
+| `address`      | Trimmed string or `null`. Empty string is a valid stored value distinct from `null`.                                                                                                                                                                                                         |
 
 Cross-account writes are blocked: a contact whose `account_id` does not match the active account returns `contact_not_found`.
 
@@ -189,15 +189,15 @@ For logistics create, the request supplies both `sender` and `recipient`:
     "phone": "...",
     "contact_id": "<optional ObjectId>",
     "company_name": "<optional>",
-    "external_id": "<optional>"
+    "external_id": "<optional>",
   },
   "recipient": {
     "name": "...",
     "phone": "...",
     "contact_id": "<optional ObjectId>",
     "company_name": "<optional>",
-    "external_id": "<optional>"
-  }
+    "external_id": "<optional>",
+  },
 }
 ```
 
@@ -303,16 +303,16 @@ Three surfaces use `external_id`, with **different strictness**:
 
 ### Logistics shipment create
 
-Phone is the identity anchor; `external_id` is a *cross-check*, not a way to mutate the contact.
+Phone is the identity anchor; `external_id` is a _cross-check_, not a way to mutate the contact.
 
-| Situation                                                                                                        | Behavior                                                                 |
-|------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------|
-| Active phone-matched contact already carries the same stored `external_id`.                                      | OK. No change.                                                           |
-| Active phone-matched contact carries a **different** stored `external_id`.                                       | Fail: `contact_external_id_mismatch` → `shipment_<side>_external_id_mismatch`. |
-| Active phone-matched contact carries **no** stored `external_id`, and shipment submits one.                      | Fail: `contact_external_id_not_set_on_contact` → `shipment_<side>_external_id_not_on_contact`. **Shipment create never silently backfills.** |
-| Soft-deleted phone-matched contact, restoring; submitted `external_id` present → `$set`. Absent → `$unset` (stale value cleared). | OK; restored row reflects the submitted intent.                          |
-| `external_id` resolves to a different row than `phone_number` in the same account.                               | Fail: `contact_external_id_phone_conflict` → `shipment_<side>_external_id_phone_conflict`. |
-| New contact created from shipment, `external_id` submitted but already taken in this account (E11000 on partial index). | Fail: `contact_duplicate_external_id` → `shipment_<side>_external_id_taken`. |
+| Situation                                                                                                                         | Behavior                                                                                                                                     |
+| --------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Active phone-matched contact already carries the same stored `external_id`.                                                       | OK. No change.                                                                                                                               |
+| Active phone-matched contact carries a **different** stored `external_id`.                                                        | Fail: `contact_external_id_mismatch` → `shipment_<side>_external_id_mismatch`.                                                               |
+| Active phone-matched contact carries **no** stored `external_id`, and shipment submits one.                                       | Fail: `contact_external_id_not_set_on_contact` → `shipment_<side>_external_id_not_on_contact`. **Shipment create never silently backfills.** |
+| Soft-deleted phone-matched contact, restoring; submitted `external_id` present → `$set`. Absent → `$unset` (stale value cleared). | OK; restored row reflects the submitted intent.                                                                                              |
+| `external_id` resolves to a different row than `phone_number` in the same account.                                                | Fail: `contact_external_id_phone_conflict` → `shipment_<side>_external_id_phone_conflict`.                                                   |
+| New contact created from shipment, `external_id` submitted but already taken in this account (E11000 on partial index).           | Fail: `contact_duplicate_external_id` → `shipment_<side>_external_id_taken`.                                                                 |
 
 To attach an `external_id` to an existing contact, callers must use `PATCH /contacts/:id` — not the shipment flow.
 
@@ -323,14 +323,14 @@ the recipient contact. A submitted value is written onto the resolved recipient
 contact unless it is already owned by a different active contact in the same
 account.
 
-| Situation                                                                                                        | Behavior                                                                 |
-|------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------|
-| Active phone-matched contact has no stored `external_id`, and shipment submits one.                             | OK. Set the submitted `external_id` on that recipient contact.           |
-| Active phone-matched contact carries a different stored `external_id`, and the submitted value is unused.        | OK. Update the contact to the submitted `external_id`.                    |
-| Submitted `external_id` resolves to a different active contact than `phone_number` / `contact_id`.               | Fail: `contact_external_id_phone_conflict` → `shipment_recipient_external_id_phone_conflict`. |
-| Per-account unique index collides at write time.                                                                 | Fail: `contact_duplicate_external_id` → `shipment_recipient_external_id_taken`. |
-| Shipment omits optional `external_id` for an active contact.                                                     | Preserve the existing contact value.                                     |
-| Soft-deleted phone-matched contact, restoring; submitted `external_id` present → `$set`; explicit `null` → `$unset`; omitted → preserve. | OK; restored row reflects the submitted intent without erasing omitted fields. |
+| Situation                                                                                                                                | Behavior                                                                                      |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Active phone-matched contact has no stored `external_id`, and shipment submits one.                                                      | OK. Set the submitted `external_id` on that recipient contact.                                |
+| Active phone-matched contact carries a different stored `external_id`, and the submitted value is unused.                                | OK. Update the contact to the submitted `external_id`.                                        |
+| Submitted `external_id` resolves to a different active contact than `phone_number` / `contact_id`.                                       | Fail: `contact_external_id_phone_conflict` → `shipment_recipient_external_id_phone_conflict`. |
+| Per-account unique index collides at write time.                                                                                         | Fail: `contact_duplicate_external_id` → `shipment_recipient_external_id_taken`.               |
+| Shipment omits optional `external_id` for an active contact.                                                                             | Preserve the existing contact value.                                                          |
+| Soft-deleted phone-matched contact, restoring; submitted `external_id` present → `$set`; explicit `null` → `$unset`; omitted → preserve. | OK; restored row reflects the submitted intent without erasing omitted fields.                |
 
 ---
 
@@ -362,12 +362,12 @@ A user may legitimately be linked to contacts in multiple accounts. A user may h
 
 Source: [contacts.routes.js](../../src/modules/contacts/contacts.routes.js).
 
-| Method & path                | Purpose                                  | Notes                                                              |
-|------------------------------|------------------------------------------|--------------------------------------------------------------------|
-| `POST   /contacts`           | Create or restore-by-phone               | 201 on success; 409 on phone or external-id conflict; 400 on validation. |
-| `GET    /contacts`           | List / search active contacts            | Filters: `phone`, `name`, `external_id`. Always account-scoped.    |
-| `PATCH  /contacts/:id`       | Edit allowed fields                      | Only `name`, `phone_number`, `company_name`, `external_id`, `city_id`, `area`, `address`. |
-| `DELETE /contacts/:id`       | Soft-delete                              | 200 on success; 404 if not found in active account.                |
+| Method & path          | Purpose                       | Notes                                                                                     |
+| ---------------------- | ----------------------------- | ----------------------------------------------------------------------------------------- |
+| `POST   /contacts`     | Create or restore-by-phone    | 201 on success; 409 on phone or external-id conflict; 400 on validation.                  |
+| `GET    /contacts`     | List / search active contacts | Filters: `phone`, `name`, `external_id`. Always account-scoped.                           |
+| `PATCH  /contacts/:id` | Edit allowed fields           | Only `name`, `phone_number`, `company_name`, `external_id`, `city_id`, `area`, `address`. |
+| `DELETE /contacts/:id` | Soft-delete                   | 200 on success; 404 if not found in active account.                                       |
 
 Every contacts route requires, in order:
 
@@ -389,13 +389,13 @@ Explicitly **not** part of contacts today:
 
 - **Logistics sender saved-address memory.** Logistics sender is operator-side and the create dialog has no sender address fields; no sender address memory is written on either path. Logistics `collection_location` recipient creates also do not refresh recipient saved address memory — the parcel is collected at the route's terminal, not at the recipient's saved address. Logistics `to_address` recipient creates DO refresh recipient saved address memory; see [§9](#9-shipment-integration).
 - **Pickup / delivery preference memory on contacts.** No shipping-mode preference is stored on a contact, and shipment create never auto-selects between pickup and delivery from contact history or prior shipments. The operator chooses the mode explicitly on every shipment. This is a deliberate architectural decision, not deferred work — it is **not** planned to change.
-- **Address history on contacts.** Only the *current* address memory is kept. There is no per-contact log of past addresses; a new write to `city_id` / `area` / `address` simply overwrites the previous memory. There is no multi-address picker, address label/type, or default-address selector.
+- **Address history on contacts.** Only the _current_ address memory is kept. There is no per-contact log of past addresses; a new write to `city_id` / `area` / `address` simply overwrites the previous memory. There is no multi-address picker, address label/type, or default-address selector.
 - **Operator account access to contacts.** Operator accounts are denied at the route gate.
 - **Cross-account contact search or merging.** No global search, no de-duplication across accounts.
 - **Name-based or fuzzy contact matching.** The only identity match is normalized `phone_number`.
 - **Pre-creating contacts before shipment use.** Shipment create works without any pre-existing contact; it creates / restores / reuses as needed.
 - **Live contact create on form typing.** Contact lookup may run during shipment form entry, but the contact write happens only on shipment submit.
-- **Driver / operator / partner contact records.** Sender and recipient are *people* on the shipment; account/location/partner authority for shipment custody lives in `current_holder` and event holders, not on contact rows.
+- **Driver / operator / partner contact records.** Sender and recipient are _people_ on the shipment; account/location/partner authority for shipment custody lives in `current_holder` and event holders, not on contact rows.
 - **Updating shipment snapshots on contact edit.** Snapshots are immutable.
 
 ---

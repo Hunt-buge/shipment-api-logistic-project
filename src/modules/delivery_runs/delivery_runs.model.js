@@ -14,36 +14,36 @@ const mongoose = require('mongoose');
 // (configurable via env), which covers a normal delivery shift without
 // surviving across days.
 const deliveryRunsSchema = new mongoose.Schema(
-    {
-        account_id: {
-            type: mongoose.Schema.Types.ObjectId,
-            ref: 'accounts',
-            required: true,
-        },
-        driver_user_id: {
-            type: mongoose.Schema.Types.ObjectId,
-            ref: 'users',
-            required: true,
-        },
-        started_at: {
-            type: Date,
-            required: true,
-        },
-        expires_at: {
-            type: Date,
-            required: true,
-        },
-        ended_at: {
-            type: Date,
-            default: null,
-        },
+  {
+    account_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'accounts',
+      required: true,
     },
-    {
-        timestamps: {
-            createdAt: 'created_at',
-            updatedAt: 'updated_at',
-        },
-    }
+    driver_user_id: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'users',
+      required: true,
+    },
+    started_at: {
+      type: Date,
+      required: true,
+    },
+    expires_at: {
+      type: Date,
+      required: true,
+    },
+    ended_at: {
+      type: Date,
+      default: null,
+    },
+  },
+  {
+    timestamps: {
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
+    },
+  },
 );
 
 // Race-safe uniqueness for the active run slot. The partial unique
@@ -66,12 +66,12 @@ const deliveryRunsSchema = new mongoose.Schema(
 // end (update is a no-op if a competing caller already ended the
 // row).
 deliveryRunsSchema.index(
-    { account_id: 1, driver_user_id: 1 },
-    {
-        unique: true,
-        partialFilterExpression: { ended_at: null },
-        name: 'delivery_runs_active_slot_unique',
-    }
+  { account_id: 1, driver_user_id: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { ended_at: null },
+    name: 'delivery_runs_active_slot_unique',
+  },
 );
 
 const DeliveryRunsModel = mongoose.model('delivery_runs', deliveryRunsSchema);

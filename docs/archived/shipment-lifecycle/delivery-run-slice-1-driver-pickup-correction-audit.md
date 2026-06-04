@@ -27,13 +27,13 @@
 
 ```js
 router.post(
-    '/:id/actions/dispatch-to-driver',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountRoles(['admin', 'operations']),
-    dispatchToDriverActionValidation,
-    validateRequest,
-    shipmentsController.performDispatchToDriverAction
+  '/:id/actions/dispatch-to-driver',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountRoles(['admin', 'operations']),
+  dispatchToDriverActionValidation,
+  validateRequest,
+  shipmentsController.performDispatchToDriverAction,
 );
 ```
 
@@ -51,7 +51,7 @@ endpoint."
 ```js
 const role = activeMembership?.role;
 if (role !== 'admin' && role !== 'operations') {
-    throw new Error('shipment_dispatch_to_driver_role_invalid');
+  throw new Error('shipment_dispatch_to_driver_role_invalid');
 }
 ```
 
@@ -70,29 +70,29 @@ membership via `userRolesRepository.findUserRole`. There is no longer a
 
 ```js
 function resolveDispatchToDriverNextAction({ shipment, account, role, shipmentId }) {
-    const endpoint = `/shipments/${shipmentId}/actions/dispatch-to-driver`;
+  const endpoint = `/shipments/${shipmentId}/actions/dispatch-to-driver`;
 
-    if (role === 'admin' || role === 'operations') {
-        if (!isDispatchToDriverEligibleAdmin(shipment, account._id)) return null;
-        return {
-            key: 'dispatch_to_driver',
-            label: 'Dispatch to Driver',
-            endpoint,
-            method: 'POST',
-            requires: [
-                {
-                    key: 'driver_user_id',
-                    type: 'driver_select',
-                    label: 'Dispatch to',
-                    required: true,
-                },
-            ],
-        };
-    }
+  if (role === 'admin' || role === 'operations') {
+    if (!isDispatchToDriverEligibleAdmin(shipment, account._id)) return null;
+    return {
+      key: 'dispatch_to_driver',
+      label: 'Dispatch to Driver',
+      endpoint,
+      method: 'POST',
+      requires: [
+        {
+          key: 'driver_user_id',
+          type: 'driver_select',
+          label: 'Dispatch to',
+          required: true,
+        },
+      ],
+    };
+  }
 
-    // Drivers do not initiate `dispatch_to_driver`. They must receive
-    // null here so no stale label appears on driver detail views.
-    return null;
+  // Drivers do not initiate `dispatch_to_driver`. They must receive
+  // null here so no stale label appears on driver detail views.
+  return null;
 }
 ```
 
@@ -106,22 +106,22 @@ in [a88f27f](https://github.com/shanoo-io/shanoo-api/commit/a88f27f).
 
 ```js
 function isDispatchToDriverEligibleCommon(shipment, accountId) {
-    if (!shipment || !accountId) return false;
-    if (shipment.current_status !== 'in_transit') return false;
-    if (!isCurrentControllingAccount(shipment, accountId)) return false;
-    if (shipment.current_holder && shipment.current_holder.holder_type === 'partner') {
-        return false;
-    }
-    // Re-dispatch block: a shipment already held by a driver is in
-    // `in_transit` driver custody. Moving it to a different driver is
-    // Slice 4's `take_over_delivery`, not Slice 1's dispatch.
-    if (shipment.current_holder && shipment.current_holder.holder_type === 'driver') {
-        return false;
-    }
-    if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
-    if (isTransferToPartnerEligible(shipment, accountId)) return false;
-    if (isPickupLocationCollectionState(shipment, accountId)) return false;
-    return true;
+  if (!shipment || !accountId) return false;
+  if (shipment.current_status !== 'in_transit') return false;
+  if (!isCurrentControllingAccount(shipment, accountId)) return false;
+  if (shipment.current_holder && shipment.current_holder.holder_type === 'partner') {
+    return false;
+  }
+  // Re-dispatch block: a shipment already held by a driver is in
+  // `in_transit` driver custody. Moving it to a different driver is
+  // Slice 4's `take_over_delivery`, not Slice 1's dispatch.
+  if (shipment.current_holder && shipment.current_holder.holder_type === 'driver') {
+    return false;
+  }
+  if (getExpectedRouteReceiverAccountId(shipment) !== null) return false;
+  if (isTransferToPartnerEligible(shipment, accountId)) return false;
+  if (isPickupLocationCollectionState(shipment, accountId)) return false;
+  return true;
 }
 ```
 
@@ -135,13 +135,13 @@ the correct guard and must NOT be reverted.
 
 ```js
 return module.exports.recordShipmentEvent(
-    shipmentId,
-    {
-        event_type: 'transferred',
-        from_holder: fromHolder,
-        to_holder: toHolder,
-    },
-    { account, user, initiated_by_user_id }
+  shipmentId,
+  {
+    event_type: 'transferred',
+    from_holder: fromHolder,
+    to_holder: toHolder,
+  },
+  { account, user, initiated_by_user_id },
 );
 ```
 
@@ -271,7 +271,7 @@ to_address shipment receives next_action: null (Slice 1 functional gap
 pin)". That gap is product-correct (admin/ops have done their part;
 driver hasn't started run yet) — but it's currently reachable only after
 admin/ops dispatch. With the correction, driver self-dispatch must be
-the path that fills the gap *before* admin/ops are involved.
+the path that fills the gap _before_ admin/ops are involved.
 
 ## 5. Minimal Correction Plan
 
@@ -312,7 +312,7 @@ to describe both branches:
 - Accept `'driver'` in the role check:
   ```js
   if (role !== 'admin' && role !== 'operations' && role !== 'driver') {
-      throw new Error('shipment_dispatch_to_driver_role_invalid');
+    throw new Error('shipment_dispatch_to_driver_role_invalid');
   }
   ```
 - Re-introduce the role branching for `effectiveDriverUserId`:
@@ -340,9 +340,9 @@ re-pickup, so no extra guard is needed there.
 
 ```js
 function isDispatchToDriverEligibleDriver(shipment, accountId, userRoles, userId) {
-    if (!isDispatchToDriverEligibleCommon(shipment, accountId)) return false;
-    if (!hasActiveDriverRoleInAccount(userRoles, userId, String(accountId))) return false;
-    return true;
+  if (!isDispatchToDriverEligibleCommon(shipment, accountId)) return false;
+  if (!hasActiveDriverRoleInAccount(userRoles, userId, String(accountId))) return false;
+  return true;
 }
 ```
 
@@ -359,17 +359,17 @@ controlling account.
 - Add the driver branch:
   ```js
   if (role === 'driver') {
-      if (!user || !user.user_id) return null;
-      if (!isDispatchToDriverEligibleDriver(shipment, account._id, userRoles, user.user_id)) {
-          return null;
-      }
-      return {
-          key: 'dispatch_to_driver',
-          label: resolveDriverPickupLabel(shipment),
-          endpoint,
-          method: 'POST',
-          requires: [],
-      };
+    if (!user || !user.user_id) return null;
+    if (!isDispatchToDriverEligibleDriver(shipment, account._id, userRoles, user.user_id)) {
+      return null;
+    }
+    return {
+      key: 'dispatch_to_driver',
+      label: resolveDriverPickupLabel(shipment),
+      endpoint,
+      method: 'POST',
+      requires: [],
+    };
   }
   ```
 - `resolveDriverPickupLabel` is the new helper described in §6.
@@ -380,12 +380,12 @@ controlling account.
 
 ```js
 const dispatch = resolveDispatchToDriverNextAction({
-    shipment,
-    account,
-    user,
-    userRoles,
-    role,
-    shipmentId,
+  shipment,
+  account,
+  user,
+  userRoles,
+  role,
+  shipmentId,
 });
 ```
 
@@ -451,13 +451,10 @@ detail-view payload:
 
 ```js
 function resolveDriverPickupLabel(shipment) {
-    if (
-        shipment.delivery_type === 'to_address'
-        && !shipment.pickup_location_id
-    ) {
-        return 'Pick Up For Delivery';
-    }
-    return 'Pick Up For Dropoff';
+  if (shipment.delivery_type === 'to_address' && !shipment.pickup_location_id) {
+    return 'Pick Up For Delivery';
+  }
+  return 'Pick Up For Dropoff';
 }
 ```
 
@@ -623,7 +620,7 @@ client-side change.
   to_address shipment receives next_action: null (Slice 1 functional
   gap pin)" → STAYS VALID; the re-dispatch block keeps admin/ops
   next_action null after pickup. But add a sibling test pinning that
-  the *driver* who is the new current_holder also receives
+  the _driver_ who is the new current_holder also receives
   `next_action: null` after pickup (no Slice 2 surface yet).
 
 ### 8.4 Tests that stay valid (regression coverage)
@@ -663,7 +660,7 @@ client-side change.
   `Pick Up For Dropoff`". Pins the delivery_type-only path to the same
   label.
 - "Driver self-dispatch records `transferred` with `to_holder.user_id ===
-  auth user`, projection stays `in_transit`, holder becomes auth user".
+auth user`, projection stays `in_transit`, holder becomes auth user".
 - "Driver self-dispatch on the active-hop received_at=null shape is
   admitted (no-reliance rule restored)".
 - "Driver supplying their own user_id in the body is admitted; the
@@ -813,7 +810,7 @@ Other repos:
 - No locale string additions in the portal — driver detail view shows
   the backend label verbatim.
 - No removal of the re-dispatch guard (`current_holder.holder_type ===
-  'driver'`) added by Slice 1; it must stay.
+'driver'`) added by Slice 1; it must stay.
 - No removal of the cascade-rank shadowing semantics; the cascade order
   is unchanged.
 - No re-introduction of the stale `Start Delivery` driver label. Driver
@@ -898,43 +895,43 @@ exact starting point:
 // admin/operations to confirm receipt first. The route_chain hop's
 // received_at is intentionally NOT a precondition for this path.
 function isDispatchToDriverEligibleDriver(shipment, accountId, userRoles, userId) {
-    if (!isDispatchToDriverEligibleCommon(shipment, accountId)) return false;
-    if (!hasActiveDriverRoleInAccount(userRoles, userId, String(accountId))) return false;
-    return true;
+  if (!isDispatchToDriverEligibleCommon(shipment, accountId)) return false;
+  if (!hasActiveDriverRoleInAccount(userRoles, userId, String(accountId))) return false;
+  return true;
 }
 ```
 
 ```js
 // Inside resolveDispatchToDriverNextAction:
 if (role === 'driver') {
-    if (!user || !user.user_id) return null;
-    if (!isDispatchToDriverEligibleDriver(shipment, account._id, userRoles, user.user_id)) {
-        return null;
-    }
-    return {
-        key: 'dispatch_to_driver',
-        label: resolveDriverPickupLabel(shipment), // NEW — replaces 'Start Delivery'
-        endpoint,
-        method: 'POST',
-        requires: [],
-    };
+  if (!user || !user.user_id) return null;
+  if (!isDispatchToDriverEligibleDriver(shipment, account._id, userRoles, user.user_id)) {
+    return null;
+  }
+  return {
+    key: 'dispatch_to_driver',
+    label: resolveDriverPickupLabel(shipment), // NEW — replaces 'Start Delivery'
+    endpoint,
+    method: 'POST',
+    requires: [],
+  };
 }
 ```
 
 ```js
 // Inside performDispatchToDriverAction (driver branch):
 if (role === 'driver') {
-    // Drivers cannot dispatch another driver. Any supplied
-    // driver_user_id that does not match the authenticated user is
-    // rejected; the authenticated user is always the actor.
-    const supplied = payload && typeof payload === 'object' ? payload.driver_user_id : null;
-    if (supplied && String(supplied) !== String(user.user_id)) {
-        throw new Error('shipment_dispatch_driver_invalid');
-    }
-    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, controllingAccountId)) {
-        throw new Error('shipment_dispatch_driver_invalid');
-    }
-    effectiveDriverUserId = String(user.user_id);
+  // Drivers cannot dispatch another driver. Any supplied
+  // driver_user_id that does not match the authenticated user is
+  // rejected; the authenticated user is always the actor.
+  const supplied = payload && typeof payload === 'object' ? payload.driver_user_id : null;
+  if (supplied && String(supplied) !== String(user.user_id)) {
+    throw new Error('shipment_dispatch_driver_invalid');
+  }
+  if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, controllingAccountId)) {
+    throw new Error('shipment_dispatch_driver_invalid');
+  }
+  effectiveDriverUserId = String(user.user_id);
 }
 ```
 

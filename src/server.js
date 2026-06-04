@@ -18,7 +18,9 @@ function validateStorageConfig() {
   }
 
   if (driver === 's3' && !process.env.LABEL_STORAGE_S3_BUCKET) {
-    throw new Error('Missing required storage config: LABEL_STORAGE_S3_BUCKET (LABEL_STORAGE_DRIVER=s3)');
+    throw new Error(
+      'Missing required storage config: LABEL_STORAGE_S3_BUCKET (LABEL_STORAGE_DRIVER=s3)',
+    );
   }
 }
 
@@ -80,8 +82,12 @@ function registerShutdownHandlers(server) {
     process.exit(0);
   }
 
-  process.on('SIGTERM', () => { shutdown('SIGTERM'); });
-  process.on('SIGINT', () => { shutdown('SIGINT'); });
+  process.on('SIGTERM', () => {
+    shutdown('SIGTERM');
+  });
+  process.on('SIGINT', () => {
+    shutdown('SIGINT');
+  });
 }
 
 startServer().catch((error) => {

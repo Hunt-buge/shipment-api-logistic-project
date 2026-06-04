@@ -1,8 +1,6 @@
 > **Historical note — superseded.** This default-location planning / slice document has been folded into active architecture docs. Current code-backed truth lives in [`capability-model.md`](../../architecture/capability-model.md) for account-context membership shape, [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md) for shipment-create origin derivation, and [`master-data-phase1.md`](../../architecture/master-data-phase1.md) for location/destination data meaning. Code and tests remain authoritative.
 > Do not treat this archived document as current implementation truth.
 
-
-
 # Slice 4 Builder Prompt
 
 Date: May 5, 2026
@@ -11,7 +9,7 @@ Use this prompt after Slice 3 is approved and merged. Slice 4 updates
 `shanoo-mobile` to consume the clean default-location backend contract
 and stop carrying the retired default ship-from-city model.
 
-```text
+````text
 You are implementing Slice 4 of the Default Location clean-break plan in shanoo-mobile.
 
 This is a surgical mobile contract update. Do not broaden scope.
@@ -260,9 +258,10 @@ Also run these greps from `shanoo-mobile/` and summarize matches:
 rg -n 'default_ship_from_city_id|default_ship_from_city|defaultShipFromCity|shipFromCity|shipment_member_default_ship_from_city|shipment_from_city_context_mismatch' src
 rg -n 'from_location_id|origin_location_id|allowed_location_ids|active_location_id' src
 rg -n 'from_city_id' src/features/shipments/create
-```
+````
 
 Expected grep result:
+
 - Retired ship-from-city names should have zero active source matches after Slice 4. If negative tests intentionally mention them, explain each match.
 - Forbidden origin-location fields should have zero matches except explicit negative tests if added.
 - `from_city_id` may remain in types/tests or customer-origin future comments only if there is a current explicit customer-origin flow. For the current logistics-origin mobile create flow, the final POST payload must not include `from_city_id`.
@@ -270,20 +269,24 @@ Expected grep result:
 Final response requirements:
 
 1. Branch
+
 - Current branch name.
 - Whether it was created from up-to-date origin/main.
 - Whether anything was committed or pushed.
 
 2. Files Changed
+
 - List every file changed.
 - For each file, give one sentence explaining why it changed.
 
 3. Scope Confirmation
+
 - Confirm only `shanoo-mobile` files changed.
 - Confirm no backend or portal files changed.
 - List anything intentionally deferred to Slice 5.
 
 4. Contract Evidence
+
 - State the final mobile account-context shape.
 - State what `CreateShipmentScreen` reads for default location.
 - State that logistics create payload omits `from_city_id`.
@@ -291,19 +294,25 @@ Final response requirements:
 - Include grep command summaries for retired fields and forbidden fields.
 
 5. Tests
+
 - List every command run.
 - Mark each command pass/fail.
 - For failures, include failing test names and likely reason.
 
 6. Known Gaps
+
 - List remaining work, including Slice 5 all-repo retirement.
 - List assumptions or blockers discovered.
 
 7. Safety Check
+
 - Confirm no compatibility shim.
 - Confirm no dual-field reads.
 - Confirm no fallback from retired fields.
 - Confirm no client-side logistics `from_city_id` derivation.
 - Confirm no single-active-location fallback for shipment origin.
 - Confirm no unrelated refactor or unauthorized commit/push.
+
+```
+
 ```

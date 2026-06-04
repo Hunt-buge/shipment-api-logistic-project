@@ -7,9 +7,9 @@ const requireOperatorAdmin = require('../../middleware/requireOperatorAdmin');
 const validateRequest = require('../../middleware/validateRequest');
 
 const {
-    createDestinationValidation,
-    listDestinationsValidation,
-    destinationIdValidation,
+  createDestinationValidation,
+  listDestinationsValidation,
+  destinationIdValidation,
 } = require('./destinations.validation');
 
 const router = express.Router();
@@ -55,12 +55,12 @@ const router = express.Router();
  *         description: Forbidden
  */
 router.post(
-    '/',
-    authMiddleware,
-    requireOperatorAdmin,
-    createDestinationValidation,
-    validateRequest,
-    destinationsController.createDestination
+  '/',
+  authMiddleware,
+  requireOperatorAdmin,
+  createDestinationValidation,
+  validateRequest,
+  destinationsController.createDestination,
 );
 
 /**
@@ -97,38 +97,38 @@ router.post(
 // account context (filter dropdowns, ship-from-city pickers, etc.). Write
 // endpoints below remain operator-admin-only.
 router.get(
-    '/',
-    authMiddleware,
-    requireAccountContext,
-    listDestinationsValidation,
-    validateRequest,
-    destinationsController.listDestinations
+  '/',
+  authMiddleware,
+  requireAccountContext,
+  listDestinationsValidation,
+  validateRequest,
+  destinationsController.listDestinations,
 );
 
 router.get(
-    '/:id',
-    authMiddleware,
-    destinationIdValidation,
-    validateRequest,
-    destinationsController.getDestinationById
+  '/:id',
+  authMiddleware,
+  destinationIdValidation,
+  validateRequest,
+  destinationsController.getDestinationById,
 );
 
 router.patch(
-    '/:id',
-    authMiddleware,
-    requireOperatorAdmin,
-    destinationIdValidation,
-    validateRequest,
-    destinationsController.updateDestination
+  '/:id',
+  authMiddleware,
+  requireOperatorAdmin,
+  destinationIdValidation,
+  validateRequest,
+  destinationsController.updateDestination,
 );
 
 router.patch(
-    '/:id/deactivate',
-    authMiddleware,
-    requireOperatorAdmin,
-    destinationIdValidation,
-    validateRequest,
-    destinationsController.deactivateDestination
+  '/:id/deactivate',
+  authMiddleware,
+  requireOperatorAdmin,
+  destinationIdValidation,
+  validateRequest,
+  destinationsController.deactivateDestination,
 );
 
 module.exports = router;

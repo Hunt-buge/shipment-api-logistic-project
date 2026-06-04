@@ -13,10 +13,10 @@ const validateRequest = require('../../middleware/validateRequest');
 const CONTACTS_ACCOUNT_TYPES = ['customer', 'logistics'];
 
 const {
-    createContactValidation,
-    listContactsValidation,
-    updateContactValidation,
-    contactIdValidation,
+  createContactValidation,
+  listContactsValidation,
+  updateContactValidation,
+  contactIdValidation,
 } = require('./contacts.validation');
 
 const router = express.Router();
@@ -58,14 +58,14 @@ const router = express.Router();
  *         description: Active contact with the same phone already exists
  */
 router.post(
-    '/',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountTypes(CONTACTS_ACCOUNT_TYPES),
-    requireAccountRoles(['admin', 'operations']),
-    createContactValidation,
-    validateRequest,
-    contactsController.createContact
+  '/',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountTypes(CONTACTS_ACCOUNT_TYPES),
+  requireAccountRoles(['admin', 'operations']),
+  createContactValidation,
+  validateRequest,
+  contactsController.createContact,
 );
 
 /**
@@ -91,37 +91,37 @@ router.post(
  *         description: Active contacts
  */
 router.get(
-    '/',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountTypes(CONTACTS_ACCOUNT_TYPES),
-    requireAccountRoles(['admin', 'operations']),
-    listContactsValidation,
-    validateRequest,
-    contactsController.listContacts
+  '/',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountTypes(CONTACTS_ACCOUNT_TYPES),
+  requireAccountRoles(['admin', 'operations']),
+  listContactsValidation,
+  validateRequest,
+  contactsController.listContacts,
 );
 
 router.patch(
-    '/:id',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountTypes(CONTACTS_ACCOUNT_TYPES),
-    requireAccountRoles(['admin', 'operations']),
-    contactIdValidation,
-    updateContactValidation,
-    validateRequest,
-    contactsController.updateContact
+  '/:id',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountTypes(CONTACTS_ACCOUNT_TYPES),
+  requireAccountRoles(['admin', 'operations']),
+  contactIdValidation,
+  updateContactValidation,
+  validateRequest,
+  contactsController.updateContact,
 );
 
 router.delete(
-    '/:id',
-    authMiddleware,
-    requireAccountContext,
-    requireAccountTypes(CONTACTS_ACCOUNT_TYPES),
-    requireAccountRoles(['admin', 'operations']),
-    contactIdValidation,
-    validateRequest,
-    contactsController.deleteContact
+  '/:id',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountTypes(CONTACTS_ACCOUNT_TYPES),
+  requireAccountRoles(['admin', 'operations']),
+  contactIdValidation,
+  validateRequest,
+  contactsController.deleteContact,
 );
 
 module.exports = router;

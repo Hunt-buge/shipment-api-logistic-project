@@ -85,7 +85,7 @@ stays `PENDING` until the operator records real output below. Do not mark
 a row done without verified output captured in the deploy report.
 
 | Environment | Dry-run result | Execute result | Verification result | Operator / Date |
-|-------------|----------------|----------------|---------------------|-----------------|
+| ----------- | -------------- | -------------- | ------------------- | --------------- |
 | local/dev   | PENDING        | PENDING        | PENDING             | PENDING         |
 | staging     | PENDING        | PENDING        | PENDING             | PENDING         |
 | production  | PENDING        | PENDING        | PENDING             | PENDING         |

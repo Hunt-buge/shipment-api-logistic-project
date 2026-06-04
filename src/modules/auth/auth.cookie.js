@@ -24,65 +24,65 @@ const MAX_AGE_MS = AUTH_CONSTANTS.SESSION_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
 // behavior. The override is intentionally ignored in production so a
 // misconfigured env var cannot strip the Secure flag from real sessions.
 function resolveSecure() {
-    if (isProductionEnvironment()) {
-        return true;
+  if (isProductionEnvironment()) {
+    return true;
+  }
+  const raw = process.env.COOKIE_SECURE;
+  if (typeof raw === 'string') {
+    const normalized = raw.trim().toLowerCase();
+    if (normalized === 'true') {
+      return true;
     }
-    const raw = process.env.COOKIE_SECURE;
-    if (typeof raw === 'string') {
-        const normalized = raw.trim().toLowerCase();
-        if (normalized === 'true') {
-            return true;
-        }
-        if (normalized === 'false') {
-            return false;
-        }
+    if (normalized === 'false') {
+      return false;
     }
-    return false;
+  }
+  return false;
 }
 
 function resolveDomain() {
-    const raw = process.env.COOKIE_DOMAIN;
-    if (typeof raw !== 'string' || raw.length === 0) {
-        return undefined;
-    }
-    return raw;
+  const raw = process.env.COOKIE_DOMAIN;
+  if (typeof raw !== 'string' || raw.length === 0) {
+    return undefined;
+  }
+  return raw;
 }
 
 function baseOptions(path) {
-    const options = {
-        sameSite: SAME_SITE,
-        path,
-        secure: resolveSecure(),
-    };
-    const domain = resolveDomain();
-    if (domain !== undefined) {
-        options.domain = domain;
-    }
-    return options;
+  const options = {
+    sameSite: SAME_SITE,
+    path,
+    secure: resolveSecure(),
+  };
+  const domain = resolveDomain();
+  if (domain !== undefined) {
+    options.domain = domain;
+  }
+  return options;
 }
 
 function buildRefreshCookieOptions() {
-    return {
-        ...baseOptions(REFRESH_COOKIE_PATH),
-        httpOnly: true,
-        maxAge: MAX_AGE_MS,
-    };
+  return {
+    ...baseOptions(REFRESH_COOKIE_PATH),
+    httpOnly: true,
+    maxAge: MAX_AGE_MS,
+  };
 }
 
 function buildCsrfCookieOptions() {
-    return {
-        ...baseOptions(CSRF_COOKIE_PATH),
-        httpOnly: false,
-        maxAge: MAX_AGE_MS,
-    };
+  return {
+    ...baseOptions(CSRF_COOKIE_PATH),
+    httpOnly: false,
+    maxAge: MAX_AGE_MS,
+  };
 }
 
 function buildRefreshClearCookieOptions() {
-    return baseOptions(REFRESH_COOKIE_PATH);
+  return baseOptions(REFRESH_COOKIE_PATH);
 }
 
 function buildCsrfClearCookieOptions() {
-    return baseOptions(CSRF_COOKIE_PATH);
+  return baseOptions(CSRF_COOKIE_PATH);
 }
 
 // Clear options for the CSRF cookie at Path=/auth. A `res.clearCookie`
@@ -96,27 +96,27 @@ function buildCsrfClearCookieOptions() {
 // can pick it over the fresh Path=/ value on the next request, producing
 // a 403 csrf_invalid loop.
 function buildAuthPathCsrfClearOptionsList() {
-    const list = [{ path: '/auth' }];
-    const domain = resolveDomain();
-    if (domain !== undefined) {
-        list.push({ path: '/auth', domain });
-    }
-    return list;
+  const list = [{ path: '/auth' }];
+  const domain = resolveDomain();
+  if (domain !== undefined) {
+    list.push({ path: '/auth', domain });
+  }
+  return list;
 }
 
 function generateCsrfToken() {
-    return crypto.randomBytes(32).toString('base64url');
+  return crypto.randomBytes(32).toString('base64url');
 }
 
 module.exports = {
-    REFRESH_COOKIE_NAME,
-    CSRF_COOKIE_NAME,
-    REFRESH_COOKIE_PATH,
-    CSRF_COOKIE_PATH,
-    buildRefreshCookieOptions,
-    buildCsrfCookieOptions,
-    buildRefreshClearCookieOptions,
-    buildCsrfClearCookieOptions,
-    buildAuthPathCsrfClearOptionsList,
-    generateCsrfToken,
+  REFRESH_COOKIE_NAME,
+  CSRF_COOKIE_NAME,
+  REFRESH_COOKIE_PATH,
+  CSRF_COOKIE_PATH,
+  buildRefreshCookieOptions,
+  buildCsrfCookieOptions,
+  buildRefreshClearCookieOptions,
+  buildCsrfClearCookieOptions,
+  buildAuthPathCsrfClearOptionsList,
+  generateCsrfToken,
 };

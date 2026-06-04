@@ -407,12 +407,12 @@ Logout uses `src/modules/auth/auth.logoutVerifier.js`, not the normal auth middl
 
 Bearer states:
 
-| Bearer state | Verifier result |
-| --- | --- |
-| Missing header | `{ state: 'missing' }` |
-| Malformed, bad signature, missing `user_id` | `{ state: 'invalid' }` |
-| Normally signed | `{ state: 'valid', user_id, session_id|null, expired: false }` |
-| Expired but otherwise valid | `{ state: 'expired', user_id, session_id|null, expired: true }` |
+| Bearer state                                | Verifier result                          |
+| ------------------------------------------- | ---------------------------------------- | ----------------------- |
+| Missing header                              | `{ state: 'missing' }`                   |
+| Malformed, bad signature, missing `user_id` | `{ state: 'invalid' }`                   |
+| Normally signed                             | `{ state: 'valid', user_id, session_id   | null, expired: false }` |
+| Expired but otherwise valid                 | `{ state: 'expired', user_id, session_id | null, expired: true }`  |
 
 `LOGOUT_ACCESS_BINDING_REQUIRED=false` is transition mode:
 
@@ -477,12 +477,12 @@ Code storage:
 
 Rate limits:
 
-| Endpoint | Scope | Limit | Window |
-| --- | --- | --- | --- |
-| `/auth/request-code` | per-phone | 5 | 1h |
-| `/auth/request-code` | per-IP (`req.ip`) | 20 | 1h |
-| `/auth/verify-code` | per-IP (`req.ip`) | 60 | 1h |
-| `/auth/verify-code` | per-phone | 30 | 1h |
+| Endpoint             | Scope             | Limit | Window |
+| -------------------- | ----------------- | ----- | ------ |
+| `/auth/request-code` | per-phone         | 5     | 1h     |
+| `/auth/request-code` | per-IP (`req.ip`) | 20    | 1h     |
+| `/auth/verify-code`  | per-IP (`req.ip`) | 60    | 1h     |
+| `/auth/verify-code`  | per-phone         | 30    | 1h     |
 
 Rate-limit denial response:
 

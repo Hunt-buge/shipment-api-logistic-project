@@ -16,10 +16,7 @@ async function findByRefreshTokenHash(refresh_token_hash) {
 // enter.
 async function findByRefreshTokenHashOrPrevious(refresh_token_hash) {
   return SessionsModel.findOne({
-    $or: [
-      { refresh_token_hash },
-      { previous_refresh_token_hash: refresh_token_hash },
-    ],
+    $or: [{ refresh_token_hash }, { previous_refresh_token_hash: refresh_token_hash }],
   });
 }
 
@@ -54,29 +51,20 @@ async function rotateRefreshTokenAtomic({
       revoked_at: null,
     },
     update,
-    { new: true }
+    { new: true },
   );
 }
 
 async function markRevokedById(_id, revoked_at) {
-  return SessionsModel.updateOne(
-    { _id, revoked_at: null },
-    { $set: { revoked_at } }
-  );
+  return SessionsModel.updateOne({ _id, revoked_at: null }, { $set: { revoked_at } });
 }
 
 async function markAllUserSessionsRevoked(user_id, revoked_at) {
-  return SessionsModel.updateMany(
-    { user_id, revoked_at: null },
-    { $set: { revoked_at } }
-  );
+  return SessionsModel.updateMany({ user_id, revoked_at: null }, { $set: { revoked_at } });
 }
 
 async function touchLastUsedById(session_id, last_used_at) {
-  return SessionsModel.updateOne(
-    { _id: session_id },
-    { $set: { last_used_at } }
-  );
+  return SessionsModel.updateOne({ _id: session_id }, { $set: { last_used_at } });
 }
 
 module.exports = {

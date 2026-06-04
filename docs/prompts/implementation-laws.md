@@ -48,13 +48,13 @@ Violation = fail.
 
 Use this table before adding or changing any user-facing text.
 
-| Text kind | Owner | Required behavior |
-|---|---|---|
-| Shipment lifecycle status, action, holder, timeline, scanner action, workspace task, disabled reason | Backend | Resolve through `messageKeys.shared.json` + `mapReadableMessage`; emit localized `label` or DisplayValue as defined by the canonical contract. |
-| Backend response `message` / `message_key` | Backend | Emit stable `message_key`; resolve readable `message` server-side using locale. Clients must not rewrite `message_key`. |
-| Generated shipment-label lifecycle copy | Backend | Use backend-owned localization path. The PDF/label must not become a separate hidden translation system. |
-| Navigation, tabs, local buttons, empty/loading states, form labels, local validation helper text, layout helper copy | Frontend | Keep in portal/mobile i18n catalogues. This is UI chrome. |
-| Customer, company, partner, account, person, location, city, address, tracking number, phone number | Data | Render from data. Do not translate through catalogues. City display may be selected server-side by locale where the API contract defines it. |
+| Text kind                                                                                                            | Owner    | Required behavior                                                                                                                              |
+| -------------------------------------------------------------------------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Shipment lifecycle status, action, holder, timeline, scanner action, workspace task, disabled reason                 | Backend  | Resolve through `messageKeys.shared.json` + `mapReadableMessage`; emit localized `label` or DisplayValue as defined by the canonical contract. |
+| Backend response `message` / `message_key`                                                                           | Backend  | Emit stable `message_key`; resolve readable `message` server-side using locale. Clients must not rewrite `message_key`.                        |
+| Generated shipment-label lifecycle copy                                                                              | Backend  | Use backend-owned localization path. The PDF/label must not become a separate hidden translation system.                                       |
+| Navigation, tabs, local buttons, empty/loading states, form labels, local validation helper text, layout helper copy | Frontend | Keep in portal/mobile i18n catalogues. This is UI chrome.                                                                                      |
+| Customer, company, partner, account, person, location, city, address, tracking number, phone number                  | Data     | Render from data. Do not translate through catalogues. City display may be selected server-side by locale where the API contract defines it.   |
 
 If a string does not clearly fit one row, stop and report the ownership decision needed.
 

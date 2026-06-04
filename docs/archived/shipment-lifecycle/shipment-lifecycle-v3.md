@@ -507,7 +507,6 @@ The v3 model is:
 
 > Shanoo is an event-backed shipment coordination record. Authoritative creation establishes the initial record when the creating account physically holds the shipment. Later reported events update the working record. Confirmation strengthens events. Correction fixes incorrect records by appending new events. Dispute records multi-party disagreement. Status and current_holder remain clean projections derived from event history.
 
-
 The model must stay useful with one participating account and become more accurate as more participants join.
 
 ## 14. Routing Rule

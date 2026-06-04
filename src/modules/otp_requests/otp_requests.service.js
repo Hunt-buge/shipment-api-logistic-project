@@ -4,7 +4,6 @@ const { AUTH_CONSTANTS } = require('../../config/constants');
 const { SUPPORTED_OTP_CHANNELS } = require('./otp_requests.constants');
 const { normalizePhoneNumber, isValidPhoneNumber } = require('../../utils/phone');
 
-
 function generateOtpCode() {
   // The keyspace is 1000..9999 (9,000 codes) — a product decision.
   // crypto.randomInt(min, max) returns a uniform integer in [min, max).
@@ -91,9 +90,7 @@ async function verifyOtp({ phone_number, purpose, code }) {
     crypto.timingSafeEqual(inputHashBuf, storedHashBuf);
 
   if (!hashesMatch) {
-    const updatedOtpRequest = await otpRequestsRepository.incrementAttemptCount(
-      otpRequest._id
-    );
+    const updatedOtpRequest = await otpRequestsRepository.incrementAttemptCount(otpRequest._id);
 
     if (updatedOtpRequest.attempt_count >= AUTH_CONSTANTS.OTP_MAX_ATTEMPTS) {
       await otpRequestsRepository.markOtpAsUsed(otpRequest._id);

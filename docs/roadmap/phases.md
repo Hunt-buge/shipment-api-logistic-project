@@ -3,6 +3,7 @@
 ## Implemented (fully complete)
 
 ### Phase 1 — Backend foundation
+
 - Destinations module
 - Package types module
 - Locations module
@@ -12,6 +13,7 @@
 - Access middleware: authMiddleware, requireAccountContext, requireAccountRoles, requireOperatorAdmin
 
 ### Phase 1 — Portal foundation (completed slices)
+
 - Protected shell with header, sidebar, content area
 - Auth guard and account context guard
 - Account selection and switching flow
@@ -22,12 +24,14 @@
 ## Partially implemented (in progress)
 
 ### Phase 1 — Portal foundation remaining
+
 1. Dashboard Option A content blocks (KPI row, quick actions, operational preview table)
 2. Shell and navigation i18n parity completion
 3. Role and account guard scenario validation
 4. Account detail view and account-level user management links
 
 ### Phase 1 — Auth lifecycle
+
 - Session and refresh token storage is implemented but refresh, logout, and logout-all endpoints are not yet exposed.
 
 ## Planned (not yet started)

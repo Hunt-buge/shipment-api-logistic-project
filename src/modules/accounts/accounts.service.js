@@ -27,9 +27,8 @@ async function listAccounts({ account_type, search, is_active }) {
     ? account_type
     : undefined;
 
-  const normalizedSearch = typeof search === 'string' && search.trim().length > 0
-    ? search.trim()
-    : undefined;
+  const normalizedSearch =
+    typeof search === 'string' && search.trim().length > 0 ? search.trim() : undefined;
 
   let normalizedActive;
   if (is_active === 'true') {
@@ -50,7 +49,9 @@ async function getAccountDetails(id) {
     throw new Error('invalid_account_id');
   }
 
-  const account = await accountsRepository.findByIdWithMembersCount(new mongoose.Types.ObjectId(id));
+  const account = await accountsRepository.findByIdWithMembersCount(
+    new mongoose.Types.ObjectId(id),
+  );
 
   if (!account) {
     throw new Error('account_not_found');
@@ -239,20 +240,23 @@ async function ensureAccountRetainsActiveAdmin({
   nextIsActive = memberRole.is_active,
   nextIsDeleted = memberRole.is_deleted,
 }) {
-  const isCurrentActiveAdmin = memberRole.role === 'admin' && memberRole.is_active && !memberRole.is_deleted;
+  const isCurrentActiveAdmin =
+    memberRole.role === 'admin' && memberRole.is_active && !memberRole.is_deleted;
   const willRemainActiveAdmin = nextRole === 'admin' && nextIsActive && !nextIsDeleted;
 
   if (!isCurrentActiveAdmin || willRemainActiveAdmin) {
     return;
   }
 
-  const members = await userRolesService.getMembersByAccountId(account_id, { includeInactive: true });
+  const members = await userRolesService.getMembersByAccountId(account_id, {
+    includeInactive: true,
+  });
   const otherActiveAdmins = members.filter(
     (candidate) =>
       String(candidate._id) !== String(memberRole._id) &&
       candidate.role === 'admin' &&
       candidate.is_active &&
-      !candidate.is_deleted
+      !candidate.is_deleted,
   );
 
   if (otherActiveAdmins.length === 0) {
@@ -271,12 +275,19 @@ async function editAccountMember({
   default_location_id,
   is_active,
 }) {
-  if (!mongoose.Types.ObjectId.isValid(account_id) || !mongoose.Types.ObjectId.isValid(user_role_id)) {
+  if (
+    !mongoose.Types.ObjectId.isValid(account_id) ||
+    !mongoose.Types.ObjectId.isValid(user_role_id)
+  ) {
     throw new Error('invalid_id');
   }
 
   const memberRole = await userRolesService.getUserRoleById(user_role_id);
-  if (!memberRole || String(memberRole.account_id) !== String(account_id) || memberRole.is_deleted) {
+  if (
+    !memberRole ||
+    String(memberRole.account_id) !== String(account_id) ||
+    memberRole.is_deleted
+  ) {
     throw new Error('member_not_found');
   }
 
@@ -309,9 +320,8 @@ async function editAccountMember({
   // null in the body also rejects, for the same reason.
   if (isLogisticsAccount(account)) {
     const previousLocationId = memberRole.default_location_id || null;
-    const effectiveLocationId = default_location_id === undefined
-      ? previousLocationId
-      : default_location_id;
+    const effectiveLocationId =
+      default_location_id === undefined ? previousLocationId : default_location_id;
 
     if (!effectiveLocationId) {
       throw new Error('member_default_location_required');
@@ -370,12 +380,19 @@ async function editAccountMember({
 }
 
 async function inactivateAccountMember({ account_id, user_role_id }) {
-  if (!mongoose.Types.ObjectId.isValid(account_id) || !mongoose.Types.ObjectId.isValid(user_role_id)) {
+  if (
+    !mongoose.Types.ObjectId.isValid(account_id) ||
+    !mongoose.Types.ObjectId.isValid(user_role_id)
+  ) {
     throw new Error('invalid_id');
   }
 
   const memberRole = await userRolesService.getUserRoleById(user_role_id);
-  if (!memberRole || String(memberRole.account_id) !== String(account_id) || memberRole.is_deleted) {
+  if (
+    !memberRole ||
+    String(memberRole.account_id) !== String(account_id) ||
+    memberRole.is_deleted
+  ) {
     throw new Error('member_not_found');
   }
 
@@ -389,12 +406,19 @@ async function inactivateAccountMember({ account_id, user_role_id }) {
 }
 
 async function activateAccountMember({ account_id, user_role_id }) {
-  if (!mongoose.Types.ObjectId.isValid(account_id) || !mongoose.Types.ObjectId.isValid(user_role_id)) {
+  if (
+    !mongoose.Types.ObjectId.isValid(account_id) ||
+    !mongoose.Types.ObjectId.isValid(user_role_id)
+  ) {
     throw new Error('invalid_id');
   }
 
   const memberRole = await userRolesService.getUserRoleById(user_role_id);
-  if (!memberRole || String(memberRole.account_id) !== String(account_id) || memberRole.is_deleted) {
+  if (
+    !memberRole ||
+    String(memberRole.account_id) !== String(account_id) ||
+    memberRole.is_deleted
+  ) {
     throw new Error('member_not_found');
   }
 
@@ -402,12 +426,19 @@ async function activateAccountMember({ account_id, user_role_id }) {
 }
 
 async function removeAccountMember({ account_id, user_role_id }) {
-  if (!mongoose.Types.ObjectId.isValid(account_id) || !mongoose.Types.ObjectId.isValid(user_role_id)) {
+  if (
+    !mongoose.Types.ObjectId.isValid(account_id) ||
+    !mongoose.Types.ObjectId.isValid(user_role_id)
+  ) {
     throw new Error('invalid_id');
   }
 
   const memberRole = await userRolesService.getUserRoleById(user_role_id);
-  if (!memberRole || String(memberRole.account_id) !== String(account_id) || memberRole.is_deleted) {
+  if (
+    !memberRole ||
+    String(memberRole.account_id) !== String(account_id) ||
+    memberRole.is_deleted
+  ) {
     throw new Error('member_not_found');
   }
 

@@ -10,17 +10,17 @@
 const { getRedisClient, resetRedisClientForTests } = require('../../src/config/redis');
 
 async function flushTestRedis() {
-    resetRedisClientForTests();
-    const client = getRedisClient();
-    try {
-        await client.flushdb();
-    } catch (err) {
-        // ioredis-mock returns OK; a thrown error here is a real test
-        // setup bug, not something to swallow.
-        throw err;
-    }
+  resetRedisClientForTests();
+  const client = getRedisClient();
+  try {
+    await client.flushdb();
+  } catch (err) {
+    // ioredis-mock returns OK; a thrown error here is a real test
+    // setup bug, not something to swallow.
+    throw err;
+  }
 }
 
 module.exports = {
-    flushTestRedis,
+  flushTestRedis,
 };

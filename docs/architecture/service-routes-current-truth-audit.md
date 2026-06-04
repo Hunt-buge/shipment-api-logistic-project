@@ -7,6 +7,7 @@ Non-canonical. Truth-only. No recommendations, no proposed designs, no implement
 This file records what the repository currently does today around `account_coverage`, `locations`, `partners`, and the shipment-create routing surface. `service_routes` does not exist in the repository; this audit captures the current state against which any future `service_routes` proposal would be measured.
 
 Authoritative source order:
+
 - Current code and tests under `src/` and `tests/` (API) and `src/` (Portal) are truth.
 - Docs under `docs/architecture/` are secondary and may be stale; mismatches are listed under § 8 Doc Drift.
 

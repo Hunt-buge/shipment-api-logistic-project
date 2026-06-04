@@ -34,9 +34,10 @@ Action: `<commit only | commit and push branch | commit, push, merge, and push t
 Branch cleanup: `<yes | no>`
 Commit message: `<approved commit message>`
 Approved files:
+
 - `<path>`
 - `<path>`
-Required checks:
+  Required checks:
 - `<command>`
 - `<command>`
 ```
@@ -50,6 +51,7 @@ Include these rules in every prompt:
 
 ```md
 Hard rules:
+
 - No code edits.
 - No doc edits.
 - No auto-formatting or codegen.
@@ -72,6 +74,7 @@ Use this workflow block unless the task has a good reason to differ:
 
 ```md
 Workflow:
+
 1. Confirm repo and branch:
    - `pwd`
    - `git status --short --branch`
@@ -106,6 +109,7 @@ Tell the steward to stop for any of these:
 
 ```md
 Stop conditions:
+
 - Current branch is not the approved source branch.
 - Dirty files differ from the approved file list.
 - Untracked files are present and not approved.
@@ -155,12 +159,15 @@ Branch cleanup: `<yes | no>`
 Commit message: `<approved commit message>`
 
 Approved files:
+
 - `<path>`
 
 Required checks:
+
 - `<command>`
 
 Hard rules:
+
 - No code edits.
 - No doc edits.
 - No auto-formatting or codegen.
@@ -174,6 +181,7 @@ Hard rules:
 - Stop immediately if the working tree does not match the approved scope.
 
 Workflow:
+
 1. Confirm repo and branch with `pwd`, `git status --short --branch`, and
    `git diff --name-only`.
 2. Verify changed files exactly match the approved file list.
@@ -195,6 +203,7 @@ Workflow:
     `git status --short --branch`.
 
 Stop conditions:
+
 - Current branch is not the approved source branch.
 - Dirty files differ from the approved file list.
 - Untracked files are present and not approved.

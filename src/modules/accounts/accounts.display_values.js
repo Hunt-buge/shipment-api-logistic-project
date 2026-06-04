@@ -17,15 +17,17 @@ const ACCOUNT_TYPE_MESSAGE_KEYS = messageKeys.account_type;
 // unknown or absent type yields a safe `unavailable` DisplayValue (never a
 // title-cased raw enum), mirroring the shipment status fallback shape.
 function formatAccountTypeDisplayValue(accountType, locale) {
-    const raw = accountType ? String(accountType) : '';
-    if (raw !== 'unavailable'
-        && Object.prototype.hasOwnProperty.call(ACCOUNT_TYPE_MESSAGE_KEYS, raw)) {
-        return { key: raw, label: mapReadableMessage(ACCOUNT_TYPE_MESSAGE_KEYS[raw], locale) };
-    }
-    return {
-        key: 'account_type.unavailable',
-        label: mapReadableMessage(ACCOUNT_TYPE_MESSAGE_KEYS.unavailable, locale),
-    };
+  const raw = accountType ? String(accountType) : '';
+  if (
+    raw !== 'unavailable' &&
+    Object.prototype.hasOwnProperty.call(ACCOUNT_TYPE_MESSAGE_KEYS, raw)
+  ) {
+    return { key: raw, label: mapReadableMessage(ACCOUNT_TYPE_MESSAGE_KEYS[raw], locale) };
+  }
+  return {
+    key: 'account_type.unavailable',
+    label: mapReadableMessage(ACCOUNT_TYPE_MESSAGE_KEYS.unavailable, locale),
+  };
 }
 
 module.exports = { formatAccountTypeDisplayValue };

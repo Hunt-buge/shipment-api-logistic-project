@@ -108,25 +108,25 @@ partner {
 }
 ```
 
-| Field | Current rule |
-| --- | --- |
-| `account_id` | Required immutable ObjectId ref to the owning account. |
-| `name` | Required trimmed string. Local organization label as known by the owning account. |
-| `phone_number` | Required, normalized before persistence, and the account-local identity anchor. Raw/unformatted values are never persisted. |
-| `city_id` | Optional ObjectId-shaped city reference. The partners service does not perform destination existence lookup for this field. |
-| `linked_account_id` | Optional ObjectId ref to a global account; currently set only by operator-admin partner-linking routes. |
-| `is_active` | Boolean, default `true`. Generic list excludes inactive rows unless `include_inactive=true`. |
-| `is_deleted` | Boolean soft-delete flag, default `false`. Deleted rows are excluded from read surfaces but remain in uniqueness scope. |
-| `created_by` | Required immutable ObjectId ref to the creating user. |
-| `created_at` / `updated_at` | Mongoose timestamps. |
+| Field                       | Current rule                                                                                                                |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `account_id`                | Required immutable ObjectId ref to the owning account.                                                                      |
+| `name`                      | Required trimmed string. Local organization label as known by the owning account.                                           |
+| `phone_number`              | Required, normalized before persistence, and the account-local identity anchor. Raw/unformatted values are never persisted. |
+| `city_id`                   | Optional ObjectId-shaped city reference. The partners service does not perform destination existence lookup for this field. |
+| `linked_account_id`         | Optional ObjectId ref to a global account; currently set only by operator-admin partner-linking routes.                     |
+| `is_active`                 | Boolean, default `true`. Generic list excludes inactive rows unless `include_inactive=true`.                                |
+| `is_deleted`                | Boolean soft-delete flag, default `false`. Deleted rows are excluded from read surfaces but remain in uniqueness scope.     |
+| `created_by`                | Required immutable ObjectId ref to the creating user.                                                                       |
+| `created_at` / `updated_at` | Mongoose timestamps.                                                                                                        |
 
 Indexes:
 
-| Index | Current rule |
-| --- | --- |
-| `(account_id, phone_number)` | Unique. No partial filter because `phone_number` is required on every row. Includes soft-deleted rows so recreate-by-phone restores the deleted partner instead of inserting a duplicate. |
-| `(account_id, is_deleted, is_active, name)` | List/search support. |
-| `(account_id, linked_account_id)` | Partial index for rows that carry `linked_account_id`. |
+| Index                                       | Current rule                                                                                                                                                                              |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `(account_id, phone_number)`                | Unique. No partial filter because `phone_number` is required on every row. Includes soft-deleted rows so recreate-by-phone restores the deleted partner instead of inserting a duplicate. |
+| `(account_id, is_deleted, is_active, name)` | List/search support.                                                                                                                                                                      |
+| `(account_id, linked_account_id)`           | Partial index for rows that carry `linked_account_id`.                                                                                                                                    |
 
 Not present today: `normalized_phone_number`, `normalized_name`, name uniqueness, partner type, relationship roles, `external_id`, global partner identity fields, or network relationship fields.
 
@@ -140,13 +140,13 @@ Every generic `/partners` route is scoped to the active account and requires:
 2. `requireAccountContext`;
 3. `requireAccountRoles(['admin', 'operations'])`.
 
-| Method & path | Purpose | Current behavior |
-| --- | --- | --- |
-| `POST /partners` | Create or restore a partner | Requires `name` and `phone_number`; accepts optional `city_id`; account and creator come from request context. Same-account normalized-phone duplicate on an active row returns `partner_duplicate_phone`; same-account soft-deleted phone restores that row. |
-| `GET /partners` | List/search partners | Always account-scoped and excludes soft-deleted rows. Excludes inactive rows by default; `include_inactive=true` includes inactive rows. Supports `phone`, `name`, `city_id`, and `linked_account_id` filters. |
-| `GET /partners/:id` | Fetch one partner | Returns `partner_not_found` for missing, deleted, or other-account rows. |
-| `PATCH /partners/:id` | Update generic partner fields | Allows `name`, `phone_number`, `city_id`, and `is_active`. It intentionally does **not** accept `linked_account_id`; partner-account linking is operator-admin only. |
-| `DELETE /partners/:id` | Soft-delete | Sets `is_deleted=true`; does not hard-delete. |
+| Method & path          | Purpose                       | Current behavior                                                                                                                                                                                                                                              |
+| ---------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /partners`       | Create or restore a partner   | Requires `name` and `phone_number`; accepts optional `city_id`; account and creator come from request context. Same-account normalized-phone duplicate on an active row returns `partner_duplicate_phone`; same-account soft-deleted phone restores that row. |
+| `GET /partners`        | List/search partners          | Always account-scoped and excludes soft-deleted rows. Excludes inactive rows by default; `include_inactive=true` includes inactive rows. Supports `phone`, `name`, `city_id`, and `linked_account_id` filters.                                                |
+| `GET /partners/:id`    | Fetch one partner             | Returns `partner_not_found` for missing, deleted, or other-account rows.                                                                                                                                                                                      |
+| `PATCH /partners/:id`  | Update generic partner fields | Allows `name`, `phone_number`, `city_id`, and `is_active`. It intentionally does **not** accept `linked_account_id`; partner-account linking is operator-admin only.                                                                                          |
+| `DELETE /partners/:id` | Soft-delete                   | Sets `is_deleted=true`; does not hard-delete.                                                                                                                                                                                                                 |
 
 `city_id` is shape-validated as a Mongo id when supplied. The partners service does not validate that the destination exists or is active.
 
@@ -181,10 +181,10 @@ Both meanings remain distinct.
 
 Linking is an operator-admin onboarding action. The generic account-scoped `/partners` APIs cannot set or clear `linked_account_id` (`partners.validation.js:11-20`, `partners.service.js:221-226`); only the operator routes can.
 
-| Method & path | Purpose | Authorization |
-| --- | --- | --- |
+| Method & path                                               | Purpose                                                                                                                          | Authorization                                                                                              |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `GET /operator/accounts/:accountId/partner-link-candidates` | Find active, non-deleted partner candidates whose normalized phone matches an active admin user on the target logistics account. | `authMiddleware` + `requireOperatorAdmin`; no active-account context (`operator_partner.routes.js:30-37`). |
-| `PATCH /operator/partners/:partnerId/link-account` | Set or clear `linked_account_id`. | `authMiddleware` + `requireOperatorAdmin`; no active-account context (`operator_partner.routes.js:39-46`). |
+| `PATCH /operator/partners/:partnerId/link-account`          | Set or clear `linked_account_id`.                                                                                                | `authMiddleware` + `requireOperatorAdmin`; no active-account context (`operator_partner.routes.js:39-46`). |
 
 Rules (`partners.service.js:290-459`):
 

@@ -1,8 +1,5 @@
 const { APPROVED_SECRET_REF_PREFIXES } = require('../secrets/secretRefs');
-const {
-  BIRD_ACCEPTED_MESSAGE_STATUS,
-  BIRD_AUTH_OTP_TRIGGER,
-} = require('./bird.constants');
+const { BIRD_ACCEPTED_MESSAGE_STATUS, BIRD_AUTH_OTP_TRIGGER } = require('./bird.constants');
 
 const BIRD_API_BASE_URL = 'https://api.bird.com';
 const OTP_PARAMETER_KEY = 'otp';
@@ -43,7 +40,7 @@ function redactBirdDebugBody(value, sensitiveValues) {
           return [key, REDACTED];
         }
         return [key, redactBirdDebugBody(entryValue, sensitiveValues)];
-      })
+      }),
     );
   }
 
@@ -51,9 +48,7 @@ function redactBirdDebugBody(value, sensitiveValues) {
 }
 
 async function readBirdDebugBody(response) {
-  const source = response && typeof response.clone === 'function'
-    ? response.clone()
-    : response;
+  const source = response && typeof response.clone === 'function' ? response.clone() : response;
 
   if (!source) {
     return null;
@@ -95,9 +90,7 @@ async function logBirdProviderDebug({
     component: 'bird.client',
     event,
     status: response && typeof response.status === 'number' ? response.status : null,
-    status_text: response && typeof response.statusText === 'string'
-      ? response.statusText
-      : null,
+    status_text: response && typeof response.statusText === 'string' ? response.statusText : null,
     ok: response && typeof response.ok === 'boolean' ? response.ok : null,
   };
 
@@ -130,9 +123,7 @@ async function resolveAccessKey(accessKeyRef, resolveSecretRef) {
     throw sendError('submit_failed');
   }
 
-  const prefix = APPROVED_SECRET_REF_PREFIXES.find((p) =>
-    accessKeyRef.startsWith(p)
-  );
+  const prefix = APPROVED_SECRET_REF_PREFIXES.find((p) => accessKeyRef.startsWith(p));
   if (!prefix) {
     throw sendError('submit_failed');
   }
@@ -185,18 +176,10 @@ function buildTemplate(authOtpConfig, otp_code) {
 // send error otherwise.
 async function sendBirdAuthOtp(
   { config, secrets, destination_phone, otp_code },
-  {
-    fetchImpl = globalThis.fetch,
-    resolveSecretRef,
-    env = process.env,
-    logger = console.warn,
-  } = {}
+  { fetchImpl = globalThis.fetch, resolveSecretRef, env = process.env, logger = console.warn } = {},
 ) {
   const authOtp = config.message_triggers[BIRD_AUTH_OTP_TRIGGER];
-  const accessKey = await resolveAccessKey(
-    secrets.access_key_ref,
-    resolveSecretRef
-  );
+  const accessKey = await resolveAccessKey(secrets.access_key_ref, resolveSecretRef);
 
   const url = `${BIRD_API_BASE_URL}/workspaces/${config.workspace_id}/channels/${authOtp.channel_id}/messages`;
   const init = {
@@ -268,15 +251,10 @@ async function sendBirdAuthOtp(
   // Bird status 'accepted'. A 2xx with a
   // missing/blank id, a missing status, or a non-accepted status is a
   // provider failure on the same stable path — never a defaulted success.
-  const providerMessageId =
-    payload && typeof payload.id === 'string' ? payload.id.trim() : '';
-  const providerStatus =
-    payload && typeof payload.status === 'string' ? payload.status : '';
+  const providerMessageId = payload && typeof payload.id === 'string' ? payload.id.trim() : '';
+  const providerStatus = payload && typeof payload.status === 'string' ? payload.status : '';
 
-  if (
-    providerMessageId.length === 0 ||
-    providerStatus !== BIRD_ACCEPTED_MESSAGE_STATUS
-  ) {
+  if (providerMessageId.length === 0 || providerStatus !== BIRD_ACCEPTED_MESSAGE_STATUS) {
     await logBirdProviderDebug({
       event: 'unexpected_success_payload',
       response,

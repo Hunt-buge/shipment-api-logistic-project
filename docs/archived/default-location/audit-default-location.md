@@ -1,20 +1,19 @@
 > **Historical note — superseded.** This default-location planning / slice document has been folded into active architecture docs. Current code-backed truth lives in [`capability-model.md`](../../architecture/capability-model.md) for account-context membership shape, [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md) for shipment-create origin derivation, and [`master-data-phase1.md`](../../architecture/master-data-phase1.md) for location/destination data meaning. Code and tests remain authoritative.
 > Do not treat this archived document as current implementation truth.
 
-
-
 # Default Location Audit
 
 Date: 2026-05-05
 
 Status: Audit-only artifact for the clean-break Default Location plan
 (`docs/architecture/default-location/default-location-plan.md`). This
-document maps the *current* implementation across `shanoo-api`,
+document maps the _current_ implementation across `shanoo-api`,
 `shanoo-portal`, and `shanoo-mobile` against the target model. It records
 drift, files to change, and builder-ready slices. No code, no tests, and
 no contracts have been changed during this audit.
 
 Authority order:
+
 - Current repo code is the source of truth for what exists now.
 - `docs/architecture/default-location/default-location-plan.md` is the
   source of truth for the target model.
@@ -28,7 +27,7 @@ controller serializes it into both member-list responses and
 `/accounts/context/current`. Portal and mobile both read
 `membership.default_ship_from_city_id` from the account-context endpoint
 and feed it into the shipment-create payload as `from_city_id`. The
-backend `POST /shipments` validator currently *requires*
+backend `POST /shipments` validator currently _requires_
 `from_city_id` and never derives it from membership. The `locations`
 collection already exists and already carries `destination_id`, but it
 is wired only to pickup-location resolution in the shipment-create flow,
@@ -40,7 +39,7 @@ shipment.from_city_id`. Membership stores `default_location_id`. Account
 context returns hydrated `default_location` with its nested
 `destination`. Backend shipment-create derives `from_city_id` from
 `activeMembership.default_location.destination_id` when omitted, and
-rejects mismatched explicit values. Portal and mobile select a *location*
+rejects mismatched explicit values. Portal and mobile select a _location_
 (not a city) when assigning a member default and stop sending
 `default_ship_from_city_id` entirely.
 
@@ -50,8 +49,9 @@ this foundation pass, with `from_city_id` derived from the active
 membership's `default_location_id`.
 
 **Biggest implementation risks.**
+
 1. Two clients (portal `CreateShipmentDialog`, mobile
-   `CreateShipmentScreen`) currently *derive* `from_city_id`
+   `CreateShipmentScreen`) currently _derive_ `from_city_id`
    client-side. The portal even has a "single active location"
    fallback. Moving derivation to the backend without removing those
    client-side code paths in the same slice will produce slightly
@@ -64,7 +64,7 @@ membership's `default_location_id`.
    "legacy top-level fallback" branch and a wide test matrix asserting
    that fallback. The plan forbids dual-field final contract — those
    fallbacks must be removed, not extended.
-3. The shipment controller has *pre-wired* error-key mappings for
+3. The shipment controller has _pre-wired_ error-key mappings for
    `shipment_member_default_ship_from_city_required`,
    `shipment_member_default_ship_from_city_invalid_or_inactive`, and
    `shipment_from_city_context_mismatch`, but the shipment service
@@ -146,13 +146,13 @@ membership's `default_location_id`.
   - `getLocationById(id)` returns raw model.
   - `createLocation` already validates the destination exists, but does
     not validate that it is `type === 'city'` (the plan requires this
-    when used as a *member default* — the location itself can in
+    when used as a _member default_ — the location itself can in
     principle reference any destination type via the existing schema).
 
 ### 2.5 Shipment create
 
 - `src/modules/shipments/shipments.validation.js`
-  - `body('from_city_id').isMongoId()` — currently *required*.
+  - `body('from_city_id').isMongoId()` — currently _required_.
 - `src/modules/shipments/shipments.service.js`
   - `resolveCreateShipmentContext` reads `payload.from_city_id`
     verbatim. No derivation from `activeMembership`. No mismatch check.
@@ -192,7 +192,7 @@ membership's `default_location_id`.
 - `src/features/accounts/components/AccountDetailsView.tsx`
   - For logistics accounts only, attaches
     `{ default_ship_from_city_id: formData.defaultShipFromCityId || null }`
-    onto member create *and* edit payloads
+    onto member create _and_ edit payloads
     (`POST /accounts/:accountId/members`,
     `PATCH /accounts/:accountId/members/:userRoleId`).
 - `src/features/users/components/UsersView.tsx`
@@ -214,7 +214,7 @@ membership's `default_location_id`.
 - `src/features/accounts/api/accountContext.ts`
   - Types `data.membership.default_ship_from_city_id` and
     `data.membership.default_ship_from_city = { id, name, name_ar,
-    is_active }`.
+is_active }`.
 - `src/features/shell/screens/AccountScreen.tsx`
   - Resolves a city display name from
     `context.data.membership.default_ship_from_city` and renders it as
@@ -226,7 +226,7 @@ membership's `default_location_id`.
   - `CreateShipmentContractStatus.reasons` contains the literal
     `'default_ship_from_city_missing'`.
   - `evaluateCreateShipmentContractStatus({ defaultShipFromCityId, ...
-    })` blocks submission when missing.
+})` blocks submission when missing.
   - `buildCreateShipmentPayload` sends `from_city_id` directly from the
     caller-supplied value.
 - `src/features/shipments/create/screens/CreateShipmentScreen.tsx`
@@ -243,6 +243,7 @@ membership's `default_location_id`.
 ### 2.8 Tests
 
 **Backend (`shanoo-api/tests/`)**
+
 - `accounts.endpoint-spec.test.js` — many cases asserting
   `default_ship_from_city_id` is forwarded, validated, persisted,
   rejected on malformed input, and present in member responses.
@@ -251,6 +252,7 @@ membership's `default_location_id`.
   non-city / missing destination).
 
 **Portal**
+
 - `src/lib/account-context/account-context.test.tsx` — large matrix
   asserting nested membership-first parsing and the
   legacy-top-level fallback semantics. The plan retires both shapes.
@@ -266,6 +268,7 @@ membership's `default_location_id`.
   derivation + fallback behavior.
 
 **Mobile**
+
 - `src/features/shipments/create/lib/createShipment.api.test.ts` —
   asserts contract status reasons literal
   `'default_ship_from_city_missing'` and the wire error key
@@ -281,68 +284,68 @@ Active code references first, then docs/i18n/test references.
 
 ### 3.1 Active backend code
 
-| File | Symbol / location | Current behavior | Required change |
-|---|---|---|---|
-| `src/modules/user_roles/user_roles.model.js` | `default_ship_from_city_id` field, index `{ account_id, default_ship_from_city_id }` | Stores destination id; indexed for member-by-default lookups | Replace with `default_location_id` (ref `locations`); replace index with `{ account_id, default_location_id }` |
-| `src/modules/user_roles/user_roles.repository.js` | `findUserRolesByUserId`, `findUserRolesByAccountId` | `.populate('default_ship_from_city_id')` | Populate `default_location_id` and (transitively) its `destination_id` for the response shape the plan wants |
-| `src/modules/user_roles/user_roles.service.js` | `createUserRole` | Forwards `default_ship_from_city_id` | Forward `default_location_id` |
-| `src/modules/accounts/accounts.validation.js` | `addUserToAccountValidation`, `addUserToCurrentAccountValidation`, `editMemberValidation`, `editCurrentAccountMemberValidation` | Accepts `default_ship_from_city_id` as MongoId | Accept `default_location_id` only; reject `default_ship_from_city_id` with a clear validation error |
-| `src/modules/accounts/accounts.service.js` | `validateMemberDefaultShipFromCity`, `addUserToAccount`, `editAccountMember` | Validates destination type=city, persists destination id | Replace with `validateMemberDefaultLocation` that checks: location exists, location.account_id === membership account, location.is_active, destination exists, destination is active and `type === 'city'` |
-| `src/modules/accounts/accounts.controller.js` | `addUserToAccount`, `addUserToCurrentAccount`, `editAccountMember`, `editCurrentAccountMember` | Reads `default_ship_from_city_id` off body | Read `default_location_id` |
-| `src/modules/accounts/accounts.controller.js` | `getAccountMembers`, `getCurrentAccountMembers` | Returns `default_ship_from_city_id` + nested `default_ship_from_city` | Return `default_location_id` + hydrated `default_location` (with nested destination) |
-| `src/modules/accounts/accounts.controller.js` | `getAccountContext` | Returns `membership.default_ship_from_city_id` + populated `default_ship_from_city` | Return `membership.default_location_id` + hydrated `membership.default_location` (with nested `destination`) |
-| `src/modules/accounts/accounts.controller.js` | error mapping `shipment_member_default_ship_from_city_invalid_or_inactive` (3 places) | Maps to legacy wire key | Replace with new error key (e.g. `member_default_location_invalid_or_inactive`) and drop legacy mapping |
-| `src/modules/locations/locations.repository.js` | _no helper today_ | n/a | Add a helper that returns the location only when active and owned by a given account, or compose at service level |
-| `src/modules/shipments/shipments.validation.js` | `body('from_city_id').isMongoId()` | Required | Make optional; service derives |
-| `src/modules/shipments/shipments.service.js` | `resolveCreateShipmentContext`, `createShipment` | Uses `payload.from_city_id` verbatim | Derive from `activeMembership.default_location.destination_id` when omitted; reject mismatch when supplied; throw new typed errors |
-| `src/modules/shipments/shipments.controller.js` | `mapCreateErrors` table (lines 110–112) | Pre-wired keys for member-default-ship-from-city errors that nothing throws | Replace with location-named keys; service must throw them |
-| `src/utils/responseMessages.js` | `validation.shipment_member_default_ship_from_city_*`, `validation.shipment_from_city_context_mismatch` | Wire copy | Replace with `member_default_location_*` and `from_city_id_member_default_location_mismatch` (or equivalent clean names — no `legacy_`/`v2_`/`v3_`/`phase_`) |
-| `src/config/messageKeys.shared.json` | `shipmentMemberDefaultShipFromCityRequired`, `…InvalidOrInactive`, `shipmentFromCityContextMismatch` | Wire keys | Replace with location-named keys |
+| File                                              | Symbol / location                                                                                                               | Current behavior                                                                    | Required change                                                                                                                                                                                            |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/modules/user_roles/user_roles.model.js`      | `default_ship_from_city_id` field, index `{ account_id, default_ship_from_city_id }`                                            | Stores destination id; indexed for member-by-default lookups                        | Replace with `default_location_id` (ref `locations`); replace index with `{ account_id, default_location_id }`                                                                                             |
+| `src/modules/user_roles/user_roles.repository.js` | `findUserRolesByUserId`, `findUserRolesByAccountId`                                                                             | `.populate('default_ship_from_city_id')`                                            | Populate `default_location_id` and (transitively) its `destination_id` for the response shape the plan wants                                                                                               |
+| `src/modules/user_roles/user_roles.service.js`    | `createUserRole`                                                                                                                | Forwards `default_ship_from_city_id`                                                | Forward `default_location_id`                                                                                                                                                                              |
+| `src/modules/accounts/accounts.validation.js`     | `addUserToAccountValidation`, `addUserToCurrentAccountValidation`, `editMemberValidation`, `editCurrentAccountMemberValidation` | Accepts `default_ship_from_city_id` as MongoId                                      | Accept `default_location_id` only; reject `default_ship_from_city_id` with a clear validation error                                                                                                        |
+| `src/modules/accounts/accounts.service.js`        | `validateMemberDefaultShipFromCity`, `addUserToAccount`, `editAccountMember`                                                    | Validates destination type=city, persists destination id                            | Replace with `validateMemberDefaultLocation` that checks: location exists, location.account_id === membership account, location.is_active, destination exists, destination is active and `type === 'city'` |
+| `src/modules/accounts/accounts.controller.js`     | `addUserToAccount`, `addUserToCurrentAccount`, `editAccountMember`, `editCurrentAccountMember`                                  | Reads `default_ship_from_city_id` off body                                          | Read `default_location_id`                                                                                                                                                                                 |
+| `src/modules/accounts/accounts.controller.js`     | `getAccountMembers`, `getCurrentAccountMembers`                                                                                 | Returns `default_ship_from_city_id` + nested `default_ship_from_city`               | Return `default_location_id` + hydrated `default_location` (with nested destination)                                                                                                                       |
+| `src/modules/accounts/accounts.controller.js`     | `getAccountContext`                                                                                                             | Returns `membership.default_ship_from_city_id` + populated `default_ship_from_city` | Return `membership.default_location_id` + hydrated `membership.default_location` (with nested `destination`)                                                                                               |
+| `src/modules/accounts/accounts.controller.js`     | error mapping `shipment_member_default_ship_from_city_invalid_or_inactive` (3 places)                                           | Maps to legacy wire key                                                             | Replace with new error key (e.g. `member_default_location_invalid_or_inactive`) and drop legacy mapping                                                                                                    |
+| `src/modules/locations/locations.repository.js`   | _no helper today_                                                                                                               | n/a                                                                                 | Add a helper that returns the location only when active and owned by a given account, or compose at service level                                                                                          |
+| `src/modules/shipments/shipments.validation.js`   | `body('from_city_id').isMongoId()`                                                                                              | Required                                                                            | Make optional; service derives                                                                                                                                                                             |
+| `src/modules/shipments/shipments.service.js`      | `resolveCreateShipmentContext`, `createShipment`                                                                                | Uses `payload.from_city_id` verbatim                                                | Derive from `activeMembership.default_location.destination_id` when omitted; reject mismatch when supplied; throw new typed errors                                                                         |
+| `src/modules/shipments/shipments.controller.js`   | `mapCreateErrors` table (lines 110–112)                                                                                         | Pre-wired keys for member-default-ship-from-city errors that nothing throws         | Replace with location-named keys; service must throw them                                                                                                                                                  |
+| `src/utils/responseMessages.js`                   | `validation.shipment_member_default_ship_from_city_*`, `validation.shipment_from_city_context_mismatch`                         | Wire copy                                                                           | Replace with `member_default_location_*` and `from_city_id_member_default_location_mismatch` (or equivalent clean names — no `legacy_`/`v2_`/`v3_`/`phase_`)                                               |
+| `src/config/messageKeys.shared.json`              | `shipmentMemberDefaultShipFromCityRequired`, `…InvalidOrInactive`, `shipmentFromCityContextMismatch`                            | Wire keys                                                                           | Replace with location-named keys                                                                                                                                                                           |
 
 ### 3.2 Active portal code
 
-| File | Symbol / location | Current behavior | Required change |
-|---|---|---|---|
-| `src/lib/account-context/account-context.tsx` | `AccountContextResponsePayload`, `normalizeShipFromCityId`, `defaultShipFromCityId` state | Parses nested `membership.default_ship_from_city_id` with legacy top-level fallback | Replace with parser for `membership.default_location` and a derived `defaultLocationDestinationId` (or expose `defaultLocation` directly). Drop the top-level fallback. |
-| `src/features/accounts/components/account-details/types.ts` | `Member`, `MemberFormValues` | Carries city fields | Carry `default_location_id` and `default_location` (with nested `destination`); rename form value to `defaultLocationId` |
-| `src/features/accounts/components/account-details/MemberFormModal.tsx` | City select, `defaultShipFromCityId` form path, `/destinations?type=city` query | Picks a city | Pick a *location* via `GET /locations?account_id=<active>&include_inactive=false`; show location name + city; emit `defaultLocationId` |
-| `src/features/accounts/components/AccountDetailsView.tsx` | `memberFormMutation` payload (`default_ship_from_city_id`) | Posts city id | Post `default_location_id` |
-| `src/features/users/components/UsersView.tsx` | `memberFormMutation` payload (`default_ship_from_city_id`) | Posts city id | Post `default_location_id` |
-| `src/features/shipments/components/CreateShipmentDialog.tsx` | `from_city_id` auto-fill (member default → single-active-location fallback) | Client-side derivation with hidden fallback | Drop the derivation entirely; let the backend derive. If the surface still needs a city for *display*, read `defaultLocation.destination.id` and label it (no payload writeback). |
-| `src/messages/en.json`, `src/messages/ar.json` | `accounts_ui.default_ship_from_city_*` keys | Copy: "Default Ship From City" | Replace with `accounts_ui.default_location_*` and copy "Default Location" |
+| File                                                                   | Symbol / location                                                                         | Current behavior                                                                    | Required change                                                                                                                                                                   |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/lib/account-context/account-context.tsx`                          | `AccountContextResponsePayload`, `normalizeShipFromCityId`, `defaultShipFromCityId` state | Parses nested `membership.default_ship_from_city_id` with legacy top-level fallback | Replace with parser for `membership.default_location` and a derived `defaultLocationDestinationId` (or expose `defaultLocation` directly). Drop the top-level fallback.           |
+| `src/features/accounts/components/account-details/types.ts`            | `Member`, `MemberFormValues`                                                              | Carries city fields                                                                 | Carry `default_location_id` and `default_location` (with nested `destination`); rename form value to `defaultLocationId`                                                          |
+| `src/features/accounts/components/account-details/MemberFormModal.tsx` | City select, `defaultShipFromCityId` form path, `/destinations?type=city` query           | Picks a city                                                                        | Pick a _location_ via `GET /locations?account_id=<active>&include_inactive=false`; show location name + city; emit `defaultLocationId`                                            |
+| `src/features/accounts/components/AccountDetailsView.tsx`              | `memberFormMutation` payload (`default_ship_from_city_id`)                                | Posts city id                                                                       | Post `default_location_id`                                                                                                                                                        |
+| `src/features/users/components/UsersView.tsx`                          | `memberFormMutation` payload (`default_ship_from_city_id`)                                | Posts city id                                                                       | Post `default_location_id`                                                                                                                                                        |
+| `src/features/shipments/components/CreateShipmentDialog.tsx`           | `from_city_id` auto-fill (member default → single-active-location fallback)               | Client-side derivation with hidden fallback                                         | Drop the derivation entirely; let the backend derive. If the surface still needs a city for _display_, read `defaultLocation.destination.id` and label it (no payload writeback). |
+| `src/messages/en.json`, `src/messages/ar.json`                         | `accounts_ui.default_ship_from_city_*` keys                                               | Copy: "Default Ship From City"                                                      | Replace with `accounts_ui.default_location_*` and copy "Default Location"                                                                                                         |
 
 ### 3.3 Active mobile code
 
-| File | Symbol / location | Current behavior | Required change |
-|---|---|---|---|
-| `src/features/accounts/api/accountContext.ts` | `AccountContextResponse.data.membership.default_ship_from_city_id`, `default_ship_from_city` | Types | Replace with `default_location_id` and hydrated `default_location` (with nested destination) |
-| `src/features/shell/screens/AccountScreen.tsx` | `resolveCityName(...)`, `IdentityState.defaultShipFromCity`, "Ship from City" settings row | Reads city object | Read `default_location` and render `<Location name> (<City>)`; rename i18n |
-| `src/features/accounts/lib/capabilitySelectors.ts` | `AccountPageVisibility.showDefaultShipFromCity` | Visibility flag | Rename to `showDefaultLocation` |
-| `src/features/shipments/create/lib/createShipment.api.ts` | `CreateShipmentContractStatus.reasons` literal `default_ship_from_city_missing`, `evaluateCreateShipmentContractStatus({ defaultShipFromCityId, ... })`, `buildCreateShipmentPayload({ fromCityId })` | Client-side gating + literal id pass-through | Rename literal to `default_location_missing` (or block-only flag); stop sending `from_city_id` and let backend derive |
-| `src/features/shipments/create/screens/CreateShipmentScreen.tsx` | `defaultShipFromCityId` state, `getCurrentAccountContext` read of `default_ship_from_city_id`, `fromCityId: defaultShipFromCityId` submit | Reads city id and submits as `from_city_id` | Read `default_location.destination.id` for display only; stop submitting `from_city_id` |
-| `src/i18n/en.ts`, `src/i18n/ar.ts` | `account.sections.shipFromCity`, `shipment.submitBlockedFromCity`, `validation.shipment_member_default_ship_from_city_*` | Copy | Replace with location copy and the new error keys |
+| File                                                             | Symbol / location                                                                                                                                                                                     | Current behavior                             | Required change                                                                                                       |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `src/features/accounts/api/accountContext.ts`                    | `AccountContextResponse.data.membership.default_ship_from_city_id`, `default_ship_from_city`                                                                                                          | Types                                        | Replace with `default_location_id` and hydrated `default_location` (with nested destination)                          |
+| `src/features/shell/screens/AccountScreen.tsx`                   | `resolveCityName(...)`, `IdentityState.defaultShipFromCity`, "Ship from City" settings row                                                                                                            | Reads city object                            | Read `default_location` and render `<Location name> (<City>)`; rename i18n                                            |
+| `src/features/accounts/lib/capabilitySelectors.ts`               | `AccountPageVisibility.showDefaultShipFromCity`                                                                                                                                                       | Visibility flag                              | Rename to `showDefaultLocation`                                                                                       |
+| `src/features/shipments/create/lib/createShipment.api.ts`        | `CreateShipmentContractStatus.reasons` literal `default_ship_from_city_missing`, `evaluateCreateShipmentContractStatus({ defaultShipFromCityId, ... })`, `buildCreateShipmentPayload({ fromCityId })` | Client-side gating + literal id pass-through | Rename literal to `default_location_missing` (or block-only flag); stop sending `from_city_id` and let backend derive |
+| `src/features/shipments/create/screens/CreateShipmentScreen.tsx` | `defaultShipFromCityId` state, `getCurrentAccountContext` read of `default_ship_from_city_id`, `fromCityId: defaultShipFromCityId` submit                                                             | Reads city id and submits as `from_city_id`  | Read `default_location.destination.id` for display only; stop submitting `from_city_id`                               |
+| `src/i18n/en.ts`, `src/i18n/ar.ts`                               | `account.sections.shipFromCity`, `shipment.submitBlockedFromCity`, `validation.shipment_member_default_ship_from_city_*`                                                                              | Copy                                         | Replace with location copy and the new error keys                                                                     |
 
 ### 3.4 Test references (backend, portal, mobile)
 
-| File | Reason it references the field |
-|---|---|
-| `shanoo-api/tests/accounts.endpoint-spec.test.js` | Forward / reject / persist / response-shape cases for `default_ship_from_city_id` |
-| `shanoo-api/tests/accounts.service.test.js` | `validateMemberDefaultShipFromCity` cases |
-| `shanoo-portal/src/lib/account-context/account-context.test.tsx` | Nested-vs-legacy parsing matrix |
-| `shanoo-portal/src/features/accounts/components/account-details/MemberFormModal.test.tsx` | Logistics-only city select rendering |
-| `shanoo-portal/src/features/accounts/components/AccountDetailsView.test.tsx` | Create payload includes/excludes ship-from city per account type |
-| `shanoo-portal/src/features/users/components/UsersView.test.tsx` | Same shape for active-account endpoints |
-| `shanoo-portal/src/features/shipments/components/CreateShipmentDialog.test.tsx` | `defaultShipFromCityId` derivation + late-arrival behavior |
-| `shanoo-mobile/src/features/shipments/create/lib/createShipment.api.test.ts` | Contract reasons + wire error keys |
-| `shanoo-mobile/src/features/shipments/create/screens/CreateShipmentScreen.test.tsx` | Reads `default_ship_from_city_id` from context fixture |
-| `shanoo-mobile/src/features/accounts/lib/capabilitySelectors.test.ts` | `showDefaultShipFromCity` flag |
+| File                                                                                      | Reason it references the field                                                    |
+| ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `shanoo-api/tests/accounts.endpoint-spec.test.js`                                         | Forward / reject / persist / response-shape cases for `default_ship_from_city_id` |
+| `shanoo-api/tests/accounts.service.test.js`                                               | `validateMemberDefaultShipFromCity` cases                                         |
+| `shanoo-portal/src/lib/account-context/account-context.test.tsx`                          | Nested-vs-legacy parsing matrix                                                   |
+| `shanoo-portal/src/features/accounts/components/account-details/MemberFormModal.test.tsx` | Logistics-only city select rendering                                              |
+| `shanoo-portal/src/features/accounts/components/AccountDetailsView.test.tsx`              | Create payload includes/excludes ship-from city per account type                  |
+| `shanoo-portal/src/features/users/components/UsersView.test.tsx`                          | Same shape for active-account endpoints                                           |
+| `shanoo-portal/src/features/shipments/components/CreateShipmentDialog.test.tsx`           | `defaultShipFromCityId` derivation + late-arrival behavior                        |
+| `shanoo-mobile/src/features/shipments/create/lib/createShipment.api.test.ts`              | Contract reasons + wire error keys                                                |
+| `shanoo-mobile/src/features/shipments/create/screens/CreateShipmentScreen.test.tsx`       | Reads `default_ship_from_city_id` from context fixture                            |
+| `shanoo-mobile/src/features/accounts/lib/capabilitySelectors.test.ts`                     | `showDefaultShipFromCity` flag                                                    |
 
 ### 3.5 Doc references
 
-| File | Reason |
-|---|---|
-| `shanoo-api/docs/architecture/capability-model.md` | Mentions `default_ship_from_city_id` (lines around 170) in a capability example |
-| `shanoo-api/docs/architecture/default-location/default-location-plan.md` | Authoritative target plan |
+| File                                                                     | Reason                                                                          |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| `shanoo-api/docs/architecture/capability-model.md`                       | Mentions `default_ship_from_city_id` (lines around 170) in a capability example |
+| `shanoo-api/docs/architecture/default-location/default-location-plan.md` | Authoritative target plan                                                       |
 
 ## 4. Contract Drift And Risks
 
@@ -354,7 +357,7 @@ Active code references first, then docs/i18n/test references.
    can be made correct.
 2. **Account context emits both `default_ship_from_city_id` and the
    nested object.** That is two surface fields for the same fact and
-   the portal has tested support for two response *shapes*
+   the portal has tested support for two response _shapes_
    (membership-nested vs top-level). Plan §6 forbids retaining
    `default_ship_from_city_id` as an active contract; it must be
    removed, not extended.
@@ -386,8 +389,8 @@ Active code references first, then docs/i18n/test references.
    but not type. New helper required.
 7. **Locations schema permits non-city destinations.** Today
    `location.destination_id` references the `destinations` collection
-   without a type constraint. The plan only requires city-type *for the
-   membership-default use*; it does not require the locations schema
+   without a type constraint. The plan only requires city-type _for the
+   membership-default use_; it does not require the locations schema
    itself to add a type guard. So the city-type check belongs in the
    member-default validator, not in `locations.model.js`.
 8. **Index hygiene.** Membership currently has
@@ -402,7 +405,7 @@ Active code references first, then docs/i18n/test references.
     (`accounts.endpoint-spec.test.js`, `accounts.service.test.js`,
     portal `account-context.test.tsx`, portal `MemberFormModal.test.tsx`)
     plus the two shipment-create test files on each client. These
-    tests assert the *current* shape — they will fail loudly when the
+    tests assert the _current_ shape — they will fail loudly when the
     contract flips, which is the correct failure mode.
 
 ## 5. Required Implementation Slices
@@ -432,6 +435,7 @@ no longer returned on outputs. Old data may be reset or repaired
 manually per plan §13.
 
 Scope:
+
 - `user_roles.model.js`: rename field to `default_location_id`
   (ref `locations`), replace index.
 - `user_roles.repository.js`: switch population to `default_location_id`
@@ -465,6 +469,7 @@ Scope:
 Depends on Slice 1 (membership must already populate `default_location`).
 
 Scope:
+
 - `shipments.validation.js`: make `from_city_id` optional MongoId.
 - `shipments.service.js`: in `resolveCreateShipmentContext`, when
   `payload.from_city_id` is missing, derive
@@ -490,6 +495,7 @@ Scope:
 Depends on Slice 1.
 
 Scope:
+
 - `account-context.tsx`: parse the new payload shape; expose
   `defaultLocation` (and a `defaultLocationDestinationId` derived
   field if useful for callers). Drop the legacy top-level fallback
@@ -502,7 +508,7 @@ Scope:
 - `CreateShipmentDialog.tsx`: drop the from-city derivation and the
   single-active-location fallback. Either omit `from_city_id` from the
   POST entirely (preferred — backend derives in Slice 2) or read
-  `defaultLocation.destination.id` for *display* only.
+  `defaultLocation.destination.id` for _display_ only.
 - i18n: rename `accounts_ui.default_ship_from_city_*` →
   `accounts_ui.default_location_*` with "Default Location" copy.
 
@@ -512,6 +518,7 @@ Depends on Slice 1 (and prefers Slice 2 already merged so client can
 stop sending `from_city_id`).
 
 Scope:
+
 - `accountContext.ts`: type the new shape.
 - `AccountScreen.tsx`: render the location, not the city.
 - `capabilitySelectors.ts`: rename `showDefaultShipFromCity` →
@@ -529,6 +536,7 @@ Scope:
 Depends on Slices 1–4 having shipped.
 
 Scope:
+
 - Confirm grep returns zero active references to
   `default_ship_from_city_id`, `default_ship_from_city`,
   `shipment_member_default_ship_from_city_*`,
@@ -608,6 +616,7 @@ matching existing repo style.
 
 Add to `shanoo-api/tests/accounts.service.test.js` (or split into a new
 `accounts.member-default-location.service.test.js`):
+
 - `validateMemberDefaultLocation` — accepts a valid, active,
   account-owned location whose destination is active + city.
 - Rejects an unknown location id.
@@ -619,6 +628,7 @@ Add to `shanoo-api/tests/accounts.service.test.js` (or split into a new
   (validator-level reject; should not even reach the service).
 
 Add to `shanoo-api/tests/accounts.endpoint-spec.test.js`:
+
 - `POST /accounts/:accountId/members` and `POST /accounts/users` with
   a valid `default_location_id` persists and returns `default_location`
   hydrated.
@@ -639,6 +649,7 @@ Add to `shanoo-api/tests/accounts.endpoint-spec.test.js`:
 
 Add to `shanoo-api/tests/shipments.create.endpoint-spec.test.js` (or
 the routing service test file):
+
 - `POST /shipments` with `from_city_id` omitted derives it from
   `activeMembership.default_location.destination_id`.
 - `POST /shipments` with explicit `from_city_id` matching the member
@@ -651,12 +662,14 @@ the routing service test file):
 ### 7.2 Portal
 
 Update `account-context.test.tsx`:
+
 - Replace the entire nested-vs-top-level matrix with cases that assert
   `defaultLocation` is parsed from `data.membership.default_location`.
 - Drop the "legacy top-level fallback" cases — the plan retires that
   behavior.
 
 Update `MemberFormModal.test.tsx`:
+
 - Logistics: location select is rendered, options come from
   `GET /locations`, the modal posts `default_location_id`.
 - Customer: no location select, payload omits `default_location_id`.
@@ -665,15 +678,18 @@ Update `MemberFormModal.test.tsx`:
   paths).
 
 Update `AccountDetailsView.test.tsx`:
+
 - Logistics create posts `default_location_id` and blocks/surfaces a
   validation error when a shipment-operating logistics member has no
   selected location.
 - Customer create payload does not include `default_location_id`.
 
 Update `UsersView.test.tsx`:
+
 - Same pattern for `POST /accounts/users` and `PATCH /accounts/users/:id`.
 
 Update `CreateShipmentDialog.test.tsx`:
+
 - Assert the create payload no longer contains `from_city_id`
   (preferred) or, if the surface still sets it for display
   symmetry, that it equals
@@ -683,16 +699,19 @@ Update `CreateShipmentDialog.test.tsx`:
 ### 7.3 Mobile
 
 Update `createShipment.api.test.ts`:
+
 - Contract-status reason is `default_location_missing`.
 - `buildCreateShipmentPayload` does not include `from_city_id`.
 - Wire error key for the legacy ship-from-city case is replaced
   with the new location error key.
 
 Update `CreateShipmentScreen.test.tsx`:
+
 - Reads `data.membership.default_location` from the context fixture;
   derives display values; submits without `from_city_id`.
 
 Update `capabilitySelectors.test.ts`:
+
 - Rename the asserted key to `showDefaultLocation`.
 
 ### 7.4 Verification commands
@@ -717,30 +736,30 @@ Then:
 
 ## 8. Forbidden Behavior Checklist
 
-| Forbidden behavior | Status | Where |
-|---|---|---|
-| Compatibility shim | **Not found** in code; the plan explicitly forbids one and none has been introduced. |
-| Dual-field read | **Found.** `shanoo-portal/src/lib/account-context/account-context.tsx` lines 36–53 and 222–251 read `data.membership.default_ship_from_city_id` first, then fall back to top-level `data.default_ship_from_city_id`. The fallback is documented as "older mocks / pre-migration responses" but is exercised by tests and is on the active code path. The plan retires both shapes — the fallback must be removed in Slice 3. |
-| Fallback from old city default | **Found.** `shanoo-portal/src/features/shipments/components/CreateShipmentDialog.tsx` lines 474–570 derive `from_city_id` from `defaultShipFromCityId` first and from a "single active location" fallback otherwise. The plan moves derivation to the backend; the fallback must be deleted in Slice 3. |
-| Legacy response field | **Found.** `accounts.controller.js` `getAccountContext`, `getAccountMembers`, `getCurrentAccountMembers` still return `default_ship_from_city_id` and the populated `default_ship_from_city` object. Plan §6 forbids retaining either as an active contract; both must be removed in Slice 1. |
-| Versioned field names | **Not found.** Repo grep for `default_operating_location_id`, `legacy_default_ship_from_city_id`, `v2_default_location_id`, `v3_default_location_id`, `phase_default_location_id` matches only the plan and this audit. |
-| Hidden default | **Found.** `CreateShipmentDialog.tsx` single-active-location fallback (see "Fallback from old city default" above). This is the same code path; calling out separately because it satisfies the plan's "no hidden defaults" rule on its own. |
+| Forbidden behavior             | Status                                                                                                                                                                                                                                                                                                                                                                                                                       | Where |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| Compatibility shim             | **Not found** in code; the plan explicitly forbids one and none has been introduced.                                                                                                                                                                                                                                                                                                                                         |
+| Dual-field read                | **Found.** `shanoo-portal/src/lib/account-context/account-context.tsx` lines 36–53 and 222–251 read `data.membership.default_ship_from_city_id` first, then fall back to top-level `data.default_ship_from_city_id`. The fallback is documented as "older mocks / pre-migration responses" but is exercised by tests and is on the active code path. The plan retires both shapes — the fallback must be removed in Slice 3. |
+| Fallback from old city default | **Found.** `shanoo-portal/src/features/shipments/components/CreateShipmentDialog.tsx` lines 474–570 derive `from_city_id` from `defaultShipFromCityId` first and from a "single active location" fallback otherwise. The plan moves derivation to the backend; the fallback must be deleted in Slice 3.                                                                                                                      |
+| Legacy response field          | **Found.** `accounts.controller.js` `getAccountContext`, `getAccountMembers`, `getCurrentAccountMembers` still return `default_ship_from_city_id` and the populated `default_ship_from_city` object. Plan §6 forbids retaining either as an active contract; both must be removed in Slice 1.                                                                                                                                |
+| Versioned field names          | **Not found.** Repo grep for `default_operating_location_id`, `legacy_default_ship_from_city_id`, `v2_default_location_id`, `v3_default_location_id`, `phase_default_location_id` matches only the plan and this audit.                                                                                                                                                                                                      |
+| Hidden default                 | **Found.** `CreateShipmentDialog.tsx` single-active-location fallback (see "Fallback from old city default" above). This is the same code path; calling out separately because it satisfies the plan's "no hidden defaults" rule on its own.                                                                                                                                                                                 |
 
 ## 9. Decisions And Remaining Nuance
 
 These decisions should be treated as resolved before Slice 1 starts:
 
 1. `default_location_id` is required for logistics shipment-operating
-  members. Non-logistics/customer members are exempt from the member
-  default-location requirement unless a later product decision says
-  otherwise.
+   members. Non-logistics/customer members are exempt from the member
+   default-location requirement unless a later product decision says
+   otherwise.
 2. Shipments do not gain `from_location_id` in this foundation pass.
-  Shipment origin remains `from_city_id`, derived from
-  `activeMembership.default_location_id -> location.destination_id`.
+   Shipment origin remains `from_city_id`, derived from
+   `activeMembership.default_location_id -> location.destination_id`.
 3. Shipment-create error-key cleanup belongs with Slice 2, where the
-  service actually derives `from_city_id` and throws the new
-  location-named errors. Slice 1 should not edit shipment create
-  behavior.
+   service actually derives `from_city_id` and throws the new
+   location-named errors. Slice 1 should not edit shipment create
+   behavior.
 
 Remaining Slice 2 nuance:
 
@@ -788,6 +807,7 @@ Concretely the first builder prompt should produce:
   expect the new request body and the new response shape.
 
 Slice 1 should explicitly not touch:
+
 - the shipments validator/service (Slice 2),
 - shipment-create controller error mappings (Slice 2),
 - any shipment-level `from_location_id` or origin-location field,

@@ -8,7 +8,7 @@ Use this prompt after `own-network-terminal-actions-plan.md` is approved.
 Slice 1 adds the direct to-address own-network terminal action only:
 `confirm_delivery` for shipments already in `out_for_delivery`.
 
-```text
+````text
 You are implementing Slice 1 of the own-network terminal actions plan in shanoo-api.
 
 This is a narrow backend slice. Do not broaden scope.
@@ -224,9 +224,10 @@ Required greps after implementation:
 rg -n "confirm_delivery|confirm-delivery|shipment_confirm_delivery" src tests docs/architecture
 rg -n "report_delivered|report_handover|/:id/events|POST /shipments/:id/events|operator-only" src/modules/shipments tests/shipments.actions.confirm-delivery* tests/shipments.detail-view.next-action.integration.test.js
 rg -n "confirm_collection|confirm-pickup|confirm_pickup|release_to_recipient|transfer_to_location|drop_at_location|from_location_id|default_operating_location_id|legacy_|v2_|v3_|phase_" src tests
-```
+````
 
 Expected grep interpretation:
+
 - New `confirm_delivery` references are present only in the new action implementation, tests, messages, route/controller docs, and architecture docs.
 - `report_delivered` / `report_handover` may exist in current code, but the new confirm-delivery implementation/tests must not call them as the implementation path.
 - No collection, own-location custody, forbidden origin-location, default-operating, legacy, versioned, or phase names introduced.
@@ -249,15 +250,18 @@ If a listed file does not exist yet, create it where appropriate or use the clos
 Final response requirements:
 
 1. Branch / git state
+
 - Current branch name.
 - Whether anything was committed or pushed.
 - Any unrelated dirty files left untouched.
 
 2. Files changed
+
 - List every file changed.
 - One sentence for why each changed.
 
 3. Contract summary
+
 - Endpoint path and action key.
 - Eligibility rules.
 - `delivered` event shape.
@@ -265,6 +269,7 @@ Final response requirements:
 - `next_action` behavior for admin/ops, current driver, non-holder driver, pickup_location.
 
 4. Guardrail confirmation
+
 - Confirm no `report_delivered` / `report_handover` reuse.
 - Confirm no operator `/events` widening or implementation shortcut.
 - Confirm no collection/location/scanner/client work.
@@ -272,13 +277,18 @@ Final response requirements:
 - Confirm no new event type or schema change unless absolutely unavoidable and explained.
 
 5. Evidence
+
 - Include grep command summaries.
 - Include where the route/controller/service predicate/action lives.
 - Include where message keys were added.
 - Include where tests cover reported-delivered projection.
 
 6. Tests
+
 - List every command run.
 - Mark pass/fail.
 - For failures, include failing test names and likely reason.
+
+```
+
 ```

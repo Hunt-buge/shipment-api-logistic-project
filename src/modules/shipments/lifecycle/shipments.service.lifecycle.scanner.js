@@ -21,22 +21,22 @@
 const { mapReadableMessage } = require('../../../utils/responseMessages');
 const messageKeys = require('../../../config/messageKeys.shared.json');
 const {
-    hasShipmentStanding: hasAccountStanding,
+  hasShipmentStanding: hasAccountStanding,
 } = require('../route_chain/shipments.route_chain.custody');
 const {
-    hasActiveDriverRoleInAccount,
-    isDriverSelfHolder,
-    isAwaitingPickupStatus,
-    resolvePickupFromSenderControllingAccount,
-    isConfirmDeliveryEligible,
-    isTransferToLocationEligible,
-    isTransferToPartnerEligible,
-    isTransferToAccountEligible,
-    isDispatchToDriverEligibleDriver,
-    isTakeCustodyEligible,
-    isOriginLastMileHandoffEligible,
-    isDriverHeldPreRunConfirmDeliveryShape,
-    resolveDriverPickupLabelKey,
+  hasActiveDriverRoleInAccount,
+  isDriverSelfHolder,
+  isAwaitingPickupStatus,
+  resolvePickupFromSenderControllingAccount,
+  isConfirmDeliveryEligible,
+  isTransferToLocationEligible,
+  isTransferToPartnerEligible,
+  isTransferToAccountEligible,
+  isDispatchToDriverEligibleDriver,
+  isTakeCustodyEligible,
+  isOriginLastMileHandoffEligible,
+  isDriverHeldPreRunConfirmDeliveryShape,
+  resolveDriverPickupLabelKey,
 } = require('./shipments.service.lifecycle.eligibility');
 
 // =====================================================================
@@ -66,40 +66,40 @@ const {
 // specific shape first. Within `out_for_delivery`, the two shapes are
 // mutually exclusive by predicate.
 function resolveScannerActionDirect(result, context = {}) {
-    const shipment = result && result.shipment ? result.shipment : null;
-    if (!shipment) return null;
+  const shipment = result && result.shipment ? result.shipment : null;
+  if (!shipment) return null;
 
-    const account = context.account;
-    const user = context.user;
-    const activeMembership = context.activeMembership;
+  const account = context.account;
+  const user = context.user;
+  const activeMembership = context.activeMembership;
 
-    if (!account || !account._id) return null;
-    if (!user || !user.user_id) return null;
-    if (activeMembership?.role !== 'driver') return null;
+  if (!account || !account._id) return null;
+  if (!user || !user.user_id) return null;
+  if (activeMembership?.role !== 'driver') return null;
 
-    const status = shipment.current_status;
-    if (isAwaitingPickupStatus(shipment)) {
-        return resolveScannerPickupAction(result, context);
-    }
-    if (status === 'in_transit') {
-        const transfer = resolveScannerTransferToLocationAction(result, context);
-        if (transfer) return transfer;
-        const partner = resolveScannerTransferToPartnerAction(result, context);
-        if (partner) return partner;
-        const accountHop = resolveScannerTransferToAccountAction(result, context);
-        if (accountHop) return accountHop;
-        const dispatch = resolveScannerDispatchToDriverAction(result, context);
-        if (dispatch) return dispatch;
-        const originHandoff = resolveScannerOriginLastMileHandoffAction(result, context);
-        if (originHandoff) return originHandoff;
-        return resolveScannerConfirmDeliveryAction(result, context);
-    }
-    if (status === 'out_for_delivery') {
-        const confirm = resolveScannerConfirmDeliveryAction(result, context);
-        if (confirm) return confirm;
-        return resolveScannerOriginLastMileHandoffAction(result, context);
-    }
-    return null;
+  const status = shipment.current_status;
+  if (isAwaitingPickupStatus(shipment)) {
+    return resolveScannerPickupAction(result, context);
+  }
+  if (status === 'in_transit') {
+    const transfer = resolveScannerTransferToLocationAction(result, context);
+    if (transfer) return transfer;
+    const partner = resolveScannerTransferToPartnerAction(result, context);
+    if (partner) return partner;
+    const accountHop = resolveScannerTransferToAccountAction(result, context);
+    if (accountHop) return accountHop;
+    const dispatch = resolveScannerDispatchToDriverAction(result, context);
+    if (dispatch) return dispatch;
+    const originHandoff = resolveScannerOriginLastMileHandoffAction(result, context);
+    if (originHandoff) return originHandoff;
+    return resolveScannerConfirmDeliveryAction(result, context);
+  }
+  if (status === 'out_for_delivery') {
+    const confirm = resolveScannerConfirmDeliveryAction(result, context);
+    if (confirm) return confirm;
+    return resolveScannerOriginLastMileHandoffAction(result, context);
+  }
+  return null;
 }
 
 // =====================================================================
@@ -113,13 +113,13 @@ function resolveScannerActionDirect(result, context = {}) {
 // `resolveScannerActionDirect` against an in-memory post-custody
 // shipment copy — so the substitution path cannot recurse into itself.
 function resolveScannerAction(result, context = {}) {
-    const direct = resolveScannerActionDirect(result, context);
-    if (direct) return direct;
+  const direct = resolveScannerActionDirect(result, context);
+  if (direct) return direct;
 
-    const takeCustody = resolveScannerTakeCustodyAction(result, context);
-    if (takeCustody) return takeCustody;
+  const takeCustody = resolveScannerTakeCustodyAction(result, context);
+  if (takeCustody) return takeCustody;
 
-    return null;
+  return null;
 }
 
 // =====================================================================
@@ -130,37 +130,37 @@ function resolveScannerAction(result, context = {}) {
 // authorized to pick up under the default rule or the request_pickup
 // exception.
 function resolveScannerPickupAction(result, context) {
-    const shipment = result.shipment;
-    const account = context.account;
-    const user = context.user;
-    const userRoles = context.userRoles;
-    const locale = context.locale;
+  const shipment = result.shipment;
+  const account = context.account;
+  const user = context.user;
+  const userRoles = context.userRoles;
+  const locale = context.locale;
 
-    if (!isAwaitingPickupStatus(shipment)) return null;
-    if (!hasAccountStanding(shipment, account._id)) return null;
+  if (!isAwaitingPickupStatus(shipment)) return null;
+  if (!hasAccountStanding(shipment, account._id)) return null;
 
-    let controllingAccountId;
-    try {
-        controllingAccountId = resolvePickupFromSenderControllingAccount(shipment, account);
-    } catch (_) {
-        return null;
-    }
-    if (!controllingAccountId) return null;
+  let controllingAccountId;
+  try {
+    controllingAccountId = resolvePickupFromSenderControllingAccount(shipment, account);
+  } catch (_) {
+    return null;
+  }
+  if (!controllingAccountId) return null;
 
-    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, controllingAccountId)) {
-        return null;
-    }
+  if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, controllingAccountId)) {
+    return null;
+  }
 
-    const shipmentId = shipment._id ? String(shipment._id) : null;
-    if (!shipmentId) return null;
+  const shipmentId = shipment._id ? String(shipment._id) : null;
+  if (!shipmentId) return null;
 
-    return {
-        key: 'pickup',
-        label: mapReadableMessage(messageKeys.shipmentAction.confirmPickup, locale),
-        screen: 'confirm',
-        endpoint: `/shipments/${shipmentId}/actions/pickup`,
-        method: 'POST',
-    };
+  return {
+    key: 'pickup',
+    label: mapReadableMessage(messageKeys.shipmentAction.confirmPickup, locale),
+    screen: 'confirm',
+    endpoint: `/shipments/${shipmentId}/actions/pickup`,
+    method: 'POST',
+  };
 }
 
 // transfer_to_location — driver scans an in-transit shipment whose
@@ -168,30 +168,30 @@ function resolveScannerPickupAction(result, context) {
 // server-derives the receiving location from the route_chain; the
 // scanner submits an empty body.
 function resolveScannerTransferToLocationAction(result, context) {
-    const shipment = result?.shipment;
-    if (!shipment) return null;
+  const shipment = result?.shipment;
+  if (!shipment) return null;
 
-    const account = context.account;
-    const user = context.user;
-    const userRoles = context.userRoles;
-    const activeMembership = context.activeMembership;
-    const locale = context.locale;
+  const account = context.account;
+  const user = context.user;
+  const userRoles = context.userRoles;
+  const activeMembership = context.activeMembership;
+  const locale = context.locale;
 
-    if (activeMembership?.role !== 'driver') return null;
-    if (!hasAccountStanding(shipment, account._id)) return null;
-    if (!isTransferToLocationEligible(shipment, account._id)) return null;
-    if (!isDriverSelfHolder(shipment, user, userRoles, account._id)) return null;
+  if (activeMembership?.role !== 'driver') return null;
+  if (!hasAccountStanding(shipment, account._id)) return null;
+  if (!isTransferToLocationEligible(shipment, account._id)) return null;
+  if (!isDriverSelfHolder(shipment, user, userRoles, account._id)) return null;
 
-    const shipmentId = shipment._id ? String(shipment._id) : null;
-    if (!shipmentId) return null;
+  const shipmentId = shipment._id ? String(shipment._id) : null;
+  if (!shipmentId) return null;
 
-    return {
-        key: 'transfer_to_location',
-        label: mapReadableMessage(messageKeys.shipmentAction.dropAtLocation, locale),
-        screen: 'confirm',
-        method: 'POST',
-        endpoint: `/shipments/${shipmentId}/actions/transfer-to-location`,
-    };
+  return {
+    key: 'transfer_to_location',
+    label: mapReadableMessage(messageKeys.shipmentAction.dropAtLocation, locale),
+    screen: 'confirm',
+    method: 'POST',
+    endpoint: `/shipments/${shipmentId}/actions/transfer-to-location`,
+  };
 }
 
 // transfer_to_partner — driver scans an in-transit shipment whose
@@ -199,30 +199,30 @@ function resolveScannerTransferToLocationAction(result, context) {
 // as the detail driver branch; parity invariant against
 // `resolveTransferToPartnerNextAction`.
 function resolveScannerTransferToPartnerAction(result, context) {
-    const shipment = result?.shipment;
-    if (!shipment) return null;
+  const shipment = result?.shipment;
+  if (!shipment) return null;
 
-    const account = context.account;
-    const user = context.user;
-    const userRoles = context.userRoles;
-    const activeMembership = context.activeMembership;
-    const locale = context.locale;
+  const account = context.account;
+  const user = context.user;
+  const userRoles = context.userRoles;
+  const activeMembership = context.activeMembership;
+  const locale = context.locale;
 
-    if (activeMembership?.role !== 'driver') return null;
-    if (!hasAccountStanding(shipment, account._id)) return null;
-    if (!isTransferToPartnerEligible(shipment, account._id)) return null;
-    if (!isDriverSelfHolder(shipment, user, userRoles, account._id)) return null;
+  if (activeMembership?.role !== 'driver') return null;
+  if (!hasAccountStanding(shipment, account._id)) return null;
+  if (!isTransferToPartnerEligible(shipment, account._id)) return null;
+  if (!isDriverSelfHolder(shipment, user, userRoles, account._id)) return null;
 
-    const shipmentId = shipment._id ? String(shipment._id) : null;
-    if (!shipmentId) return null;
+  const shipmentId = shipment._id ? String(shipment._id) : null;
+  if (!shipmentId) return null;
 
-    return {
-        key: 'transfer_to_partner',
-        label: mapReadableMessage(messageKeys.shipmentAction.confirmHandover, locale),
-        screen: 'confirm',
-        method: 'POST',
-        endpoint: `/shipments/${shipmentId}/actions/transfer-to-partner`,
-    };
+  return {
+    key: 'transfer_to_partner',
+    label: mapReadableMessage(messageKeys.shipmentAction.confirmHandover, locale),
+    screen: 'confirm',
+    method: 'POST',
+    endpoint: `/shipments/${shipmentId}/actions/transfer-to-partner`,
+  };
 }
 
 // transfer_to_account — driver scans an in-transit shipment whose
@@ -230,30 +230,30 @@ function resolveScannerTransferToPartnerAction(result, context) {
 // pending downstream account hop. The action endpoint server-derives
 // the receiver from the route_chain.
 function resolveScannerTransferToAccountAction(result, context) {
-    const shipment = result?.shipment;
-    if (!shipment) return null;
+  const shipment = result?.shipment;
+  if (!shipment) return null;
 
-    const account = context.account;
-    const user = context.user;
-    const userRoles = context.userRoles;
-    const activeMembership = context.activeMembership;
-    const locale = context.locale;
+  const account = context.account;
+  const user = context.user;
+  const userRoles = context.userRoles;
+  const activeMembership = context.activeMembership;
+  const locale = context.locale;
 
-    if (activeMembership?.role !== 'driver') return null;
-    if (!hasAccountStanding(shipment, account._id)) return null;
-    if (!isTransferToAccountEligible(shipment, account._id, { role: 'driver' })) return null;
-    if (!isDriverSelfHolder(shipment, user, userRoles, account._id)) return null;
+  if (activeMembership?.role !== 'driver') return null;
+  if (!hasAccountStanding(shipment, account._id)) return null;
+  if (!isTransferToAccountEligible(shipment, account._id, { role: 'driver' })) return null;
+  if (!isDriverSelfHolder(shipment, user, userRoles, account._id)) return null;
 
-    const shipmentId = shipment._id ? String(shipment._id) : null;
-    if (!shipmentId) return null;
+  const shipmentId = shipment._id ? String(shipment._id) : null;
+  if (!shipmentId) return null;
 
-    return {
-        key: 'transfer_to_account',
-        label: mapReadableMessage(messageKeys.shipmentAction.confirmHandover, locale),
-        screen: 'confirm',
-        method: 'POST',
-        endpoint: `/shipments/${shipmentId}/actions/transfer-to-account`,
-    };
+  return {
+    key: 'transfer_to_account',
+    label: mapReadableMessage(messageKeys.shipmentAction.confirmHandover, locale),
+    screen: 'confirm',
+    method: 'POST',
+    endpoint: `/shipments/${shipmentId}/actions/transfer-to-account`,
+  };
 }
 
 // dispatch_to_driver — driver self-pickup (the no-reliance path).
@@ -261,39 +261,34 @@ function resolveScannerTransferToAccountAction(result, context) {
 // driver branch; the driver's authority is their active driver role
 // on the controlling account.
 function resolveScannerDispatchToDriverAction(result, context) {
-    const shipment = result?.shipment;
-    if (!shipment) return null;
+  const shipment = result?.shipment;
+  if (!shipment) return null;
 
-    const account = context.account;
-    const user = context.user;
-    const userRoles = context.userRoles;
-    const activeMembership = context.activeMembership;
-    const locale = context.locale;
+  const account = context.account;
+  const user = context.user;
+  const userRoles = context.userRoles;
+  const activeMembership = context.activeMembership;
+  const locale = context.locale;
 
-    if (activeMembership?.role !== 'driver') return null;
-    if (!account || !account._id) return null;
-    if (!user || !user.user_id) return null;
-    if (!hasAccountStanding(shipment, account._id)) return null;
-    if (!isDispatchToDriverEligibleDriver(
-        shipment,
-        account._id,
-        userRoles,
-        user.user_id,
-    )) {
-        return null;
-    }
+  if (activeMembership?.role !== 'driver') return null;
+  if (!account || !account._id) return null;
+  if (!user || !user.user_id) return null;
+  if (!hasAccountStanding(shipment, account._id)) return null;
+  if (!isDispatchToDriverEligibleDriver(shipment, account._id, userRoles, user.user_id)) {
+    return null;
+  }
 
-    const shipmentId = shipment._id ? String(shipment._id) : null;
-    if (!shipmentId) return null;
+  const shipmentId = shipment._id ? String(shipment._id) : null;
+  if (!shipmentId) return null;
 
-    const labelKey = resolveDriverPickupLabelKey(shipment);
-    return {
-        key: 'dispatch_to_driver',
-        label: mapReadableMessage(labelKey, locale),
-        screen: 'confirm',
-        method: 'POST',
-        endpoint: `/shipments/${shipmentId}/actions/dispatch-to-driver`,
-    };
+  const labelKey = resolveDriverPickupLabelKey(shipment);
+  return {
+    key: 'dispatch_to_driver',
+    label: mapReadableMessage(labelKey, locale),
+    screen: 'confirm',
+    method: 'POST',
+    endpoint: `/shipments/${shipmentId}/actions/dispatch-to-driver`,
+  };
 }
 
 // confirm_delivery — driver-held shipment closure. Two visibility
@@ -317,62 +312,62 @@ function resolveScannerDispatchToDriverAction(result, context) {
 // pre-fetch), the safe default is to suppress — there is nothing to
 // render disabled because we cannot prove the run is the only blocker.
 function resolveScannerConfirmDeliveryAction(result, context) {
-    const shipment = result?.shipment;
-    if (!shipment) return null;
+  const shipment = result?.shipment;
+  if (!shipment) return null;
 
-    const account = context.account;
-    const user = context.user;
-    const userRoles = context.userRoles;
-    const activeMembership = context.activeMembership;
-    const confirmDeliveryDriverRunGate = context.confirmDeliveryDriverRunGate;
-    const locale = context.locale;
+  const account = context.account;
+  const user = context.user;
+  const userRoles = context.userRoles;
+  const activeMembership = context.activeMembership;
+  const confirmDeliveryDriverRunGate = context.confirmDeliveryDriverRunGate;
+  const locale = context.locale;
 
-    if (activeMembership?.role !== 'driver') return null;
-    if (!hasAccountStanding(shipment, account._id)) return null;
+  if (activeMembership?.role !== 'driver') return null;
+  if (!hasAccountStanding(shipment, account._id)) return null;
 
-    const isOfdEligible = isConfirmDeliveryEligible(shipment, account._id);
-    const isPreRunEligible = isDriverHeldPreRunConfirmDeliveryShape(
-        shipment,
-        account._id,
-        user.user_id,
-    );
-    if (!isOfdEligible && !isPreRunEligible) return null;
+  const isOfdEligible = isConfirmDeliveryEligible(shipment, account._id);
+  const isPreRunEligible = isDriverHeldPreRunConfirmDeliveryShape(
+    shipment,
+    account._id,
+    user.user_id,
+  );
+  if (!isOfdEligible && !isPreRunEligible) return null;
 
-    if (!isDriverSelfHolder(shipment, user, userRoles, account._id)) return null;
+  if (!isDriverSelfHolder(shipment, user, userRoles, account._id)) return null;
 
-    if (!confirmDeliveryDriverRunGate) return null;
+  if (!confirmDeliveryDriverRunGate) return null;
 
-    const shipmentId = shipment._id ? String(shipment._id) : null;
-    if (!shipmentId) return null;
+  const shipmentId = shipment._id ? String(shipment._id) : null;
+  if (!shipmentId) return null;
 
-    const baseDescriptor = {
-        key: 'confirm_delivery',
-        label: mapReadableMessage(messageKeys.shipmentAction.confirmDelivery, locale),
-        screen: 'confirm',
-        method: 'POST',
-        endpoint: `/shipments/${shipmentId}/actions/confirm-delivery`,
-    };
+  const baseDescriptor = {
+    key: 'confirm_delivery',
+    label: mapReadableMessage(messageKeys.shipmentAction.confirmDelivery, locale),
+    screen: 'confirm',
+    method: 'POST',
+    endpoint: `/shipments/${shipmentId}/actions/confirm-delivery`,
+  };
 
-    if (isPreRunEligible) {
-        return {
-            ...baseDescriptor,
-            enabled: false,
-            disabled_reason: mapReadableMessage(
-                messageKeys.validation.shipmentConfirmDeliveryRunRequired,
-                locale,
-            ),
-        };
-    }
-
-    if (confirmDeliveryDriverRunGate.live === true) {
-        return { ...baseDescriptor, enabled: true, disabled_reason: null };
-    }
-
+  if (isPreRunEligible) {
     return {
-        ...baseDescriptor,
-        enabled: false,
-        disabled_reason: confirmDeliveryDriverRunGate.disabled_reason || null,
+      ...baseDescriptor,
+      enabled: false,
+      disabled_reason: mapReadableMessage(
+        messageKeys.validation.shipmentConfirmDeliveryRunRequired,
+        locale,
+      ),
     };
+  }
+
+  if (confirmDeliveryDriverRunGate.live === true) {
+    return { ...baseDescriptor, enabled: true, disabled_reason: null };
+  }
+
+  return {
+    ...baseDescriptor,
+    enabled: false,
+    disabled_reason: confirmDeliveryDriverRunGate.disabled_reason || null,
+  };
 }
 
 // origin_last_mile_handoff — origin-account driver reclaims custody
@@ -380,31 +375,31 @@ function resolveScannerConfirmDeliveryAction(result, context) {
 // account. Surfaces only when the active membership account IS the
 // origin and has an active driver role on it.
 function resolveScannerOriginLastMileHandoffAction(result, context) {
-    const shipment = result?.shipment;
-    if (!shipment) return null;
+  const shipment = result?.shipment;
+  if (!shipment) return null;
 
-    const account = context.account;
-    const user = context.user;
-    const userRoles = context.userRoles;
-    const activeMembership = context.activeMembership;
-    const locale = context.locale;
+  const account = context.account;
+  const user = context.user;
+  const userRoles = context.userRoles;
+  const activeMembership = context.activeMembership;
+  const locale = context.locale;
 
-    if (activeMembership?.role !== 'driver') return null;
-    if (!account || !account._id || !user || !user.user_id) return null;
-    if (!hasAccountStanding(shipment, account._id)) return null;
-    if (!isOriginLastMileHandoffEligible(shipment, account._id, user.user_id)) return null;
-    if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) return null;
+  if (activeMembership?.role !== 'driver') return null;
+  if (!account || !account._id || !user || !user.user_id) return null;
+  if (!hasAccountStanding(shipment, account._id)) return null;
+  if (!isOriginLastMileHandoffEligible(shipment, account._id, user.user_id)) return null;
+  if (!hasActiveDriverRoleInAccount(userRoles, user.user_id, String(account._id))) return null;
 
-    const shipmentId = shipment._id ? String(shipment._id) : null;
-    if (!shipmentId) return null;
+  const shipmentId = shipment._id ? String(shipment._id) : null;
+  if (!shipmentId) return null;
 
-    return {
-        key: 'origin_last_mile_handoff',
-        label: mapReadableMessage(messageKeys.shipmentAction.acceptLastMileHandoff, locale),
-        screen: 'confirm',
-        method: 'POST',
-        endpoint: `/shipments/${shipmentId}/actions/origin-last-mile-handoff`,
-    };
+  return {
+    key: 'origin_last_mile_handoff',
+    label: mapReadableMessage(messageKeys.shipmentAction.acceptLastMileHandoff, locale),
+    screen: 'confirm',
+    method: 'POST',
+    endpoint: `/shipments/${shipmentId}/actions/origin-last-mile-handoff`,
+  };
 }
 
 // =====================================================================
@@ -421,29 +416,29 @@ function resolveScannerOriginLastMileHandoffAction(result, context) {
 // rejects every shape. Calling `toObject()` materializes the document's
 // data first; otherwise we shallow-copy the already-plain object.
 function toPlainScannerShipment(shipment) {
-    if (shipment && typeof shipment.toObject === 'function') {
-        return shipment.toObject();
-    }
-    return { ...shipment };
+  if (shipment && typeof shipment.toObject === 'function') {
+    return shipment.toObject();
+  }
+  return { ...shipment };
 }
 
 // Maps the post-custody direct scanner action key to the dynamic
 // `take_custody` label message key. Only the four approved follow-up
 // actions surface custody substitution; anything else fails closed.
 function resolveTakeCustodyLabelKey(postCustodyActionKey) {
-    if (postCustodyActionKey === 'confirm_delivery') {
-        return messageKeys.shipmentAction.takeCustodyDelivery;
-    }
-    if (postCustodyActionKey === 'transfer_to_location') {
-        return messageKeys.shipmentAction.takeCustodyDropoff;
-    }
-    if (postCustodyActionKey === 'transfer_to_account') {
-        return messageKeys.shipmentAction.takeCustodyHandover;
-    }
-    if (postCustodyActionKey === 'transfer_to_partner') {
-        return messageKeys.shipmentAction.takeCustodyHandover;
-    }
-    return null;
+  if (postCustodyActionKey === 'confirm_delivery') {
+    return messageKeys.shipmentAction.takeCustodyDelivery;
+  }
+  if (postCustodyActionKey === 'transfer_to_location') {
+    return messageKeys.shipmentAction.takeCustodyDropoff;
+  }
+  if (postCustodyActionKey === 'transfer_to_account') {
+    return messageKeys.shipmentAction.takeCustodyHandover;
+  }
+  if (postCustodyActionKey === 'transfer_to_partner') {
+    return messageKeys.shipmentAction.takeCustodyHandover;
+  }
+  return null;
 }
 
 // `take_custody` scanner resolver. Same-account driver-to-driver custody
@@ -467,63 +462,63 @@ function resolveTakeCustodyLabelKey(postCustodyActionKey) {
 // so users see Take Over Delivery / Take Over Drop-off / Take Over
 // Handover. The action key on the wire is always `take_custody`.
 function resolveScannerTakeCustodyAction(result, context = {}) {
-    const shipment = result?.shipment;
-    if (!shipment) return null;
+  const shipment = result?.shipment;
+  if (!shipment) return null;
 
-    const account = context.account;
-    const user = context.user;
-    const userRoles = context.userRoles;
-    const activeMembership = context.activeMembership;
-    const locale = context.locale;
+  const account = context.account;
+  const user = context.user;
+  const userRoles = context.userRoles;
+  const activeMembership = context.activeMembership;
+  const locale = context.locale;
 
-    if (activeMembership?.role !== 'driver') return null;
-    if (!account || !account._id || !user || !user.user_id) return null;
-    if (!hasAccountStanding(shipment, account._id)) return null;
-    if (!isTakeCustodyEligible(shipment, account._id, user.user_id, userRoles)) return null;
+  if (activeMembership?.role !== 'driver') return null;
+  if (!account || !account._id || !user || !user.user_id) return null;
+  if (!hasAccountStanding(shipment, account._id)) return null;
+  if (!isTakeCustodyEligible(shipment, account._id, user.user_id, userRoles)) return null;
 
-    const shipmentId = shipment._id ? String(shipment._id) : null;
-    if (!shipmentId) return null;
+  const shipmentId = shipment._id ? String(shipment._id) : null;
+  if (!shipmentId) return null;
 
-    // In-memory post-custody shipment copy: only `current_holder` flips
-    // to the scanning driver. Status, account, route_chain, and every
-    // other field stay identical to the real shipment, so the direct
-    // resolver evaluates the same shape it would after a real custody
-    // change. The shipment is materialized to a plain object first
-    // (`toPlainScannerShipment`) so a Mongoose document does not lose
-    // its data fields to internal-slot copying.
-    const postCustodyShipment = toPlainScannerShipment(shipment);
-    postCustodyShipment.current_holder = {
-        holder_type: 'driver',
-        user_id: String(user.user_id),
-    };
-    const postCustodyResult = { ...result, shipment: postCustodyShipment };
+  // In-memory post-custody shipment copy: only `current_holder` flips
+  // to the scanning driver. Status, account, route_chain, and every
+  // other field stay identical to the real shipment, so the direct
+  // resolver evaluates the same shape it would after a real custody
+  // change. The shipment is materialized to a plain object first
+  // (`toPlainScannerShipment`) so a Mongoose document does not lose
+  // its data fields to internal-slot copying.
+  const postCustodyShipment = toPlainScannerShipment(shipment);
+  postCustodyShipment.current_holder = {
+    holder_type: 'driver',
+    user_id: String(user.user_id),
+  };
+  const postCustodyResult = { ...result, shipment: postCustodyShipment };
 
-    // The post-custody confirm-delivery driver run gate is keyed on the
-    // scanning driver. The controller computes it alongside the
-    // primary gate and threads it through context. When the post-custody
-    // direct resolver does not produce confirm_delivery, this value is
-    // ignored by the per-action resolvers.
-    const postCustodyContext = {
-        ...context,
-        confirmDeliveryDriverRunGate: context.postCustodyConfirmDeliveryDriverRunGate,
-    };
+  // The post-custody confirm-delivery driver run gate is keyed on the
+  // scanning driver. The controller computes it alongside the
+  // primary gate and threads it through context. When the post-custody
+  // direct resolver does not produce confirm_delivery, this value is
+  // ignored by the per-action resolvers.
+  const postCustodyContext = {
+    ...context,
+    confirmDeliveryDriverRunGate: context.postCustodyConfirmDeliveryDriverRunGate,
+  };
 
-    const postCustodyAction = resolveScannerActionDirect(postCustodyResult, postCustodyContext);
-    if (!postCustodyAction) return null;
+  const postCustodyAction = resolveScannerActionDirect(postCustodyResult, postCustodyContext);
+  if (!postCustodyAction) return null;
 
-    const labelKey = resolveTakeCustodyLabelKey(postCustodyAction.key);
-    if (!labelKey) return null;
+  const labelKey = resolveTakeCustodyLabelKey(postCustodyAction.key);
+  if (!labelKey) return null;
 
-    return {
-        key: 'take_custody',
-        label: mapReadableMessage(labelKey, locale),
-        screen: 'confirm',
-        method: 'POST',
-        endpoint: `/shipments/${shipmentId}/actions/take-custody`,
-    };
+  return {
+    key: 'take_custody',
+    label: mapReadableMessage(labelKey, locale),
+    screen: 'confirm',
+    method: 'POST',
+    endpoint: `/shipments/${shipmentId}/actions/take-custody`,
+  };
 }
 
 module.exports = {
-    resolveScannerAction,
-    resolveScannerActionDirect,
+  resolveScannerAction,
+  resolveScannerActionDirect,
 };

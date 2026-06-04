@@ -6,11 +6,11 @@ This repo uses three long-lived branches, promoted in one direction:
 dev  ──►  staging  ──►  main
 ```
 
-| Branch    | Direct push | Protection                                     | Role                         |
-|-----------|-------------|------------------------------------------------|------------------------------|
-| `dev`     | ✅ yes      | no delete, no force                            | active work + first testing  |
+| Branch    | Direct push | Protection                                     | Role                          |
+| --------- | ----------- | ---------------------------------------------- | ----------------------------- |
+| `dev`     | ✅ yes      | no delete, no force                            | active work + first testing   |
 | `staging` | ✅ yes      | no delete, no force                            | pre-prod validation by others |
-| `main`    | ❌ no       | PR required (0 reviewers), no delete, no force | stable / production          |
+| `main`    | ❌ no       | PR required (0 reviewers), no delete, no force | stable / production           |
 
 ## Promotion flow
 

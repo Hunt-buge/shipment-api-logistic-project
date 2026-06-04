@@ -10,10 +10,10 @@ A development-only mechanism that allows the OTP verification step to be skipped
 
 ## Environment Variables
 
-| Variable | Required | Description |
-|---|---|---|
-| `DEV_OTP_BYPASS_ENABLED` | No | Set to `"true"` to activate the bypass. Defaults to disabled. |
-| `DEV_OTP_BYPASS_CODE` | If bypass enabled | The bypass code to accept in place of a real OTP. |
+| Variable                 | Required          | Description                                                   |
+| ------------------------ | ----------------- | ------------------------------------------------------------- |
+| `DEV_OTP_BYPASS_ENABLED` | No                | Set to `"true"` to activate the bypass. Defaults to disabled. |
+| `DEV_OTP_BYPASS_CODE`    | If bypass enabled | The bypass code to accept in place of a real OTP.             |
 
 ---
 
@@ -69,6 +69,7 @@ The bypass code itself is never logged.
 ## ⚠️ Warning
 
 Never set `DEV_OTP_BYPASS_ENABLED=true` in:
+
 - Production `.env`
 - CI/CD pipelines that point to live environments
 - Any shared/staging deployment unless intentionally isolated

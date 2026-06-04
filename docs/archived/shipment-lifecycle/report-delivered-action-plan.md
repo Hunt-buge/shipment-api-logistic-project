@@ -177,16 +177,16 @@ operator account types only.
 
 The following three concepts are independent and must not be conflated.
 
-**Standing.** Authority to *see* the shipment. Granted by
+**Standing.** Authority to _see_ the shipment. Granted by
 `origin_account_id`, `current_account_id`, or any non-cancelled
 `route_chain.hops[].account_id`.
 
-**Accepted-custody history.** Authority to *report final outcomes* on the
+**Accepted-custody history.** Authority to _report final outcomes_ on the
 shipment after handoff. Granted by `origin_account_id`, or by a
 non-cancelled `route_chain.hops[]` entry whose `received_at != null`.
 
-**Current control.** Authority to perform the *normal next operational
-step*. Held by the account that equals `current_account_id`.
+**Current control.** Authority to perform the _normal next operational
+step_. Held by the account that equals `current_account_id`.
 
 The accepted-custody rule the V1 escape hatch enforces:
 
@@ -319,16 +319,16 @@ received_at: null`.
 Order: `pickup → receive_from_account → report_handover →
 report_delivered → transfer_to_account`.
 
-| Scenario | Active account | pickup | receive | handover | delivered | transfer | Returned |
-|---|---|---|---|---|---|---|---|
-| created shipment | controlling | ✓ | — | — | — | — | **pickup** |
-| Reported A→B handoff, B never confirms, C still pending — view as A (origin) | A | ✗ status | ✗ not current | ✓ accepted custody, B active+unreceived, C pending | ✗ pending downstream hop | ✗ not current | **report_handover** |
-| Reported A→B handoff, B never confirms, no pending downstream hop — view as A (origin) | A | ✗ status | ✗ not current | ✗ no pending downstream hop | ✓ final-only escape hatch | ✗ not current | **report_delivered** |
-| Same scenario — view as B (active hop, `received_at` null) | B | ✗ | ✓ current+unconfirmed | ✗ current account excluded | ✗ no accepted custody | ✗ no `received_at` | **receive_from_account** |
-| Normal A→B confirmed, B handing off to C | B | ✗ | ✗ has `received_at` | ✗ B is current_account_id | ✗ B is current_account_id | ✓ has `received_at` + next hop | **transfer_to_account** |
-| **After A submits `report_delivered` — view as B** | B | ✗ | ✓ status `delivered` allowed; B is current_account_id; B has unconfirmed inbound receipt | ✗ status not `in_transit` | ✗ status not `in_transit` | ✗ status not `in_transit` | **receive_from_account** |
-| **After B then confirms — view as B again** | B | ✗ | ✗ `received_at` now set | ✗ status not `in_transit` | ✗ status not `in_transit` | ✗ status not `in_transit` | **null** |
-| **After B confirms — view as A** | A | ✗ | ✗ not current | ✗ status not `in_transit` | ✗ status not `in_transit` | ✗ not current | **null** |
+| Scenario                                                                               | Active account | pickup   | receive                                                                                  | handover                                           | delivered                 | transfer                       | Returned                 |
+| -------------------------------------------------------------------------------------- | -------------- | -------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------- | ------------------------- | ------------------------------ | ------------------------ |
+| created shipment                                                                       | controlling    | ✓        | —                                                                                        | —                                                  | —                         | —                              | **pickup**               |
+| Reported A→B handoff, B never confirms, C still pending — view as A (origin)           | A              | ✗ status | ✗ not current                                                                            | ✓ accepted custody, B active+unreceived, C pending | ✗ pending downstream hop  | ✗ not current                  | **report_handover**      |
+| Reported A→B handoff, B never confirms, no pending downstream hop — view as A (origin) | A              | ✗ status | ✗ not current                                                                            | ✗ no pending downstream hop                        | ✓ final-only escape hatch | ✗ not current                  | **report_delivered**     |
+| Same scenario — view as B (active hop, `received_at` null)                             | B              | ✗        | ✓ current+unconfirmed                                                                    | ✗ current account excluded                         | ✗ no accepted custody     | ✗ no `received_at`             | **receive_from_account** |
+| Normal A→B confirmed, B handing off to C                                               | B              | ✗        | ✗ has `received_at`                                                                      | ✗ B is current_account_id                          | ✗ B is current_account_id | ✓ has `received_at` + next hop | **transfer_to_account**  |
+| **After A submits `report_delivered` — view as B**                                     | B              | ✗        | ✓ status `delivered` allowed; B is current_account_id; B has unconfirmed inbound receipt | ✗ status not `in_transit`                          | ✗ status not `in_transit` | ✗ status not `in_transit`      | **receive_from_account** |
+| **After B then confirms — view as B again**                                            | B              | ✗        | ✗ `received_at` now set                                                                  | ✗ status not `in_transit`                          | ✗ status not `in_transit` | ✗ status not `in_transit`      | **null**                 |
+| **After B confirms — view as A**                                                       | A              | ✗        | ✗ not current                                                                            | ✗ status not `in_transit`                          | ✗ status not `in_transit` | ✗ not current                  | **null**                 |
 
 Cascade rationale:
 
@@ -347,17 +347,17 @@ Cascade rationale:
 
 ## 6. Proposed Behavior — Action Specifics
 
-| Aspect | `report_delivered` | `receive_from_account` (revised) |
-|---|---|---|
-| Endpoint | `POST /shipments/:id/actions/report-delivered` | unchanged |
-| Body | `{}` (reuses `accountCustodyActionValidation`) | unchanged |
-| Role gate | admin/operations | unchanged |
-| Event type | `delivered` | `transferred` (unchanged) |
-| `from_holder` | snapshot of `shipment.current_holder` via the action-neutral helper described in §6.0 | revised — see §6.1 |
-| `to_holder` | `{ holder_type: 'recipient' }` | `{ holder_type: 'account', account_id: <active> }` (unchanged) |
-| Confirmation derivation | `'reported'` (unconditional for `delivered`) | `'confirmed'` (active actor is receiving side) |
-| Projection effect | `current_status → 'delivered'`, `current_holder → recipient holder`. `current_account_id` unchanged. | If `current_status` was `delivered`, preserved by `PRESERVE_ON_TRANSFERRED`; otherwise `'in_transit'`. `current_holder` moves to receiver-account holder. `current_account_id` unchanged. |
-| route_chain mutation | none | stamps `received_at` via existing `afterProjectionWrite` hook (unchanged) |
+| Aspect                  | `report_delivered`                                                                                   | `receive_from_account` (revised)                                                                                                                                                          |
+| ----------------------- | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Endpoint                | `POST /shipments/:id/actions/report-delivered`                                                       | unchanged                                                                                                                                                                                 |
+| Body                    | `{}` (reuses `accountCustodyActionValidation`)                                                       | unchanged                                                                                                                                                                                 |
+| Role gate               | admin/operations                                                                                     | unchanged                                                                                                                                                                                 |
+| Event type              | `delivered`                                                                                          | `transferred` (unchanged)                                                                                                                                                                 |
+| `from_holder`           | snapshot of `shipment.current_holder` via the action-neutral helper described in §6.0                | revised — see §6.1                                                                                                                                                                        |
+| `to_holder`             | `{ holder_type: 'recipient' }`                                                                       | `{ holder_type: 'account', account_id: <active> }` (unchanged)                                                                                                                            |
+| Confirmation derivation | `'reported'` (unconditional for `delivered`)                                                         | `'confirmed'` (active actor is receiving side)                                                                                                                                            |
+| Projection effect       | `current_status → 'delivered'`, `current_holder → recipient holder`. `current_account_id` unchanged. | If `current_status` was `delivered`, preserved by `PRESERVE_ON_TRANSFERRED`; otherwise `'in_transit'`. `current_holder` moves to receiver-account holder. `current_account_id` unchanged. |
+| route_chain mutation    | none                                                                                                 | stamps `received_at` via existing `afterProjectionWrite` hook (unchanged)                                                                                                                 |
 
 ### 6.0 Neutral holder snapshot — do not leak `shipment_transfer_to_account_not_eligible`
 
@@ -373,16 +373,16 @@ local to the service module:
 
 ```js
 function buildHolderSnapshotOrThrow(currentHolder, missingHolderError) {
-    if (!currentHolder) {
-        throw new Error(missingHolderError);
-    }
-    const snap = { holder_type: currentHolder.holder_type };
-    if (currentHolder.account_id)  snap.account_id  = String(currentHolder.account_id);
-    if (currentHolder.location_id) snap.location_id = String(currentHolder.location_id);
-    if (currentHolder.partner_id)  snap.partner_id  = String(currentHolder.partner_id);
-    if (currentHolder.contact_id)  snap.contact_id  = String(currentHolder.contact_id);
-    if (currentHolder.user_id)     snap.user_id     = String(currentHolder.user_id);
-    return snap;
+  if (!currentHolder) {
+    throw new Error(missingHolderError);
+  }
+  const snap = { holder_type: currentHolder.holder_type };
+  if (currentHolder.account_id) snap.account_id = String(currentHolder.account_id);
+  if (currentHolder.location_id) snap.location_id = String(currentHolder.location_id);
+  if (currentHolder.partner_id) snap.partner_id = String(currentHolder.partner_id);
+  if (currentHolder.contact_id) snap.contact_id = String(currentHolder.contact_id);
+  if (currentHolder.user_id) snap.user_id = String(currentHolder.user_id);
+  return snap;
 }
 ```
 
@@ -426,7 +426,8 @@ the action service overrides `from_holder` to a self-account snapshot
 of the receiving account:
 
 ```js
-const fromHolder = shipment.current_holder?.holder_type === 'account'
+const fromHolder =
+  shipment.current_holder?.holder_type === 'account'
     ? buildAccountTransferFromHolder(shipment.current_holder)
     : { holder_type: 'account', account_id: String(account._id) };
 ```
@@ -478,15 +479,15 @@ holder snapshots) is preserved.
 
 ### Source
 
-| File | Change |
-|---|---|
-| `src/modules/shipments/shipment_route_chain.helpers.js` | Add and export pure helper `hasAcceptedCustodyHistory(shipment, accountId)`. |
-| `src/modules/shipments/shipments.service.js` | (a) Import `hasAcceptedCustodyHistory`. (b) Replace `isReceiveFromAccountEligible`'s positive `=== 'in_transit'` status check with the explicit allow-set `{ in_transit, delivered }` (kept narrow on purpose; future statuses must be added by an explicit slice). (c) Add `isReportDeliveredEligible(shipment, accountId)`. (d) Add `resolveReportDeliveredNextAction(...)`. (e) Insert into `resolveShipmentNextAction` cascade between receive and transfer. (f) Add `performReportDeliveredAction(...)` orchestrator; export it. (g) Replace `buildAccountTransferFromHolder` with the action-neutral `buildHolderSnapshotOrThrow(currentHolder, missingHolderError)` helper (§6.0) and route both `performTransferToAccountAction` and `performReportDeliveredAction` through it; this prevents `shipment_transfer_to_account_not_eligible` from leaking into the report path. (h) Add the `from_holder` defensive override inside `performReceiveFromAccountAction`. |
-| `src/modules/shipments/shipments.controller.js` | Add `performReportDeliveredAction(req, res)` handler, error map, status resolver; export it. |
-| `src/modules/shipments/shipments.routes.js` | Add `POST /shipments/:id/actions/report-delivered`, admin/operations gated, reusing `accountCustodyActionValidation`. |
-| `src/modules/shipments/shipments.validation.js` | No change. |
-| `src/config/messageKeys.shared.json` | Add only the wire keys actually thrown by the service: `shipmentReportDeliveredNotEligible` (`validation.shipment_report_delivered_not_eligible`) and `shipmentReportDeliveredRoleInvalid` (`validation.shipment_report_delivered_role_invalid`). The previously-considered `shipmentReportDeliveredNoAcceptedCustody` is removed — accepted-custody failures collapse to `shipment_report_delivered_not_eligible`, matching the existing precedent where `transfer_to_account` rolls multiple internal-state failures into `shipment_transfer_to_account_not_eligible`. |
-| `src/utils/responseMessages.js` | Add readable copy for the two new keys. |
+| File                                                    | Change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/modules/shipments/shipment_route_chain.helpers.js` | Add and export pure helper `hasAcceptedCustodyHistory(shipment, accountId)`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `src/modules/shipments/shipments.service.js`            | (a) Import `hasAcceptedCustodyHistory`. (b) Replace `isReceiveFromAccountEligible`'s positive `=== 'in_transit'` status check with the explicit allow-set `{ in_transit, delivered }` (kept narrow on purpose; future statuses must be added by an explicit slice). (c) Add `isReportDeliveredEligible(shipment, accountId)`. (d) Add `resolveReportDeliveredNextAction(...)`. (e) Insert into `resolveShipmentNextAction` cascade between receive and transfer. (f) Add `performReportDeliveredAction(...)` orchestrator; export it. (g) Replace `buildAccountTransferFromHolder` with the action-neutral `buildHolderSnapshotOrThrow(currentHolder, missingHolderError)` helper (§6.0) and route both `performTransferToAccountAction` and `performReportDeliveredAction` through it; this prevents `shipment_transfer_to_account_not_eligible` from leaking into the report path. (h) Add the `from_holder` defensive override inside `performReceiveFromAccountAction`. |
+| `src/modules/shipments/shipments.controller.js`         | Add `performReportDeliveredAction(req, res)` handler, error map, status resolver; export it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `src/modules/shipments/shipments.routes.js`             | Add `POST /shipments/:id/actions/report-delivered`, admin/operations gated, reusing `accountCustodyActionValidation`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `src/modules/shipments/shipments.validation.js`         | No change.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `src/config/messageKeys.shared.json`                    | Add only the wire keys actually thrown by the service: `shipmentReportDeliveredNotEligible` (`validation.shipment_report_delivered_not_eligible`) and `shipmentReportDeliveredRoleInvalid` (`validation.shipment_report_delivered_role_invalid`). The previously-considered `shipmentReportDeliveredNoAcceptedCustody` is removed — accepted-custody failures collapse to `shipment_report_delivered_not_eligible`, matching the existing precedent where `transfer_to_account` rolls multiple internal-state failures into `shipment_transfer_to_account_not_eligible`.                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `src/utils/responseMessages.js`                         | Add readable copy for the two new keys.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 ### Docs
 
@@ -500,16 +501,16 @@ holder snapshots) is preserved.
   `Report Delivered`, endpoint, `requires: []`, eligibility, and the
   cascade position.
 - Add subsection `### Receive eligibility is state-based, not
-  status-based` documenting the explicit `{ in_transit, delivered }`
+status-based` documenting the explicit `{ in_transit, delivered }`
   allow-set status guard and the
   rule that route_chain hop is the source of truth for unresolved
   receipt.
 - Add subsection `### V1 receive-after-reported-delivered: audit-safe
-  receipt confirmation event` documenting the receiver-account →
+receipt confirmation event` documenting the receiver-account →
   receiver-account self-transfer pattern, the from_holder defensive
   override, and that `current_status = delivered` must be preserved.
 - Add subsection `### V1 limitation: receiver receipt cleanup data is
-  preserved, not surfaced as warnings` documenting that V1 does not
+preserved, not surfaced as warnings` documenting that V1 does not
   expose any global warning, exception-queue surface, or list filter
   for "shipments with reported_delivered AND unresolved receiver
   receipt." Data preserved; surface deferred.
@@ -518,16 +519,16 @@ holder snapshots) is preserved.
 
 ### Tests (new files)
 
-| File | Coverage |
-|---|---|
-| `tests/shipments.actions.report-delivered.service.test.js` | report_delivered service-level eligibility + cascade + orchestrator. |
-| `tests/shipments.actions.report-delivered.endpoint-spec.test.js` | report_delivered endpoint wiring + error mapping. |
+| File                                                             | Coverage                                                             |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `tests/shipments.actions.report-delivered.service.test.js`       | report_delivered service-level eligibility + cascade + orchestrator. |
+| `tests/shipments.actions.report-delivered.endpoint-spec.test.js` | report_delivered endpoint wiring + error mapping.                    |
 
 ### Tests (updates)
 
-| File | Update |
-|---|---|
-| `tests/shipments.account-custody.route-chain.test.js` | Add `describe('hasAcceptedCustodyHistory')` (7 cases). |
+| File                                                      | Update                                                                                                                                                                                                                                                                                                              |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/shipments.account-custody.route-chain.test.js`     | Add `describe('hasAcceptedCustodyHistory')` (7 cases).                                                                                                                                                                                                                                                              |
 | `tests/shipments.actions.account-custody.service.test.js` | (a) Cascade-disambiguation: normal handoff returns `transfer_to_account`. (b) `isReceiveFromAccountEligible` allows `delivered` when state is unresolved. (c) from_holder defensive override fires when current_holder is recipient. (d) Status `delivered` is preserved across post-report `receive_from_account`. |
 
 ## 8. Test Plan
@@ -592,7 +593,7 @@ holder snapshots) is preserved.
     stays `'delivered'`).
 31. Post-report-delivered receive stamps `received_at` on B's hop via
     the existing `afterProjectionWrite` hook.
-31a. Post-report-delivered receive: projection's `current_holder`
+    31a. Post-report-delivered receive: projection's `current_holder`
     becomes the receiver-account holder (deliberate V1 cleanup
     behavior per §6.2). Pins the explicit "status preserved as
     `delivered`, holder may move to receiver account" contract so a

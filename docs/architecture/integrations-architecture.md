@@ -406,18 +406,18 @@ outbound send was attempted/accepted/failed. It is **not** billing, finance,
 pricing, or customer-charging state, and `auth_otp` rows are not aggregated as
 account usage.
 
-| Field | Type | Required | Rule |
-|---|---|---|---|
-| `account_id` | ObjectId \| null | materialized (default null) | Must be `null` for `auth_otp`; validator rejects a non-null value on an `auth_otp` row. |
-| `integration_key` | String | required | Constant `bird`. |
-| `message_trigger` | String | required | Constant `auth_otp`. |
-| `provider_message_id` | String \| null | default null | Bird response `id`; `null` on pre-submit failure. |
-| `provider_status` | String | required | `submit_failed` \| `accepted` \| `send_failed`. |
-| `destination_phone_hash` | String | required | Hash of the E.164 destination; never the raw number or OTP. |
-| `destination_phone_last4` | String | optional | Last 4 digits for support triage. |
-| `channel_id` | String | required | Bird channel used. |
-| `error_code` | String | optional | Shanoo-owned error name only; never a raw payload. |
-| `created_at` / `updated_at` | Date | required | Audit timestamps. |
+| Field                       | Type             | Required                    | Rule                                                                                    |
+| --------------------------- | ---------------- | --------------------------- | --------------------------------------------------------------------------------------- |
+| `account_id`                | ObjectId \| null | materialized (default null) | Must be `null` for `auth_otp`; validator rejects a non-null value on an `auth_otp` row. |
+| `integration_key`           | String           | required                    | Constant `bird`.                                                                        |
+| `message_trigger`           | String           | required                    | Constant `auth_otp`.                                                                    |
+| `provider_message_id`       | String \| null   | default null                | Bird response `id`; `null` on pre-submit failure.                                       |
+| `provider_status`           | String           | required                    | `submit_failed` \| `accepted` \| `send_failed`.                                         |
+| `destination_phone_hash`    | String           | required                    | Hash of the E.164 destination; never the raw number or OTP.                             |
+| `destination_phone_last4`   | String           | optional                    | Last 4 digits for support triage.                                                       |
+| `channel_id`                | String           | required                    | Bird channel used.                                                                      |
+| `error_code`                | String           | optional                    | Shanoo-owned error name only; never a raw payload.                                      |
+| `created_at` / `updated_at` | Date             | required                    | Audit timestamps.                                                                       |
 
 Indexes: `{ message_trigger: 1, created_at: -1 }`, `{ provider_message_id: 1 }`,
 `{ account_id: 1, created_at: -1 }` (the account index serves future

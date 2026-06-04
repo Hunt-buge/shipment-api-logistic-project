@@ -40,10 +40,7 @@ async function listAccounts({ account_type, search, is_active }) {
           {
             $match: {
               $expr: {
-                $and: [
-                  { $eq: ['$account_id', '$$accountId'] },
-                  { $eq: ['$is_active', true] },
-                ],
+                $and: [{ $eq: ['$account_id', '$$accountId'] }, { $eq: ['$is_active', true] }],
               },
             },
           },
@@ -76,10 +73,7 @@ async function findByIdWithMembersCount(id) {
           {
             $match: {
               $expr: {
-                $and: [
-                  { $eq: ['$account_id', '$$accountId'] },
-                  { $eq: ['$is_active', true] },
-                ],
+                $and: [{ $eq: ['$account_id', '$$accountId'] }, { $eq: ['$is_active', true] }],
               },
             },
           },

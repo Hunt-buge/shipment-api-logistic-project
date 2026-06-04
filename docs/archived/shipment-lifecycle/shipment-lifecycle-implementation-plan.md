@@ -91,46 +91,46 @@ This plan is execution-oriented. It is separate from the lifecycle architecture 
 
 ```ts
 type CurrentHolder = {
-  holder_type: 'account' | 'location' | 'driver' | 'recipient'
-  account_id: string | null
-  location_id: string | null
-  user_id: string | null
-  acquired_at: string
-}
+  holder_type: 'account' | 'location' | 'driver' | 'recipient';
+  account_id: string | null;
+  location_id: string | null;
+  user_id: string | null;
+  acquired_at: string;
+};
 ```
 
 ### Active assignment shape
 
 ```ts
 type ActiveAssignment = {
-  driver_user_id: string
-  account_id: string
-  assignment_type: 'pickup' | 'linehaul' | 'delivery' | 'return'
-  assigned_by: string
-  assigned_at: string
-}
+  driver_user_id: string;
+  account_id: string;
+  assignment_type: 'pickup' | 'linehaul' | 'delivery' | 'return';
+  assigned_by: string;
+  assigned_at: string;
+};
 ```
 
 ### Transfer log shape
 
 ```ts
 type ShipmentTransferLog = {
-  shipment_id: string
-  sequence_no: number
-  action: string
-  from_holder: CurrentHolder | null
-  to_holder: CurrentHolder | null
-  status_before: string | null
-  status_after: string
-  initiated_by_user_id: string
-  confirmed_by_user_id: string | null
-  confirmation_method: 'scan' | 'otp' | 'signature' | 'manual_override'
-  reason_code: string | null
-  proof_ref: string | null
-  override_reason: string | null
-  occurred_at: string
-  confirmed_at: string | null
-}
+  shipment_id: string;
+  sequence_no: number;
+  action: string;
+  from_holder: CurrentHolder | null;
+  to_holder: CurrentHolder | null;
+  status_before: string | null;
+  status_after: string;
+  initiated_by_user_id: string;
+  confirmed_by_user_id: string | null;
+  confirmation_method: 'scan' | 'otp' | 'signature' | 'manual_override';
+  reason_code: string | null;
+  proof_ref: string | null;
+  override_reason: string | null;
+  occurred_at: string;
+  confirmed_at: string | null;
+};
 ```
 
 ## Rollout Boundary

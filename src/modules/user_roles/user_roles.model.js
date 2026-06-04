@@ -37,7 +37,7 @@ const userRolesSchema = new mongoose.Schema(
       createdAt: 'created_at',
       updatedAt: 'updated_at',
     },
-  }
+  },
 );
 
 // One non-deleted membership per (user, account). The partial filter is
@@ -50,7 +50,7 @@ userRolesSchema.index(
     unique: true,
     name: 'uniq_user_roles_user_account_non_deleted',
     partialFilterExpression: { is_deleted: false },
-  }
+  },
 );
 
 userRolesSchema.index({ account_id: 1, default_location_id: 1 });

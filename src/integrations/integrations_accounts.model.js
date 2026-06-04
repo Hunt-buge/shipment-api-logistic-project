@@ -34,17 +34,14 @@ const integrationsAccountsSchema = new mongoose.Schema(
       createdAt: 'created_at',
       updatedAt: 'updated_at',
     },
-  }
+  },
 );
 
-integrationsAccountsSchema.index(
-  { account_id: 1, integration_key: 1 },
-  { unique: true }
-);
+integrationsAccountsSchema.index({ account_id: 1, integration_key: 1 }, { unique: true });
 
 const IntegrationsAccountsModel = mongoose.model(
   'integrations_accounts',
-  integrationsAccountsSchema
+  integrationsAccountsSchema,
 );
 
 module.exports = IntegrationsAccountsModel;

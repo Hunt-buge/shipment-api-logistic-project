@@ -39,7 +39,6 @@ cross-account contact merge.
 
 ## 3. Contact Address Shape
 
-
 Add optional current-address fields directly to `contacts`:
 
 - `city_id`
@@ -48,7 +47,7 @@ Add optional current-address fields directly to `contacts`:
 
 `city_id` must be stored as an id because shipment create selects city by id.
 
-The saved contact address is the owning account's current known address for that contact. It is not an address history and not a list of address choices. Only the *current* address is stored.
+The saved contact address is the owning account's current known address for that contact. It is not an address history and not a list of address choices. Only the _current_ address is stored.
 
 ## 4. Matching Rule
 
@@ -70,7 +69,6 @@ silently switch contacts.
 
 When a contact is resolved for a customer shipment:
 
-
 - Prefill contact name, company, phone, `city_id`, `area`, and address in the shipment form
 - Keep all prefilled fields editable
 - On submit, store immutable shipment snapshots from the submitted values
@@ -81,7 +79,6 @@ Contact updates after shipment creation must not mutate historical
 shipments.
 
 ## 6. UX Boundaries
-
 
 Do not add:
 
@@ -99,7 +96,6 @@ The user flow should stay simple: type/select contact, fields prefill, user edit
 
 Contact address fields are not logistics locations.
 
-
 They must not:
 
 - create or reference `locations`
@@ -111,7 +107,6 @@ They must not:
 
 ## 8. Suggested Implementation Scope
 
-
 ---
 
 ## 8. Implementation Slices
@@ -119,10 +114,12 @@ They must not:
 The following slices must be implemented in order. Each slice must be verified (code/tests) and the docs updated in the same PR. Any change in architectural decision must be called out and reflected in both this plan and contacts.md.
 
 **Slice 1: Update Architecture Docs (DONE)**
+
 - Update `contacts.md` to record the address memory goal and non-goals.
 - Update this plan to use canonical field names and reflect all architectural decisions.
 
 **Slice 2: Model and Validation (DONE — bundled with the service-persistence pieces of Slice 3 below)**
+
 - Added optional `city_id`, `area`, and `address` fields to [`contacts.model.js`](../../src/modules/contacts/contacts.model.js) with `default: null` and no uniqueness or partial index. `city_id` is `ObjectId` ref `destinations`.
 - [`contacts.validation.js`](../../src/modules/contacts/contacts.validation.js) accepts each field as optional + nullable on both create and update, and added them to `ALLOWED_UPDATE_FIELDS`. `city_id` shape is `isMongoId`; existence + `type === 'city'` + `is_active` is enforced in the service via `destinationsRepository.findById` — the same source of truth `shipments.service.validateCity` uses for `from_city_id` / `to_city_id`. Failure throws `contact_city_id_invalid` (400 via `contacts.controller`).
 - New message key: `validation.contact_city_id_invalid`.
@@ -130,12 +127,14 @@ The following slices must be implemented in order. Each slice must be verified (
 - Behavior of unrelated fields (`name`, `phone_number`, `external_id`, `company_name`, `linked_user_id`, snapshots) is unchanged.
 
 **Slice 3: Service Logic (DONE — see Slice 2 above)**
-- Contact create/edit/restore now persist `city_id` / `area` / `address` when the caller supplies them, and leave existing values untouched when they don't. Address memory is the *current* address only — no history collection, no list of saved addresses.
+
+- Contact create/edit/restore now persist `city_id` / `area` / `address` when the caller supplies them, and leave existing values untouched when they don't. Address memory is the _current_ address only — no history collection, no list of saved addresses.
 - At the time of this slice, `resolveShipmentContact` was intentionally **not**
   changed. Customer-origin shipment-create recipient refresh is handled later by
   the shipment integration contract recorded in `contacts.md`.
 
 **Slice 4: Shipment Integration**
+
 - Backend customer-origin shipment create now refreshes the recipient contact
   record from submitted values. Sender is account/location-derived and is not a
   contact. Logistics shipment create remains on the strict resolver and does
@@ -149,23 +148,23 @@ The following slices must be implemented in order. Each slice must be verified (
 
 **Note:** Portal/UI integration is deferred and not part of this plan. When the customer portal shipment flow is built, it must follow these architectural rules. If future portal work for other account types would conflict with these rules, it must be called out and resolved at that time. The backend must enforce all rules regardless of portal implementation.
 
-
 // Portal/UI integration is not included in this implementation plan. See note above.
 
 **Slice 6: Final Verification and Docs**
+
 - Review all code and docs for consistency with architectural goals and non-goals.
 - Ensure all deferred/out-of-scope items are clearly called out.
 - Confirm all tests pass and docs are up to date.
 
-
 Docs:
+
 - Ensure `contacts.md` and this plan remain the canonical source of truth for contact address memory.
 - Optional address fields must be described as one current saved address, with multi-address and shipping preference explicitly deferred/out of scope.
-
 
 ## 9. Test Coverage
 
 API tests must cover:
+
 - Same phone allowed across different accounts
 - Account-local match by `external_id`
 - Account-local match by normalized phone
@@ -174,11 +173,11 @@ API tests must cover:
 - Shipment snapshots remain immutable after contact updates
 
 Portal tests must cover:
+
 - Entering/selecting a known contact prefills `city_id`, `area`, and address
 - Fields remain editable before submit
 - Submit uses normal shipment create payload
 - No address picker/type/default-address UI is introduced
-
 
 ## 10. Non-Goals / Out of Scope
 

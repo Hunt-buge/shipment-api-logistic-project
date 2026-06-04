@@ -117,7 +117,6 @@ expand it with `git ls-files --others --exclude-standard`.
 
 Every builder, reviewer, fix, and final-verification prompt must include [`implementation-laws.md`](implementation-laws.md) in the read-first list before task-specific docs, diffs, or reports. This file is the active implementation contract for universal runtime hygiene and translation ownership. The prompting guide itself is for prompt writers; do not ask builders to read it unless the task is about prompts or process documentation.
 
-
 List the files, docs, tickets, builder replies, test output, or diffs the agent must read first.
 
 Rules:

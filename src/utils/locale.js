@@ -12,24 +12,25 @@ const DEFAULT_LOCALE = 'en';
  * label resolution stays predictable.
  */
 function resolveLocale(req) {
-    const raw = req && req.headers && (req.headers['accept-language'] || req.headers['Accept-Language']);
-    if (!raw) {
-        return DEFAULT_LOCALE;
-    }
-
-    const parts = String(raw).toLowerCase().split(',');
-    for (const part of parts) {
-        const tag = part.split(';')[0].trim().split('-')[0];
-        if (SUPPORTED_LOCALES.has(tag)) {
-            return tag;
-        }
-    }
-
+  const raw =
+    req && req.headers && (req.headers['accept-language'] || req.headers['Accept-Language']);
+  if (!raw) {
     return DEFAULT_LOCALE;
+  }
+
+  const parts = String(raw).toLowerCase().split(',');
+  for (const part of parts) {
+    const tag = part.split(';')[0].trim().split('-')[0];
+    if (SUPPORTED_LOCALES.has(tag)) {
+      return tag;
+    }
+  }
+
+  return DEFAULT_LOCALE;
 }
 
 module.exports = {
-    resolveLocale,
-    DEFAULT_LOCALE,
-    SUPPORTED_LOCALES,
+  resolveLocale,
+  DEFAULT_LOCALE,
+  SUPPORTED_LOCALES,
 };

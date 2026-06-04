@@ -87,125 +87,125 @@ return {0, count, 0}
 `;
 
 function generateMember(now) {
-    return `${now}:${crypto.randomUUID()}`;
+  return `${now}:${crypto.randomUUID()}`;
 }
 
 function msToSeconds(ms) {
-    return Math.max(0, Math.ceil(Number(ms) / 1000));
+  return Math.max(0, Math.ceil(Number(ms) / 1000));
 }
 
 async function consumeSlidingWindow({ key, windowMs, limit, now = Date.now() }) {
-    if (typeof key !== 'string' || key.length === 0) {
-        throw new Error('rateLimit.consumeSlidingWindow: key required');
-    }
-    if (!Number.isFinite(windowMs) || windowMs <= 0) {
-        throw new Error('rateLimit.consumeSlidingWindow: windowMs must be a positive number');
-    }
-    if (!Number.isFinite(limit) || limit <= 0) {
-        throw new Error('rateLimit.consumeSlidingWindow: limit must be a positive number');
-    }
+  if (typeof key !== 'string' || key.length === 0) {
+    throw new Error('rateLimit.consumeSlidingWindow: key required');
+  }
+  if (!Number.isFinite(windowMs) || windowMs <= 0) {
+    throw new Error('rateLimit.consumeSlidingWindow: windowMs must be a positive number');
+  }
+  if (!Number.isFinite(limit) || limit <= 0) {
+    throw new Error('rateLimit.consumeSlidingWindow: limit must be a positive number');
+  }
 
-    const member = generateMember(now);
-    const client = getRedisClient();
+  const member = generateMember(now);
+  const client = getRedisClient();
 
-    let result;
-    try {
-        result = await client.eval(
-            SLIDING_WINDOW_SCRIPT,
-            1,
-            key,
-            String(now),
-            String(windowMs),
-            String(limit),
-            member
-        );
-    } catch (err) {
-        throw new Error(RATE_LIMIT_UNAVAILABLE);
-    }
+  let result;
+  try {
+    result = await client.eval(
+      SLIDING_WINDOW_SCRIPT,
+      1,
+      key,
+      String(now),
+      String(windowMs),
+      String(limit),
+      member,
+    );
+  } catch (err) {
+    throw new Error(RATE_LIMIT_UNAVAILABLE);
+  }
 
-    const allowedFlag = Number(result[0]);
-    const count = Number(result[1]);
-    const retryAfterMs = Number(result[2]);
+  const allowedFlag = Number(result[0]);
+  const count = Number(result[1]);
+  const retryAfterMs = Number(result[2]);
 
-    return {
-        allowed: allowedFlag === 1,
-        count,
-        retryAfterSeconds: msToSeconds(retryAfterMs),
-        member: allowedFlag === 1 ? member : null,
-    };
+  return {
+    allowed: allowedFlag === 1,
+    count,
+    retryAfterSeconds: msToSeconds(retryAfterMs),
+    member: allowedFlag === 1 ? member : null,
+  };
 }
 
 async function peekSlidingWindow({ key, windowMs, limit, now = Date.now() }) {
-    if (typeof key !== 'string' || key.length === 0) {
-        throw new Error('rateLimit.peekSlidingWindow: key required');
-    }
-    if (!Number.isFinite(windowMs) || windowMs <= 0) {
-        throw new Error('rateLimit.peekSlidingWindow: windowMs must be a positive number');
-    }
-    if (!Number.isFinite(limit) || limit <= 0) {
-        throw new Error('rateLimit.peekSlidingWindow: limit must be a positive number');
-    }
+  if (typeof key !== 'string' || key.length === 0) {
+    throw new Error('rateLimit.peekSlidingWindow: key required');
+  }
+  if (!Number.isFinite(windowMs) || windowMs <= 0) {
+    throw new Error('rateLimit.peekSlidingWindow: windowMs must be a positive number');
+  }
+  if (!Number.isFinite(limit) || limit <= 0) {
+    throw new Error('rateLimit.peekSlidingWindow: limit must be a positive number');
+  }
 
-    const client = getRedisClient();
+  const client = getRedisClient();
 
-    let result;
-    try {
-        result = await client.eval(
-            SLIDING_WINDOW_PEEK_SCRIPT,
-            1,
-            key,
-            String(now),
-            String(windowMs),
-            String(limit)
-        );
-    } catch (err) {
-        throw new Error(RATE_LIMIT_UNAVAILABLE);
-    }
+  let result;
+  try {
+    result = await client.eval(
+      SLIDING_WINDOW_PEEK_SCRIPT,
+      1,
+      key,
+      String(now),
+      String(windowMs),
+      String(limit),
+    );
+  } catch (err) {
+    throw new Error(RATE_LIMIT_UNAVAILABLE);
+  }
 
-    const blockedFlag = Number(result[0]);
-    const count = Number(result[1]);
-    const retryAfterMs = Number(result[2]);
+  const blockedFlag = Number(result[0]);
+  const count = Number(result[1]);
+  const retryAfterMs = Number(result[2]);
 
-    return {
-        blocked: blockedFlag === 1,
-        count,
-        retryAfterSeconds: msToSeconds(retryAfterMs),
-    };
+  return {
+    blocked: blockedFlag === 1,
+    count,
+    retryAfterSeconds: msToSeconds(retryAfterMs),
+  };
 }
 
 async function refundSlidingWindow({ key, member }) {
-    if (typeof key !== 'string' || key.length === 0) {
-        throw new Error('rateLimit.refundSlidingWindow: key required');
-    }
-    if (typeof member !== 'string' || member.length === 0) {
-        return;
-    }
+  if (typeof key !== 'string' || key.length === 0) {
+    throw new Error('rateLimit.refundSlidingWindow: key required');
+  }
+  if (typeof member !== 'string' || member.length === 0) {
+    return;
+  }
 
-    const client = getRedisClient();
-    try {
-        await client.zrem(key, member);
-    } catch (err) {
-        throw new Error(RATE_LIMIT_UNAVAILABLE);
-    }
+  const client = getRedisClient();
+  try {
+    await client.zrem(key, member);
+  } catch (err) {
+    throw new Error(RATE_LIMIT_UNAVAILABLE);
+  }
 }
 
 async function getLockTtlSeconds(key) {
-    if (typeof key !== 'string' || key.length === 0) {
-        throw new Error('rateLimit.getLockTtlSeconds: key required');
+  if (typeof key !== 'string' || key.length === 0) {
+    throw new Error('rateLimit.getLockTtlSeconds: key required');
+  }
+  const client = getRedisClient();
+  try {
+    const ttlMs = await client.pttl(key);
+    if (ttlMs === -2) {
+      return 0;
     }
-    const client = getRedisClient();
-    try {
-        const ttlMs = await client.pttl(key);
-        if (ttlMs === -2) {
-            return 0;
-        }
-        if (ttlMs === -1) {
-            return 0;
-        }
-        return msToSeconds(ttlMs);
-    } catch (err) {
-        throw new Error(RATE_LIMIT_UNAVAILABLE);
+    if (ttlMs === -1) {
+      return 0;
     }
+    return msToSeconds(ttlMs);
+  } catch (err) {
+    throw new Error(RATE_LIMIT_UNAVAILABLE);
+  }
 }
 
 // Atomically claim a single-holder flag with a fixed TTL. The `SET key 1
@@ -217,54 +217,54 @@ async function getLockTtlSeconds(key) {
 // Returns { acquired: true, retryAfterSeconds: 0 } for the winner, or
 // { acquired: false, retryAfterSeconds: <remaining ttl> } for the rest.
 async function acquireExpiringFlag({ key, ttlSeconds }) {
-    if (typeof key !== 'string' || key.length === 0) {
-        throw new Error('rateLimit.acquireExpiringFlag: key required');
+  if (typeof key !== 'string' || key.length === 0) {
+    throw new Error('rateLimit.acquireExpiringFlag: key required');
+  }
+  if (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0) {
+    throw new Error('rateLimit.acquireExpiringFlag: ttlSeconds must be a positive number');
+  }
+  const client = getRedisClient();
+  try {
+    const setResult = await client.set(key, '1', 'EX', Math.ceil(ttlSeconds), 'NX');
+    if (setResult) {
+      return { acquired: true, retryAfterSeconds: 0 };
     }
-    if (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0) {
-        throw new Error('rateLimit.acquireExpiringFlag: ttlSeconds must be a positive number');
-    }
-    const client = getRedisClient();
-    try {
-        const setResult = await client.set(key, '1', 'EX', Math.ceil(ttlSeconds), 'NX');
-        if (setResult) {
-            return { acquired: true, retryAfterSeconds: 0 };
-        }
-        // Another caller already holds the flag. Report its remaining TTL
-        // so the caller can surface an accurate wait. The read is only
-        // informational; the NX above is what serializes the winner.
-        const remaining = await client.ttl(key);
-        return { acquired: false, retryAfterSeconds: remaining > 0 ? remaining : 0 };
-    } catch (err) {
-        throw new Error(RATE_LIMIT_UNAVAILABLE);
-    }
+    // Another caller already holds the flag. Report its remaining TTL
+    // so the caller can surface an accurate wait. The read is only
+    // informational; the NX above is what serializes the winner.
+    const remaining = await client.ttl(key);
+    return { acquired: false, retryAfterSeconds: remaining > 0 ? remaining : 0 };
+  } catch (err) {
+    throw new Error(RATE_LIMIT_UNAVAILABLE);
+  }
 }
 
 // A lock is an acquire whose caller only needs the side effect (e.g. the
 // verify lockout). It shares the atomic NX setter so there is one TTL
 // setter implementation.
 async function setLock({ key, ttlSeconds }) {
-    await acquireExpiringFlag({ key, ttlSeconds });
+  await acquireExpiringFlag({ key, ttlSeconds });
 }
 
 async function clearKey(key) {
-    if (typeof key !== 'string' || key.length === 0) {
-        throw new Error('rateLimit.clearKey: key required');
-    }
-    const client = getRedisClient();
-    try {
-        await client.del(key);
-    } catch (err) {
-        throw new Error(RATE_LIMIT_UNAVAILABLE);
-    }
+  if (typeof key !== 'string' || key.length === 0) {
+    throw new Error('rateLimit.clearKey: key required');
+  }
+  const client = getRedisClient();
+  try {
+    await client.del(key);
+  } catch (err) {
+    throw new Error(RATE_LIMIT_UNAVAILABLE);
+  }
 }
 
 module.exports = {
-    RATE_LIMIT_UNAVAILABLE,
-    consumeSlidingWindow,
-    peekSlidingWindow,
-    refundSlidingWindow,
-    getLockTtlSeconds,
-    setLock,
-    acquireExpiringFlag,
-    clearKey,
+  RATE_LIMIT_UNAVAILABLE,
+  consumeSlidingWindow,
+  peekSlidingWindow,
+  refundSlidingWindow,
+  getLockTtlSeconds,
+  setLock,
+  acquireExpiringFlag,
+  clearKey,
 };

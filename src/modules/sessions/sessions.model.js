@@ -66,7 +66,7 @@ const sessionsSchema = new mongoose.Schema(
       createdAt: 'created_at',
       updatedAt: 'updated_at',
     },
-  }
+  },
 );
 
 sessionsSchema.index({ refresh_token_hash: 1 }, { unique: true });

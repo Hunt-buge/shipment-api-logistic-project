@@ -165,14 +165,14 @@ create service with a customer-location resolver:
 
 Required new service errors:
 
-| Error | Meaning |
-| --- | --- |
-| `shipment_origin_location_required` | Active account has no active origin location. |
-| `shipment_origin_location_ambiguous` | Active account has more than one active origin location. |
-| `shipment_origin_location_destination_invalid` | Origin location has no usable active city destination. |
-| `shipment_origin_location_phone_required` | Origin location has no valid sender phone. |
-| `shipment_from_city_id_origin_location_mismatch` | Supplied `from_city_id` differs from the backend-derived origin city. |
-| `shipment_sender_forbidden_for_account_origin` | Request attempted to submit sender data for an account-derived sender. |
+| Error                                            | Meaning                                                                |
+| ------------------------------------------------ | ---------------------------------------------------------------------- |
+| `shipment_origin_location_required`              | Active account has no active origin location.                          |
+| `shipment_origin_location_ambiguous`             | Active account has more than one active origin location.               |
+| `shipment_origin_location_destination_invalid`   | Origin location has no usable active city destination.                 |
+| `shipment_origin_location_phone_required`        | Origin location has no valid sender phone.                             |
+| `shipment_from_city_id_origin_location_mismatch` | Supplied `from_city_id` differs from the backend-derived origin city.  |
+| `shipment_sender_forbidden_for_account_origin`   | Request attempted to submit sender data for an account-derived sender. |
 
 Add matching `messageKeys` and controller mappings so the portal can show setup
 and validation errors without parsing raw messages.
@@ -235,9 +235,9 @@ portal implementation and need a separate product decision before being exposed.
 
 Customer UI delivery method maps to backend fulfillment:
 
-| UI option | Backend fields |
-| --- | --- |
-| `Private Fleet` | `fulfillment_type: "private"`, no `handover_method`, no required partner or route chain |
+| UI option           | Backend fields                                                                                 |
+| ------------------- | ---------------------------------------------------------------------------------------------- |
+| `Private Fleet`     | `fulfillment_type: "private"`, no `handover_method`, no required partner or route chain        |
 | `Ship with Carrier` | `fulfillment_type: "network"`, `handover_method: "drop_off"` for v1, selected partner required |
 
 For `Ship with Carrier`:

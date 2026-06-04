@@ -264,18 +264,18 @@ or whose driver has no live (non-expired) delivery run differs by surface:
   `mapReadableMessage`:
   - missing run → `messageKeys.validation.shipmentConfirmDeliveryRunRequired`;
   - expired run → `messageKeys.validation.shipmentConfirmDeliveryRunExpired`.
-  These are the same keys the `performConfirmDeliveryAction`
-  orchestrator uses for its `_run_required` / `_run_expired` errors,
-  so the disabled-descriptor copy and the POST-rejection copy share
-  one dictionary entry per locale. Mobile renders these fields
-  verbatim — never re-derives availability from status / holder / run
-  / account. For any other blocker (wrong holder, wrong account,
-  terminal status, ineligible delivery_type, partner/route-chain shape
-  mismatch, non-driver actor) both surfaces emit **no descriptor** at
-  all. The orchestrator remains the sole authority on submit and
-  re-checks the run. See
-  [`scan-track-action-parity-implementation-plan.md`](scan-track-action-parity-implementation-plan.md)
-  § 4 — Slice 2 for the full descriptor contract.
+    These are the same keys the `performConfirmDeliveryAction`
+    orchestrator uses for its `_run_required` / `_run_expired` errors,
+    so the disabled-descriptor copy and the POST-rejection copy share
+    one dictionary entry per locale. Mobile renders these fields
+    verbatim — never re-derives availability from status / holder / run
+    / account. For any other blocker (wrong holder, wrong account,
+    terminal status, ineligible delivery_type, partner/route-chain shape
+    mismatch, non-driver actor) both surfaces emit **no descriptor** at
+    all. The orchestrator remains the sole authority on submit and
+    re-checks the run. See
+    [`scan-track-action-parity-implementation-plan.md`](scan-track-action-parity-implementation-plan.md)
+    § 4 — Slice 2 for the full descriptor contract.
 
 The route-level Start Delivery Run button is what changes the resolver-
 visible state by moving eligible held delivery parcels to

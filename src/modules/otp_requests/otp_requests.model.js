@@ -1,9 +1,6 @@
 const mongoose = require('mongoose');
 
-const {
-  SUPPORTED_OTP_PURPOSES,
-  SUPPORTED_OTP_CHANNELS,
-} = require('./otp_requests.constants');
+const { SUPPORTED_OTP_PURPOSES, SUPPORTED_OTP_CHANNELS } = require('./otp_requests.constants');
 
 const otpRequestsSchema = new mongoose.Schema(
   {
@@ -48,7 +45,7 @@ const otpRequestsSchema = new mongoose.Schema(
       createdAt: 'created_at',
       updatedAt: false,
     },
-  }
+  },
 );
 
 const OtpRequestsModel = mongoose.model('otp_requests', otpRequestsSchema);

@@ -1,13 +1,11 @@
 > **Historical note — superseded.** This default-location planning / slice document has been folded into active architecture docs. Current code-backed truth lives in [`capability-model.md`](../../architecture/capability-model.md) for account-context membership shape, [`shipment-lifecycle-architecture.md`](../../architecture/shipment-lifecycle-architecture.md) for shipment-create origin derivation, and [`master-data-phase1.md`](../../architecture/master-data-phase1.md) for location/destination data meaning. Code and tests remain authoritative.
 > Do not treat this archived document as current implementation truth.
 
-
-
 # Slice 3 Completed Work
 
 Handoff document for the Default Location clean-break plan, Slice 3
 (portal contract). Read this before starting Slice 4 (mobile) or
-Slice 5 (final retirement) — it captures the *current* portal
+Slice 5 (final retirement) — it captures the _current_ portal
 shape, the persistence-vs-display distinction the portal already
 enforces, and the deferred-vs-completed split so client-side
 builders do not reintroduce client-side `from_city_id` derivation,
@@ -42,7 +40,7 @@ logistics requiredness invariant.
     2. **`form.watch('defaultLocationId')` triggered the
        `react-hooks/incompatible-library` lint warning.** Fixed by
        switching to `useWatch({ control: form.control, name:
-       'defaultLocationId' })`. (Switching to `useWatch` unmasked
+'defaultLocationId' })`. (Switching to `useWatch` unmasked
        a pre-existing `react-hooks/set-state-in-effect` finding on
        the locations-loading effect's reset branch; that branch was
        suppressed with a documented eslint-disable comment because
@@ -53,9 +51,9 @@ logistics requiredness invariant.
        `/locations` response.** The fallback option rendered in the
        trigger but submit validation rejected it because
        `locationOptions.some(...)` was strictly required. Fixed
-       with the preferred approach: in *edit* mode only, the
+       with the preferred approach: in _edit_ mode only, the
        handler also accepts `data.defaultLocationId ===
-       member.default_location_id` even when the id is not in the
+member.default_location_id` even when the id is not in the
        active list. Empty submits, arbitrary unknown ids, and
        create-mode submission of a stale id are still all rejected.
 - **Date:** 2026-05-05.
@@ -152,7 +150,7 @@ logistics requiredness invariant.
   `/locations` response: the fallback option still renders, and
   the submit handler accepts the id when (and only when)
   `mode === 'edit'` and `data.defaultLocationId ===
-  member.default_location_id`. This lets unrelated edits save
+member.default_location_id`. This lets unrelated edits save
   without forcing re-selection. Arbitrary invalid ids that match
   neither the active list nor the saved member default still
   surface `accounts_ui.default_location_invalid`.
@@ -205,23 +203,23 @@ not pass a derived city id to the backend on shipment-create.
 
 ## 4. Files Changed
 
-| File | Change | Why it matters |
-|---|---|---|
-| `src/lib/account-context/account-context.tsx` | Replaced the legacy `defaultShipFromCityId` parsing (with its top-level fallback) with a strict parser for `data.membership.default_location_id` and the hydrated `data.membership.default_location` (nested `destination`). Exposes `defaultLocationId`, `defaultLocation`, `defaultLocationDestinationId`. Added `normalizeDefaultLocation` and `normalizeDefaultLocationDestination` helpers. | Single source of truth for default-location consumers across the portal. The naming distinguishes location authority from city geography so future callers cannot confuse the two. |
-| `src/lib/account-context/account-context.test.tsx` | Rewrote the mapping matrix for the new shape. Added negative tests proving the retired `default_ship_from_city_id` / `default_ship_from_city` fields are not consumed even when present at the top level or under membership. | Pins the parser against legacy-fixture leakage. |
-| `src/features/accounts/components/account-details/types.ts` | `Member.default_location_id` and hydrated `Member.default_location` (with nested `destination`); `MemberFormValues.defaultLocationId`. | Aligns the local type contract with the backend response. |
-| `src/features/accounts/components/account-details/MemberFormModal.tsx` | Switched to `useWatch({ control: form.control, name: 'defaultLocationId' })` for compiler-friendly subscription. Member form selector loads `/locations?account_id=…&include_inactive=false` (no more `/destinations?type=city`). Required for logistics: `handleSubmitMember` blocks empty submit with `accounts_ui.default_location_required` and rejects ids that are neither in active options nor — only in edit mode — equal to `member.default_location_id`. The `__none__` SelectItem is removed for logistics. The locations-loading effect's reset branch carries one documented eslint-disable comment. | Locks the logistics requiredness invariant client-side and lets unrelated edits save when the existing default location has been deactivated. |
-| `src/features/accounts/components/account-details/MemberFormModal.test.tsx` | Switched the cities-mock fixture to a `/locations` mock. Logistics required-error test, selected-location submit test, no-`None`-option test. Customer exemption test. New describe block `MemberFormModal — logistics edit fallback for stale member.default_location_id` with three tests: stale-fallback edit accepts unrelated edits without re-selection (payload preserves the saved id), edit-mode empty submit still blocks, create mode does not render a stale fallback. | Pins the requiredness rule, the stale-fallback acceptance, the create-mode strict path, and the customer exemption. |
-| `src/features/accounts/components/account-details/MembersSection.tsx` | Added `accountId` prop forwarded to `MemberFormModal`; `onSubmitMember` payload type renamed from `defaultShipFromCityId` to `defaultLocationId`. | Lets the modal scope the locations query to the account it manages. |
-| `src/features/accounts/components/AccountDetailsView.tsx` | Mutation builder emits `default_location_id` only when truthy for logistics: `data.account_type === 'logistics' && formData.defaultLocationId ? { default_location_id: ... } : {}`. Customer / operator payloads omit the field entirely. | Enforces the "no `null` for logistics" wire invariant. |
-| `src/features/accounts/components/AccountDetailsView.test.tsx` | Replaced "logistics POST sends `null`" with "logistics empty submit is blocked at the modal — no POST fired". The selected-location case asserts `not.toBeNull()`. Customer exemption case asserts both `default_location_id` and `default_ship_from_city_id` absent. | Pins the wire invariant from the operator-admin path. |
-| `src/features/users/components/UsersView.tsx` | Same mutation guard pattern; passes `activeAccount.id` to the modal as `accountId`. | Active-account path mirrors the operator-admin path. |
-| `src/features/users/components/UsersView.test.tsx` | Same test pattern for `/accounts/users` endpoints. | Pins the wire invariant from the active-account path. |
-| `src/features/shipments/components/CreateShipmentDialog.tsx` | Replaced `defaultShipFromCityId` with `defaultLocationDestinationId` from the account context. Removed the auto-fill ref, the source-tracking metadata, and the single-active-location fallback. The hidden from-city slot is mirrored from `defaultLocationDestinationId` solely for client-side same-city / delivery-through filtering; the wire payload omits `from_city_id`. Step-1 explainer copy updated to "default location" language. | Lets the backend (Slice 2) own `from_city_id` derivation; removes the hidden-default risk the plan called out. |
-| `src/features/shipments/components/CreateShipmentDialog.test.tsx` | Rewrote for the new contract: payload omits `from_city_id` and `from_location_id`; no single-active-location fallback; "default location" explainer for missing default; default destination re-mirrors on account switch; service-error matrix unchanged. | End-to-end proof the wire contract is location-only on shipment-create. |
-| `src/features/shipments/lib/create-shipment-form.ts` | Payload shape (`LogisticsCreateShipmentPayload`) and builder strip `from_city_id` entirely (backend derives). The draft retains `from_city_id` for client-side same-city / delivery-through logic only. Comments updated to describe the rule, not the slice. | The pure form module no longer leaks `from_city_id` onto the wire. |
-| `src/features/shipments/lib/create-shipment-form.test.ts` | Asserts the payload always omits `from_city_id` (non-empty draft, empty draft, same-city) and never includes `from_location_id`. | Pins the build-payload contract. |
-| `src/messages/en.json`, `src/messages/ar.json` | Renamed `accounts_ui.default_ship_from_city_*` → `accounts_ui.default_location_*` with "Default Location" copy. Added `accounts_ui.default_location_required` for the logistics required block. | UI copy aligned with the new model; old keys are gone (no key drift). |
+| File                                                                        | Change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Why it matters                                                                                                                                                                     |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/lib/account-context/account-context.tsx`                               | Replaced the legacy `defaultShipFromCityId` parsing (with its top-level fallback) with a strict parser for `data.membership.default_location_id` and the hydrated `data.membership.default_location` (nested `destination`). Exposes `defaultLocationId`, `defaultLocation`, `defaultLocationDestinationId`. Added `normalizeDefaultLocation` and `normalizeDefaultLocationDestination` helpers.                                                                                                                                                                                                                   | Single source of truth for default-location consumers across the portal. The naming distinguishes location authority from city geography so future callers cannot confuse the two. |
+| `src/lib/account-context/account-context.test.tsx`                          | Rewrote the mapping matrix for the new shape. Added negative tests proving the retired `default_ship_from_city_id` / `default_ship_from_city` fields are not consumed even when present at the top level or under membership.                                                                                                                                                                                                                                                                                                                                                                                      | Pins the parser against legacy-fixture leakage.                                                                                                                                    |
+| `src/features/accounts/components/account-details/types.ts`                 | `Member.default_location_id` and hydrated `Member.default_location` (with nested `destination`); `MemberFormValues.defaultLocationId`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Aligns the local type contract with the backend response.                                                                                                                          |
+| `src/features/accounts/components/account-details/MemberFormModal.tsx`      | Switched to `useWatch({ control: form.control, name: 'defaultLocationId' })` for compiler-friendly subscription. Member form selector loads `/locations?account_id=…&include_inactive=false` (no more `/destinations?type=city`). Required for logistics: `handleSubmitMember` blocks empty submit with `accounts_ui.default_location_required` and rejects ids that are neither in active options nor — only in edit mode — equal to `member.default_location_id`. The `__none__` SelectItem is removed for logistics. The locations-loading effect's reset branch carries one documented eslint-disable comment. | Locks the logistics requiredness invariant client-side and lets unrelated edits save when the existing default location has been deactivated.                                      |
+| `src/features/accounts/components/account-details/MemberFormModal.test.tsx` | Switched the cities-mock fixture to a `/locations` mock. Logistics required-error test, selected-location submit test, no-`None`-option test. Customer exemption test. New describe block `MemberFormModal — logistics edit fallback for stale member.default_location_id` with three tests: stale-fallback edit accepts unrelated edits without re-selection (payload preserves the saved id), edit-mode empty submit still blocks, create mode does not render a stale fallback.                                                                                                                                 | Pins the requiredness rule, the stale-fallback acceptance, the create-mode strict path, and the customer exemption.                                                                |
+| `src/features/accounts/components/account-details/MembersSection.tsx`       | Added `accountId` prop forwarded to `MemberFormModal`; `onSubmitMember` payload type renamed from `defaultShipFromCityId` to `defaultLocationId`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Lets the modal scope the locations query to the account it manages.                                                                                                                |
+| `src/features/accounts/components/AccountDetailsView.tsx`                   | Mutation builder emits `default_location_id` only when truthy for logistics: `data.account_type === 'logistics' && formData.defaultLocationId ? { default_location_id: ... } : {}`. Customer / operator payloads omit the field entirely.                                                                                                                                                                                                                                                                                                                                                                          | Enforces the "no `null` for logistics" wire invariant.                                                                                                                             |
+| `src/features/accounts/components/AccountDetailsView.test.tsx`              | Replaced "logistics POST sends `null`" with "logistics empty submit is blocked at the modal — no POST fired". The selected-location case asserts `not.toBeNull()`. Customer exemption case asserts both `default_location_id` and `default_ship_from_city_id` absent.                                                                                                                                                                                                                                                                                                                                              | Pins the wire invariant from the operator-admin path.                                                                                                                              |
+| `src/features/users/components/UsersView.tsx`                               | Same mutation guard pattern; passes `activeAccount.id` to the modal as `accountId`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Active-account path mirrors the operator-admin path.                                                                                                                               |
+| `src/features/users/components/UsersView.test.tsx`                          | Same test pattern for `/accounts/users` endpoints.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Pins the wire invariant from the active-account path.                                                                                                                              |
+| `src/features/shipments/components/CreateShipmentDialog.tsx`                | Replaced `defaultShipFromCityId` with `defaultLocationDestinationId` from the account context. Removed the auto-fill ref, the source-tracking metadata, and the single-active-location fallback. The hidden from-city slot is mirrored from `defaultLocationDestinationId` solely for client-side same-city / delivery-through filtering; the wire payload omits `from_city_id`. Step-1 explainer copy updated to "default location" language.                                                                                                                                                                     | Lets the backend (Slice 2) own `from_city_id` derivation; removes the hidden-default risk the plan called out.                                                                     |
+| `src/features/shipments/components/CreateShipmentDialog.test.tsx`           | Rewrote for the new contract: payload omits `from_city_id` and `from_location_id`; no single-active-location fallback; "default location" explainer for missing default; default destination re-mirrors on account switch; service-error matrix unchanged.                                                                                                                                                                                                                                                                                                                                                         | End-to-end proof the wire contract is location-only on shipment-create.                                                                                                            |
+| `src/features/shipments/lib/create-shipment-form.ts`                        | Payload shape (`LogisticsCreateShipmentPayload`) and builder strip `from_city_id` entirely (backend derives). The draft retains `from_city_id` for client-side same-city / delivery-through logic only. Comments updated to describe the rule, not the slice.                                                                                                                                                                                                                                                                                                                                                      | The pure form module no longer leaks `from_city_id` onto the wire.                                                                                                                 |
+| `src/features/shipments/lib/create-shipment-form.test.ts`                   | Asserts the payload always omits `from_city_id` (non-empty draft, empty draft, same-city) and never includes `from_location_id`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Pins the build-payload contract.                                                                                                                                                   |
+| `src/messages/en.json`, `src/messages/ar.json`                              | Renamed `accounts_ui.default_ship_from_city_*` → `accounts_ui.default_location_*` with "Default Location" copy. Added `accounts_ui.default_location_required` for the logistics required block.                                                                                                                                                                                                                                                                                                                                                                                                                    | UI copy aligned with the new model; old keys are gone (no key drift).                                                                                                              |
 
 ## 5. Final Contract
 
@@ -231,28 +229,28 @@ not pass a derived city id to the backend on shipment-create.
 
 ```ts
 type AccountContextValue = {
-    // ... existing fields ...
-    defaultLocationId: string | null;
-    defaultLocation: PortalDefaultLocation | null;
-    defaultLocationDestinationId: string | null;
-    // ... existing fields ...
+  // ... existing fields ...
+  defaultLocationId: string | null;
+  defaultLocation: PortalDefaultLocation | null;
+  defaultLocationDestinationId: string | null;
+  // ... existing fields ...
 };
 
 type PortalDefaultLocation = {
-    id: string;
-    name: string | null;
-    name_ar: string | null;
-    is_active: boolean;
-    destination_id: string | null;
-    destination: PortalDefaultLocationDestination | null;
+  id: string;
+  name: string | null;
+  name_ar: string | null;
+  is_active: boolean;
+  destination_id: string | null;
+  destination: PortalDefaultLocationDestination | null;
 };
 
 type PortalDefaultLocationDestination = {
-    id: string;
-    name: string | null;
-    name_ar: string | null;
-    type: string | null;
-    is_active: boolean;
+  id: string;
+  name: string | null;
+  name_ar: string | null;
+  type: string | null;
+  is_active: boolean;
 };
 ```
 
@@ -286,16 +284,16 @@ layer never has to send `null`.
 
 ### 5.3 Logistics member modal behavior
 
-| Path | Behavior |
-|---|---|
-| Logistics create with no selection | Blocked at the modal with `accounts_ui.default_location_required`; mutation never invoked. |
-| Logistics create with active option selected | Submits `default_location_id: <id>`. |
-| Logistics create with stale id | Cannot happen via UI — the SelectContent only contains active options for create. |
-| Logistics edit with empty existing default and no selection | Blocked with `accounts_ui.default_location_required`. |
-| Logistics edit with saved default in active list | Submits the saved id verbatim or whatever the operator newly selects. |
+| Path                                                                     | Behavior                                                                                                        |
+| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| Logistics create with no selection                                       | Blocked at the modal with `accounts_ui.default_location_required`; mutation never invoked.                      |
+| Logistics create with active option selected                             | Submits `default_location_id: <id>`.                                                                            |
+| Logistics create with stale id                                           | Cannot happen via UI — the SelectContent only contains active options for create.                               |
+| Logistics edit with empty existing default and no selection              | Blocked with `accounts_ui.default_location_required`.                                                           |
+| Logistics edit with saved default in active list                         | Submits the saved id verbatim or whatever the operator newly selects.                                           |
 | Logistics edit with **stale** saved default (not in active `/locations`) | Fallback option renders in the trigger; saving unrelated edits succeeds and the payload preserves the saved id. |
-| Logistics edit with arbitrary id (neither active nor saved) | Blocked with `accounts_ui.default_location_invalid`. |
-| Customer / operator create or edit | Selector hidden; field omitted from payload. |
+| Logistics edit with arbitrary id (neither active nor saved)              | Blocked with `accounts_ui.default_location_invalid`.                                                            |
+| Customer / operator create or edit                                       | Selector hidden; field omitted from payload.                                                                    |
 
 ### 5.4 Shipment create payload (logistics, the only portal flow)
 
@@ -308,7 +306,7 @@ layer never has to send `null`.
   `activeMembership.default_location_id.destination_id`
   (Slice 2 §5.2).
 - Carries `to_city_id`, `delivery_type`, `fulfillment_type:
-  'network'`, sender/recipient snapshots, `package_type_id`,
+'network'`, sender/recipient snapshots, `package_type_id`,
   `package_count`, COD fields, and (depending on the "Delivery
   through" pick) one of `pickup_location_id`, `partner_id`,
   `route_chain.hops`.
@@ -374,7 +372,7 @@ layer never has to send `null`.
 - Form schema field is `defaultLocationId: z.string()`, defaulted
   to `member?.default_location_id ?? ''`.
 - Subscription: `useWatch({ control: form.control, name:
-  'defaultLocationId' })` (compiler-friendly; replaces the
+'defaultLocationId' })` (compiler-friendly; replaces the
   pre-existing `form.watch(...)` warning).
 - Selector: account-scoped active locations from
   `/locations?account_id=<active>&include_inactive=false`. No
@@ -394,7 +392,7 @@ layer never has to send `null`.
 **Mutations** (`AccountDetailsView.tsx`, `UsersView.tsx`):
 
 - Logistics: `data.account_type === 'logistics' &&
-  formData.defaultLocationId ? { default_location_id: ... } : {}`.
+formData.defaultLocationId ? { default_location_id: ... } : {}`.
   Defense-in-depth: if a malformed form ever surfaced an empty
   string, the mutation still falls to `{}` rather than sending
   `null`.
@@ -452,32 +450,32 @@ shipment / partner / coverage / event keys.
 
 ## 8. Tests Added / Updated
 
-| Test file | Cases added / updated | Purpose |
-|---|---|---|
-| `src/lib/account-context/account-context.test.tsx` | Replaced the entire `defaultShipFromCityId` mapping matrix with a `defaultLocation` parsing matrix: extracts `defaultLocationId` from `membership.default_location_id`; derives the location id from the hydrated alias when the bare-id slot is absent; uses the nested destination id when `default_location.destination_id` is absent but the destination object is populated; resolves to null when membership is absent / `default_location` is null / the alias is malformed; does NOT consume retired `default_ship_from_city_id` / `default_ship_from_city` at the top level OR nested under membership; resets all three values when the context fetch errors. | Pins the parser against legacy-fixture leakage and codifies the three exposed values' semantics. |
-| `src/features/accounts/components/account-details/MemberFormModal.test.tsx` | Updated the cities-mock fixture to a `/locations` mock. Logistics required-error block test, selected-location submit test (asserts `defaultLocationId` and not `defaultShipFromCityId`), no-`None`-option assertion, customer exemption assertion. New `MemberFormModal — logistics edit fallback for stale member.default_location_id` describe block: (a) stale-fallback edit accepts unrelated edits without re-selection and the payload preserves the saved id, (b) edit-mode empty submit is still blocked, (c) create mode does not render a stale fallback. | Locks the requiredness rule, the stale-fallback acceptance, the create-mode strict path, and the customer exemption. |
-| `src/features/accounts/components/AccountDetailsView.test.tsx` | Replaced "logistics POST sends `null`" with "logistics empty submit is blocked at the modal — no POST fired". The selected-location case asserts both the expected `default_location_id` value and `not.toBeNull()`. Customer-exemption case asserts both `default_location_id` and the retired `default_ship_from_city_id` are absent. | Pins the wire invariant from the operator-admin path. |
-| `src/features/users/components/UsersView.test.tsx` | Same shape for `/accounts/users` endpoints: blocked-at-modal test for empty logistics submit, `not.toBeNull()` assertion on selected-location case, customer-exemption assertion. | Pins the wire invariant from the active-account path. |
-| `src/features/shipments/components/CreateShipmentDialog.test.tsx` | Rewrote for the new contract. Account-context fixtures use `defaultLocationDestinationId` / `defaultLocation`. Asserts the payload omits `from_city_id` (and `from_location_id`, `default_ship_from_city_id`). Asserts no single-active-location fallback. Step-1 "default location" explainer test. Reseeds-on-account-switch test. Service-error mapping matrix preserved. | End-to-end proof the wire contract is location-only on shipment-create and the single-active-location fallback is gone. |
-| `src/features/shipments/lib/create-shipment-form.test.ts` | Asserts the payload always omits `from_city_id` (non-empty draft, empty draft, same-city). Asserts no `from_location_id`. | Pins the pure-builder contract. |
+| Test file                                                                   | Cases added / updated                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Purpose                                                                                                                 |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `src/lib/account-context/account-context.test.tsx`                          | Replaced the entire `defaultShipFromCityId` mapping matrix with a `defaultLocation` parsing matrix: extracts `defaultLocationId` from `membership.default_location_id`; derives the location id from the hydrated alias when the bare-id slot is absent; uses the nested destination id when `default_location.destination_id` is absent but the destination object is populated; resolves to null when membership is absent / `default_location` is null / the alias is malformed; does NOT consume retired `default_ship_from_city_id` / `default_ship_from_city` at the top level OR nested under membership; resets all three values when the context fetch errors. | Pins the parser against legacy-fixture leakage and codifies the three exposed values' semantics.                        |
+| `src/features/accounts/components/account-details/MemberFormModal.test.tsx` | Updated the cities-mock fixture to a `/locations` mock. Logistics required-error block test, selected-location submit test (asserts `defaultLocationId` and not `defaultShipFromCityId`), no-`None`-option assertion, customer exemption assertion. New `MemberFormModal — logistics edit fallback for stale member.default_location_id` describe block: (a) stale-fallback edit accepts unrelated edits without re-selection and the payload preserves the saved id, (b) edit-mode empty submit is still blocked, (c) create mode does not render a stale fallback.                                                                                                    | Locks the requiredness rule, the stale-fallback acceptance, the create-mode strict path, and the customer exemption.    |
+| `src/features/accounts/components/AccountDetailsView.test.tsx`              | Replaced "logistics POST sends `null`" with "logistics empty submit is blocked at the modal — no POST fired". The selected-location case asserts both the expected `default_location_id` value and `not.toBeNull()`. Customer-exemption case asserts both `default_location_id` and the retired `default_ship_from_city_id` are absent.                                                                                                                                                                                                                                                                                                                                 | Pins the wire invariant from the operator-admin path.                                                                   |
+| `src/features/users/components/UsersView.test.tsx`                          | Same shape for `/accounts/users` endpoints: blocked-at-modal test for empty logistics submit, `not.toBeNull()` assertion on selected-location case, customer-exemption assertion.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Pins the wire invariant from the active-account path.                                                                   |
+| `src/features/shipments/components/CreateShipmentDialog.test.tsx`           | Rewrote for the new contract. Account-context fixtures use `defaultLocationDestinationId` / `defaultLocation`. Asserts the payload omits `from_city_id` (and `from_location_id`, `default_ship_from_city_id`). Asserts no single-active-location fallback. Step-1 "default location" explainer test. Reseeds-on-account-switch test. Service-error mapping matrix preserved.                                                                                                                                                                                                                                                                                            | End-to-end proof the wire contract is location-only on shipment-create and the single-active-location fallback is gone. |
+| `src/features/shipments/lib/create-shipment-form.test.ts`                   | Asserts the payload always omits `from_city_id` (non-empty draft, empty draft, same-city). Asserts no `from_location_id`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Pins the pure-builder contract.                                                                                         |
 
 ## 9. Verification Evidence
 
 Commands run from `shanoo-portal/` after the final reviewer-approved
 state (vite + vitest + ESLint + i18n key-check + git):
 
-| Command | Result |
-|---|---|
-| `npm test -- src/lib/account-context/account-context.test.tsx` | **PASS** — 11/11 |
-| `npm test -- src/features/accounts/components/account-details/MemberFormModal.test.tsx` | **PASS** — 13/13 |
-| `npm test -- src/features/accounts/components/AccountDetailsView.test.tsx` | **PASS** — 14/14 |
-| `npm test -- src/features/users/components/UsersView.test.tsx` | **PASS** — 7/7 |
-| `npm test -- src/features/shipments/components/CreateShipmentDialog.test.tsx` | **PASS** — 29/29 |
-| `npm test -- src/features/shipments/lib/create-shipment-form.test.ts` | **PASS** — 32/32 |
-| `npm test` (full suite) | **PASS** — 25 files, 335 tests (was 329 before Slice 3; the +6 are: 2 stale-fallback edit assertions and 4 new requiredness / no-`None` / customer-exemption assertions) |
-| `npm run lint` | 1 pre-existing error in `PortalHeader.tsx:66` (`react-hooks/set-state-in-effect`) and 1 pre-existing warning in `ShipmentDetailView.test.tsx:396` (`@typescript-eslint/no-unused-vars`). **Zero new lint findings**; the pre-existing `react-hooks/incompatible-library` warning on `form.watch('defaultShipFromCityId')` is gone. |
-| `npm run i18n:check` | Exit 0. en/ar in sync. The "Missing API message keys" warning list reflects the long-standing pre-existing portal-doesn't-translate-backend-wire-keys-locally condition; the new `member_default_location_*` and `shipment_from_city_id_*` keys appear with the same status as their siblings. |
-| `git diff --check` | **PASS** — no whitespace issues |
+| Command                                                                                 | Result                                                                                                                                                                                                                                                                                                                             |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm test -- src/lib/account-context/account-context.test.tsx`                          | **PASS** — 11/11                                                                                                                                                                                                                                                                                                                   |
+| `npm test -- src/features/accounts/components/account-details/MemberFormModal.test.tsx` | **PASS** — 13/13                                                                                                                                                                                                                                                                                                                   |
+| `npm test -- src/features/accounts/components/AccountDetailsView.test.tsx`              | **PASS** — 14/14                                                                                                                                                                                                                                                                                                                   |
+| `npm test -- src/features/users/components/UsersView.test.tsx`                          | **PASS** — 7/7                                                                                                                                                                                                                                                                                                                     |
+| `npm test -- src/features/shipments/components/CreateShipmentDialog.test.tsx`           | **PASS** — 29/29                                                                                                                                                                                                                                                                                                                   |
+| `npm test -- src/features/shipments/lib/create-shipment-form.test.ts`                   | **PASS** — 32/32                                                                                                                                                                                                                                                                                                                   |
+| `npm test` (full suite)                                                                 | **PASS** — 25 files, 335 tests (was 329 before Slice 3; the +6 are: 2 stale-fallback edit assertions and 4 new requiredness / no-`None` / customer-exemption assertions)                                                                                                                                                           |
+| `npm run lint`                                                                          | 1 pre-existing error in `PortalHeader.tsx:66` (`react-hooks/set-state-in-effect`) and 1 pre-existing warning in `ShipmentDetailView.test.tsx:396` (`@typescript-eslint/no-unused-vars`). **Zero new lint findings**; the pre-existing `react-hooks/incompatible-library` warning on `form.watch('defaultShipFromCityId')` is gone. |
+| `npm run i18n:check`                                                                    | Exit 0. en/ar in sync. The "Missing API message keys" warning list reflects the long-standing pre-existing portal-doesn't-translate-backend-wire-keys-locally condition; the new `member_default_location_*` and `shipment_from_city_id_*` keys appear with the same status as their siblings.                                     |
+| `git diff --check`                                                                      | **PASS** — no whitespace issues                                                                                                                                                                                                                                                                                                    |
 
 ### Greps
 
@@ -518,7 +516,7 @@ Four matches:
 - One at `MemberFormModal.test.tsx:475` is a **fixture**
   (`memberMissingDefault.default_location_id: null`) representing
   a legacy member document with no default — used by the
-  edit-mode empty-block test. This is the *member object* shape,
+  edit-mode empty-block test. This is the _member object_ shape,
   not a wire payload.
 
 **Zero wire payloads carry `default_location_id: null` or
@@ -549,7 +547,7 @@ re-review rounds and fixed on the same branch.
   collapsed empty selections to `default_location_id: null`,
   which the Slice 1 backend rejects for logistics members. The
   portal would surface a backend rejection rather than block
-  client-side, *and* would weaken the front-end invariant that
+  client-side, _and_ would weaken the front-end invariant that
   logistics memberships always carry a default location.
 - **Final fix.**
   - `MemberFormModal.handleSubmitMember` blocks logistics empty
@@ -560,8 +558,8 @@ re-review rounds and fixed on the same branch.
     selector.
   - `AccountDetailsView` and `UsersView` mutation builders now
     use `data.account_type === 'logistics' &&
-    formData.defaultLocationId ? { default_location_id: ... } :
-    {}`, defending against any future malformed form state.
+formData.defaultLocationId ? { default_location_id: ... } :
+{}`, defending against any future malformed form state.
   - Added `accounts_ui.default_location_required` i18n key.
 - **Tests proving it.** `MemberFormModal.test.tsx`:
   required-error block test, selected-location submit test, no-`None`-option
@@ -579,7 +577,7 @@ re-review rounds and fixed on the same branch.
   though the same `watch()` call existed pre-Slice-3 with the
   retired field name.
 - **Final fix.** Switched to `useWatch({ control: form.control,
-  name: 'defaultLocationId' })`, which is the React-Compiler-
+name: 'defaultLocationId' })`, which is the React-Compiler-
   friendly form. The pre-existing
   `react-hooks/incompatible-library` warning is gone.
   - Switching to `useWatch` unmasked a pre-existing
@@ -613,14 +611,14 @@ re-review rounds and fixed on the same branch.
   - `mode === 'edit'`, AND
   - `Boolean(member?.default_location_id)`, AND
   - `data.defaultLocationId === member?.default_location_id`.
-  The strict `existsInActiveOptions` check still applies to all
-  other submissions, including create mode (which has no
-  `member` and therefore no fallback), so arbitrary unknown ids
-  remain rejected. Empty submit still blocks first with
-  `accounts_ui.default_location_required`.
+    The strict `existsInActiveOptions` check still applies to all
+    other submissions, including create mode (which has no
+    `member` and therefore no fallback), so arbitrary unknown ids
+    remain rejected. Empty submit still blocks first with
+    `accounts_ui.default_location_required`.
 - **Tests proving it.** `MemberFormModal.test.tsx` —
   `MemberFormModal — logistics edit fallback for stale
-  member.default_location_id` describe block: (a) stale-fallback
+member.default_location_id` describe block: (a) stale-fallback
   edit accepts unrelated edits without re-selection and the
   payload preserves the saved id, (b) edit-mode empty submit is
   still blocked, (c) create mode does not render a stale
@@ -692,63 +690,63 @@ derivation; the backend owns it.
 ## 12. Safety Checklist
 
 - [x] **No compatibility shim.** The portal does not silently
-  rewrite `default_ship_from_city_id` to `default_location_id`
-  anywhere. The retired field name is rejected at the backend
-  validator (Slice 1) and ignored by the portal's account-context
-  parser.
+      rewrite `default_ship_from_city_id` to `default_location_id`
+      anywhere. The retired field name is rejected at the backend
+      validator (Slice 1) and ignored by the portal's account-context
+      parser.
 - [x] **No dual-field active read.** Account-context legacy
-  top-level / nested ship-from-city fallback is gone. Negative
-  tests pin that retired fields cannot leak through stale
-  fixtures.
+      top-level / nested ship-from-city fallback is gone. Negative
+      tests pin that retired fields cannot leak through stale
+      fixtures.
 - [x] **No fallback from `default_ship_from_city_id`.** No code
-  path reads the retired field.
+      path reads the retired field.
 - [x] **No `default_ship_from_city_id` writes.** Greps confirm
-  no active write to the retired field anywhere in portal source.
+      no active write to the retired field anywhere in portal source.
 - [x] **No shipment `from_location_id` / `origin_location_id` /
-  `active_location_id` / `allowed_location_ids`.** Greps return
-  zero matches in `src/`; only `.not.toHaveProperty('from_location_id')`
-  test assertions exist.
+      `active_location_id` / `allowed_location_ids`.** Greps return
+      zero matches in `src/`; only `.not.toHaveProperty('from_location_id')`
+      test assertions exist.
 - [x] **No backend changes.** Working tree contains zero edits
-  in `shanoo-api/**`.
+      in `shanoo-api/**`.
 - [x] **No mobile changes.** Working tree contains zero edits in
-  `shanoo-mobile/**`.
+      `shanoo-mobile/**`.
 - [x] **No single-active-location logistics fallback.** The
-  auto-fill ref tracking and fallback identity logic are removed
-  from `CreateShipmentDialog`. If the active member has no
-  default location, step 1 blocks with the "default location"
-  explainer.
+      auto-fill ref tracking and fallback identity logic are removed
+      from `CreateShipmentDialog`. If the active member has no
+      default location, step 1 blocks with the "default location"
+      explainer.
 - [x] **No client-side logistics `from_city_id` derivation in
-  the final POST.** The `LogisticsCreateShipmentPayload` builder
-  strips the field unconditionally; the draft retains it for
-  client-side same-city / delivery-through detection only.
+      the final POST.** The `LogisticsCreateShipmentPayload` builder
+      strips the field unconditionally; the draft retains it for
+      client-side same-city / delivery-through detection only.
 - [x] **Delivery-through UI uses `defaultLocationDestinationId`
-  only for comparison.** The slot is mirrored into
-  `draft.from_city_id` for same-city detection and option
-  filtering; it is never user-editable and never on the wire.
+      only for comparison.** The slot is mirrored into
+      `draft.from_city_id` for same-city detection and option
+      filtering; it is never user-editable and never on the wire.
 - [x] **Logistics member default location required.** Modal
-  blocks empty submission with
-  `accounts_ui.default_location_required`; mutation builders
-  emit the field only when truthy; the `__none__` SelectItem is
-  removed from the logistics selector.
+      blocks empty submission with
+      `accounts_ui.default_location_required`; mutation builders
+      emit the field only when truthy; the `__none__` SelectItem is
+      removed from the logistics selector.
 - [x] **Customer / operator exemption preserved.** The whole
-  logistics block (selector + required + selected-id check) is
-  gated on `accountType === 'logistics'`. Customer / operator
-  payloads omit the field; the selector is hidden.
-- [x] **Stale existing edit path handled safely.** In *edit*
-  mode only, the modal accepts
-  `data.defaultLocationId === member?.default_location_id` even
-  when that id is not in the active `/locations` response, so
-  unrelated edits save without forcing re-selection. Empty
-  submission, arbitrary unknown ids, and create-mode use of a
-  stale id are still blocked.
+      logistics block (selector + required + selected-id check) is
+      gated on `accountType === 'logistics'`. Customer / operator
+      payloads omit the field; the selector is hidden.
+- [x] **Stale existing edit path handled safely.** In _edit_
+      mode only, the modal accepts
+      `data.defaultLocationId === member?.default_location_id` even
+      when that id is not in the active `/locations` response, so
+      unrelated edits save without forcing re-selection. Empty
+      submission, arbitrary unknown ids, and create-mode use of a
+      stale id are still blocked.
 - [x] **No pickup / action / lifecycle / driver-dispatch
-  rewrite.** Routing, COD, package-type, pickup-location, and
-  delivery-through behaviors are unchanged.
+      rewrite.** Routing, COD, package-type, pickup-location, and
+      delivery-through behaviors are unchanged.
 - [x] **No unrelated refactors or broad UI redesign.** Only the
-  files in §4.
+      files in §4.
 - [x] **Tests passed.** Focused suites and the full vitest run
-  green; lint count flat or improved.
+      green; lint count flat or improved.
 - [x] **Reviewer approved.** Three preliminary blockers
-  (logistics requiredness, `form.watch` lint warning,
-  stale-fallback edit path) were fixed on the same branch;
-  re-review approved the post-fix state.
+      (logistics requiredness, `form.watch` lint warning,
+      stale-fallback edit path) were fixed on the same branch;
+      re-review approved the post-fix state.

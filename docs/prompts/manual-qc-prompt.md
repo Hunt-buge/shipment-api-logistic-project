@@ -73,6 +73,7 @@ Post one Linear comment with this structure:
 ### Test Steps
 
 - [ ] Step 1.
+
   > Expected: Immediate expected result for step 1.
 
 - [ ] Step 2.
@@ -124,6 +125,7 @@ If the issue does not contain enough information to write safe manual QC, do not
 Post no Linear comment.
 
 Report back to the user with the exact missing information, for example:
+
 - required account role is unclear
 - no test shipment state is described
 - expected UI surface is unclear

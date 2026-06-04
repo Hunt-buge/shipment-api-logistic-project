@@ -3,16 +3,19 @@
 ## Implemented (fully working in code)
 
 ### Access control and tenant boundaries
+
 - Account-scoped routes require x-account-id header.
 - Role checks are enforced through middleware layering.
 - Operator-admin gate is enforced for all master-data mutation routes.
 
 ### Middleware composition patterns
+
 - Auth-only: authMiddleware
 - Operator-admin: authMiddleware → requireOperatorAdmin
 - Account role: authMiddleware → requireAccountContext → requireAccountRoles([...])
 
 ### Validation and response shape
+
 - Module-level validation uses express-validator chains per module plus shared validateRequest middleware.
 - Standard success response: { message_key, message, data }
 - Validation failure response: { message: "validation_failed", errors: [{ field, message_key, message }] }
@@ -20,12 +23,14 @@
 - Readable messages are resolved via mapReadableMessage; falls back to the key string if no mapping exists.
 
 ### Data lifecycle
+
 - Phase-1 operational modules use deactivate flows instead of hard delete (is_active = false).
 - No hard deletes in phase-1 scope.
 
 ### Naming
+
 - API payload fields and persistence fields use snake_case.
-- Sensitive stored values use _hash suffix where applicable.
+- Sensitive stored values use \_hash suffix where applicable.
 
 ## Partially implemented (exists but incomplete)
 

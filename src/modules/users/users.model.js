@@ -44,7 +44,7 @@ const usersSchema = new mongoose.Schema(
       createdAt: 'created_at',
       updatedAt: 'updated_at',
     },
-  }
+  },
 );
 
 const UsersModel = mongoose.model('users', usersSchema);

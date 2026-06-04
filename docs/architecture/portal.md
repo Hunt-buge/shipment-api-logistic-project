@@ -3,6 +3,7 @@
 ## Implemented (fully working in code)
 
 ### Foundation and shell
+
 - Auth guard flow is implemented.
 - Account context guard is implemented.
 - Multi-account selection flow exists through /select-account.
@@ -29,6 +30,7 @@
   - Duplicate city IDs in the same array are explicitly rejected by the backend
 
 ### Architecture principles in force
+
 - Backend is source of truth for auth, account membership, and roles.
 - Capabilities are resolved by the backend from active account context (account type plus roles); the frontend consumes the named capability map and must not derive permissions from `account_type`, role, or profile.
 - Account context is mandatory for all protected portal behavior.
@@ -55,33 +57,33 @@
 - Separate portal applications per account type are not part of the agreed architecture.
 - Decorative analytics dashboards and template chart blocks are not part of the phase-1 baseline.
 
-
 ## Appendix: Implementation map
 
 Source of truth for the current portal codebase under `shanoo-portal/src`. Absorbed from the former `docs/feature-map.md` (archived) to keep one portal doc.
 
 ### Route → view mapping
 
-| Route path | Feature | Main screen/component |
-|---|---|---|
-| `/:locale/login` | auth | `LoginForm` |
-| `/:locale/verify` | auth | `VerifyForm` |
-| `/:locale/select-account` | auth + account-context | `SelectAccountPage` (uses `AuthGuard`, `useAccountContext`) |
-| `/:locale/dashboard` | dashboard | `DashboardView` |
-| `/:locale/users` | users | `UsersView` |
-| `/:locale/master-data/destinations` | destinations | `DestinationsListView` |
-| `/:locale/master-data/destinations/create` | destinations | `CreateDestinationView` |
-| `/:locale/master-data/destinations/:id/edit` | destinations | `EditDestinationView` |
-| `/:locale/accounts/customers` | accounts | `AccountsListView` (`accountType="customer"`) |
-| `/:locale/accounts/customers/create` | accounts | `CreateAccountView` (`accountType="customer"`) |
-| `/:locale/accounts/logistics-partners` | accounts | `AccountsListView` (`accountType="logistics"`) |
-| `/:locale/accounts/logistics-partners/create` | accounts | `CreateAccountView` (`accountType="logistics"`) |
-| `/:locale/accounts/:accountId` | accounts | `AccountDetailsView` |
-| `/:locale/accounts/:accountId/edit` | accounts | `EditAccountView` |
-| `/:locale/coverage` | coverage | `CoverageManagementView` |
-| `/:locale` | routing shell | redirect to `/login` |
+| Route path                                    | Feature                | Main screen/component                                       |
+| --------------------------------------------- | ---------------------- | ----------------------------------------------------------- |
+| `/:locale/login`                              | auth                   | `LoginForm`                                                 |
+| `/:locale/verify`                             | auth                   | `VerifyForm`                                                |
+| `/:locale/select-account`                     | auth + account-context | `SelectAccountPage` (uses `AuthGuard`, `useAccountContext`) |
+| `/:locale/dashboard`                          | dashboard              | `DashboardView`                                             |
+| `/:locale/users`                              | users                  | `UsersView`                                                 |
+| `/:locale/master-data/destinations`           | destinations           | `DestinationsListView`                                      |
+| `/:locale/master-data/destinations/create`    | destinations           | `CreateDestinationView`                                     |
+| `/:locale/master-data/destinations/:id/edit`  | destinations           | `EditDestinationView`                                       |
+| `/:locale/accounts/customers`                 | accounts               | `AccountsListView` (`accountType="customer"`)               |
+| `/:locale/accounts/customers/create`          | accounts               | `CreateAccountView` (`accountType="customer"`)              |
+| `/:locale/accounts/logistics-partners`        | accounts               | `AccountsListView` (`accountType="logistics"`)              |
+| `/:locale/accounts/logistics-partners/create` | accounts               | `CreateAccountView` (`accountType="logistics"`)             |
+| `/:locale/accounts/:accountId`                | accounts               | `AccountDetailsView`                                        |
+| `/:locale/accounts/:accountId/edit`           | accounts               | `EditAccountView`                                           |
+| `/:locale/coverage`                           | coverage               | `CoverageManagementView`                                    |
+| `/:locale`                                    | routing shell          | redirect to `/login`                                        |
 
 Notes:
+
 - Non-plain routes render inside `PortalLayout` through `PortalRouteLayout`.
 - `login`, `verify`, and `select-account` are plain routes (no portal shell wrapper).
 
