@@ -104,9 +104,16 @@ describe('buildListQuery — account-standing visibility scoping', () => {
       expect(query.$and).toHaveLength(2);
       // First clause is visibility.
       expect(query.$and[0].$or).toEqual(visibilityOrFor(ACTIVE_ACCOUNT));
-      // Second clause is the search OR (name match for letter input).
+      // Second clause is the shared search OR (letter input matches name,
+      // recipient company, and reference number — the generic list gains
+      // the same shared clause the customer workspace uses; no fork).
       const searchFields = query.$and[1].$or.map((clause) => Object.keys(clause)[0]);
-      expect(searchFields).toEqual(['sender.name', 'recipient.name']);
+      expect(searchFields).toEqual([
+        'sender.name',
+        'recipient.name',
+        'recipient.company_name',
+        'reference_number',
+      ]);
     });
 
     it('combines a numeric search with visibility via $and', () => {
@@ -117,7 +124,12 @@ describe('buildListQuery — account-standing visibility scoping', () => {
       expect(query.$and).toHaveLength(2);
       expect(query.$and[0].$or).toEqual(visibilityOrFor(ACTIVE_ACCOUNT));
       const searchFields = query.$and[1].$or.map((clause) => Object.keys(clause)[0]);
-      expect(searchFields).toEqual(['sender.phone', 'recipient.phone', 'tracking_id']);
+      expect(searchFields).toEqual([
+        'sender.phone',
+        'recipient.phone',
+        'tracking_id',
+        'reference_number',
+      ]);
     });
 
     it('falls back to plain visibility $or when search input is below the digit threshold', () => {

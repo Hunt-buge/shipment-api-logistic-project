@@ -12,6 +12,7 @@ const {
   getShipmentByTrackingValidation,
   assignShipmentValidation,
   listShipmentsValidation,
+  getCustomerWorkspaceValidation,
   generateLabelsValidation,
   unassignShipmentValidation,
   pickupActionValidation,
@@ -882,6 +883,39 @@ router.get(
   requireCapability('shipments.view'),
   requireAccountRoles(['admin', 'operations']),
   shipmentsController.getLogisticsWorkspace,
+);
+
+/**
+ * @swagger
+ * /shipments/workspace/customer:
+ *   get:
+ *     summary: Customer workspace read model
+ *     description: |
+ *       Backend-owned, read-only derived view for a customer account's
+ *       shipments. Returns the four stage buckets (`awaiting_pickup`,
+ *       `in_transit`, `out_for_delivery`, `delivered`) as faceted counts,
+ *       a paginated active-bucket page of rows, mode (`all`/`private`/
+ *       `network`) filtering, and search (`q`) over tracking, recipient
+ *       name/company, and reference number. Visibility is the same
+ *       standing boundary as the shipments list; client input cannot
+ *       widen account scope. Customer accounts only; admin / operations
+ *       role with the `shipments.view` capability; drivers, logistics,
+ *       and operator accounts are 403. Must be registered before `/:id`
+ *       so the literal path is not captured as an id.
+ *     tags: [Shipments]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.get(
+  '/workspace/customer',
+  authMiddleware,
+  requireAccountContext,
+  requireAccountTypes(['customer']),
+  requireCapability('shipments.view'),
+  requireAccountRoles(['admin', 'operations']),
+  getCustomerWorkspaceValidation,
+  validateRequest,
+  shipmentsController.getCustomerWorkspace,
 );
 
 /**
