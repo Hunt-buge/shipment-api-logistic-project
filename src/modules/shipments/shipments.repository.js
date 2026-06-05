@@ -60,14 +60,24 @@ function buildSearchOrClauses(rawInput) {
   const hasLetters = /\p{L}/u.test(value);
   if (hasLetters) {
     const partial = new RegExp(escapeRegex(value), 'i');
-    return [{ 'sender.name': partial }, { 'recipient.name': partial }];
+    return [
+      { 'sender.name': partial },
+      { 'recipient.name': partial },
+      { 'recipient.company_name': partial },
+      { reference_number: partial },
+    ];
   }
 
   const digits = value.replace(/\D/g, '');
   if (digits.length < 4) return [];
 
   const partial = new RegExp(escapeRegex(digits), 'i');
-  return [{ 'sender.phone': partial }, { 'recipient.phone': partial }, { tracking_id: partial }];
+  return [
+    { 'sender.phone': partial },
+    { 'recipient.phone': partial },
+    { tracking_id: partial },
+    { reference_number: partial },
+  ];
 }
 
 // Build the Mongo query for the shipments list endpoint.
@@ -225,6 +235,16 @@ async function listShipments({ filters = {}, limit = 20, skip = 0 } = {}) {
   ]);
 
   return { items, total };
+}
+
+// Faceted count over the canonical `buildListQuery` standing. Reuses the
+// exact visibility + filter contract `listShipments` builds (status group,
+// fulfillment_type, search) but issues only a `countDocuments` — no find,
+// no populate, no discarded documents. Backs the customer workspace's
+// per-bucket counts.
+async function countShipments({ filters = {} } = {}) {
+  const query = buildListQuery(filters);
+  return ShipmentsModel.countDocuments(query);
 }
 
 async function updateShipmentCustodyTransfer(
@@ -436,6 +456,7 @@ module.exports = {
   updateShipmentCurrentAccountId,
   updateShipmentRouteChain,
   listShipments,
+  countShipments,
   listAllShipmentsForVisibilityScope,
   listShipmentsHeldByDriver,
   listDriverWorkspaceShipments,

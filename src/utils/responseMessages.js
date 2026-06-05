@@ -9,6 +9,15 @@ const arMessages = {
     'لا يمكنك عرض مساحة عمل الخدمات اللوجستية',
   'validation.shipment_logistics_workspace_role_invalid':
     'لا يمكن لهذا الدور في الحساب عرض مساحة عمل الخدمات اللوجستية',
+  'success.shipments_customer_workspace_fetched': 'تم جلب مساحة عمل العميل بنجاح',
+  'validation.shipment_customer_workspace_not_eligible': 'لا يمكنك عرض مساحة عمل العميل',
+  'validation.shipment_customer_workspace_role_invalid':
+    'لا يمكن لهذا الدور في الحساب عرض مساحة عمل العميل',
+  'validation.shipment_customer_workspace_bucket_invalid': 'تصنيف مساحة العمل غير صالح',
+  'validation.shipment_customer_workspace_mode_invalid': 'الوضع غير صالح',
+  'shipment.customer_workspace.mode.private_fleet': 'أسطول خاص',
+  'shipment.customer_workspace.mode.carrier': 'شركة شحن',
+  'shipment.customer_workspace.holder.at_facility': 'في منشأة',
   'validation.shipment_not_found': 'لم يتم العثور على الشحنة',
 
   'shipment.view.restriction_message': 'بعض التفاصيل محدودة بناءً على صلاحياتك.',
@@ -502,6 +511,12 @@ function mapReadableMessage(key, locale) {
       'You are not eligible to view the logistics workspace',
     'validation.shipment_logistics_workspace_role_invalid':
       'This account role cannot view the logistics workspace',
+    'validation.shipment_customer_workspace_not_eligible':
+      'You are not eligible to view the customer workspace',
+    'validation.shipment_customer_workspace_role_invalid':
+      'This account role cannot view the customer workspace',
+    'validation.shipment_customer_workspace_bucket_invalid': 'Invalid workspace bucket',
+    'validation.shipment_customer_workspace_mode_invalid': 'Invalid mode',
     'validation.shipment_dispatch_to_driver_role_invalid':
       'This account role cannot dispatch a driver',
     'validation.shipment_dispatch_driver_user_id_required':
@@ -708,6 +723,7 @@ function mapReadableMessage(key, locale) {
     'success.shipment_origin_last_mile_handoff_accepted': 'Last-mile handoff accepted successfully',
     'success.shipments_driver_workspace_fetched': 'Driver workspace fetched successfully',
     'success.shipments_logistics_workspace_fetched': 'Logistics workspace fetched successfully',
+    'success.shipments_customer_workspace_fetched': 'Customer workspace fetched successfully',
 
     'shipment.view.restriction_message': 'Some details are limited based on your access.',
     'shipment.read_only.completed': 'This shipment is completed.',
@@ -751,6 +767,9 @@ function mapReadableMessage(key, locale) {
     'shipment.holder.partner': 'Partner',
     'shipment.holder.sender': 'Sender',
     'shipment.holder.recipient': 'Recipient',
+    'shipment.customer_workspace.mode.private_fleet': 'Private Fleet',
+    'shipment.customer_workspace.mode.carrier': 'Carrier',
+    'shipment.customer_workspace.holder.at_facility': 'At facility',
     'shipment.handover_method.request_pickup': 'Request pickup',
     'shipment.handover_method.drop_off': 'Drop off',
     'shipment.delivery_type.to_address': 'To address',

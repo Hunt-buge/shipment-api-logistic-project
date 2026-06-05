@@ -2437,6 +2437,59 @@ async function getLogisticsWorkspace(req, res) {
   }
 }
 
+// Customer workspace read model. Single GET that returns the bucketed,
+// paginated, mode-filterable, searchable envelope for the active
+// customer account's shipments, scoped to list-standing visibility.
+// Read-only: never records events, never mutates route_chain.
+// Admin/operations role is enforced at the route layer; the service
+// additionally re-validates active account and role so the contract is
+// the same whether the request is rejected at the gate or by the handler.
+const SHIPMENT_CUSTOMER_WORKSPACE_ERROR_KEY_MAP = {
+  shipment_customer_workspace_not_eligible:
+    messageKeys.validation.shipmentCustomerWorkspaceNotEligible,
+  shipment_customer_workspace_role_invalid:
+    messageKeys.validation.shipmentCustomerWorkspaceRoleInvalid,
+};
+
+function resolveCustomerWorkspaceStatus(error) {
+  if (error.message === 'shipment_customer_workspace_role_invalid') return 403;
+  if (error.message === 'shipment_customer_workspace_not_eligible') return 403;
+  return 400;
+}
+
+async function getCustomerWorkspace(req, res) {
+  const locale = resolveLocale(req);
+  try {
+    const result = await shipmentsService.getCustomerWorkspace({
+      account: req.account,
+      user: req.user,
+      userRoles: req.userRoles,
+      activeMembership: req.activeMembership,
+      locale,
+      bucket: req.query.bucket,
+      mode: req.query.mode,
+      q: req.query.q,
+      page: req.query.page,
+      limit: req.query.limit,
+    });
+
+    return res.status(200).json({
+      message_key: messageKeys.success.shipmentsCustomerWorkspaceFetched,
+      message: mapReadableMessage(messageKeys.success.shipmentsCustomerWorkspaceFetched, locale),
+      data: result,
+    });
+  } catch (error) {
+    const mappedKey =
+      SHIPMENT_CUSTOMER_WORKSPACE_ERROR_KEY_MAP[error.message] ||
+      messageKeys.validation.shipmentOperationFailed;
+    const status = resolveCustomerWorkspaceStatus(error);
+    return res.status(status).json({
+      message_key: mappedKey,
+      message: mapReadableMessage(mappedKey, locale),
+    });
+  }
+}
+
 // Slice 1 own-network terminal action handler. Server-derived event
 // payload (`delivered` to a recipient to_holder) and the same
 // { event, shipment_projection } envelope as the other action endpoints.
@@ -2694,6 +2747,7 @@ module.exports = {
   performStartDeliveryRunAction,
   getDriverWorkspace,
   getLogisticsWorkspace,
+  getCustomerWorkspace,
   performConfirmDeliveryAction,
   performConfirmCollectionAction,
   performTransferToLocationAction,

@@ -11,20 +11,51 @@ describe('buildSearchOrClauses — freeform shipments search rules', () => {
     return match ? match[field] : null;
   }
 
-  describe('letters present → name-only search', () => {
-    it('matches sender.name and recipient.name when input contains letters', () => {
+  describe('letters present → name / company / reference search', () => {
+    it('matches sender.name, recipient.name, recipient.company_name and reference_number when input contains letters', () => {
       const clauses = buildSearchOrClauses('Layla');
-      expect(fieldsOf(clauses)).toEqual(['sender.name', 'recipient.name']);
+      expect(fieldsOf(clauses)).toEqual([
+        'sender.name',
+        'recipient.name',
+        'recipient.company_name',
+        'reference_number',
+      ]);
     });
 
     it('still treats mixed alphanumeric input as a name (skips tracking/phone)', () => {
       const clauses = buildSearchOrClauses('Apt 12B Layla');
-      expect(fieldsOf(clauses)).toEqual(['sender.name', 'recipient.name']);
+      expect(fieldsOf(clauses)).toEqual([
+        'sender.name',
+        'recipient.name',
+        'recipient.company_name',
+        'reference_number',
+      ]);
+    });
+
+    it('matches recipient.company_name on a company query (shared clause, benefits the generic list too)', () => {
+      const clauses = buildSearchOrClauses('BigCo');
+      const pattern = patternOf(clauses, 'recipient.company_name');
+      expect(pattern).toBeInstanceOf(RegExp);
+      expect(pattern.test('BigCo LLC')).toBe(true);
+      expect(pattern.test('Tiny Inc')).toBe(false);
+    });
+
+    it('matches reference_number on an alphanumeric reference query', () => {
+      const clauses = buildSearchOrClauses('PO-9000');
+      const pattern = patternOf(clauses, 'reference_number');
+      expect(pattern).toBeInstanceOf(RegExp);
+      expect(pattern.test('PO-9000')).toBe(true);
+      expect(pattern.test('PO-9001')).toBe(false);
     });
 
     it('handles Arabic letters as a name search', () => {
       const clauses = buildSearchOrClauses('ليلى');
-      expect(fieldsOf(clauses)).toEqual(['sender.name', 'recipient.name']);
+      expect(fieldsOf(clauses)).toEqual([
+        'sender.name',
+        'recipient.name',
+        'recipient.company_name',
+        'reference_number',
+      ]);
     });
 
     it('escapes regex metacharacters in the name pattern', () => {
@@ -39,9 +70,21 @@ describe('buildSearchOrClauses — freeform shipments search rules', () => {
   });
 
   describe('numeric input → phone + tracking partial match (≥ 4 digits)', () => {
-    it('matches sender.phone, recipient.phone and tracking_id for ≥ 4 digits', () => {
+    it('matches sender.phone, recipient.phone, tracking_id and reference_number for ≥ 4 digits', () => {
       const clauses = buildSearchOrClauses('5878');
-      expect(fieldsOf(clauses)).toEqual(['sender.phone', 'recipient.phone', 'tracking_id']);
+      expect(fieldsOf(clauses)).toEqual([
+        'sender.phone',
+        'recipient.phone',
+        'tracking_id',
+        'reference_number',
+      ]);
+    });
+
+    it('matches reference_number on a numeric reference query', () => {
+      const clauses = buildSearchOrClauses('9000');
+      const pattern = patternOf(clauses, 'reference_number');
+      expect(pattern).toBeInstanceOf(RegExp);
+      expect(pattern.test('PO-9000')).toBe(true);
     });
 
     it('does any-substring partial matching on tracking_id', () => {
@@ -56,7 +99,12 @@ describe('buildSearchOrClauses — freeform shipments search rules', () => {
     it('strips non-digits before checking length and matching', () => {
       // "+963 90" → 5 digits → fires.
       const clauses = buildSearchOrClauses('+963 90');
-      expect(fieldsOf(clauses)).toEqual(['sender.phone', 'recipient.phone', 'tracking_id']);
+      expect(fieldsOf(clauses)).toEqual([
+        'sender.phone',
+        'recipient.phone',
+        'tracking_id',
+        'reference_number',
+      ]);
       const pattern = patternOf(clauses, 'sender.phone');
       expect(pattern.test('+963900111222')).toBe(true);
     });

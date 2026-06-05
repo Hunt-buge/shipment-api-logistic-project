@@ -113,6 +113,10 @@
     "shipmentDriverWorkspaceRoleInvalid": "validation.shipment_driver_workspace_role_invalid",
     "shipmentLogisticsWorkspaceNotEligible": "validation.shipment_logistics_workspace_not_eligible",
     "shipmentLogisticsWorkspaceRoleInvalid": "validation.shipment_logistics_workspace_role_invalid",
+    "shipmentCustomerWorkspaceNotEligible": "validation.shipment_customer_workspace_not_eligible",
+    "shipmentCustomerWorkspaceRoleInvalid": "validation.shipment_customer_workspace_role_invalid",
+    "shipmentCustomerWorkspaceBucketInvalid": "validation.shipment_customer_workspace_bucket_invalid",
+    "shipmentCustomerWorkspaceModeInvalid": "validation.shipment_customer_workspace_mode_invalid",
     "shipmentDispatchToDriverRoleInvalid": "validation.shipment_dispatch_to_driver_role_invalid",
     "shipmentDispatchDriverUserIdRequired": "validation.shipment_dispatch_driver_user_id_required",
     "shipmentDispatchDriverInvalid": "validation.shipment_dispatch_driver_invalid",
@@ -347,6 +351,7 @@
     "shipmentOriginLastMileHandoffAccepted": "success.shipment_origin_last_mile_handoff_accepted",
     "shipmentsDriverWorkspaceFetched": "success.shipments_driver_workspace_fetched",
     "shipmentsLogisticsWorkspaceFetched": "success.shipments_logistics_workspace_fetched",
+    "shipmentsCustomerWorkspaceFetched": "success.shipments_customer_workspace_fetched",
     "shipmentLabelsGenerated": "success.shipment_labels_generated",
     "contactCreated": "success.contact_created",
     "contactsFetched": "success.contacts_fetched",
@@ -495,5 +500,10 @@
     "stateReadyForCollection": "shipment.workspace.state.ready_for_collection",
     "stateCompleted": "shipment.workspace.state.completed",
     "attentionReceiptPending": "shipment.workspace.attention.receipt_pending"
+  },
+  "shipmentCustomerWorkspace": {
+    "modePrivateFleet": "shipment.customer_workspace.mode.private_fleet",
+    "modeCarrier": "shipment.customer_workspace.mode.carrier",
+    "holderAtFacility": "shipment.customer_workspace.holder.at_facility"
   }
 }

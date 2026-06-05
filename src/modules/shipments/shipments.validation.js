@@ -433,6 +433,35 @@ const listShipmentsValidation = [
   query('page').optional().isInt({ min: 1 }).withMessage('validation.page_invalid'),
 ];
 
+// Customer workspace query params. `bucket` is one of the four stage
+// keys; `mode` selects the fulfillment dimension; `q` mirrors the list
+// search (max 100); `page`/`limit` paginate the active bucket.
+const CUSTOMER_WORKSPACE_BUCKETS = [
+  'awaiting_pickup',
+  'in_transit',
+  'out_for_delivery',
+  'delivered',
+];
+const CUSTOMER_WORKSPACE_MODES = ['all', 'private', 'network'];
+
+const getCustomerWorkspaceValidation = [
+  query('bucket')
+    .optional()
+    .isIn(CUSTOMER_WORKSPACE_BUCKETS)
+    .withMessage(messageKeys.validation.shipmentCustomerWorkspaceBucketInvalid),
+  query('mode')
+    .optional()
+    .isIn(CUSTOMER_WORKSPACE_MODES)
+    .withMessage(messageKeys.validation.shipmentCustomerWorkspaceModeInvalid),
+  query('q')
+    .optional()
+    .isString()
+    .isLength({ max: 100 })
+    .withMessage('validation.search_query_invalid'),
+  query('limit').optional().isInt({ min: 1, max: 100 }).withMessage('validation.limit_invalid'),
+  query('page').optional().isInt({ min: 1 }).withMessage('validation.page_invalid'),
+];
+
 const generateLabelsValidation = [
   param('id').isMongoId().withMessage('validation.shipment_id_invalid'),
   body('regenerate').optional().isBoolean().withMessage('validation.regenerate_invalid'),
@@ -731,6 +760,7 @@ module.exports = {
   getShipmentByTrackingValidation,
   assignShipmentValidation,
   listShipmentsValidation,
+  getCustomerWorkspaceValidation,
   generateLabelsValidation,
   unassignShipmentValidation,
   pickupActionValidation,
