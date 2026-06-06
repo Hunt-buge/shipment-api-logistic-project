@@ -2679,6 +2679,334 @@ describe('service_routes.service', () => {
     });
   });
 
+  // Grouped availability read model: a pure post-pass over listAvailability
+  // serving both create-shipment dialogs. Reuses the same eligibility +
+  // hydration; adds owner grouping, the terminal projection, the terminal /
+  // delivery-partner kind DisplayValues, and oldest-first ordering.
+  describe('listGroupedAvailability', () => {
+    const SECOND_ROUTE_ID = '507f1f77bcf86cd799430050';
+    const SECOND_PICKUP_LOCATION = '507f1f77bcf86cd799430051';
+    const OWN_BRANCH_LOCATION = '507f1f77bcf86cd799430052';
+    const LOCATION_DISPLAY_EN = { key: 'location', label: 'Location' };
+    const LOCATION_DISPLAY_AR = { key: 'location', label: 'موقع' };
+    const PARTNER_DISPLAY_EN = { key: 'partner', label: 'Shipping Partner' };
+
+    function originLocation(overrides = {}) {
+      return {
+        _id: OWNER_LOCATION,
+        account_id: OWNER_ACCOUNT,
+        destination_id: FROM_CITY,
+        is_active: true,
+        name: 'Owner Origin',
+        name_ar: 'موقع الانطلاق',
+        ...overrides,
+      };
+    }
+
+    function locationRoute(routeId, originLocationId) {
+      return {
+        _id: routeId,
+        origin_location_id: originLocationId,
+        destination_city_id: TO_CITY,
+        is_active: true,
+        hops: [
+          {
+            index: 0,
+            type: 'location',
+            account_id: TARGET_LOCATION_OWNER,
+            location_id: TARGET_LOCATION,
+          },
+        ],
+      };
+    }
+
+    // A linked-partner / cross-account terminal location: owned by
+    // TARGET_LOCATION_OWNER (≠ the route owner OWNER_ACCOUNT).
+    function mockTerminalLocations() {
+      locationsRepository.findById.mockImplementation(async (id) => {
+        if (String(id) === OWNER_LOCATION) return originLocation();
+        if (String(id) === SECOND_PICKUP_LOCATION) {
+          return originLocation({ _id: SECOND_PICKUP_LOCATION, name: 'Second Pickup' });
+        }
+        if (String(id) === TARGET_LOCATION) {
+          return {
+            _id: TARGET_LOCATION,
+            account_id: TARGET_LOCATION_OWNER,
+            destination_id: TO_CITY,
+            is_active: true,
+            name: 'Target Hub',
+            name_ar: 'مستودع الهدف',
+          };
+        }
+        if (String(id) === OWN_BRANCH_LOCATION) {
+          return {
+            _id: OWN_BRANCH_LOCATION,
+            account_id: OWNER_ACCOUNT,
+            destination_id: TO_CITY,
+            is_active: true,
+            name: 'Owner Hub',
+            name_ar: 'مستودع المالك',
+          };
+        }
+        return null;
+      });
+    }
+
+    it('groups one owner and sorts distinct-terminal routes oldest-first', async () => {
+      mockTerminalLocations();
+      locationsRepository.findAll.mockResolvedValueOnce([originLocation()]);
+      // Repository returns routes created_at asc; the oldest is first.
+      serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([
+        locationRoute(ROUTE_ID, OWNER_LOCATION),
+        {
+          _id: SECOND_ROUTE_ID,
+          origin_location_id: OWNER_LOCATION,
+          destination_city_id: TO_CITY,
+          is_active: true,
+          hops: [{ index: 0, type: 'partner', partner_id: OFF_PLATFORM_PARTNER }],
+        },
+      ]);
+
+      const { groups } = await serviceRoutesService.listGroupedAvailability({
+        from_city_id: FROM_CITY,
+        to_city_id: TO_CITY,
+        locale: 'en',
+      });
+
+      expect(groups).toHaveLength(1);
+      expect(groups[0].owner_account).toEqual({ id: OWNER_ACCOUNT, name: 'Owner Co' });
+      expect(groups[0].routes.map((r) => r.service_route_id)).toEqual([ROUTE_ID, SECOND_ROUTE_ID]);
+
+      const [locRoute, partnerRoute] = groups[0].routes;
+      expect(locRoute.terminal).toEqual({
+        kind: LOCATION_DISPLAY_EN,
+        id: TARGET_LOCATION,
+        name: 'Target Hub',
+        name_ar: 'مستودع الهدف',
+        owning_account: { id: TARGET_LOCATION_OWNER, name: 'Branch Owner Co', name_ar: null },
+        collection_location_id: TARGET_LOCATION,
+      });
+      expect(partnerRoute.terminal).toEqual({
+        kind: PARTNER_DISPLAY_EN,
+        id: OFF_PLATFORM_PARTNER,
+        name: 'Off-Platform Carrier',
+        name_ar: null,
+        owning_account: null,
+        collection_partner_id: OFF_PLATFORM_PARTNER,
+      });
+    });
+
+    it('keeps both routes when two share a terminal id via different pickup branches, oldest-first', async () => {
+      mockTerminalLocations();
+      locationsRepository.findAll.mockResolvedValueOnce([
+        originLocation(),
+        originLocation({ _id: SECOND_PICKUP_LOCATION, name: 'Second Pickup' }),
+      ]);
+      serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([
+        locationRoute(ROUTE_ID, OWNER_LOCATION),
+        locationRoute(SECOND_ROUTE_ID, SECOND_PICKUP_LOCATION),
+      ]);
+
+      const { groups } = await serviceRoutesService.listGroupedAvailability({
+        from_city_id: FROM_CITY,
+        to_city_id: TO_CITY,
+        locale: 'en',
+      });
+
+      expect(groups).toHaveLength(1);
+      expect(groups[0].routes).toHaveLength(2);
+      expect(groups[0].routes.map((r) => r.service_route_id)).toEqual([ROUTE_ID, SECOND_ROUTE_ID]);
+      // Both collapse to the same collection terminal; the customer dialog
+      // dedupes by terminal.id and takes the first (oldest) bind.
+      expect(groups[0].routes.map((r) => r.terminal.id)).toEqual([
+        TARGET_LOCATION,
+        TARGET_LOCATION,
+      ]);
+    });
+
+    it('returns an account-hop (to-address-only) route with terminal:null, never dropping it', async () => {
+      locationsRepository.findAll.mockResolvedValueOnce([originLocation()]);
+      serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([
+        {
+          _id: ROUTE_ID,
+          origin_location_id: OWNER_LOCATION,
+          destination_city_id: TO_CITY,
+          is_active: true,
+          hops: [{ index: 0, type: 'account', account_id: TARGET_ACCOUNT }],
+        },
+      ]);
+
+      const { groups } = await serviceRoutesService.listGroupedAvailability({
+        from_city_id: FROM_CITY,
+        to_city_id: TO_CITY,
+        locale: 'en',
+      });
+
+      expect(groups).toHaveLength(1);
+      expect(groups[0].routes).toHaveLength(1);
+      expect(groups[0].routes[0].service_route_id).toBe(ROUTE_ID);
+      expect(groups[0].routes[0].terminal).toBeNull();
+      // delivery_partner is the downstream carrier, never the owner.
+      expect(groups[0].routes[0].delivery_partner).toEqual({
+        type: null,
+        id: TARGET_ACCOUNT,
+        name: 'Target Co',
+        name_ar: null,
+      });
+    });
+
+    it('populates terminal.owning_account only when the terminal location owner differs from the route owner', async () => {
+      mockTerminalLocations();
+      locationsRepository.findAll.mockResolvedValueOnce([originLocation()]);
+      serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([
+        locationRoute(ROUTE_ID, OWNER_LOCATION),
+      ]);
+
+      const { groups } = await serviceRoutesService.listGroupedAvailability({
+        from_city_id: FROM_CITY,
+        to_city_id: TO_CITY,
+        locale: 'en',
+      });
+
+      expect(groups[0].routes[0].terminal.owning_account).toEqual({
+        id: TARGET_LOCATION_OWNER,
+        name: 'Branch Owner Co',
+        name_ar: null,
+      });
+    });
+
+    it('leaves terminal.owning_account null when the terminal location is the route owner own branch', async () => {
+      mockTerminalLocations();
+      locationsRepository.findAll.mockResolvedValueOnce([originLocation()]);
+      serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([
+        {
+          _id: ROUTE_ID,
+          origin_location_id: OWNER_LOCATION,
+          destination_city_id: TO_CITY,
+          is_active: true,
+          hops: [
+            {
+              index: 0,
+              type: 'location',
+              account_id: OWNER_ACCOUNT,
+              location_id: OWN_BRANCH_LOCATION,
+            },
+          ],
+        },
+      ]);
+
+      const { groups } = await serviceRoutesService.listGroupedAvailability({
+        from_city_id: FROM_CITY,
+        to_city_id: TO_CITY,
+        locale: 'en',
+      });
+
+      expect(groups[0].routes[0].terminal).toEqual({
+        kind: LOCATION_DISPLAY_EN,
+        id: OWN_BRANCH_LOCATION,
+        name: 'Owner Hub',
+        name_ar: 'مستودع المالك',
+        owning_account: null,
+        collection_location_id: OWN_BRANCH_LOCATION,
+      });
+    });
+
+    it('serves a logistics origin-scoped request as a single self-owner group whose delivery_partner is never the owner name', async () => {
+      // origin_location_id path: the logistics member ships from their own
+      // location; owner_account is themselves, so delivery_partner must
+      // surface the downstream carrier, not the owner.
+      serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([
+        {
+          _id: ROUTE_ID,
+          origin_location_id: OWNER_LOCATION,
+          destination_city_id: TO_CITY,
+          is_active: true,
+          hops: [{ index: 0, type: 'account', account_id: TARGET_ACCOUNT }],
+        },
+      ]);
+
+      const { groups } = await serviceRoutesService.listGroupedAvailability({
+        from_city_id: FROM_CITY,
+        to_city_id: TO_CITY,
+        origin_location_id: OWNER_LOCATION,
+        locale: 'en',
+      });
+
+      expect(groups).toHaveLength(1);
+      expect(groups[0].owner_account).toEqual({ id: OWNER_ACCOUNT, name: 'Owner Co' });
+      expect(groups[0].routes[0].delivery_partner.id).toBe(TARGET_ACCOUNT);
+      expect(groups[0].routes[0].delivery_partner.name).toBe('Target Co');
+      expect(groups[0].routes[0].delivery_partner.name).not.toBe('Owner Co');
+    });
+
+    it('emits the terminal kind DisplayValue from the shared dictionary in Arabic', async () => {
+      mockTerminalLocations();
+      locationsRepository.findAll.mockResolvedValueOnce([originLocation()]);
+      serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([
+        locationRoute(ROUTE_ID, OWNER_LOCATION),
+      ]);
+
+      const { groups } = await serviceRoutesService.listGroupedAvailability({
+        from_city_id: FROM_CITY,
+        to_city_id: TO_CITY,
+        locale: 'ar',
+      });
+
+      expect(groups[0].routes[0].terminal.kind).toEqual(LOCATION_DISPLAY_AR);
+    });
+
+    it('returns no group for an owner with a from-city origin but no lane route to the destination', async () => {
+      locationsRepository.findAll.mockResolvedValueOnce([originLocation()]);
+      serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([]);
+
+      const { groups } = await serviceRoutesService.listGroupedAvailability({
+        from_city_id: FROM_CITY,
+        to_city_id: TO_CITY,
+        locale: 'en',
+      });
+
+      expect(groups).toEqual([]);
+    });
+
+    it('drops a route failing the reused eligibility join (inactive downstream account) — no group emitted', async () => {
+      locationsRepository.findAll.mockResolvedValueOnce([originLocation()]);
+      serviceRoutesRepository.findByOriginLocations.mockResolvedValueOnce([
+        {
+          _id: ROUTE_ID,
+          origin_location_id: OWNER_LOCATION,
+          destination_city_id: TO_CITY,
+          is_active: true,
+          hops: [{ index: 0, type: 'account', account_id: TARGET_ACCOUNT }],
+        },
+      ]);
+      accountsRepository.findById.mockImplementation(async (id) => {
+        if (String(id) === OWNER_ACCOUNT)
+          return {
+            _id: OWNER_ACCOUNT,
+            name: 'Owner Co',
+            account_type: 'logistics',
+            is_active: true,
+          };
+        if (String(id) === TARGET_ACCOUNT)
+          return {
+            _id: TARGET_ACCOUNT,
+            name: 'Target Co',
+            account_type: 'logistics',
+            is_active: false,
+          };
+        return null;
+      });
+
+      const { groups } = await serviceRoutesService.listGroupedAvailability({
+        from_city_id: FROM_CITY,
+        to_city_id: TO_CITY,
+        locale: 'en',
+      });
+
+      expect(groups).toEqual([]);
+    });
+  });
+
   // Partner-link template conversion. When a partner is linked to a
   // logistics account, matching `partner` template hops on routes
   // owned by the partner's account are rewritten to `account` hops.

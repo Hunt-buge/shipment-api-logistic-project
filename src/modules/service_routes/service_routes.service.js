@@ -754,6 +754,129 @@ async function listAvailability({ from_city_id, to_city_id, origin_location_id }
   return options;
 }
 
+// The terminal is the route's last drop — the highest-`index` hop, where
+// the create flow can collect. `index` is the canonical ordering (validated
+// 0..N-1 unique at setup), so the terminal is selected by the largest index,
+// never by array position (Law 1.8). Returns null for an empty hop list.
+function terminalHop(hydratedHops) {
+  if (!hydratedHops || hydratedHops.length === 0) return null;
+  return hydratedHops.reduce((highest, hop) =>
+    Number(hop.index) > Number(highest.index) ? hop : highest,
+  );
+}
+
+// Projects the terminal hop into the collection target both create dialogs
+// read. Replicates the portal's `availabilityTerminalCollectionTarget` +
+// `composeTerminalLocationLabel` server-side:
+//
+//   - location terminal → collection at that location; `owning_account` is
+//     the location hop's account ONLY when it differs from the route owner
+//     (a linked / official-partner branch the portal renders as
+//     "<owning_account.name> • <name>"); an own-network branch yields null.
+//   - off-platform partner terminal → collection at that partner; never an
+//     owning account.
+//   - account hop / malformed / missing → null: an account-standing terminal
+//     is transit-only, not a collection target (to-address-only). The route
+//     is still returned by the caller; only the terminal is null.
+//
+// `kind` is the existing handler-type DisplayValue (location | partner) — no
+// invented copy. Names pass through as data (Translation Ownership Law 6);
+// accounts and partners carry no Arabic name, so their `name_ar` is null.
+function projectTerminal(option, locale) {
+  const terminal = terminalHop(option.hops);
+  if (!terminal) return null;
+
+  if (terminal.type === ROUTE_HOP_TYPE_LOCATION && terminal.location && terminal.location.id) {
+    const ownerId = String(option.owner_account.id);
+    const hopAccount = terminal.account;
+    const owningAccount =
+      hopAccount && String(hopAccount.id) !== ownerId
+        ? { id: hopAccount.id, name: hopAccount.name, name_ar: hopAccount.name_ar ?? null }
+        : null;
+    return {
+      kind: formatHandlerTypeDisplayValue(ROUTE_HOP_TYPE_LOCATION, locale),
+      id: terminal.location.id,
+      name: terminal.location.name ?? null,
+      name_ar: terminal.location.name_ar ?? null,
+      owning_account: owningAccount,
+      collection_location_id: terminal.location.id,
+    };
+  }
+
+  if (terminal.type === ROUTE_HOP_TYPE_PARTNER && terminal.partner && terminal.partner.id) {
+    return {
+      kind: formatHandlerTypeDisplayValue(ROUTE_HOP_TYPE_PARTNER, locale),
+      id: terminal.partner.id,
+      name: terminal.partner.name ?? null,
+      name_ar: terminal.partner.name_ar ?? null,
+      owning_account: null,
+      collection_partner_id: terminal.partner.id,
+    };
+  }
+
+  return null;
+}
+
+// Projects the resolved "Deliver Through" handoff into the DisplayValue shape
+// the logistics dialog labels by `name` (never the owner's own name). `type`
+// is the existing handler-type DisplayValue — null for an account handoff,
+// whose type has no user-facing handler label (the formatter fails neutral
+// rather than invent one). `id`/`name` identify the same entity: the
+// downstream carrier account for account/location handoffs, the off-platform
+// partner for a partner handoff. `name_ar` passes through as data (absent on
+// accounts and partners → null).
+function projectDeliveryPartner(deliveryPartner, locale) {
+  if (!deliveryPartner) return null;
+  const target =
+    deliveryPartner.type === ROUTE_HOP_TYPE_PARTNER
+      ? deliveryPartner.partner
+      : deliveryPartner.account;
+  return {
+    type: formatHandlerTypeDisplayValue(deliveryPartner.type, locale),
+    id: target ? target.id : null,
+    name: deliveryPartner.name ?? null,
+    name_ar: (target && target.name_ar) || null,
+  };
+}
+
+// Grouped availability read model for GET /service-routes/availability,
+// serving both create-shipment dialogs from one backend-owned projection.
+// A pure post-pass over `listAvailability` — the eligibility query and the
+// per-route hydration (`hydrateAvailabilityOption` / `resolveDeliveryPartner`)
+// are reused unchanged; this layer only groups and projects (Law 1.9).
+//
+// Options arrive in canonical `created_at asc` order (the repository sorts
+// `findByOriginLocations` by `created_at`), so grouping by owner while
+// preserving arrival order keeps each group's routes oldest-active first —
+// the deterministic canonical bind the customer dialog dedupes per terminal
+// (Law 1.8). Collection-less (account-terminal) routes are kept with
+// `terminal: null`; dropping them would break to-address create.
+async function listGroupedAvailability({ from_city_id, to_city_id, origin_location_id, locale }) {
+  const options = await listAvailability({ from_city_id, to_city_id, origin_location_id });
+
+  const groups = [];
+  const groupByOwner = new Map();
+  for (const option of options) {
+    const ownerId = String(option.owner_account.id);
+    let group = groupByOwner.get(ownerId);
+    if (!group) {
+      group = {
+        owner_account: { id: option.owner_account.id, name: option.owner_account.name },
+        routes: [],
+      };
+      groupByOwner.set(ownerId, group);
+      groups.push(group);
+    }
+    group.routes.push({
+      service_route_id: option.id,
+      delivery_partner: projectDeliveryPartner(option.delivery_partner, locale),
+      terminal: projectTerminal(option, locale),
+    });
+  }
+
+  return { groups };
+}
+
 // Converts every service-route template hop that references the given
 // `partner_id` into an exact `location` hop for the linked account in
 // the affected route's destination city. Scope:
@@ -1217,6 +1340,7 @@ module.exports = {
   updateRoute,
   deactivateRoute,
   listAvailability,
+  listGroupedAvailability,
   convertServiceRouteTemplatesForPartnerLink,
   // exposed for focused tests / future internal callers
   assertRouteAuthority,

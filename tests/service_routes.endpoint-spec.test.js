@@ -21,7 +21,7 @@ jest.mock('../src/modules/service_routes/service_routes.service', () => ({
   getRouteById: jest.fn(),
   updateRoute: jest.fn(),
   deactivateRoute: jest.fn(),
-  listAvailability: jest.fn(),
+  listGroupedAvailability: jest.fn(),
 }));
 
 const serviceRoutesService = require('../src/modules/service_routes/service_routes.service');
@@ -84,31 +84,25 @@ describe('Service routes endpoint requirements (spec suite)', () => {
     serviceRoutesService.getRouteById.mockResolvedValue(MOCK_ROUTE);
     serviceRoutesService.updateRoute.mockResolvedValue({ ...MOCK_ROUTE, is_active: false });
     serviceRoutesService.deactivateRoute.mockResolvedValue({ ...MOCK_ROUTE, is_active: false });
-    serviceRoutesService.listAvailability.mockResolvedValue([
-      {
-        id: ROUTE_ID,
-        owner_account: { id: OWNER_ACCOUNT, name: 'Owner Co' },
-        delivery_partner: {
-          type: 'account',
-          name: 'Target Co',
-          account: { id: TARGET_ACCOUNT, name: 'Target Co' },
+    serviceRoutesService.listGroupedAvailability.mockResolvedValue({
+      groups: [
+        {
+          owner_account: { id: OWNER_ACCOUNT, name: 'Owner Co' },
+          routes: [
+            {
+              service_route_id: ROUTE_ID,
+              delivery_partner: {
+                type: null,
+                id: TARGET_ACCOUNT,
+                name: 'Target Co',
+                name_ar: null,
+              },
+              terminal: null,
+            },
+          ],
         },
-        origin_location: {
-          id: OWNER_LOCATION,
-          name: 'Origin',
-          name_ar: null,
-          destination_id: FROM_CITY,
-        },
-        destination_city: { id: TO_CITY, name: 'Aleppo', name_ar: null },
-        hops: [
-          {
-            index: 0,
-            type: 'account',
-            account: { id: TARGET_ACCOUNT, name: 'Target Co' },
-          },
-        ],
-      },
-    ]);
+      ],
+    });
   });
 
   describe('POST /service-routes', () => {
@@ -372,26 +366,31 @@ describe('Service routes endpoint requirements (spec suite)', () => {
   });
 
   describe('GET /service-routes/availability', () => {
-    it('REQ: returns availability for the (from_city, to_city) pair', async () => {
+    it('REQ: returns grouped availability for the (from_city, to_city) pair', async () => {
       const res = await request(app)
         .get('/service-routes/availability')
         .query({ from_city_id: FROM_CITY, to_city_id: TO_CITY });
       expect(res.status).toBe(200);
       expect(res.body.message_key).toBe('success.service_route_availability_fetched');
-      expect(res.body.data).toHaveLength(1);
-      expect(res.body.data[0].hops[0].type).toBe('account');
-      // delivery_partner — the Deliver-Through identity — must
-      // survive controller serialization end-to-end so Portal
-      // can render the downstream carrier instead of the route
-      // owner.
-      expect(res.body.data[0].delivery_partner).toEqual({
-        type: 'account',
+      // The grouped read model: `data.groups[]` with per-owner routes. The
+      // controller serializes the service projection verbatim.
+      expect(res.body.data.groups).toHaveLength(1);
+      const group = res.body.data.groups[0];
+      expect(group.owner_account).toEqual({ id: OWNER_ACCOUNT, name: 'Owner Co' });
+      expect(group.routes).toHaveLength(1);
+      // delivery_partner — the Deliver-Through identity — must survive
+      // controller serialization end-to-end so Portal can label by the
+      // downstream carrier instead of the route owner.
+      expect(group.routes[0].delivery_partner).toEqual({
+        type: null,
+        id: TARGET_ACCOUNT,
         name: 'Target Co',
-        account: { id: TARGET_ACCOUNT, name: 'Target Co' },
+        name_ar: null,
       });
-      expect(serviceRoutesService.listAvailability).toHaveBeenCalledWith({
+      expect(serviceRoutesService.listGroupedAvailability).toHaveBeenCalledWith({
         from_city_id: FROM_CITY,
         to_city_id: TO_CITY,
+        locale: expect.any(String),
       });
     });
 
@@ -416,10 +415,11 @@ describe('Service routes endpoint requirements (spec suite)', () => {
         origin_location_id: OWNER_LOCATION,
       });
       expect(res.status).toBe(200);
-      expect(serviceRoutesService.listAvailability).toHaveBeenCalledWith({
+      expect(serviceRoutesService.listGroupedAvailability).toHaveBeenCalledWith({
         from_city_id: FROM_CITY,
         to_city_id: TO_CITY,
         origin_location_id: OWNER_LOCATION,
+        locale: expect.any(String),
       });
     });
 

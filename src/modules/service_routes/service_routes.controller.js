@@ -298,15 +298,21 @@ async function deactivateServiceRoute(req, res) {
 async function listAvailability(req, res) {
   try {
     const { from_city_id, to_city_id, origin_location_id } = req.query;
-    const options = await serviceRoutesService.listAvailability({
+    // Grouped availability is display-hydrated server-side: the service
+    // resolves the locale-owned DisplayValues (terminal/handler kind) and the
+    // controller stays a dumb serializer that emits the grouped `data`
+    // verbatim (Translation Ownership §2.3, §1.3).
+    const locale = resolveLocale(req);
+    const data = await serviceRoutesService.listGroupedAvailability({
       from_city_id,
       to_city_id,
       origin_location_id,
+      locale,
     });
     return res.status(200).json({
       message_key: messageKeys.success.serviceRouteAvailabilityFetched,
-      message: mapReadableMessage(messageKeys.success.serviceRouteAvailabilityFetched),
-      data: options,
+      message: mapReadableMessage(messageKeys.success.serviceRouteAvailabilityFetched, locale),
+      data,
     });
   } catch (error) {
     return handleError(req, res, error);
